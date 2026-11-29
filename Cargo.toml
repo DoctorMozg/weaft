@@ -22,7 +22,7 @@ minijinja = { version = "2", features = [ "loader", "macros", "loop_controls" ] 
 miette = { version = "7", features = [ "fancy" ] }
 thiserror = "2"
 clap = { version = "4", features = [ "derive" ] }
-tiktoken-rs = "0.7"
+tiktoken-rs = "0.12"
 walkdir = "2"
 tracing-subscriber = { version = "0.3", features = [ "env-filter" ] }
 

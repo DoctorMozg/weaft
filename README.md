@@ -80,6 +80,8 @@ The repo ships a runnable demo at [`examples/quickstart`](examples/quickstart):
 weaft build --manifest-path examples/quickstart    # → dist/<target>/...
 ```
 
+<p align="center"><img src="assets/gifs/compile.gif" alt="Terminal runs weaft build on the quickstart example; one safe-deleter.md source fans out into Claude Code, Cursor and AGENTS.md outputs" width="100%"></p>
+
 Now watch the capability matrix do real work — the **same** skill source, compiled two ways:
 
 ```bash
@@ -149,6 +151,8 @@ Output a clear question in the chat panel and wait for the user's reply. The hos
 Same source, different *behavior* — and Claude Code gets `allowed-tools:` frontmatter while
 Cursor gets `globs:` / `alwaysApply:`.
 
+<p align="center"><img src="assets/gifs/diff.gif" alt="Side-by-side diff of the compiled Claude Code SKILL.md and Cursor .mdc: different frontmatter and different permission-step instructions" width="100%"></p>
+
 ### Subagent — `code-reviewer`
 
 [`examples/quickstart/agents/code-reviewer.md`](examples/quickstart/agents/code-reviewer.md)
@@ -162,6 +166,8 @@ subagents use a **`readonly`** flag, so the frontmatter *and* the body diverge:
 
 `agents-md` has no subagent format, so weaft **skips it with a warning** rather than emitting
 something the host can't use.
+
+<p align="center"><img src="assets/gifs/subagent.gif" alt="code-reviewer subagent compiles to Claude Code tools list and Cursor readonly flag, but is skipped for agents-md with a warning" width="100%"></p>
 
 ## Commands
 
@@ -177,6 +183,8 @@ something the host can't use.
 Every command accepts `--manifest-path` (a `weaft.yaml` or its directory). The rendering
 commands — `build`, `preview`, `tokens` — also accept repeatable `--param key=value` to
 override declared parameters.
+
+<p align="center"><img src="assets/gifs/lint.gif" alt="weaft lint --strict reports an unknown target id and an unused parameter, then passes with no issues found after the fix" width="100%"></p>
 
 ## Honesty notes
 

@@ -22,12 +22,13 @@ own UI and runs agents read-only. **weaft** keeps **one** source project and com
 host, branching on a capability matrix so every target gets output adapted to what it can
 actually do — different instructions and different frontmatter, not a renamed file.
 
-> **Status:** v0.1. Targets: `claude-code`, `cursor`, `agents-md`.
+> **Status:** v0.1. Targets include `claude-code`, `cursor`, `agents-md`,
+> `opencode` and `codex`. The CLI also lists `gemini-cli` as a placeholder
+> that emits no artifacts.
 
 ## Why weaft
 
-- **One source of truth.** Maintain a single project; compile to Claude Code, Cursor, and
-  the generic `AGENTS.md` convention. Edit once, recompile, every host stays in sync.
+- **One source of truth.** Maintain a single project and recompile it for each host.
 - **Capability-aware, not cosmetic.** Output branches on a host capability matrix exposed to
   your templates as `{{ host.* }}`. The same source yields *meaningfully different* output
   per target — different instructions and different frontmatter, not just a renamed file.
@@ -54,8 +55,9 @@ makes it available everywhere at once.
 | Structured user questions | ✅ `AskUserQuestion` *(not in subagents)* | ✅ *non-blocking* | — |
 | Token budget *(heuristic)* | `8000` | `6000` | — |
 
-Run `weaft targets` to print this live. Because `agents-md` has no subagent concept, weaft
-skips subagents for that target with a warning instead of emitting a broken file.
+The table covers the three targets used in the examples below. Run `weaft targets`
+for the full list. Because `agents-md` has no subagent concept, weaft skips subagents
+for that target with a warning.
 
 ## Quickstart
 

@@ -8,9 +8,12 @@
 <p align="center"><em>Write an agent skill once. Compile it for every coding agent — adapted to what each one can actually do.</em></p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/rust-1.85%2B-orange?logo=rust" alt="Rust 1.85+" />
-  <a href="docs/src/introduction.md"><img src="https://img.shields.io/badge/docs-mdBook-blue" alt="Documentation" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only%20OR%20Commercial-blue" alt="License: AGPL-3.0-only OR Commercial" /></a>
+  <a href="https://github.com/DoctorMozg/weaft/releases"><img src="https://img.shields.io/github/v/release/DoctorMozg/weaft?sort=semver&amp;logo=github&amp;label=release&amp;style=flat" alt="GitHub release" /></a>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-1.85%2B-A44716?style=flat&amp;logo=rust" alt="Rust: 1.85+" /></a>
+  <a href="docs/src/introduction.md"><img src="https://img.shields.io/badge/docs-mdBook-1D5EAA?style=flat" alt="docs: mdBook" /></a>
+  <a href="docs/src/capability-matrix.md"><img src="https://img.shields.io/badge/targets-5-6445A3?style=flat" alt="targets: 5" /></a>
+  <a href="#commands"><img src="https://img.shields.io/badge/Compile%20%2B%20lint-126B67?style=flat" alt="Compile + lint" /></a>
+  <a href="#license"><img src="https://img.shields.io/badge/AGPL%20%2F%20commercial-1D5EAA?style=flat" alt="license: AGPL-3.0-only / commercial" /></a>
 </p>
 <!-- markdownlint-enable MD033 MD013 MD041 -->
 

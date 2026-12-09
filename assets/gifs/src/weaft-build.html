@@ -1,0 +1,99 @@
+<!doctype html>
+<!--
+  README GIF: weaft build. One source project fans out to three hosts, and each host gets only the
+  files it can represent. Gold marks the one source while it compiles. Render: ./render.sh weaft-build
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>weaft build GIF</title>
+<link rel="stylesheet" href="kit/fonts.css">
+<link rel="stylesheet" href="kit/tokens.css">
+<link rel="stylesheet" href="video.css">
+<link rel="stylesheet" href="gif.css">
+<style>
+  .abs { position: absolute; }
+  .src { inline-size: 600px; block-size: 440px; box-sizing: border-box; padding: 24px 32px; }
+  .src .head, .tgt .head { display: flex; align-items: center; gap: 16px; margin-block-end: 16px; }
+  .file { font-family: var(--font-code); font-size: 30px; line-height: 52px; white-space: nowrap; }
+  .tgt { inline-size: 760px; box-sizing: border-box; padding: 16px 28px; }
+  .tgt .file { font-size: 28px; line-height: 40px; }
+  .tgt .none { font-family: var(--font-code); font-size: 26px; line-height: 40px; color: var(--ink-dim); }
+</style>
+</head>
+<body class="v-card">
+<div class="g-stage">
+  <div class="g-body" id="body">
+    <svg class="g-draw" viewBox="0 0 1792 744" width="1792" height="744">
+      <path id="e0" d="M600 240 C 820 240, 820 90, 1032 90" stroke="var(--ink)" stroke-width="3" fill="none"/>
+      <path id="e1" d="M600 240 C 820 240, 820 330, 1032 330" stroke="var(--ink)" stroke-width="3" fill="none"/>
+      <path id="e2" d="M600 240 C 820 240, 820 540, 1032 540" stroke="var(--ink)" stroke-width="3" fill="none"/>
+    </svg>
+
+    <div class="g-box src abs" id="src" style="left:0;top:20px">
+      <div class="head"><i data-icon="folder-open"></i><span class="g-title">examples/quickstart</span></div>
+      <div class="file" id="f0">weaft.yaml</div>
+      <div class="file" id="f1">skills/safe-deleter.md</div>
+      <div class="file" id="f2">skills/hello.md</div>
+      <div class="file" id="f3">agents/code-reviewer.md</div>
+      <div class="file" id="f4">instructions/overview.md</div>
+      <div class="file" id="f5">fragments/footer.md.j2</div>
+    </div>
+
+    <div class="g-box tgt abs" id="t0" style="left:1032px;top:0">
+      <div class="head"><span class="g-pin">claude-code</span></div>
+      <div class="file">skills/safe-deleter/SKILL.md</div>
+      <div class="file">agents/code-reviewer.md</div>
+      <div class="file">CLAUDE.md · .mcp.json · settings.json</div>
+    </div>
+    <div class="g-box tgt abs" id="t1" style="left:1032px;top:240px">
+      <div class="head"><span class="g-pin">cursor</span></div>
+      <div class="file">rules/safe-deleter.mdc</div>
+      <div class="file">agents/code-reviewer.md</div>
+      <div class="none" id="d1">no instructions, mcp or settings</div>
+    </div>
+    <div class="g-box tgt abs" id="t2" style="left:1032px;top:480px">
+      <div class="head"><span class="g-pin">agents-md</span></div>
+      <div class="file">AGENTS.md</div>
+      <div class="none" id="d2">no subagent, mcp or settings</div>
+    </div>
+
+    <div class="g-verdict abs" id="verdict" style="left:0;top:620px">10 files for 3 targets</div>
+  </div>
+</div>
+<script src="/__ffkit/ffkit-page.js"></script>
+<script src="stage.js"></script>
+<script src="gif.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+G.start({
+  cmd: "weaft build --manifest-path examples/quickstart",
+  duration: 13,
+  steps: [
+    { at: 0, caption: "One source project: skills, a subagent, settings" },
+    { at: 3.6, caption: "weaft build compiles it once for every host" },
+    { at: 6.4, caption: "Each host gets only what it can represent" },
+    { at: 9.6, caption: "What a host can't hold is skipped with a warning" },
+  ],
+  render(t) {
+    const { seg, show, draw, DUR, EASE } = G;
+    show($("src"), t, 0.6);
+    for (let i = 0; i < 6; i++) show($("f" + i), t, 1.0 + i * 0.3);
+    const compiling = t >= 3.8 && t < 8.6;
+    $("src").classList.toggle("is-turn", compiling);
+    ["e0", "e1", "e2"].forEach((id, i) => {
+      const k = seg(t, 4.0 + i * 0.4, DUR.phrase, EASE.track);
+      $(id).style.opacity = k > 0 ? 1 : 0;
+      draw($(id), k);
+    });
+    ["t0", "t1", "t2"].forEach((id, i) => show($(id), t, 5.2 + i * 0.4));
+    ["t0", "t1", "t2"].forEach((id) => $(id).classList.toggle("is-ok", t >= 8.6));
+    // The skipped kinds appear last, so the warning step has something to point at.
+    show($("d1"), t, 9.8);
+    show($("d2"), t, 10.1);
+    show($("verdict"), t, 10.8);
+  },
+});
+</script>
+</body>
+</html>

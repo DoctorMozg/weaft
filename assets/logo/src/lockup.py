@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes the weaft product lockups (Morse initial + Archivo name + "BY SGON.AI") as outlined SVGs.
+"""Writes the weaft product lockups (the weaft mark + Archivo name + "BY SGON.AI") as outlined SVGs.
 
 Usage: lockup.py <Archivo[wdth,wght].ttf>  (the variable TTF from github.com/google/fonts, ofl/archivo)
 """
@@ -14,10 +14,19 @@ from fontTools.varLib.instancer import instantiateVariableFont
 
 OUT = Path(__file__).resolve().parent.parent
 NAME, LABEL = "weaft", "BY SGON.AI"
-MORSE = {"w": ".--"}
-UNIT, HEIGHT = 4.0, 21.34  # Morse unit and dash height, as in the mozg-pipelines lockup
-NAME_SIZE, LABEL_SIZE = 28.0, 16.0
-VARIANTS = {  # file suffix -> (ink, dim, dot)
+# The mark: five rounded bars whose tops trace a "w", one of them gold, on a 98-unit box
+# (weaft-mark-*.svg). Each bar is x, y, width, height, is_gold.
+MARK_BARS = (
+    (4, 12, 13, 76, False),
+    (23, 52, 13, 36, False),
+    (41, 30, 13, 58, False),
+    (60, 52, 13, 36, True),
+    (78, 12, 13, 76, False),
+)
+MARK_BOX, MARK_SIZE = 98.0, 30.0
+NAME_SIZE, LABEL_SIZE = 32.0, 13.0
+BASELINE = 27.0
+VARIANTS = {  # file suffix -> (ink, dim, core)
     "paper": ("#0e0f12", "#5a626c", "#cba344"),
     "enamel": ("#f3f4f2", "#9aa0a9", "#cba344"),
     "mono": ("currentColor", "currentColor", "currentColor"),
@@ -47,24 +56,27 @@ def main() -> None:
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     font = Path(sys.argv[1])
-    name_d, name_w = outline(instance(font, 700, 100), NAME, NAME_SIZE, -0.02)
+    name_d, name_w = outline(instance(font, 800, 100), NAME, NAME_SIZE, -0.035)
     label_d, label_w = outline(instance(font, 600, 88), LABEL, LABEL_SIZE, 0.08)
-    code = MORSE[NAME[0]]
-    name_x = UNIT * (2 * len(code) - 1) + 14.42
-    label_x = name_x + name_w + 10.0
-    width, height = label_x + label_w, 28.26
-    for variant, (ink, dim, dot) in VARIANTS.items():
-        bars = []
-        for i, sym in enumerate(code):
-            h = HEIGHT if sym == "-" else HEIGHT / 3
-            fill = ink if sym == "-" else dot
-            bars.append(f'<rect x="{i * 2 * UNIT:g}" y="{HEIGHT - h:.2f}" width="{UNIT:g}" height="{h:.2f}" rx="2" fill="{fill}"/>')
+    name_x = MARK_SIZE + 8.0
+    label_x = name_x + name_w + 7.0
+    width, height = label_x + label_w, MARK_SIZE + 2.0
+    scale = MARK_SIZE / MARK_BOX
+    for variant, (ink, dim, core) in VARIANTS.items():
+        mark = (
+            f'<g transform="translate({2 * scale:.3f} {1 + 2 * scale:.3f}) scale({scale:.4f})">'
+            + "".join(
+                f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{w / 2:g}" fill="{core if gold else ink}"/>'
+                for x, y, w, h, gold in MARK_BARS
+            )
+            + "</g>"
+        )
         svg = (
-            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width:.2f} {height}" '
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width:.2f} {height:g}" '
             f'width="{width * 4:.0f}" height="{height * 4:.0f}" role="img" aria-labelledby="t">'
-            f'<title id="t">{NAME}, by SGON.AI</title>{"".join(bars)}'
-            f'<path fill="{ink}" transform="translate({name_x:.2f} {HEIGHT})" d="{name_d}"/>'
-            f'<path fill="{dim}" transform="translate({label_x:.2f} {HEIGHT})" d="{label_d}"/></svg>\n'
+            f'<title id="t">{NAME}, by SGON.AI</title>{mark}'
+            f'<path fill="{ink}" transform="translate({name_x:.2f} {BASELINE})" d="{name_d}"/>'
+            f'<path fill="{dim}" transform="translate({label_x:.2f} {BASELINE})" d="{label_d}"/></svg>\n'
         )
         path = OUT / f"{NAME}-lockup-{variant}.svg"
         path.write_text(svg)

@@ -1,6 +1,9 @@
 <!-- markdownlint-disable MD033 MD013 MD041 -->
 <p align="center">
-  <img src="docs/logo.png" alt="weaft logo" width="200" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/hero/weaft-enamel.webp" />
+    <img src="assets/hero/weaft-paper.webp" alt="weaft, by SGON.AI: one source, compiled for every coding agent" width="100%" />
+  </picture>
 </p>
 
 # weaft
@@ -15,6 +18,8 @@
   <a href="#commands"><img src="https://img.shields.io/badge/Compile%20%2B%20lint-126B67?style=flat" alt="Compile + lint" /></a>
   <a href="#license"><img src="https://img.shields.io/badge/AGPL%20%2F%20commercial-1D5EAA?style=flat" alt="license: AGPL-3.0-only / commercial" /></a>
 </p>
+
+<p align="center"><img src="assets/gifs/weaft-build.gif" alt="weaft build compiles examples/quickstart once per host: claude-code gets SKILL.md, the subagent, CLAUDE.md, .mcp.json and settings.json; cursor gets .mdc rules and the subagent; agents-md gets one AGENTS.md. Kinds a host can't hold are skipped with a warning, 10 files for 3 targets" width="100%" /></p>
 <!-- markdownlint-enable MD033 MD013 MD041 -->
 
 You support more than one coding agent, so the same skill ends up living three times — a
@@ -85,8 +90,6 @@ The repo ships a runnable demo at [`examples/quickstart`](examples/quickstart):
 weaft build --manifest-path examples/quickstart    # → dist/<target>/...
 ```
 
-<p align="center"><img src="assets/gifs/compile.gif" alt="Terminal runs weaft build on the quickstart example; one safe-deleter.md source fans out into Claude Code, Cursor and AGENTS.md outputs" width="100%"></p>
-
 Now watch the capability matrix do real work — the **same** skill source, compiled two ways:
 
 ```bash
@@ -156,7 +159,8 @@ Output a clear question in the chat panel and wait for the user's reply. The hos
 Same source, different *behavior* — and Claude Code gets `allowed-tools:` frontmatter while
 Cursor gets `globs:` / `alwaysApply:`.
 
-<p align="center"><img src="assets/gifs/diff.gif" alt="Side-by-side diff of the compiled Claude Code SKILL.md and Cursor .mdc: different frontmatter and different permission-step instructions" width="100%"></p>
+<!-- markdownlint-disable-next-line MD013 -->
+![The safe-deleter template branches on host.permission_model: Claude Code gets allowed-tools and model frontmatter and an explicit ask in chat; Cursor gets globs and alwaysApply and a question in the chat panel](assets/gifs/weaft-skill.gif)
 
 ### Subagent — `code-reviewer`
 
@@ -172,7 +176,8 @@ subagents use a **`readonly`** flag, so the frontmatter *and* the body diverge:
 `agents-md` has no subagent format, so weaft **skips it with a warning** rather than emitting
 something the host can't use.
 
-<p align="center"><img src="assets/gifs/subagent.gif" alt="code-reviewer subagent compiles to Claude Code tools list and Cursor readonly flag, but is skipped for agents-md with a warning" width="100%"></p>
+<!-- markdownlint-disable-next-line MD013 -->
+![code-reviewer compiled three ways: a tool allowlist on claude-code, a read-only flag on cursor, and a dropped-kind warning on agents-md](assets/gifs/weaft-subagent.gif)
 
 ## Commands
 
@@ -189,8 +194,6 @@ Every command accepts `--manifest-path` (a `weaft.yaml` or its directory). The r
 commands — `build`, `preview`, `tokens` — also accept repeatable `--param key=value` to
 override declared parameters.
 
-<p align="center"><img src="assets/gifs/lint.gif" alt="weaft lint --strict reports an unknown target id and an unused parameter, then passes with no issues found after the fix" width="100%"></p>
-
 ## Honesty notes
 
 - **Token budgets** (8000 Claude / 6000 Cursor) are weaft's own soft **heuristics**, not
@@ -199,6 +202,12 @@ override declared parameters.
   public. Expect ~5–10% drift on typical English + code. Treat counts as guidance.
 - **Undefined `{{ host.* }}`** access is a **hard error** (strict mode), so a capability typo
   fails the build instead of silently emitting nothing.
+
+<!-- markdownlint-disable-next-line MD013 -->
+![A skill that reads host.permision_model fails weaft build with "undefined value" and exit 1, emitting nothing; after fixing the name the build writes 10 files for 3 targets](assets/gifs/weaft-strict.gif)
+
+<!-- markdownlint-disable-next-line MD013 -->
+![weaft lint --strict: required fields, target ids and unused params pass; safe-deleter uses 7293 of Claude Code's 8000-token budget and 7304 of Cursor's 6000, a warning by default and an error with exit 1 under --strict](assets/gifs/weaft-lint.gif)
 
 ## Documentation
 

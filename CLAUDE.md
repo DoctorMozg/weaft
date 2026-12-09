@@ -42,6 +42,18 @@ diff dist/claude-code/skills/safe-deleter/SKILL.md dist/cursor/rules/safe-delete
 diff dist/claude-code/agents/code-reviewer.md      dist/cursor/agents/code-reviewer.md
 ```
 
+**README images** are in the SGON brand style (`/home/drmozg/Work/Petproj/sgon-brand`). Edit the
+source and rerender; never edit a `.gif` or lockup `.svg` by hand:
+
+- `assets/gifs/<name>.gif` ← `assets/gifs/src/<name>.html`, rendered by
+  `assets/gifs/src/render.sh <name>` (needs ffkit from the mozg-video ffmpeg-render plugin).
+  The text in each GIF is real CLI output; if the output changes, update the page.
+- `assets/hero/weaft-{paper,enamel}.webp` ← `assets/hero/src/hero.html` and its Drafting-sheet
+  plate `plate-drafting.webp` (Nano Banana Pro, BRANDBOOK §9.2), rendered by `assets/hero/src/render.sh`.
+- `assets/logo/weaft-mark-*.svg` is the mark (five rounded bars tracing a "w", one gold); keep it in
+  sync with `MARK_BARS` in `assets/logo/src/lockup.py`, which writes `weaft-lockup-*.svg` from
+  `<Archivo[wdth,wght].ttf>`. Copy the enamel lockup to `assets/gifs/src/kit/` for the GIF band.
+
 ## Architecture
 
 Three crates; the dependency direction is **cli → targets → core** (core depends on

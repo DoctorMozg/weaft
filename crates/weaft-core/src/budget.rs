@@ -1,4 +1,4 @@
-//! Two-axis budget model: unit (tokens | bytes) × severity (soft | hard) (WU-3).
+//! Two-axis budget model: unit (tokens | bytes) × severity (soft | hard).
 //!
 //! A [`Budget`] is measured along two independent axes:
 //! - **unit** — token budgets count the *rendered body* with a named tokenizer (kept inside

@@ -130,7 +130,7 @@ fn render_body(
     })
 }
 
-/// The `{{ host.* }}` render context (WU-10): host-wide facts (flattened, so
+/// The `{{ host.* }}` render context: host-wide facts (flattened, so
 /// `host.display_name` stays addressable independently of kind), the capability cell for the
 /// artifact being rendered (`host.kind.disposition`, `host.kind.format`), and a
 /// `host.supports.<kind>` map answering whether the host can represent each kind.
@@ -533,20 +533,14 @@ mod tests {
     }
 }
 
-/// WU-10: kind-scoped template context — host-wide facts PLUS `host.kind.*` cell facts PLUS
-/// `host.supports.<kind>` booleans (RED).
+/// Kind-scoped template context: host-wide facts plus `host.kind.*` cell facts plus
+/// `host.supports.<kind>` booleans.
 ///
-/// These tests assert the render-context surface authored in a later GREEN step (a `HostView`
-/// projection built in `compile.rs`): the host-wide `{{ host.* }}` fields stay addressable
-/// (regression), the artifact's kind cell is exposed as `host.kind.disposition` /
-/// `host.kind.format`, and `host.supports.<kind>` is true exactly when that kind's disposition
-/// is not `Drop`. Strict-undefined remains, so `host.kind.<typo>` is a hard render error.
-///
-/// They drive the existing public `render_skill`/`render_agent` entry points (the plan keeps
-/// these as thin wrappers over the generalized `render`), asserting observable rendered output.
-/// Today the context exposes only host-wide fields, so every `host.kind.*` / `host.supports.*`
-/// access is undefined under `UndefinedBehavior::Strict` and the renders error — the expected
-/// RED. The host-wide and ask-macro tests in the sibling module above must keep passing.
+/// Pins the `HostView` render-context surface: host-wide `{{ host.* }}` fields stay addressable,
+/// the artifact's kind cell is exposed as `host.kind.disposition` / `host.kind.format`, and
+/// `host.supports.<kind>` is true exactly when that kind's disposition is not `Drop`.
+/// Strict-undefined applies, so `host.kind.<typo>` is a hard render error. Tests go through the
+/// public `render_skill`/`render_agent` entry points and assert rendered output.
 #[cfg(test)]
 mod v2_kind_scoped_context_tests {
     use super::*;
@@ -657,9 +651,8 @@ mod v2_kind_scoped_context_tests {
     fn unknown_kind_scoped_field_is_a_hard_render_error_while_real_ones_resolve() {
         // Strict-undefined must apply to the kind sub-object specifically: a *real* kind-scoped
         // field (`host.kind.disposition`) renders, while a typo'd sibling (`host.kind.nonexistent`)
-        // is a hard error — not silent empty output. Pinning both in one test makes it RED today
-        // (the real field does not resolve before WU-10) and meaningful after (the typo still
-        // errors), rather than passing trivially because `host.kind` is wholly undefined now.
+        // is a hard error — not silent empty output. Pinning both in one test keeps the typo check
+        // meaningful: it can't pass trivially because `host.kind` is wholly undefined.
         let ok = render_skill(
             &skill("{{ host.kind.disposition }}"),
             &project(),
@@ -669,7 +662,7 @@ mod v2_kind_scoped_context_tests {
         );
         assert!(
             ok.is_ok(),
-            "a real kind-scoped field (host.kind.disposition) must resolve after WU-10",
+            "a real kind-scoped field (host.kind.disposition) must resolve",
         );
 
         let typo = render_skill(
@@ -686,9 +679,9 @@ mod v2_kind_scoped_context_tests {
     }
 }
 
-/// ADR-0007 WU-2: per-skill `loader_root` derivation + `fragments/` pre-registration (RED).
+/// ADR-0007: per-skill `loader_root` derivation + `fragments/` pre-registration.
 ///
-/// These tests target the loader-root machinery authored in the later GREEN step:
+/// These tests cover the loader-root machinery:
 /// - `skill_loader_root(source_path, project_root)` — the single, per-skill detection point:
 ///   a `SKILL.md` source resolves to its own directory; anything else to `project_root` (ADR §2);
 /// - directory-skill includes resolve relative to the skill dir (`{% include "phases/..." %}`),
@@ -697,10 +690,8 @@ mod v2_kind_scoped_context_tests {
 /// - a missing include is a hard render error (ADR §5, no silent fallback);
 /// - a project with no `fragments/` dir still builds an environment (ADR §4).
 ///
-/// `skill_loader_root` does not exist yet, so this module fails to compile with a missing-function
-/// error — the expected RED. It must not be softened by stubbing the helper. The render tests build
-/// an in-memory `Skill` whose `source_path` points into a temp dir holding the `phases/`/`fragments/`
-/// files, then call the public `render_skill`.
+/// The render tests build an in-memory `Skill` whose `source_path` points into a temp dir holding
+/// the `phases/`/`fragments/` files, then call the public `render_skill`.
 #[cfg(test)]
 mod skill_dir_loader_tests {
     use super::*;
@@ -843,8 +834,8 @@ mod skill_dir_loader_tests {
         // must render to the fragment content verbatim. The auto-prepended `ASK_IMPORT` is a
         // `{%- -%}`-trimmed import that renders to empty, so the output equals the fragment body
         // byte-for-byte. The fragment content is static (no `{{ host.* }}`) so the expected string
-        // is unambiguous. This must hold both before and after WU-2 (the named-table is built from
-        // the same project-root file the loader served), pinning byte-identity of flat-skill output.
+        // is unambiguous. This pins byte-identity of flat-skill output (the named-table is built from
+        // the same project-root file the loader served).
         let root = fresh_root("flat-byte-identical");
         let fragment = "shared footer line\n";
         write_under(&root, "fragments/footer.md.j2", fragment);

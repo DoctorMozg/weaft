@@ -1,4 +1,4 @@
-//! WU-11: the `resolve` stage — disposition (native / fold / drop) + effective-kind remap.
+//! The `resolve` stage — disposition (native / fold / drop) + effective-kind remap.
 //!
 //! `resolve` is the first new stage of the seven-stage pipeline (parse → **resolve** → render →
 //! map → serialize → emit → merge). For one `(artifact, host)` pair it reads the host's
@@ -73,7 +73,7 @@ pub fn resolve<'a>(artifact: &Artifact, host: &'a HostCapabilities) -> Resolved<
 
 /// Resolve one `(artifact, host)` pair, additionally enforcing the ≤1-hop fold termination
 /// invariant (C-SUPPORT-DISPOSITION): a fold target must itself be `Native`, never another
-/// fold (or a drop). The WU-6 matrix tests guard this statically; this is the defensive runtime
+/// fold (or a drop). The matrix tests guard this statically; this is the defensive runtime
 /// guard for a matrix-authoring slip, returning a hard [`WeftError`] rather than chasing the
 /// chain.
 #[cfg(test)]
@@ -107,9 +107,8 @@ mod tests {
     use std::collections::BTreeMap;
     use std::path::PathBuf;
 
-    // The two functions under test (authored in GREEN): the pure happy path returns `Resolved`
-    // directly; the checked path enforces the ≤1-hop fold termination invariant and returns a
-    // `WeftError` when a fold target itself folds (defensive guard, plan WU-11 step 2).
+    // The pure happy path returns `Resolved` directly; the checked path enforces the ≤1-hop fold
+    // termination invariant and returns a `WeftError` when a fold target itself folds.
     use crate::pipeline::resolve::{Resolved, resolve, resolve_checked};
 
     /// A bare file-backed artifact of `kind` named `name`, no targets/fields. The `map` stage is
@@ -221,7 +220,7 @@ mod tests {
 
     #[test]
     fn claude_code_settings_resolves_native_no_drop() {
-        // Fix 6: a declared, natively-supported singleton (claude-code Settings) resolves Native
+        // A declared, natively-supported singleton (claude-code Settings) resolves Native
         // — it must NOT drop. This is the regression guard against the drop-warning flood.
         let claude = capability::by_id("claude-code").expect("claude-code host must exist");
         let art = artifact(ArtifactKind::Settings, "settings");
@@ -231,7 +230,7 @@ mod tests {
         assert_eq!(
             resolved.disposition,
             Disposition::Native,
-            "claude-code Settings is Native (a real emitted file, not a drop) — Fix 6",
+            "claude-code Settings is Native (a real emitted file, not a drop)",
         );
         assert_eq!(resolved.effective_kind, ArtifactKind::Settings);
     }

@@ -9,7 +9,7 @@
 //! ## Why this backend overrides `emit_artifact`
 //!
 //! v1 emitted each agents-md section as `format!("{}\n", rendered_body.trim_end())` — it
-//! trimmed trailing whitespace and appended exactly one newline. The WU-13 `PlainMarkdown`
+//! trimmed trailing whitespace and appended exactly one newline. The `PlainMarkdown`
 //! serializer is deliberately *verbatim* (`frame(PlainMarkdown, .., body) == body`), so the
 //! trim cannot live in the shared framing without breaking its contract. It therefore lives
 //! here, applied to this host's `PlainMarkdown` sections, reproducing the v1 bytes the

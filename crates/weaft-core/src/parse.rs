@@ -30,7 +30,7 @@ pub fn load_project(manifest_path: &Path) -> Result<Project, WeftError> {
 
     let mut artifacts = load_artifacts(&root)?;
     // Append manifest singletons after the deterministically-sorted file-backed artifacts. They
-    // are synthesized only when the manifest declares them (Fix 6) so an undeclared config kind
+    // are synthesized only when the manifest declares them so an undeclared config kind
     // never produces a synthetic artifact — and thus never a downstream drop-warning.
     artifacts.extend(singleton_artifacts(&info));
 
@@ -44,7 +44,7 @@ pub fn load_project(manifest_path: &Path) -> Result<Project, WeftError> {
 /// Synthesize singleton config artifacts from the declared manifest fields (C-SOURCE-LAYOUT).
 /// Each is built via [`Artifact::from_singleton`], which packs the opaque value under
 /// [`crate::ir::SINGLETON_KEY`]. Conditional synthesis (only when declared) keeps undeclared
-/// config kinds out of the pipeline entirely (Fix 6). `mcp_servers` is a `BTreeMap`, so its
+/// config kinds out of the pipeline entirely. `mcp_servers` is a `BTreeMap`, so its
 /// iteration order is sorted by key — deterministic without extra sorting (C-DETERMINISM).
 fn singleton_artifacts(info: &ProjectInfo) -> Vec<Artifact> {
     let mut singletons = Vec::new();
@@ -109,7 +109,7 @@ fn singleton_artifacts(info: &ProjectInfo) -> Vec<Artifact> {
 }
 
 /// Load every kind-folder under `root` into a single deterministically-ordered artifact list
-/// (WU-8). The containing folder sets each artifact's kind via [`ArtifactKind::from_folder`];
+/// The containing folder sets each artifact's kind via [`ArtifactKind::from_folder`];
 /// a `kind:` frontmatter override then wins over the folder. Unknown top-level folders are not
 /// folder-backed kinds, so they are simply skipped — never an error (C-SOURCE-LAYOUT).
 fn load_artifacts(root: &Path) -> Result<Vec<Artifact>, WeftError> {
@@ -458,10 +458,10 @@ mod tests {
     }
 }
 
-/// WU-8: folder-by-kind parsing + per-file `kind:` frontmatter override (RED).
+/// Folder-by-kind parsing + per-file `kind:` frontmatter override.
 ///
 /// These tests drive the whole [`load_project`] path against a real on-disk project tree built
-/// in a temp dir, exercising the v2 parser behavior authored in a later GREEN step:
+/// in a temp dir:
 /// - kind-folders beyond `skills/`/`agents/` (here `instructions/`) load via
 ///   [`crate::kind::ArtifactKind::from_folder`];
 /// - a `kind:` frontmatter override reclassifies a file regardless of its folder;
@@ -471,9 +471,7 @@ mod tests {
 ///   `InvalidKindOverride` diagnostic).
 ///
 /// They are integration-style (build a project dir, call the public `load_project`) so they
-/// assert observable behavior rather than the not-yet-final internal loader shape. The current
-/// `load_project` only loads `skills/` + `agents/` and never honors a folder-derived kind or a
-/// `kind:` override, so these fail today — the expected RED. The temp-dir scaffolding follows
+/// assert observable behavior rather than internal loader shape. The temp-dir scaffolding follows
 /// the existing project convention (`std::env::temp_dir()` + a process-id tag; see
 /// `crates/weaft-cli/tests/cli_tests.rs` / `fs.rs`), with a per-test sub-tag because several
 /// tests in this binary share one PID.
@@ -517,7 +515,7 @@ mod v2_folder_kind_tests {
     #[test]
     fn instructions_folder_yields_instruction_kind_artifact() {
         // C-SOURCE-LAYOUT: a file under instructions/ must load as an Instruction-kind artifact,
-        // not be ignored. The v1 parser only knows skills/ + agents/, so this is RED today.
+        // not be ignored.
         let root = fresh_project("instructions");
         write_file(
             &root,
@@ -607,9 +605,8 @@ mod v2_folder_kind_tests {
     fn unknown_top_level_folder_is_ignored_while_known_kind_folders_load() {
         // Two-part contract: (a) a folder that maps to no kind (e.g. random/) is silently skipped,
         // and (b) the v2 prose folders beyond skills/agents (here instructions/) DO load. Binding
-        // both into one expected-set assertion means the test only passes once WU-8 loads
-        // instructions/ AND ignores random/ — it is RED against the v1 loader (which loads
-        // neither folder, so `house-rules` is absent).
+        // both into one expected-set assertion means the test only passes when the loader
+        // loads instructions/ AND ignores random/.
         let root = fresh_project("unknown-folder");
         write_file(
             &root,
@@ -669,11 +666,11 @@ mod v2_folder_kind_tests {
     }
 }
 
-/// WU-9: manifest singleton synthesis — settings / mcp_servers / ignore / plugin (RED).
+/// Manifest singleton synthesis — settings / mcp_servers / ignore / plugin.
 ///
 /// After parsing `weaft.yaml` info, [`load_project`] must synthesize singleton config artifacts
 /// and append them to `project.artifacts` — but **only when the manifest actually declares them**
-/// (Fix 6: absence means no synthetic artifact, so no later drop-warning flood):
+/// (absence means no synthetic artifact, so no later drop-warning flood):
 /// - one `McpServer`-kind artifact aggregating every `mcp_servers` entry under one `mcpServers`
 ///   envelope (the host `.mcp.json` shape — every server nested under its name key);
 /// - one `Settings` artifact iff `info.settings.is_some()`;
@@ -681,14 +678,12 @@ mod v2_folder_kind_tests {
 /// - one `Ignore` artifact iff `!info.ignore.is_empty()`.
 ///
 /// Each synthetic artifact packs its opaque value via `Artifact::from_singleton`, which stores it
-/// in `frontmatter.fields["__singleton"]` (the WU-13 JSON serializer's read site).
+/// in `frontmatter.fields["__singleton"]` (the JSON serializer's read site).
 ///
 /// These are integration-style: they author a real `weaft.yaml` (with at least one skill so the
 /// project is valid) in a temp dir and call the public [`load_project`], asserting observable
-/// behavior. Today's `load_project` never synthesizes singletons, so the "present" cases find no
-/// artifacts of those kinds and fail — the expected RED. The "absent" case happens to pass at the
-/// behavioral level but compiles and runs against the same harness; it is the Fix-6 pin that must
-/// keep holding once GREEN lands. Temp-dir scaffolding follows the project convention
+/// behavior. The "absent" case pins that undeclared singletons never yield a synthetic artifact.
+/// Temp-dir scaffolding follows the project convention
 /// (`std::env::temp_dir()` + a process-id tag) used by `v2_folder_kind_tests` above, with a
 /// per-test sub-tag since this binary's tests share one PID.
 #[cfg(test)]
@@ -700,7 +695,7 @@ mod v2_singleton_tests {
     use std::path::PathBuf;
 
     /// The documented `frontmatter.fields` key under which `Artifact::from_singleton` packs the
-    /// opaque singleton value (plan WU-9). Kept in lockstep with the IR-level test in `ir.rs`.
+    /// opaque singleton value. Kept in lockstep with the IR-level test in `ir.rs`.
     const SINGLETON_KEY: &str = "__singleton";
 
     /// A fresh, empty project directory unique to `(tag, pid)`. Unlike `v2_folder_kind_tests`'
@@ -812,7 +807,7 @@ mcp_servers:
 
     #[test]
     fn absent_singletons_synthesize_no_artifacts() {
-        // Fix-6 pin: a manifest declaring NONE of settings/mcp_servers/ignore/plugin must produce
+        // Pin: a manifest declaring NONE of settings/mcp_servers/ignore/plugin must produce
         // ZERO synthetic artifacts of those four kinds — absence means no artifact, hence no later
         // drop-warning flood. Only the file-backed skill remains.
         let manifest = "name: demo\nversion: 0.1.0\n";
@@ -844,7 +839,7 @@ mcp_servers:
     fn settings_singleton_round_trips_into_one_artifact_under_documented_key() {
         // A `settings:` block synthesizes exactly one Settings artifact, and its packed value
         // (via from_singleton's `__singleton` storage key) equals the declared YAML mapping
-        // byte-for-byte — the value the WU-13 JSON serializer will later emit as the document.
+        // byte-for-byte — the value the JSON serializer emits as the document.
         let manifest = "\
 name: demo
 version: 0.1.0
@@ -911,11 +906,10 @@ plugin:
     }
 }
 
-/// ADR-0007 WU-1: two-mode Skill source collection (flat `skills/<name>.md` PLUS directory
-/// `skills/<name>/SKILL.md`) (RED).
+/// ADR-0007: two-mode Skill source collection (flat `skills/<name>.md` PLUS directory
+/// `skills/<name>/SKILL.md`).
 ///
-/// These tests drive `load_skill_dir(skills_dir)` — the Skill-only collector authored in the
-/// later GREEN step — directly against an on-disk `skills/` tree built in a temp dir. The
+/// These tests drive `load_skill_dir(skills_dir)` — the Skill-only collector — directly against an on-disk `skills/` tree built in a temp dir. The
 /// contract (ADR §1, §6, §8, §13):
 /// - a `skills/<name>/SKILL.md` becomes one Skill-kind artifact whose `source_path` ends in
 ///   `SKILL.md`;
@@ -926,9 +920,7 @@ plugin:
 /// - flat and directory skills with distinct stems coexist;
 /// - a `kind:` frontmatter override still reclassifies a directory skill (shared `parse_artifact`).
 ///
-/// `load_skill_dir` does not exist yet, so this module fails to compile with a missing-function
-/// error — the expected RED. It must not be softened by stubbing the collector. The temp-dir
-/// scaffolding follows the existing `v2_folder_kind_tests` convention (`std::env::temp_dir()` +
+/// The temp-dir scaffolding follows the existing `v2_folder_kind_tests` convention (`std::env::temp_dir()` +
 /// `process::id()` + a per-test sub-tag, since this binary's tests share one PID).
 #[cfg(test)]
 mod skill_dir_layout_tests {

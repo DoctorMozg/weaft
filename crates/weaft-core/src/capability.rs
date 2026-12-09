@@ -34,7 +34,7 @@ pub struct HostCapabilities {
     pub id: &'static str,
     /// Human-readable name, e.g. `"Claude Code"`.
     pub display_name: &'static str,
-    /// Whether `weaft init` scaffolds this host by default. Data flag (WU-7) so the CLI
+    /// Whether `weaft init` scaffolds this host by default. Data flag so the CLI
     /// default set is derived from the registry, not a hardcoded id list (C-REGISTRY).
     pub init_default: bool,
 
@@ -86,12 +86,12 @@ pub struct HostCapabilities {
     pub skill_layout: SkillLayout,
     pub frontmatter_dialect: FrontmatterDialect,
 
-    // --- Kind-scoped capability cells (WU-6) ---
+    // --- Kind-scoped capability cells ---
     /// Per-`(host, kind)` facts (disposition / layout / format / field-map / budget) that v1
     /// hardcoded in the backends. Every host populates all nine cells (fail-closed).
     ///
     /// Skipped from `Serialize`: the `{{ host.* }}` context exposes only host-wide facts in
-    /// v1, and kind-scoped template access is added later (WU-10) through a dedicated
+    /// v1, and kind-scoped template access goes through a dedicated
     /// projection, not by serializing the raw table. Skipping here keeps the v1 template
     /// context byte-identical so existing snapshots stay valid.
     #[serde(skip)]
@@ -176,10 +176,10 @@ pub enum FrontmatterDialect {
     Toml,
 }
 
-// --- WU-6: kind-scoped matrix cells ---
+// --- kind-scoped matrix cells ---
 //
 // The field-maps below reproduce the *exact* v1 backend field names, emitted key casing, and
-// read sources (Fix 1), so the rewired v2 backends emit byte-identical output and the existing
+// read sources, so the rewired v2 backends emit byte-identical output and the existing
 // snapshots stay valid until the quickstart migration. The slice order *is* the deterministic
 // emission order (C-DETERMINISM); each table is keyed by `ArtifactKind::index()`.
 
@@ -334,7 +334,7 @@ const fn claude_code_kinds() -> KindCapabilitiesTable {
         // document, emitted as a single (merge:false) JSON file at the repo ROOT `.mcp.json` (the
         // host-valid path; NOT `.claude/`).
         json_singleton_cell(ArtifactKind::McpServer, ".mcp.json", false),
-        // 5 Settings — single JSON document (Fix 6).
+        // 5 Settings — single JSON document.
         json_singleton_cell(ArtifactKind::Settings, ".claude/settings.json", false),
         // 6 Plugin
         drop_cell(ArtifactKind::Plugin),
@@ -488,7 +488,7 @@ const fn opencode_kinds() -> KindCapabilitiesTable {
 }
 
 // Codex subagent is a TOML document; its rendered body is carried in `developer_instructions`
-// (flagged transform, encoded in WU-13/WU-16), not appended as prose.
+// (flagged transform, encoded by the serializer), not appended as prose.
 const CODEX_SUBAGENT_FIELDS: &[FieldRule] = &[
     FieldRule {
         canonical: FieldSource::TopLevel("name"),
@@ -509,7 +509,7 @@ const CODEX_SUBAGENT_FIELDS: &[FieldRule] = &[
 
 const fn codex_kinds() -> KindCapabilitiesTable {
     KindCapabilitiesTable([
-        // 0 Instruction — merged AGENTS.md with the one concrete HARD byte budget (Fix 5):
+        // 0 Instruction — merged AGENTS.md with the one concrete HARD byte budget:
         // Codex silently truncates this file past ~32 KiB.
         merged_markdown_cell(
             ArtifactKind::Instruction,
@@ -858,7 +858,7 @@ mod tests {
     }
 }
 
-// --- WU-2: kind-scoped capability sub-structs + declarative field-map ---
+// --- kind-scoped capability sub-structs + declarative field-map ---
 //
 // These types make the per-`(host, kind)` facts that v1 hardcoded in backends — layout,
 // format, frontmatter key casing, drop/fold disposition, budgets — into matrix *data*. They
@@ -961,10 +961,8 @@ impl KindCapabilitiesTable {
     }
 }
 
-/// WU-2: kind-scoped capability sub-structs, the declarative field-map, and the
-/// `FieldSource` distinction (Fix 1). The types under test are authored in a later GREEN
-/// step; until then these fail to compile with missing-symbol errors — the expected RED
-/// state.
+/// Kind-scoped capability sub-structs, the declarative field-map, and the `FieldSource`
+/// distinction.
 #[cfg(test)]
 mod v2_kind_capability_tests {
     use super::*;
@@ -1125,14 +1123,11 @@ mod v2_kind_capability_tests {
     }
 }
 
-/// WU-6: kind-scoped capability matrix population across the five hosts (RED).
+/// Kind-scoped capability matrix population across the five hosts.
 ///
 /// These tests assert the *populated* `kinds: KindCapabilitiesTable` on each host const —
 /// the per-`(host, kind)` cells (disposition, layout, format, field-map with `FieldSource`,
-/// budget) that v1 hardcoded in the backends. They fail to compile until WU-6 adds the
-/// `kinds` field to [`HostCapabilities`] and every host const populates all nine cells —
-/// the expected RED (missing-field on `host.kinds`). They must not be softened by stubbing
-/// the field.
+/// budget) that v1 hardcoded in the backends. Every host const populates all nine cells.
 #[cfg(test)]
 mod v2_matrix_tests {
     use super::*;
@@ -1186,9 +1181,9 @@ mod v2_matrix_tests {
 
     #[test]
     fn claude_skill_allowed_tools_rule_is_override_sourced_and_hyphen_cased() {
-        // Fix-1 pinned at the matrix level: the Claude Skill `allowed_tools` rule reads from the
+        // Pinned at the matrix level: the Claude Skill `allowed_tools` rule reads from the
         // per-target override block (`TargetOverride("allowed_tools")`) and emits the hyphenated
-        // `allowed-tools` key (the v1 snapshot casing). Both halves of Fix 1 are matrix data.
+        // `allowed-tools` key (the v1 snapshot casing). Both halves are matrix data.
         let claude = by_id("claude-code").unwrap();
         let skill = cell(claude, ArtifactKind::Skill);
 
@@ -1197,7 +1192,7 @@ mod v2_matrix_tests {
         assert_eq!(
             rule.canonical,
             FieldSource::TargetOverride("allowed_tools"),
-            "allowed_tools must be sourced from the targets.claude-code override block (Fix 1)",
+            "allowed_tools must be sourced from the targets.claude-code override block",
         );
         assert_eq!(
             rule.emitted,
@@ -1251,7 +1246,7 @@ mod v2_matrix_tests {
 
     #[test]
     fn claude_settings_cell_is_native_json_at_settings_json() {
-        // Fix 6: settings is Native on claude-code (a real emitted file, not a drop-warning),
+        // Settings is Native on claude-code (a real emitted file, not a drop-warning),
         // a JSON document at `.claude/settings.json` (no merge — one settings file).
         let claude = by_id("claude-code").unwrap();
         let settings = cell(claude, ArtifactKind::Settings);
@@ -1296,14 +1291,14 @@ mod v2_matrix_tests {
 
     #[test]
     fn codex_instruction_cell_carries_the_hard_byte_budget() {
-        // Fix 5: the one concrete hard-byte cell ADR-0005 requires. Codex's merged AGENTS.md
+        // The one concrete hard-byte cell ADR-0005 requires. Codex's merged AGENTS.md
         // instruction file carries a 32_768-byte HARD budget (it truncates silently past ~32KiB).
         let codex = by_id("codex").unwrap();
         let instruction = cell(codex, ArtifactKind::Instruction);
 
         let budget = instruction
             .budget
-            .expect("codex Instruction cell must carry a hard byte budget (Fix 5)");
+            .expect("codex Instruction cell must carry a hard byte budget");
         assert_eq!(
             budget.unit,
             BudgetUnit::Bytes,
@@ -1354,26 +1349,23 @@ mod v2_matrix_tests {
     }
 }
 
-/// WU-7: single-source host registry + the `init_default` data flag (RED).
+/// Single-source host registry + the `init_default` data flag.
 ///
-/// These tests pin the registry surface authored in a later GREEN step: the
+/// These tests pin the registry surface: the
 /// `init_default: bool` field on every [`HostCapabilities`] const (true for the two hosts the
 /// CLI `init` scaffolds by default — claude-code + cursor — false otherwise), and the two
 /// registry-derived helpers `known_ids()` / `init_default_ids()` that replace the hardcoded id
-/// literals in `diag.rs` and `lint/targets.rs`. Until WU-7 lands they fail with missing-field
-/// (`host.init_default`) / missing-fn errors — the expected RED. They must not be softened by
-/// stubbing the field or the helpers.
+/// literals in `diag.rs` and `lint/targets.rs`.
 ///
-/// Note: `gemini-cli` was added to the registry in WU-17, so `known_ids` now lists all six
-/// hosts (the plan's WU-7 detail pins this update: `known_ids()` contains all six host ids once
-/// gemini-cli lands). The `init_default` set is unaffected — gemini-cli is not an init default.
+/// `known_ids` lists all six hosts including `gemini-cli`; the `init_default` set is unaffected
+/// because gemini-cli is not an init default.
 #[cfg(test)]
 mod v2_registry_tests {
     use super::*;
 
     #[test]
     fn init_default_ids_are_claude_and_cursor_in_declared_order() {
-        // The CLI `init` (WU-20) reads this instead of a hardcoded `vec!["claude-code","cursor"]`.
+        // The CLI `init` reads this instead of a hardcoded `vec!["claude-code","cursor"]`.
         // Order is the registry declaration order (`all()`), so the assertion is exact, not a set.
         assert_eq!(
             known_ids_helper_init_default(),
@@ -1385,8 +1377,7 @@ mod v2_registry_tests {
     #[test]
     fn known_ids_contains_the_six_current_hosts() {
         // The registry-derived id list that backs the `UnknownTarget` help and lint help strings.
-        // gemini-cli joined the registry in WU-17, so it must now appear here too (the plan's WU-7
-        // detail pins this: "known_ids() contains all six host ids once gemini-cli lands").
+        // gemini-cli is a registry host, so it must appear here too.
         let ids = known_ids_helper_known();
         for expected in [
             "claude-code",
@@ -1457,12 +1448,8 @@ mod v2_registry_tests {
         );
     }
 
-    // --- thin shims onto the (not-yet-existing) free functions under test ---
-    //
-    // Calling the production helpers through one-line wrappers keeps the RED failure localized to
-    // these two lines (missing `known_ids` / `init_default_ids`) and documents the exact public
-    // signature WU-7 must provide: `fn known_ids() -> Vec<&'static str>` and
-    // `fn init_default_ids() -> Vec<&'static str>`.
+    // One-line wrappers over the free functions under test; they document the public
+    // signatures `fn known_ids() -> Vec<&'static str>` and `fn init_default_ids() -> Vec<&'static str>`.
     fn known_ids_helper_known() -> Vec<&'static str> {
         known_ids()
     }
@@ -1472,32 +1459,27 @@ mod v2_registry_tests {
     }
 }
 
-/// WU-17: the sixth host `gemini-cli`, added with the most conservative disposition (RED).
+/// The sixth host `gemini-cli`, defined with the most conservative disposition.
 ///
 /// RFD-0001 §C-OPEN-QUESTIONS mandates that, until gemini-cli is researched, **every**
 /// capability defaults to the safest value so weaft never over-claims support: all nine kind
 /// cells `Drop`, no budgets, `init_default: false`, and the `GeminiApprox` tokenizer. These
-/// tests pin that conservative const authored in a later GREEN step (WU-17).
+/// tests pin that conservative `GEMINI_CLI` const, driven through the runtime registry
+/// ([`by_id`] / [`all`]).
 ///
-/// RED is **behavioral**, driven through the runtime registry: today [`by_id`] returns `None`
-/// for `"gemini-cli"` and [`all`] omits it, so every `by_id("gemini-cli")` lookup below is
-/// `None` and each `unwrap`/`expect` panics, while the membership/order assertions over `all()`
-/// fail. They reach GREEN only once WU-17 adds the `GEMINI_CLI` const and its `by_id`/`all`
-/// arms. They must not be softened by stubbing the const.
-///
-/// Note: the pre-existing `unknown_id_is_none` test asserts `by_id("gemini")` (no `-cli`
-/// suffix) stays `None` — that bare id is never a host; only `"gemini-cli"` is added in WU-17.
+/// Note: the `unknown_id_is_none` test asserts `by_id("gemini")` (no `-cli` suffix) stays
+/// `None` — that bare id is never a host.
 #[cfg(test)]
-mod wu17_gemini_cli_tests {
+mod gemini_cli_tests {
     use super::{Disposition, Tokenizer, all, by_id};
     use crate::kind::ArtifactKind;
 
     #[test]
     fn by_id_resolves_gemini_cli() {
-        // WU-17 adds the gemini-cli host; `by_id("gemini-cli")` must resolve to it and the const
+        // `by_id("gemini-cli")` must resolve to it and the const
         // must report its own id (the lookup key and the matrix id must agree).
         let host = by_id("gemini-cli")
-            .expect("WU-17: by_id(\"gemini-cli\") must resolve to the gemini-cli host const");
+            .expect("by_id(\"gemini-cli\") must resolve to the gemini-cli host const");
         assert_eq!(
             host.id, "gemini-cli",
             "the gemini-cli const must carry id == \"gemini-cli\"",
@@ -1508,7 +1490,7 @@ mod wu17_gemini_cli_tests {
     fn gemini_cli_is_not_an_init_default() {
         // gemini-cli is not scaffolded by `weaft init` (only claude-code + cursor are). Its
         // `init_default` flag must be false (the conservative default for a new, unresearched host).
-        let host = by_id("gemini-cli").expect("WU-17: gemini-cli host must exist");
+        let host = by_id("gemini-cli").expect("gemini-cli host must exist");
         assert!(
             !host.init_default,
             "gemini-cli.init_default must be false (not scaffolded by `weaft init`)",
@@ -1519,7 +1501,7 @@ mod wu17_gemini_cli_tests {
     fn gemini_cli_uses_the_gemini_approx_tokenizer() {
         // gemini-cli runs Gemini models, so its budget tokenizer is the GeminiApprox approximation
         // (the `Tokenizer::GeminiApprox` arm already exists for exactly this host).
-        let host = by_id("gemini-cli").expect("WU-17: gemini-cli host must exist");
+        let host = by_id("gemini-cli").expect("gemini-cli host must exist");
         assert_eq!(
             host.tokenizer,
             Tokenizer::GeminiApprox,
@@ -1533,7 +1515,7 @@ mod wu17_gemini_cli_tests {
         // represent ANY kind until researched, so every one of the nine kind cells must be `Drop`
         // (no Native, no Fold). Looping over `ArtifactKind::all()` proves all nine, not just a
         // sampled few, so a future "promote one kind to Native" change is a deliberate, visible edit.
-        let host = by_id("gemini-cli").expect("WU-17: gemini-cli host must exist");
+        let host = by_id("gemini-cli").expect("gemini-cli host must exist");
         for kind in ArtifactKind::all() {
             let cell = host.kinds.get(*kind);
             assert_eq!(
@@ -1551,12 +1533,12 @@ mod wu17_gemini_cli_tests {
     #[test]
     fn all_slice_includes_gemini_cli_last() {
         // The registry slice must include gemini-cli, appended AFTER the five existing hosts
-        // (WU-17 adds it to the end of `all()` to keep the declared order stable and match the
+        // (the end of `all()` keeps the declared order stable and matches the
         // targets slice order — ADR-0003). Pin both membership and the trailing position.
         let ids: Vec<&'static str> = all().iter().map(|h| h.id).collect();
         assert!(
             ids.contains(&"gemini-cli"),
-            "all() must include the gemini-cli host once WU-17 lands; got {ids:?}",
+            "all() must include the gemini-cli host; got {ids:?}",
         );
         assert_eq!(
             ids.last().copied(),

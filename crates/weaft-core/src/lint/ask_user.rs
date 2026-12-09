@@ -136,7 +136,7 @@ mod tests {
     }
 
     fn project(skills: Vec<Skill>, agents: Vec<Agent>) -> Project {
-        // v2 IR stores one kind-tagged artifact list; lift the v1 fixtures into it (WU-5).
+        // v2 IR stores one kind-tagged artifact list; lift the v1 fixtures into it.
         let mut artifacts: Vec<Artifact> = Vec::new();
         artifacts.extend(skills.into_iter().map(Artifact::from_skill));
         artifacts.extend(agents.into_iter().map(Artifact::from_agent));

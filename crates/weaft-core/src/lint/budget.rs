@@ -3,7 +3,7 @@
 //! failures (including undefined `host.*` references caught by strict-undefined mode) as hard
 //! errors.
 //!
-//! Core keeps **only** the soft-token branch (WU-19 / Fix 2): the hard-byte cap needs the merged
+//! Core keeps **only** the soft-token branch: the hard-byte cap needs the merged
 //! emitted bytes, which core cannot see, so it is enforced in `weaft-cli/merge_and_check`. The
 //! per-artifact gate is the kind-cell disposition — an artifact a host drops (e.g. an agents-md
 //! subagent) is skipped here, exactly as it is at emit time — not the legacy `supports_subagents`
@@ -45,7 +45,7 @@ pub fn check(project: &Project, strict: bool) -> Vec<Diagnostic> {
                 continue;
             }
             // Only the soft-token branch lives in core; a `Bytes`+`Hard` cell (codex AGENTS.md)
-            // is checked on the merged file in `weaft-cli`, not here (Fix 2).
+            // is checked on the merged file in `weaft-cli`, not here.
             let Some(budget) = soft_token_budget(cell.cell.budget) else {
                 continue;
             };
@@ -121,22 +121,14 @@ fn render_error(name: &str, host_id: &str, e: &crate::diag::WeftError) -> Diagno
         .with_help("check `host.*` references and `{% include %}` paths")
 }
 
-/// WU-19: soft-token-only budget lint in core (warn without `--strict`, error with).
+/// Soft-token-only budget lint in core (warn without `--strict`, error with).
 ///
-/// WU-19 keeps **only** the soft-token branch in core (the hard-byte branch moves to
-/// `weaft-cli/merge_and_check`, Fix 2) and switches the per-artifact gate from the legacy
-/// `supports_subagents` bool to the kind-cell disposition. For the *shipped* hosts the soft-token
-/// warn/error contract is unchanged by that refactor (claude-code's Skill cell carries the same
-/// 8000-token soft budget the v1 `max_skill_tokens` did), so these tests are **GREEN-now-by-design
-/// regression guards**: they must keep passing through the WU-19 GREEN refactor, proving it did
-/// not drop, weaken, or invert the soft-token severity contract while removing the byte logic.
-///
-/// Constructed RED-resistant on purpose (the dispatch: "Where current code already does the right
-/// thing, make the test stricter"): they pin the *exact* severity flip across `--strict` plus the
-/// over-budget artifact name, so a refactor that, say, always errors, never warns, or stops
-/// checking skills would fail.
+/// Core keeps only the soft-token branch (the hard-byte branch lives in
+/// `weaft-cli/merge_and_check`) and gates each artifact on its kind-cell disposition. These tests
+/// pin the exact severity flip across `--strict` plus the over-budget artifact name, so a change
+/// that always errors, never warns, or stops checking skills fails.
 #[cfg(test)]
-mod wu19_soft_token_tests {
+mod soft_token_tests {
     use super::check;
     use crate::diag::{Diagnostic, Severity};
     use crate::ir::{Artifact, Meta, Project, ProjectInfo, Skill, SkillMeta, Targets};
@@ -225,7 +217,7 @@ mod wu19_soft_token_tests {
     fn soft_token_overflow_errors_with_strict() {
         // The same over-budget skill must be promoted to a budget ERROR under --strict (the soft
         // budget's only blocking mode in core). Pinning both severities across the strict flag is
-        // the stricter contract that survives WU-19's "soft-token only" refactor meaningfully.
+        // the stricter contract that keeps the soft-token-only contract meaningful.
         let p = project(vec![skill("huge", &over_budget_body(), &["claude-code"])]);
         let diags = check(&p, true);
 

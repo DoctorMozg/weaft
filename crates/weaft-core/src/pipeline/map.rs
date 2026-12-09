@@ -1,5 +1,5 @@
-//! WU-12: the `map` stage — field-map application by [`crate::capability::FieldSource`] plus
-//! the transform-hook seam (Fix 1).
+//! The `map` stage — field-map application by [`crate::capability::FieldSource`] plus
+//! the transform-hook seam.
 //!
 //! `map` is the fourth pipeline stage (parse → resolve → render → **map** → serialize → emit →
 //! merge). It turns the canonical artifact fields into the host-keyed, ordered output fields the
@@ -10,7 +10,7 @@
 //! - reads the canonical value from the source the rule's [`crate::capability::FieldSource`]
 //!   names — `TargetOverride` from `targets.<host>` (how skill fields are authored), `TopLevel`
 //!   from the structural `name`/`description` or the flattened `fields` map (how subagent fields
-//!   are authored). This source distinction is the keystone of Fix 1;
+//!   are authored). This source distinction is the keystone of this stage;
 //! - when `transform` is set, defers the value to the injected [`FieldTransformSet`] hook (a
 //!   per-field decorator over the generic read, ADR-0002), otherwise uses the generic read;
 //! - emits the value under the recased `emitted` key, omitting absent (`None`) values — matching
@@ -18,7 +18,7 @@
 //!
 //! Output order equals the field-map declaration order (C-DETERMINISM). The stage is pure: it
 //! reads only matrix data + the IR + the injected transform set, with no serializer or emission
-//! dependency, which is why it lives in core (Fix 3).
+//! dependency, which is why it lives in core.
 
 use crate::capability::FieldSource;
 use crate::ir::{Artifact, SINGLETON_KEY};
@@ -173,7 +173,7 @@ mod tests {
     use serde_yaml_ng::Value;
     use std::path::PathBuf;
 
-    // The map-stage surface under test (authored in GREEN). `MappedFields` is the ordered
+    // The map-stage surface under test. `MappedFields` is the ordered
     // `Vec<(String, serde_yaml_ng::Value)>` the serialize stage consumes; `FieldTransformSet`
     // is the injected decorator seam; `NoTransforms` is its no-op impl.
     use crate::pipeline::map::{FieldTransformSet, MappedFields, NoTransforms, map_fields};
@@ -181,8 +181,7 @@ mod tests {
     /// Real Claude/Cursor skill frontmatter, copied verbatim from
     /// `examples/quickstart/skills/safe-deleter.md`: `allowed_tools`/`model` live under the
     /// `targets.claude-code` override block, `globs`/`always_apply` under `targets.cursor`.
-    /// The whole point of Fix 1 is that the `map` stage reads these from `targets.<host>`, not
-    /// from top-level frontmatter.
+    /// The `map` stage reads these from `targets.<host>`, not from top-level frontmatter.
     const SAFE_DELETER_FM: &str = "\
 name: safe-deleter
 description: Deletes files on request, but never destructively without confirmation.
@@ -256,8 +255,8 @@ is_background: false
     }
 
     #[test]
-    fn fix1_claude_skill_allowed_tools_value_is_sourced_from_the_override_block() {
-        // THE critical Fix-1 pin. Resolve the safe-deleter Skill cell for claude-code and map
+    fn claude_skill_allowed_tools_value_is_sourced_from_the_override_block() {
+        // The critical pin: Resolve the safe-deleter Skill cell for claude-code and map
         // its fields with NoTransforms. The output must contain `allowed-tools` whose value is
         // the sequence [Read, Bash] authored under `targets.claude-code.allowed_tools` — i.e.
         // sourced from the per-target override block, NOT from top-level frontmatter and NOT
@@ -271,7 +270,7 @@ is_background: false
         // The emitted key is the hyphenated `allowed-tools` (v1 casing), present and non-empty.
         let allowed = value_for(&mapped, "allowed-tools").expect(
             "claude skill output must contain an `allowed-tools` key sourced from \
-             targets.claude-code.allowed_tools (Fix 1) — it is missing, so the value was not \
+             targets.claude-code.allowed_tools — it is missing, so the value was not \
              read from the override block",
         );
         assert_eq!(
@@ -397,7 +396,7 @@ is_background: false
 
         let mapped = map_fields(&resolved, &art, &NoTransforms);
 
-        // Full, exact shape: keys in order + their generic values, all sourced as Fix 1 dictates.
+        // Full, exact shape: keys in order + their generic values, all sourced from the override blocks.
         assert_eq!(
             keys_in_order(&mapped),
             ["name", "description", "allowed-tools", "model"]

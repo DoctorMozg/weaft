@@ -1,7 +1,7 @@
 //! Snapshot tests proving capability-aware compilation: one source artifact compiled to
 //! two targets must differ *meaningfully* (the launch demo and the subagent demo).
 //!
-//! Since WU-15 these helpers drive the generic v2 pipeline directly — find the kind-tagged
+//! These helpers drive the generic v2 pipeline directly — find the kind-tagged
 //! artifact, then `resolve → render → map_fields → serialize::frame → emit_artifact` — exactly
 //! as the build driver does. The `.snap` files are the byte oracle: the v2 path must reproduce
 //! the v1 bytes they pin.
@@ -114,7 +114,7 @@ fn targets_produce_different_output() {
     );
 }
 
-// --- WU-22: new-kind and new-host snapshots ---
+// --- New-kind and new-host snapshots ---
 //
 // The five snapshots above pin the v1 artifacts on the three v1 hosts (byte-preserved across the
 // matrix migration). The four below extend coverage to a NEW kind (the `overview` instruction) and

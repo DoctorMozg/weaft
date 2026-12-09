@@ -1,4 +1,4 @@
-//! Serialization-format selector (WU-4).
+//! Serialization-format selector.
 //!
 //! [`SerFormat`] is the matrix-side *selector* — a capability cell names the format it
 //! emits in. The framing *impls* (which pull in `toml`/`serde_json`) live in

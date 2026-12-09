@@ -1,4 +1,4 @@
-//! Artifact kind taxonomy (WU-1).
+//! Artifact kind taxonomy.
 //!
 //! [`ArtifactKind`] is the closed set of things weaft compiles. It is *closed* on purpose:
 //! the unbounded variation between hosts is carried as opaque fields on the capability
@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 /// *not* `#[non_exhaustive]`: a wildcard arm would silently swallow a newly added kind and
 /// defeat the compile-time check that every stage handles every kind.
 ///
-/// `Deserialize` is derived so a `kind:` frontmatter override (WU-5's `ArtifactMeta`) parses
+/// `Deserialize` is derived so a `kind:` frontmatter override (`ArtifactMeta`) parses
 /// straight into this closed set — an out-of-set value is a parse error, not a new kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -211,7 +211,7 @@ mod tests {
     #[test]
     fn index_is_a_bijection_onto_zero_to_nine() {
         // Every kind has a distinct index, and the indices cover exactly 0..9 — the
-        // determinism-friendly key for the array-backed capability table (WU-2).
+        // determinism-friendly key for the array-backed capability table.
         let mut seen = [false; 9];
         for kind in ArtifactKind::all() {
             let i = kind.index();

@@ -18,7 +18,7 @@
 //! The body reaches the TOML in exactly one place: the `serialize` stage. The `map` stage and
 //! its transform hook only ever see the *un-rendered* `artifact.body` (the map driver passes
 //! `&Artifact`, not the rendered output), whereas `serialize::frame` receives the *rendered*
-//! body — so only `frame` can carry the correct text. `TomlDocument::frame` (WU-13) injects the
+//! body — so only `frame` can carry the correct text. `TomlDocument::frame` injects the
 //! rendered body under `developer_instructions` precisely when that key is absent from the mapped
 //! fields. [`CodexTransforms`] therefore returns `None` for `developer_instructions`, keeping the
 //! carrier key out of the mapped fields so `frame` always injects the rendered body. There is no

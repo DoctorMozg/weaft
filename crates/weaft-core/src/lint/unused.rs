@@ -10,7 +10,7 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
     let mut out = Vec::new();
 
     // Concatenate every artifact body once; parameter references are project-wide. Singleton
-    // config artifacts carry an empty body, so they contribute nothing (WU-19 generic iteration).
+    // config artifacts carry an empty body, so they contribute nothing (generic iteration).
     let mut all_bodies = String::new();
     for artifact in &project.artifacts {
         all_bodies.push_str(&artifact.body);

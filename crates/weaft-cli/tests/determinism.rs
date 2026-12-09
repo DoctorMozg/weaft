@@ -1,4 +1,4 @@
-//! WU-21: determinism guarantees (C-DETERMINISM).
+//! Determinism guarantees (C-DETERMINISM).
 //!
 //! These end-to-end tests drive the `weaft` binary against `examples/quickstart` and assert the
 //! reproducibility properties the spec requires of emitted output:

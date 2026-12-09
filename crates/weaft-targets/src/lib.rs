@@ -1,6 +1,6 @@
 //! Target backends: thin shells that name a host and carry its capability matrix.
 //!
-//! Since the v2 migration (WU-15) the per-host facts — file layout, frontmatter key
+//! Since the v2 migration the per-host facts — file layout, frontmatter key
 //! casing, drop/fold disposition, serialization format — live in the capability matrix
 //! ([`weaft_core::capability`]) and the pure pipeline stages, not in the backends. A
 //! backend now declares only its [`Target::id`] and [`Target::capabilities`]; the generic
@@ -73,7 +73,7 @@ pub trait Target {
 
     /// The host's field-value transform set (ADR-0002's first seam). The default is a shared
     /// no-op: a field flagged `transform: true` in the matrix flows through the generic map
-    /// unchanged. Only a host that needs value surgery (codex's TOML body field, WU-16)
+    /// unchanged. Only a host that needs value surgery (codex's TOML body field)
     /// overrides this.
     fn field_transforms(&self) -> &'static dyn FieldTransformSet {
         &NO_TRANSFORMS
@@ -97,7 +97,7 @@ pub trait Target {
 
     /// A post-emission hook over all of this host's files (ADR-0002's second seam). The
     /// default is a no-op; a host that needs to rewrite or inject files after the per-artifact
-    /// emit (none in scope today) overrides it.
+    /// emit (none today) overrides it.
     fn post_emit(&self, _files: &mut Vec<EmittedFile>) {}
 }
 
@@ -122,7 +122,7 @@ pub fn target_by_id(id: &str) -> Option<&'static dyn Target> {
 }
 
 /// All target backends, in display order — the same order as [`weaft_core::capability::all`]
-/// (ADR-0003 parallel slices, joined by id). gemini-cli is appended last (WU-17).
+/// (ADR-0003 parallel slices, joined by id). gemini-cli is appended last.
 pub fn all_targets() -> Vec<&'static dyn Target> {
     vec![
         &CLAUDE_CODE,
@@ -134,26 +134,21 @@ pub fn all_targets() -> Vec<&'static dyn Target> {
     ]
 }
 
-/// WU-16: the opencode and codex backends + their registration (RED).
+/// The opencode and codex backends + their registration.
 ///
-/// These tests pin the two new backends authored in a later GREEN step (WU-16): the `opencode`
-/// and `codex` [`Target`] impls and their entries in [`target_by_id`] / [`all_targets`]. They
+/// These tests pin the `opencode` and `codex` [`Target`] impls and their entries in [`target_by_id`] / [`all_targets`]. They
 /// drive the *real* pipeline through the backend a host id resolves to — `resolve` →
 /// [`map_fields`] → [`serialize::frame`] → [`Target::emit_artifact`] — so each one exercises the
 /// backend's id, its `capabilities()` matrix cell, its `field_transforms()`, and the matrix-driven
-/// emit path, not a stub.
+/// emit path.
 ///
-/// RED is **behavioral**: today [`target_by_id`] returns `None` for both ids and [`all_targets`]
-/// lists only the three v1 backends, so every `target_by_id("opencode"|"codex").expect(...)`
-/// panics and the [`all_targets`] id-order assertion fails. They reach GREEN only once WU-16
-/// registers both backends in the same order as [`weaft_core::capability::all`]. The tests must
-/// not be softened by stubbing the backends or the registry.
+/// Both backends must be registered in the same order as [`weaft_core::capability::all`].
 ///
 /// Note: the two codex hard-byte cli tests in `weaft-cli/tests/cli_tests.rs` cover the
 /// `merge_and_check` byte path; these are disjoint backend-behavior tests (registration, TOML
 /// framing of the codex subagent, and the opencode/codex layout paths).
 #[cfg(test)]
-mod wu16_new_backend_tests {
+mod new_backend_tests {
     use super::{all_targets, target_by_id};
     use crate::serialize::frame;
     use std::collections::BTreeMap;
@@ -184,11 +179,11 @@ mod wu16_new_backend_tests {
     }
 
     /// Drive one artifact through the real pipeline for the backend `id` resolves to, returning
-    /// the produced [`EmittedFile`]. This is the honest end-to-end path: it fails RED at the
-    /// `target_by_id(...).expect(...)` boundary until the backend is registered (WU-16).
+    /// the produced [`EmittedFile`]. This is the honest end-to-end path; it panics at the
+    /// `target_by_id(...).expect(...)` boundary if the backend is not registered.
     fn emit_through_backend(id: &str, art: &Artifact) -> super::EmittedFile {
         let backend = target_by_id(id)
-            .unwrap_or_else(|| panic!("WU-16: target_by_id({id:?}) must resolve to a backend"));
+            .unwrap_or_else(|| panic!("target_by_id({id:?}) must resolve to a backend"));
         let host = backend.capabilities();
         let resolved = resolve(art, host);
         let mapped = map_fields(&resolved, art, backend.field_transforms());
@@ -198,10 +193,10 @@ mod wu16_new_backend_tests {
 
     #[test]
     fn target_by_id_resolves_opencode_backend() {
-        // WU-16 registers the opencode backend; `target_by_id("opencode")` must return it and the
+        // `target_by_id("opencode")` must return the opencode backend and the
         // backend must report its own id (the registry key and the backend id must agree).
-        let backend = target_by_id("opencode")
-            .expect("WU-16: target_by_id(\"opencode\") must resolve to a backend");
+        let backend =
+            target_by_id("opencode").expect("target_by_id(\"opencode\") must resolve to a backend");
         assert_eq!(
             backend.id(),
             "opencode",
@@ -218,10 +213,10 @@ mod wu16_new_backend_tests {
 
     #[test]
     fn target_by_id_resolves_codex_backend() {
-        // WU-16 registers the codex backend; `target_by_id("codex")` must return it with id
+        // `target_by_id("codex")` must return the codex backend with id
         // "codex" and the codex capability matrix.
-        let backend = target_by_id("codex")
-            .expect("WU-16: target_by_id(\"codex\") must resolve to a backend");
+        let backend =
+            target_by_id("codex").expect("target_by_id(\"codex\") must resolve to a backend");
         assert_eq!(
             backend.id(),
             "codex",
@@ -237,16 +232,15 @@ mod wu16_new_backend_tests {
     #[test]
     fn all_targets_matches_capability_all_order_including_new_backends() {
         // ADR-0003 parallel-slice ordering: the targets slice (`all_targets`) must list backends
-        // in the SAME order as the core slice (`capability::all`). Once WU-16 lands opencode +
-        // codex, both slices read [claude-code, cursor, agents-md, opencode, codex] (gemini-cli is
-        // appended later by WU-17 to BOTH, so an exact id-sequence match stays forward-compatible).
+        // in the SAME order as the core slice (`capability::all`); an exact id-sequence match keeps
+        // the two slices in lockstep as hosts are appended to both.
         let target_ids: Vec<&'static str> = all_targets().iter().map(|t| t.id()).collect();
         let capability_ids: Vec<&'static str> = capability::all().iter().map(|h| h.id).collect();
 
         assert_eq!(
             target_ids, capability_ids,
             "all_targets() must list backend ids in the same order as capability::all() \
-             (ADR-0003 parallel slices); opencode and codex are missing or mis-ordered until WU-16",
+             (ADR-0003 parallel slices); opencode and codex are missing or mis-ordered",
         );
         // Pin the two new ids explicitly so a regression that drops one is unambiguous.
         assert!(
@@ -365,31 +359,26 @@ mod wu16_new_backend_tests {
     }
 }
 
-/// WU-17: the gemini-cli backend + its registration in the parallel targets slice (RED).
+/// The gemini-cli backend + its registration in the parallel targets slice.
 ///
 /// gemini-cli is the conservative sixth host (all kind cells `Drop` — see the matrix tests in
 /// `weaft-core::capability`). On the targets side it still needs a registered [`Target`] backend
 /// so the core slice ([`weaft_core::capability::all`]) and the targets slice ([`all_targets`])
-/// stay equal id-for-id and in order (ADR-0003) — that parity is what the WU-18 consistency test
-/// in `weaft-cli` guards. These tests pin the backend authored in a later GREEN step (WU-17).
-///
-/// RED is **behavioral**: today [`target_by_id`] returns `None` for `"gemini-cli"` and
-/// [`all_targets`] omits it, so the `expect` below panics and the trailing-position assertion
-/// fails. They reach GREEN only once WU-17 registers the gemini-cli backend at the END of both
-/// registration functions (after WU-16's opencode/codex). They must not be softened by stubbing
-/// the backend or the registry.
+/// stay equal id-for-id and in order (ADR-0003) — that parity is what the consistency test
+/// in `weaft-cli` guards. The backend must be registered at the END of both registration
+/// functions (after opencode/codex).
 #[cfg(test)]
-mod wu17_gemini_cli_backend_tests {
+mod gemini_cli_backend_tests {
     use super::{all_targets, target_by_id};
     use weaft_core::capability;
 
     #[test]
     fn target_by_id_resolves_gemini_cli_backend() {
-        // WU-17 registers the gemini-cli backend; `target_by_id("gemini-cli")` must return it, the
+        // `target_by_id("gemini-cli")` must return the gemini-cli backend, the
         // backend must report id == "gemini-cli", and it must carry the gemini-cli capability matrix
         // (the registry key joins the two parallel slices by id — ADR-0003).
         let backend = target_by_id("gemini-cli")
-            .expect("WU-17: target_by_id(\"gemini-cli\") must resolve to a backend");
+            .expect("target_by_id(\"gemini-cli\") must resolve to a backend");
         assert_eq!(
             backend.id(),
             "gemini-cli",
@@ -404,19 +393,19 @@ mod wu17_gemini_cli_backend_tests {
 
     #[test]
     fn all_targets_appends_gemini_cli_last_in_parallel_with_capability_all() {
-        // ADR-0003 parallel-slice ordering, extended to the sixth host: once WU-17 lands, both the
+        // ADR-0003 parallel-slice ordering, extended to the sixth host: both the
         // targets slice (`all_targets`) and the core slice (`capability::all`) must read
         // [claude-code, cursor, agents-md, opencode, codex, gemini-cli] — same ids, same order, with
         // gemini-cli last. An exact id-sequence equality pins both the membership and the ordering;
         // the explicit trailing-position assertion makes a "registered but mis-ordered" regression
-        // unambiguous. (This is the targets-side half of what WU-18 checks across crates.)
+        // unambiguous. (This is the targets-side half of what the cli consistency test checks across crates.)
         let target_ids: Vec<&'static str> = all_targets().iter().map(|t| t.id()).collect();
         let capability_ids: Vec<&'static str> = capability::all().iter().map(|h| h.id).collect();
 
         assert_eq!(
             target_ids, capability_ids,
             "all_targets() must list backend ids in the same order as capability::all() \
-             (ADR-0003 parallel slices); gemini-cli is missing or mis-ordered until WU-17",
+             (ADR-0003 parallel slices); gemini-cli is missing or mis-ordered",
         );
         assert_eq!(
             target_ids.last().copied(),

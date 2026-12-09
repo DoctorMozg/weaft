@@ -52,17 +52,9 @@ pub fn artifact_hosts<'a>(
         .collect()
 }
 
-/// ADR-0007 WU-4: the `layout` passes are wired into `run` (RED).
-///
-/// `run` must aggregate `layout::check` so the new `duplicate_skill` / `missing_skill_md`
-/// diagnostics surface in `weaft lint` and in the build's lint step. This test builds a
-/// coexistence project (`skills/dup.md` + `skills/dup/SKILL.md`) on disk and asserts that
-/// `lint::run(&project, false)` output includes a `duplicate_skill` diagnostic — proving the
-/// registration, not just that `layout::check` works in isolation.
-///
-/// Today `run` does not call `layout::check` (and `layout::check` is a `todo!()` stub once it is),
-/// so this is RED: either `duplicate_skill` is absent from the aggregate, or `run` panics through
-/// the stub. It reaches GREEN only when WU-3 implements the passes AND WU-4 registers them.
+/// ADR-0007: `run` aggregates `layout::check`, so `duplicate_skill` / `missing_skill_md` surface
+/// in `weaft lint` and the build's lint step. Uses a coexistence project (`skills/dup.md` +
+/// `skills/dup/SKILL.md`) to prove the registration, not just that `layout::check` works alone.
 #[cfg(test)]
 mod layout_registration_tests {
     use super::run;

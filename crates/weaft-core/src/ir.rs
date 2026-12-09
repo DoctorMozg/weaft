@@ -4,7 +4,7 @@
 //! skill `.md` files, an `agents/` folder of subagent `.md` files, and an optional
 //! `fragments/` folder of shared Jinja partials. Frontmatter is YAML throughout.
 //!
-//! ## v2 generic artifact model (WU-5)
+//! ## v2 generic artifact model
 //! [`Project`] now carries a single `Vec<Artifact>` rather than separate `skills`/`agents`
 //! vectors: every compiled thing is a kind-tagged [`Artifact`]. The pre-v2 [`Skill`] /
 //! [`Agent`] types are retained as a migration shim — the [`Project::skills`] /
@@ -276,7 +276,7 @@ impl Artifact {
 ///
 /// The structural `name`/`description` and the per-target `targets` override blocks are named
 /// fields; everything else an author writes top-level lands in the flattened `fields` map.
-/// Keeping `targets` *named* (not folded into `fields`) is the IR half of Fix 1: skill fields
+/// Keeping `targets` *named* (not folded into `fields`) is what lets skill fields
 /// authored under `targets.<host>` stay reachable via [`Targets::override_for`], exactly as
 /// in v1, while subagent fields authored top-level land in `fields`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -360,14 +360,12 @@ fn insert_field<T: Serialize>(
     fields.insert(key.to_string(), yaml);
 }
 
-/// WU-5: generic `Artifact` IR + manifest singletons (RED).
+/// Generic `Artifact` IR + manifest singletons.
 ///
-/// These tests target the v2 IR types authored in a later GREEN step: the kind-tagged
-/// [`Artifact`]/`ArtifactMeta` that *retains* the per-target `Targets` override blocks
-/// (Fix 1), the extended [`ProjectInfo`] singletons (`settings`/`mcp_servers`/`ignore`/`plugin`),
-/// `PluginIdentity`, and the `Project::skills()`/`agents()` kind accessors. Until those
-/// land, this module fails to compile with missing-symbol / missing-field errors — the
-/// expected RED state. It must not be softened by stubbing the production types.
+/// Pins the v2 IR types: the kind-tagged [`Artifact`]/`ArtifactMeta` that *retains* the
+/// per-target `Targets` override blocks, the extended [`ProjectInfo`] singletons
+/// (`settings`/`mcp_servers`/`ignore`/`plugin`), `PluginIdentity`, and the
+/// `Project::skills()`/`agents()` kind accessors.
 #[cfg(test)]
 mod v2_artifact_ir_tests {
     use super::*;
@@ -377,7 +375,7 @@ mod v2_artifact_ir_tests {
     /// Real Claude/Cursor skill frontmatter, copied verbatim from
     /// `examples/quickstart/skills/safe-deleter.md`: `allowed_tools`/`model` live under the
     /// `targets.claude-code` override block, `globs`/`always_apply` under `targets.cursor`.
-    /// The whole point of Fix 1 is that these stay in `targets`, NOT in top-level `fields`.
+    /// The point is that these stay in `targets`, NOT in top-level `fields`.
     const SAFE_DELETER_FM: &str = "\
 name: safe-deleter
 description: Deletes files on request, but never destructively without confirmation.
@@ -422,8 +420,8 @@ is_background: false
     }
 
     #[test]
-    fn fix1_skill_override_fields_land_in_targets_not_top_level_fields() {
-        // The Fix-1 regression guard: `targets.claude-code.allowed_tools` MUST be reachable
+    fn skill_override_fields_land_in_targets_not_top_level_fields() {
+        // Regression guard: `targets.claude-code.allowed_tools` MUST be reachable
         // via `meta.targets.override_for("claude-code")` (the override block), and MUST NOT be
         // flattened into the top-level `fields` map. If a future refactor folds override blocks
         // into `fields`, `override_for` returns None here and the test fails — by design.
@@ -449,7 +447,7 @@ is_background: false
         // And it must NOT have leaked into top-level `fields`.
         assert!(
             !meta.fields.contains_key("allowed_tools"),
-            "override-block fields must NOT be flattened into top-level `fields` (Fix 1)",
+            "override-block fields must NOT be flattened into top-level `fields`",
         );
         // The whole `targets` block itself must not appear as an opaque top-level field.
         assert!(
@@ -459,7 +457,7 @@ is_background: false
     }
 
     #[test]
-    fn fix1_cursor_override_fields_also_stay_under_targets() {
+    fn cursor_override_fields_also_stay_under_targets() {
         // The cursor override block carries `globs`/`always_apply`; these are read by
         // `FieldSource::TargetOverride` too, so they must stay under `targets`, not `fields`.
         let meta = parse_meta(SAFE_DELETER_FM);
@@ -542,7 +540,7 @@ is_background: false
 
     #[test]
     fn kind_override_absent_is_none() {
-        // No `kind:` field → no override; the folder decides the kind (WU-8).
+        // No `kind:` field → no override; the folder decides the kind.
         let meta = parse_meta("name: x\ndescription: y\n");
         assert_eq!(meta.kind_override, None);
     }
@@ -672,27 +670,25 @@ plugin:
     }
 }
 
-/// WU-9: `Artifact::from_singleton` constructor (RED).
+/// `Artifact::from_singleton` constructor.
 ///
-/// The manifest singleton parser (WU-9) synthesizes config artifacts (settings / mcp / plugin /
+/// The manifest singleton parser synthesizes config artifacts (settings / mcp / plugin /
 /// ignore) by packing an opaque `serde_yaml_ng::Value` into an [`Artifact`] via
 /// `Artifact::from_singleton(kind, name, value)`. The packed value is carried in
-/// `frontmatter.fields` under the documented key `"__singleton"` (see WU-9 in the plan), where
-/// the JSON serializer (WU-13) later reads it back as the document body.
+/// `frontmatter.fields` under the documented key `"__singleton"`, where
+/// the JSON serializer reads it back as the document body.
 ///
 /// These tests pin that constructor's contract: kind, name, an empty body (the payload lives in
 /// frontmatter, not the body), and a faithfully-retrievable value under the documented storage
-/// key. `Artifact::from_singleton` does not exist yet, so this module fails to compile with a
-/// missing-method error — the expected RED. It must not be softened by stubbing the constructor.
+/// key.
 #[cfg(test)]
 mod v2_singleton_ir_tests {
     use super::*;
     use crate::kind::ArtifactKind;
 
     /// The documented `frontmatter.fields` key under which `from_singleton` packs the opaque
-    /// singleton value (plan WU-9: "carried in `frontmatter.fields` under a documented key, e.g.
-    /// `"__singleton"`"). If the GREEN implementation chooses a different key, this constant is
-    /// the single place to retune the IR-level assertion.
+    /// singleton value. If the key ever changes, this constant is the single place to retune the
+    /// IR-level assertion.
     const SINGLETON_KEY: &str = "__singleton";
 
     /// Build a small YAML mapping value (`theme: dark`) to stand in for an opaque settings blob.
@@ -728,7 +724,7 @@ mod v2_singleton_ir_tests {
     fn from_singleton_packs_value_under_documented_key() {
         // The value-retrieval contract: the opaque value is stored verbatim in
         // `frontmatter.fields[SINGLETON_KEY]` and is byte-for-byte the value handed in — this is
-        // exactly what the WU-13 JSON serializer reads back as the emitted document.
+        // exactly what the JSON serializer reads back as the emitted document.
         let value = settings_value();
         let artifact = Artifact::from_singleton(ArtifactKind::Settings, "settings", value.clone());
 

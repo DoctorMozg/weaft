@@ -1,7 +1,7 @@
 //! `weaft lint` — run all lint passes and report findings.
 //!
 //! Besides the core lint passes, `lint` runs a **dry-run** of the build pipeline through the same
-//! [`merge_and_check`] path `weaft build` uses (Fix 2): the hard-byte cap (ADR-0005, e.g. codex's
+//! [`merge_and_check`] path `weaft build` uses: the hard-byte cap (ADR-0005, e.g. codex's
 //! 32 KiB `AGENTS.md`) needs the *merged* emitted bytes, which core lint cannot see, so it is
 //! enforced here by driving the real merge stage without writing any files. This guarantees `lint`
 //! and `build` agree on the byte cap because they exercise one code path, not two.
@@ -46,7 +46,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
 const RENDER: &str = "weaft::lint::render";
 
 /// Drive the build pipeline's merge stage for every target the project compiles for, returning the
-/// hard-byte diagnostics without writing any files (Fix 2).
+/// hard-byte diagnostics without writing any files.
 ///
 /// This reuses [`compile_target`] + [`merge_and_check`] verbatim, so the hard-byte cap activates
 /// for `lint` exactly when it activates for `build` — including for any host (e.g. codex) whose

@@ -1,4 +1,4 @@
-//! YAML-frontmatter, `.mdc`, and plain-Markdown framing (WU-13).
+//! YAML-frontmatter, `.mdc`, and plain-Markdown framing.
 //!
 //! The framing here must reproduce the v1 `yaml::frontmatter()` bytes exactly so the
 //! claude-code / cursor / agents-md snapshots stay byte-identical through the migration.

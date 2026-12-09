@@ -1,4 +1,4 @@
-//! TOML (body-as-field) and JSON framing (WU-13).
+//! TOML (body-as-field) and JSON framing.
 //!
 //! TOML carries the rendered body in a designated body-carrier field (the codex subagent
 //! `developer_instructions`); JSON serializes the mapped fields / singleton value as the
@@ -213,7 +213,7 @@ mod tests {
         );
     }
 
-    /// JSON framing (Fix 6 — claude settings / mcp) produces a JSON document of the mapped
+    /// JSON framing (claude settings / mcp) produces a JSON document of the mapped
     /// fields. For a settings singleton the value IS the document. Assert the output is
     /// structurally valid JSON (opens with `{`, contains the keys as `"key":` members).
     /// Bytes are not pinned (JSON is new in v2).

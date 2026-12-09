@@ -4,7 +4,7 @@
 //! public; weaft uses `cl100k_base`). Budgets (8000/6000) are weaft **heuristics**, not
 //! host-documented limits. Treat the numbers as guidance, not billing accuracy.
 //!
-//! Per-artifact reporting is gated on the **disposition resolver** (WU-20): a line is printed
+//! Per-artifact reporting is gated on the **disposition resolver**: a line is printed
 //! only when `resolve(artifact, host).disposition != Drop`, i.e. only for artifacts the host
 //! actually emits. Reporting a budget for a file that is never produced would be dishonest, so a
 //! skill targeting a host whose Skill cell drops (e.g. gemini-cli) is omitted. The budget unit is

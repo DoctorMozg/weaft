@@ -23,7 +23,7 @@ pub fn check(project: &Project, strict: bool) -> Vec<Diagnostic> {
         return out;
     }
 
-    // Re-derive the raw on-disk facts: the parser (WU-1) has already dropped shadowed flat files
+    // Re-derive the raw on-disk facts: the parser has already dropped shadowed flat files
     // from `project.artifacts`, so coexistence is only visible by reading `skills/` directly.
     let (flat_stems, subdirs) = read_skills_dir(&skills_dir);
 
@@ -117,7 +117,7 @@ fn is_markdown(path: &Path) -> bool {
     path.extension().and_then(|s| s.to_str()) == Some("md")
 }
 
-/// ADR-0007 WU-3: `duplicate_skill` + `missing_skill_md` on-disk layout passes (RED).
+/// ADR-0007: `duplicate_skill` + `missing_skill_md` on-disk layout passes.
 ///
 /// These tests build a `skills/` tree in a temp dir, wrap it in a minimal `Project` whose `root`
 /// points at it, and call `check(&project, strict)` directly. The contract (ADR §6, §7):
@@ -127,9 +127,6 @@ fn is_markdown(path: &Path) -> bool {
 ///   a warning even under `--strict`;
 /// - a well-formed `skills/x/SKILL.md` → zero layout diagnostics;
 /// - an empty `skills/` or no `skills/` at all → zero diagnostics, no panic.
-///
-/// `check` is a `todo!()` stub today, so every test panics when it calls `check` — the expected
-/// RED. It must not be softened by implementing the passes here.
 #[cfg(test)]
 mod tests {
     use super::*;

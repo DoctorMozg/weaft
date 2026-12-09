@@ -1,14 +1,14 @@
 //! Target-validity lints: unknown target ids (hard errors) and the disposition-driven drop
 //! warning.
 //!
-//! The drop rule is a single generic pass over [`crate::capability::Disposition`] (WU-19): for
+//! The drop rule is a single generic pass over [`crate::capability::Disposition`]: for
 //! every artifact genuinely *present* in `project.artifacts`, each host the artifact targets is
 //! resolved; a host whose capability cell resolves [`Disposition::Drop`] yields one warning naming
 //! both the artifact and the host (C-SUPPORT-DISPOSITION). This replaces the two bespoke v1
 //! warnings that hardcoded `supports_assets` / `supports_subagents` bools.
 //!
-//! Scope is **present artifacts only** (Fix 6): an undeclared config kind synthesizes no artifact
-//! (WU-9 only materializes declared singletons), so it never floods the lint. The hard-byte budget
+//! Scope is **present artifacts only**: an undeclared config kind synthesizes no artifact
+//! (only declared singletons are materialized), so it never floods the lint. The hard-byte budget
 //! check is *not* here — it needs the merged bytes, so it lives in `weaft-cli/merge_and_check`.
 
 use crate::capability::{self, Disposition};
@@ -21,7 +21,7 @@ const DROPPED: &str = "weaft::lint::dropped";
 const EMPTY_INTERSECTION: &str = "weaft::lint::empty_intersection";
 
 // The two bespoke v1 target-validity codes the generic disposition rule retires. They are no
-// longer emitted by `check`; the names are kept solely so the read-only `wu19_disposition_drop_tests`
+// longer emitted by `check`; the names are kept solely so the read-only `disposition_drop_tests`
 // module can assert (via `RETIRED_CODES`) that they never reappear in the lint output. Gated on
 // `cfg(test)` (rather than an `allow`/`expect(dead_code)` attribute) so they exist only in the test
 // build that references them — no dead-code lint in the non-test compile, and nothing to suppress.
@@ -43,7 +43,7 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
         );
     }
 
-    // Disposition-driven drop warning, scoped to present artifacts (Fix 6): one warning per
+    // Disposition-driven drop warning, scoped to present artifacts: one warning per
     // (present artifact, targeted host) pair whose resolved cell is `Drop`.
     for artifact in &project.artifacts {
         for host in super::artifact_hosts(project, &artifact.frontmatter.targets) {
@@ -126,34 +126,25 @@ fn check_ids(targets: &Targets, artifact: &str, out: &mut Vec<Diagnostic>) {
     }
 }
 
-/// WU-19: disposition-driven drop warnings + drop-scope (Fix 6) + registry-derived help (RED).
+/// Disposition-driven drop warnings, drop scope and registry-derived help.
 ///
-/// These tests pin the *new* target-validity lint behavior authored in a later GREEN step. WU-19
-/// replaces the two bespoke v1 warnings (`asset_unsupported_by_target` /
-/// `subagent_unsupported_by_target`, both hardcoded on `supports_assets` / `supports_subagents`
-/// bools) with **one generic disposition rule** over all nine kinds: for every artifact that is
-/// genuinely present in `project.artifacts`, a `(artifact, host)` pair whose capability cell
-/// resolves [`crate::capability::Disposition::Drop`] yields a single drop warning naming both the
-/// artifact and the host (C-SUPPORT-DISPOSITION). The scope is **present artifacts only** (Fix 6):
-/// an undeclared config kind synthesizes no artifact, so it never floods the lint with warnings.
+/// One generic disposition rule covers all nine kinds: for every artifact present in
+/// `project.artifacts`, a `(artifact, host)` pair whose capability cell resolves
+/// [`crate::capability::Disposition::Drop`] yields a single drop warning naming both the
+/// artifact and the host (C-SUPPORT-DISPOSITION). The scope is **present artifacts only**: an
+/// undeclared config kind synthesizes no artifact, so it never floods the lint with warnings.
 ///
-/// The "known targets:" help on the [`UNKNOWN`] diagnostic must also become registry-derived from
-/// [`crate::capability::known_ids`] rather than the hardcoded literal in [`check_ids`].
+/// The "known targets:" help on the [`UNKNOWN`] diagnostic is derived from
+/// [`crate::capability::known_ids`] rather than a hardcoded literal.
 ///
-/// RED categories:
-/// - **Behavioral (new warning)**: today `check` only inspects `supports_assets` (gated on a real
-///   `assets/` dir) and `supports_subagents` (only over `project.agents()`), so a *declared
-///   config singleton* whose cell drops (e.g. a `Settings` artifact targeting cursor/agents-md)
-///   produces **zero** diagnostics. After WU-19 it must produce exactly one drop warning. (0 → 1.)
-/// - **Behavioral (code change)**: today the agents-md subagent drop carries the bespoke code
-///   [`SUBAGENT`]; after WU-19 the generic disposition rule emits a different, kind-agnostic code,
-///   so asserting the *bespoke* codes are gone is RED now.
+/// A declared config singleton whose cell drops (e.g. `Settings` on cursor/agents-md) yields
+/// exactly one drop warning, and the retired bespoke codes ([`SUBAGENT`], [`ASSET`]) never appear.
 ///
 /// They build an in-memory [`Project`] from kind-tagged [`Artifact`]s (the same fixture shape the
 /// sibling `ask_user` tests use), so no on-disk scaffolding is needed. The `root` is a path with
 /// no `assets/` dir, keeping the legacy asset branch silent so each test isolates the drop rule.
 #[cfg(test)]
-mod wu19_disposition_drop_tests {
+mod disposition_drop_tests {
     use super::*;
     use crate::capability;
     use crate::ir::{
@@ -163,9 +154,8 @@ mod wu19_disposition_drop_tests {
     use std::collections::BTreeMap;
     use std::path::PathBuf;
 
-    /// The two bespoke v1 target-validity codes WU-19 retires in favor of one generic
-    /// disposition-driven drop code. Asserting these are ABSENT from the output is the
-    /// code-change RED signal: today the agents-md subagent drop is reported under [`SUBAGENT`].
+    /// The two bespoke v1 target-validity codes retired in favor of one generic
+    /// disposition-driven drop code; they must be ABSENT from the output.
     const RETIRED_CODES: [&str; 2] = [SUBAGENT, ASSET];
 
     fn targets(supported: &[&str]) -> Targets {
@@ -231,7 +221,7 @@ mod wu19_disposition_drop_tests {
 
     /// Drop warnings: warnings that name a host id the project targets, i.e. the
     /// disposition-driven `(present artifact, host) -> Drop` diagnostics (independent of the exact
-    /// code the GREEN coder picks). The legacy asset branch is silent here (no `assets/` dir), so
+    /// diagnostic code). The legacy asset branch is silent here (no `assets/` dir), so
     /// the only warnings a populated project produces are drops.
     fn drop_warnings(diags: &[Diagnostic]) -> Vec<&Diagnostic> {
         diags
@@ -249,8 +239,7 @@ mod wu19_disposition_drop_tests {
     fn agents_md_subagent_drop_uses_the_generic_disposition_rule_not_the_bespoke_code() {
         // A Subagent targeting agents-md (whose Subagent cell is Drop) must still warn — but via
         // the new generic disposition rule, NOT the bespoke `subagent_unsupported_by_target` code.
-        // The message must name both the artifact and `agents-md`. Today `check` emits exactly the
-        // retired SUBAGENT code, so the "retired code absent" assertion is RED now.
+        // The message must name both the artifact and `agents-md`.
         let p = project(
             vec![Artifact::from_agent(agent("code-reviewer", &["agents-md"]))],
             &["agents-md"],
@@ -278,7 +267,7 @@ mod wu19_disposition_drop_tests {
         for retired in RETIRED_CODES {
             assert!(
                 !codes(&diags).contains(&retired),
-                "WU-19 retires the bespoke `{retired}` code in favor of one disposition rule; \
+                "the bespoke `{retired}` code is retired in favor of one disposition rule; \
                  it must no longer appear, got: {diags:?}",
             );
         }
@@ -286,10 +275,8 @@ mod wu19_disposition_drop_tests {
 
     #[test]
     fn declared_settings_singleton_targeting_cursor_drops_with_a_warning() {
-        // Fix-6 keystone (0 -> 1 behavioral RED): a *declared* config singleton (Settings) whose
-        // cell on the target host is Drop (cursor has no Settings cell) must produce exactly one
-        // drop warning. Today `check` never inspects singleton dispositions, so it emits ZERO
-        // diagnostics here — the cleanest behavioral RED in WU-19's lint surface.
+        // A *declared* config singleton (Settings) whose cell on the target host is Drop (cursor
+        // has no Settings cell) must produce exactly one drop warning.
         let settings = Artifact::from_singleton(
             ArtifactKind::Settings,
             "settings",
@@ -323,7 +310,7 @@ mod wu19_disposition_drop_tests {
 
     #[test]
     fn undeclared_config_kinds_produce_no_drop_warning_flood() {
-        // Fix-6 scope guard: a project that declares NO plugin/hook/ignore/command/mcp singletons
+        // Scope guard: a project that declares NO plugin/hook/ignore/command/mcp singletons
         // must produce no drop warnings for those kinds, even on claude-code where every one of
         // those cells is Drop. Only *present* artifacts can drop. The project here is a single
         // natively-supported skill, so there must be zero drop warnings at all.
@@ -341,14 +328,14 @@ mod wu19_disposition_drop_tests {
         for kind in ["plugin", "hook", "ignore", "command", "mcp_server"] {
             assert!(
                 !diags.iter().any(|d| d.message.contains(kind)),
-                "no warning may mention the undeclared `{kind}` kind (Fix 6); got: {diags:?}",
+                "no warning may mention the undeclared `{kind}` kind; got: {diags:?}",
             );
         }
     }
 
     #[test]
     fn one_declared_drop_does_not_drag_in_undeclared_kinds() {
-        // Combined scope assertion (RED + flood guard in one): with a present Settings singleton
+        // Combined scope assertion (flood guard): with a present Settings singleton
         // and a present skill on agents-md, exactly the singleton + the (agents-md) subagent-style
         // drops fire — and crucially NOT the undeclared plugin/hook/ignore kinds. Here only the
         // skill (Native on agents-md) and the settings singleton (Drop on agents-md) are present,
@@ -389,12 +376,9 @@ mod wu19_disposition_drop_tests {
 
     #[test]
     fn unknown_target_help_is_registry_derived() {
-        // C-REGISTRY (Fix): the `UnknownTarget` help on the unknown-id error must be derived from
+        // C-REGISTRY: the `UnknownTarget` help on the unknown-id error must be derived from
         // `capability::known_ids()`, not a hardcoded literal. Pinning that every known id appears
-        // in the help makes a drift between the matrix and the help string fail. Today the help is
-        // a frozen literal string; adding a host to the matrix would not update it — RED-meaningful
-        // for the single-source requirement (and it already lists today's five, so the *gap* this
-        // pins is the derivation, which a future host addition exercises).
+        // in the help makes a drift between the matrix and the help string fail.
         let p = project(
             vec![Artifact::from_skill(skill("greet", &["not-a-real-host"]))],
             &["not-a-real-host"],

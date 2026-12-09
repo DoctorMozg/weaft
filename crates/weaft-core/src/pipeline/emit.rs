@@ -1,4 +1,4 @@
-//! WU-14: the pure `emit` stage — compute an artifact's output spec from the matrix layout.
+//! The pure `emit` stage — compute an artifact's output spec from the matrix layout.
 //!
 //! `emit` is the sixth stage of the seven-stage pipeline (parse → resolve → render → map →
 //! serialize → **emit** → merge). It is a *pure* function of the resolved capability cell and
@@ -8,8 +8,8 @@
 //!
 //! It performs **no byte check** — at this stage no file has been merged yet, so the final size
 //! is unknown. The hard-byte enforcement lives downstream in `weaft-cli`'s `merge_and_check`
-//! (WU-14, the merge stage), the only place that sees the merged bytes *and* core's budget data
-//! (ADR-0005, Fix 2/3). `emit` must never hardcode a `format!`-built path; every path comes from
+//! (the merge stage), the only place that sees the merged bytes *and* core's budget data
+//! (ADR-0005). `emit` must never hardcode a `format!`-built path; every path comes from
 //! matrix data (C-CAPABILITY-MATRIX "MUST NOT hardcode file paths").
 //!
 //! [`EmittedSpec`]: the `{ relative_path, contents, merge }` output spec computed below.
@@ -51,24 +51,11 @@ pub fn emit(resolved: &Resolved, name: &str, framed: String) -> EmittedSpec {
     }
 }
 
-/// WU-14: the pure `emit` stage (RED).
-///
-/// These tests pin the `emit` contract the GREEN coder must author:
-///
-/// - `pub fn emit(resolved: &Resolved, name: &str, framed: String) -> EmittedSpec`
-/// - `pub struct EmittedSpec { pub relative_path: PathBuf, pub contents: String, pub merge: bool }`
-///
 /// The path is resolved purely from the cell's `path_template` (`{name}` substituted — no
 /// hardcoded `format!`), `merge` is read off the layout, and `contents` is the framed body
-/// carried through unchanged. The artifact *name* is passed explicitly (the GREEN signature may
-/// instead take `&Artifact` and read `frontmatter.name` — if so, adjust the two `emit(...)`
-/// call sites accordingly; the assertions on `EmittedSpec` stay identical).
-///
-/// Until WU-14 lands `emit` / `EmittedSpec`, this module fails to compile with missing-symbol
-/// errors — the expected RED. It must not be softened by stubbing the production function.
+/// carried through unchanged. The artifact *name* is passed explicitly.
 #[cfg(test)]
 mod tests {
-    // RED: `emit` and `EmittedSpec` do not exist yet — these imports are the missing-symbol RED.
     use super::{EmittedSpec, emit};
     use crate::capability;
     use crate::ir::{Artifact, ArtifactMeta, Targets};

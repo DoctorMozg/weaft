@@ -1,4 +1,4 @@
-//! WU-18: registry consistency between the core capability slice and the targets backend slice.
+//! Registry consistency between the core capability slice and the targets backend slice.
 //!
 //! ADR-0003 / C-REGISTRY model the host set as **two parallel ordered slices joined by id**: the
 //! core slice is [`weaft_core::capability::all`]; the targets slice is [`weaft_targets::all_targets`].
@@ -10,14 +10,7 @@
 //! can see both slices). The check therefore cannot live anywhere else without violating the
 //! crate-layering rule.
 //!
-//! ## Green-now guard (not a RED test)
-//!
-//! Both slices currently list the same five ids in the same order (after WU-16 registered
-//! opencode + codex), so this test is **GREEN today** and is expected to stay GREEN. It is a
-//! regression guard, not a TDD RED: WU-17 adds `gemini-cli` to BOTH slices (at the end of each),
-//! so the ordered-equality assertion below keeps holding 6↔6. The test only goes RED if someone
-//! adds a host to one slice but not the other (or in a different position) — which is exactly the
-//! drift it exists to catch.
+//! It fails when a host is added to one slice but not the other, or in a different position.
 
 use weaft_core::capability;
 use weaft_targets::{all_targets, target_by_id};

@@ -1,7 +1,7 @@
 //! Required-field lint: the project and every *prose* artifact must carry non-empty identifying
 //! metadata. Hard errors.
 //!
-//! WU-19 iterates the generic `project.artifacts` and is **kind-aware**: prose kinds
+//! The lint iterates the generic `project.artifacts` and is **kind-aware**: prose kinds
 //! (instructions / skills / subagents / commands / hooks) require a non-empty `name` and
 //! `description`, while manifest-only config singletons (settings / mcp_server / plugin / ignore)
 //! are exempt — their payload is the document, so an empty description is legitimate (permissive
@@ -127,26 +127,12 @@ fn check_prose(artifact: &Artifact, out: &mut Vec<Diagnostic>) {
     }
 }
 
-/// WU-19: kind-aware required-field lint (RED).
-///
-/// WU-19 makes `check` iterate `project.artifacts` and require non-empty `name`/`description` on
-/// **prose** kinds (skills/subagents/…) while **skipping config singletons** — per-kind validity
-/// stays permissive (C-OPEN-QUESTIONS): a `Settings` singleton legitimately has an empty
-/// description (its payload is the document), so it must NOT be flagged.
-///
-/// RED categories:
-/// - **Behavioral (kind-aware skip)**: a `Settings` singleton with an empty description, when
-///   present in `project.artifacts`, must produce no required-field error. Today `check` only
-///   iterates `project.skills()`/`agents()`, so the singleton is invisible to it — this half is a
-///   regression guard (it must stay clean after WU-19 starts iterating all artifacts; a naive
-///   "iterate everything and require description" would flag the singleton and fail here).
-/// - **Regression**: an empty-description skill is still a hard error (the existing contract,
-///   preserved across the iteration switch).
-///
-/// Both halves are asserted on the SAME project so the test pins that WU-19's generic iteration
-/// flags the prose artifact while exempting the config singleton — exactly the kind-aware behavior.
+/// Kind-aware required-field lint: `check` requires non-empty `name`/`description` on **prose**
+/// kinds (skills/subagents/…) and skips config singletons (C-OPEN-QUESTIONS). A `Settings`
+/// singleton legitimately has an empty description, so it must NOT be flagged, while an
+/// empty-description skill is still a hard error. Both are asserted on the SAME project.
 #[cfg(test)]
-mod wu19_kind_aware_required_tests {
+mod kind_aware_required_tests {
     use super::{CODE, check};
     use crate::ir::{Artifact, ArtifactMeta, Meta, Project, ProjectInfo, Targets};
     use crate::kind::ArtifactKind;
@@ -229,7 +215,7 @@ mod wu19_kind_aware_required_tests {
     fn a_settings_singleton_alone_produces_no_required_field_error() {
         // Isolation: a project whose only non-skill artifact is a Settings singleton (empty name
         // is the from_singleton-supplied name; empty description) must yield zero required-field
-        // errors — the singleton is config, not prose. A naive WU-19 that requires fields on every
+        // errors — the singleton is config, not prose. A naive check that requires fields on every
         // artifact would flag the singleton's empty description and fail this.
         let settings = Artifact::from_singleton(
             ArtifactKind::Settings,

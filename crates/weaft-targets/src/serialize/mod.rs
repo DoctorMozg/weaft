@@ -1,4 +1,4 @@
-//! The `serialize` stage (WU-13): combine mapped fields + rendered body into the final
+//! The `serialize` stage: combine mapped fields + rendered body into the final
 //! emitted string per [`SerFormat`].
 //!
 //! Framing lives in `weaft-targets` because it pulls in serializer dependencies (`toml`,

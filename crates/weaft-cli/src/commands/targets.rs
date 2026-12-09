@@ -1,7 +1,7 @@
 //! `weaft targets` — print the host capability matrix.
 //!
 //! Two views are printed. The first is the v1 host-wide feature table (one row per host). The
-//! second is the v2 per-kind **disposition** matrix (WU-20): for every `(host, kind)` cell it
+//! second is the v2 per-kind **disposition** matrix: for every `(host, kind)` cell it
 //! shows whether the host emits a real file (`native`), folds the kind into another's output
 //! (`fold→<kind>`), or drops it (`drop`) — the data that drives resolve/emit. A cell carrying a
 //! budget is tagged with its unit (`·tok` / `·byte`) so the budget *axis* is visible per kind.

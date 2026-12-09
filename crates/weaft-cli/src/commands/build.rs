@@ -42,7 +42,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
         let (tagged, diags) = compile_target(&project, *target, &resolved)?;
         all_diags.extend(diags);
 
-        // Drive the single merge stage so the hard-byte check (WU-14) fires on real builds.
+        // Drive the single merge stage so the hard-byte check fires on real builds.
         let (merged, merge_diags) = merge_and_check(tagged);
         all_diags.extend(merge_diags);
 
@@ -209,10 +209,10 @@ fn drop_warning(artifact: &weaft_core::ir::Artifact, host_id: &str) -> Diagnosti
     .with_artifact(artifact.frontmatter.name.clone())
 }
 
-/// WU-14: the merge stage — deterministic concatenation + hard-byte enforcement.
+/// The merge stage — deterministic concatenation + hard-byte enforcement.
 ///
 /// This is the seventh pipeline stage and the only place that sees the *merged* bytes together
-/// with core's budget data, so ADR-0005's hard-byte check lives here, not in core (Fix 2/3).
+/// with core's budget data, so ADR-0005's hard-byte check lives here, not in core.
 /// Each item carries its own `Option<Budget>` (copied from the resolved cell) and host id, so the
 /// stage never re-enters the capability matrix.
 ///
@@ -275,7 +275,7 @@ pub fn merge_and_check(
 
 /// Emit a blocking hard-byte diagnostic if a final merged file exceeds a `Bytes` + `Hard` budget.
 /// `check_bytes` returns `None` for non-byte budgets, so soft/token budgets are silently skipped
-/// here (they are enforced by core's lint on the rendered body instead, Fix 2).
+/// here (they are enforced by core's lint on the rendered body instead).
 fn check_hard_bytes(
     budget: &Budget,
     final_len: usize,
@@ -364,44 +364,17 @@ fn skill_asset_dir(resolved: &Resolved, name: &str) -> PathBuf {
         .unwrap_or_default()
 }
 
-/// WU-14: `merge_and_check` — deterministic merge + hard-byte enforcement (RED).
+/// `merge_and_check`: deterministic merge + hard-byte enforcement.
 ///
-/// These tests are inline (not an integration test under `tests/`) on purpose: `weaft-cli` is a
-/// **binary-only crate** (`main.rs`, no `lib.rs`), so a `tests/` integration target cannot import
-/// `weaft-cli`'s internal `merge_and_check`. An inline `#[cfg(test)] mod` is the only way to
-/// unit-test a function living inside the binary, and it can reach `merge_and_check` whether the
-/// GREEN coder makes it `pub` or leaves it private. (The dispatch's `tests/merge_check_tests.rs`
-/// option is not viable for this crate for that reason.)
+/// Inline because `weaft-cli` is a binary-only crate (no `lib.rs`), so a `tests/` integration
+/// target cannot import `merge_and_check`.
 ///
-/// ## Chosen `merge_and_check` input shape (the GREEN coder must match this)
-///
-/// `merge_and_check` is self-contained: each emitted item carries the budget and host-id it needs
-/// so the function never has to re-enter the capability matrix. The chosen signature is:
-///
-/// ```ignore
-/// pub fn merge_and_check(
-///     items: Vec<(EmittedSpec, Option<Budget>, &'static str /* host_id */)>,
-/// ) -> (BTreeMap<PathBuf, Vec<u8>>, Vec<Diagnostic>)
-/// ```
-///
-/// - `EmittedSpec` is `weaft_core::pipeline::emit::EmittedSpec { relative_path, contents, merge }`
-///   (WU-14, authored alongside this).
-/// - The optional `Budget` is copied verbatim from the resolved cell (`resolved.cell.budget`),
-///   so the merge stage can apply a `Bytes`+`Hard` budget to the *final* merged file without a
-///   matrix lookup (ADR-0005 / Fix 2 — the byte check belongs in the merge stage, in cli).
-/// - The `&'static str` is the host id (e.g. `"codex"`), threaded so the byte-overflow diagnostic
-///   can *name the host* (the plan requires the message to name the host and mention silent
-///   truncation). Items sharing a merged path carry the same budget+host.
-///
-/// The GREEN coder MAY instead fold the tuple into a small struct (e.g.
-/// `MergeItem { spec, budget, host_id }`) or attach the budget+host id onto `EmittedSpec` itself;
-/// if so, update the constructor helper `item(...)` below — the assertions are agnostic to that.
-///
-/// Until WU-14 lands `merge_and_check` and `EmittedSpec`, this module fails to compile with
-/// missing-symbol errors — the expected RED. It must not be softened by stubbing them.
+/// Each input item is `(EmittedSpec, Option<Budget>, host_id)`: the budget is copied from the
+/// resolved cell so a `Bytes`+`Hard` budget applies to the *final* merged file without a matrix
+/// lookup (ADR-0005), and the host id lets the overflow diagnostic name the host and mention
+/// silent truncation. Items sharing a merged path carry the same budget and host.
 #[cfg(test)]
 mod tests {
-    // RED: neither `merge_and_check` (this module) nor `EmittedSpec` (weaft-core WU-14) exists yet.
     use super::merge_and_check;
     use std::path::{Path, PathBuf};
     use weaft_core::budget::{Budget, BudgetSeverity, BudgetUnit};
@@ -410,7 +383,7 @@ mod tests {
 
     /// The one concrete hard-byte cell ADR-0005 requires: Codex's merged `AGENTS.md` silently
     /// truncates past ~32 KiB. Attached to a merged item, it drives the `merge_and_check` byte
-    /// check (this is the exact `Budget` the codex Instruction cell carries — WU-6).
+    /// check (this is the exact `Budget` the codex Instruction cell carries).
     fn codex_hard_byte_budget() -> Budget {
         Budget {
             limit: 32_768,
@@ -421,8 +394,7 @@ mod tests {
     }
 
     /// Build one merge input: a spec at `path` with `contents` and `merge=true`, tagged with an
-    /// optional budget and the host id used in any overflow diagnostic. This is the single place
-    /// to retune if the GREEN coder picks a struct over the `(spec, budget, host_id)` tuple.
+    /// optional budget and the host id used in any overflow diagnostic.
     fn item(
         path: &str,
         contents: &str,
@@ -484,7 +456,7 @@ mod tests {
 
     #[test]
     fn codex_instruction_over_32kib_is_a_blocking_error_naming_the_host() {
-        // Fix-5 keystone: a codex Instruction merged `AGENTS.md` whose final contents exceed the
+        // A codex Instruction merged `AGENTS.md` whose final contents exceed the
         // 32_768-byte hard cap must yield a BLOCKING error diagnostic even without `--strict`
         // (the cell's budget is Hard). The message must name `codex` and mention silent
         // truncation. Author the fixture with a 40_000-byte body (> 32_768) through the codex
@@ -634,7 +606,7 @@ mod tests {
     }
 }
 
-/// Asset placement follows the matrix skill layout, not a hardcoded `skills/<name>/` (Fix 6).
+/// Asset placement follows the matrix skill layout, not a hardcoded `skills/<name>/`.
 ///
 /// `copy_assets` itself does filesystem I/O, but the bug it had was purely in *where* it computed
 /// the destination — so these tests pin the extracted [`super::skill_asset_dir`] path computation
@@ -678,7 +650,7 @@ mod asset_path_tests {
 
     #[test]
     fn codex_assets_follow_the_agents_skills_layout_not_a_hardcoded_skills_dir() {
-        // The Fix-6 keystone: codex's SKILL.md is at `.agents/skills/<name>/SKILL.md`, so its
+        // Codex's SKILL.md is at `.agents/skills/<name>/SKILL.md`, so its
         // assets must follow into `.agents/skills/<name>/` — not the pre-fix hardcoded
         // `skills/<name>/` that applied claude's layout to every host.
         let host = capability::by_id("codex").expect("codex host");

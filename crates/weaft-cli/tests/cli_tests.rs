@@ -82,7 +82,7 @@ fn build_writes_files() {
     assert!(out.join("agents-md/AGENTS.md").is_file());
 
     // v2 quickstart additions: claude-code natively emits the instruction (CLAUDE.md) and the
-    // two declared config singletons (settings + the single mcp_server) as real files (Fix 6).
+    // two declared config singletons (settings + the single mcp_server) as real files.
     assert!(
         out.join("claude-code/CLAUDE.md").is_file(),
         "claude-code must emit the instruction artifact as CLAUDE.md",
@@ -144,6 +144,21 @@ fn preview_prints_without_writing() {
 }
 
 #[test]
+fn preview_shows_merged_files_like_build() {
+    // agents-md concatenates every artifact into one AGENTS.md; preview must show that one file.
+    let out = weaft()
+        .args(["preview", "--target", "agents-md", "--manifest-path"])
+        .arg(quickstart())
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let stdout = String::from_utf8(out).unwrap();
+    assert_eq!(stdout.matches("# === AGENTS.md ===").count(), 1, "{stdout}");
+}
+
+#[test]
 fn tokens_reports_budget() {
     weaft()
         .args(["tokens", "--manifest-path"])
@@ -191,19 +206,9 @@ fn init_then_build_roundtrips() {
     drop(std::fs::remove_dir_all(&parent));
 }
 
-// --- WU-19: the cli `lint` hard-byte dry-run (Fix 2/5) ---
+// --- Hard-byte cap: build, lint and preview share `merge_and_check` ---
 //
-// WU-19 adds a hard-byte dry-run to `weaft lint`: after `lint::run`, the lint command drives the
-// SAME `merge_and_check` build path `weaft build` uses (no files written) and folds its
-// diagnostics into the tally. The single concrete hard-byte cell is codex's merged `AGENTS.md`
-// (32_768-byte Hard budget, ADR-0005), so a codex instruction file whose merged output exceeds
-// ~32 KiB must fail `weaft lint` exactly as it fails `weaft build` — proving the shared path.
-//
-// RED: today `lint.rs` runs only `lint::run` (no byte check), so `weaft lint` on an over-cap codex
-// project exits 0. The test below asserts a NON-ZERO exit — behavioral RED until WU-19 wires the
-// dry-run. (See the concern in the dispatch report: the *codex backend* is registered in WU-16, a
-// later wave, so this test reaches GREEN only once both the WU-19 lint dry-run AND the WU-16 codex
-// backend exist; until then it correctly stays RED.)
+// codex's merged `AGENTS.md` has a 32_768-byte Hard budget (ADR-0005); every command must enforce it.
 
 /// Build a temp project dir targeting one host with a single oversized instruction file, returning
 /// the project root. `instruction_bytes` is the size of the instruction *body* (the merged
@@ -227,9 +232,7 @@ fn project_with_big_instruction(tag: &str, host: &str, instruction_bytes: usize)
 
 #[test]
 fn lint_fails_on_codex_instruction_over_32kib() {
-    // Fix-2/5 keystone: a codex project whose merged AGENTS.md instruction exceeds the 32_768-byte
-    // HARD cap must make `weaft lint` exit NON-ZERO — the byte cap is enforced through the same
-    // merge_and_check path `build` uses. 40_000 bytes is comfortably over the cap.
+    // 40_000 bytes is comfortably over the 32_768-byte codex cap, so lint must exit non-zero.
     let root = project_with_big_instruction("lint-codex-over", "codex", 40_000);
 
     weaft()
@@ -242,12 +245,8 @@ fn lint_fails_on_codex_instruction_over_32kib() {
 }
 
 #[test]
-fn lint_and_build_agree_on_an_over_cap_codex_project() {
-    // Parity (the plan's "build and lint both fail via the same merge_and_check path"): on the same
-    // over-cap codex project, `weaft build` and `weaft lint` must BOTH fail. Asserting both ends in
-    // one test pins that lint reuses the build byte path rather than reimplementing it. Today build
-    // emits 0 files (codex backend lands in WU-16) and exits 0, so this `failure()` pair is RED now
-    // and goes GREEN once the WU-16 codex backend + WU-19 lint dry-run are both in place.
+fn build_lint_and_preview_agree_on_an_over_cap_codex_project() {
+    // All three commands must fail on the same project, pinning that none reimplements the byte check.
     let root = project_with_big_instruction("lint-build-parity", "codex", 40_000);
 
     weaft()
@@ -264,14 +263,19 @@ fn lint_and_build_agree_on_an_over_cap_codex_project() {
         .assert()
         .failure();
 
+    weaft()
+        .args(["preview", "--manifest-path"])
+        .arg(&root)
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("weaft::budget::hard_bytes"));
+
     drop(std::fs::remove_dir_all(&root));
 }
 
 #[test]
 fn lint_passes_on_a_codex_instruction_under_the_cap() {
-    // Boundary symmetry: a codex instruction comfortably UNDER 32_768 bytes must NOT fail lint on
-    // the byte axis. This guards against a future over-eager byte check that fails every codex
-    // instruction. (It is exit 0 today too — a regression guard that must stay green through GREEN.)
+    // Guards against an over-eager byte check that fails every codex instruction.
     let root = project_with_big_instruction("lint-codex-under", "codex", 1_024);
 
     weaft()
@@ -285,10 +289,7 @@ fn lint_passes_on_a_codex_instruction_under_the_cap() {
 
 #[test]
 fn lint_quickstart_exits_zero() {
-    // Fix-6 guard: `weaft lint` on the quickstart must exit 0 — warnings (e.g. the agents-md
-    // subagent drop) are allowed, but there must be no errors and no drop-warning flood. This
-    // complements `lint_clean_project_succeeds` and stays the clean-project oracle through WU-19's
-    // disposition-driven drop rewrite. (GREEN now by design.)
+    // Drop warnings (e.g. agents-md subagents) are allowed; errors are not.
     weaft()
         .args(["lint", "--manifest-path"])
         .arg(quickstart())
@@ -298,9 +299,8 @@ fn lint_quickstart_exits_zero() {
 
 #[test]
 fn lint_quickstart_warns_only() {
-    // WU-22 authoring guard: `weaft lint` on the migrated quickstart must exit 0 with a *bounded,
-    // enumerated* set of drop-warnings and ZERO errors (Fix 6 — declared singletons + native
-    // claude-code cells mean no flood). The migrated manifest declares settings + one mcp_servers
+    // `weaft lint` on the quickstart must exit 0 with a bounded, enumerated set of drop-warnings
+    // and zero errors. The manifest declares settings + one mcp_servers
     // entry and an `overview` instruction, with targets [claude-code, cursor, agents-md]. The
     // mcp_servers entries aggregate into ONE McpServer artifact named `mcp`, so the disposition
     // matrix yields exactly six drops:
@@ -351,26 +351,21 @@ fn lint_quickstart_warns_only() {
         );
     }
 
-    // Undeclared config kinds must NOT appear (Fix 6: no synthetic artifact, no warning).
+    // Undeclared config kinds must not appear: no synthetic artifact, no warning.
     for kind in ["plugin", "hook", "ignore", "command"] {
         assert!(
             !stderr.contains(kind),
-            "no warning may mention the undeclared `{kind}` kind (Fix 6); got stderr:\n{stderr}",
+            "no warning may mention the undeclared `{kind}` kind; got stderr:\n{stderr}",
         );
     }
 }
 
-// --- WU-17: a build targeting only gemini-cli emits nothing but drop-warnings ---
+// --- A build targeting only gemini-cli emits nothing but drop-warnings ---
 //
 // gemini-cli is the conservative sixth host: every kind cell is `Drop` (RFD-0001
 // §C-OPEN-QUESTIONS), so a build targeting only gemini-cli writes ZERO files and raises exactly
-// one drop-warning per *declared* artifact (Fix-6 scoping — warnings are per present artifact, not
-// per kind), with no errors (a Drop is honest under-claiming, not a failure → exit 0).
-//
-// RED: today `target_by_id("gemini-cli")` returns `None`, so `weaft build --target gemini-cli`
-// resolves no backend and exits with an `UnknownTarget` error (failure) — the `success()` +
-// zero-files + per-artifact-warning assertions below all fail. They reach GREEN only once WU-17
-// registers the gemini-cli backend and adds its all-`Drop` capability matrix.
+// one drop-warning per *declared* artifact (not per kind), with no errors: a Drop is honest
+// under-claiming, not a failure, so the build exits 0.
 
 /// Build a temp project declaring exactly one skill and one subagent, both supported by `host`.
 /// Returns the project root. The two declared artifacts are what the gemini-cli build must turn
@@ -445,7 +440,7 @@ fn build_gemini_cli_only_emits_zero_files() {
 
 #[test]
 fn build_gemini_cli_only_warns_once_per_declared_artifact() {
-    // The drop-warnings are scoped per *declared* artifact (Fix 6), not per kind: this project
+    // The drop-warnings are scoped per *declared* artifact, not per kind: this project
     // declares exactly two artifacts (the `cleaner` skill + the `reviewer` subagent), so the build
     // must emit exactly one drop-warning naming each — two `weaft::emit::dropped` warnings total,
     // each naming the artifact, and zero error-level diagnostics.
@@ -469,23 +464,17 @@ fn build_gemini_cli_only_warns_once_per_declared_artifact() {
     drop(std::fs::remove_dir_all(&root));
 }
 
-// --- WU-20: CLI registry-derived help + honesty surfaces + kind-aware iteration ---
+// --- CLI registry-derived help + honesty surfaces + kind-aware iteration ---
 //
-// WU-20 removes the last hardcoded host lists from the CLI surface and makes the budget/kind
-// reporting derive from the registry + disposition resolver rather than legacy bools:
+// The CLI has no hardcoded host lists; budget/kind reporting derives from the registry and the
+// disposition resolver:
 //   - `init` defaults come from `capability::init_default_ids()` (not a hardcoded
 //     `["claude-code","cursor"]` literal).
-//   - the `UnknownTarget` help lists `capability::known_ids()` (not the hardcoded five-host
-//     literal in `diag.rs`, which predates gemini-cli).
+//   - the `UnknownTarget` help lists `capability::known_ids()`.
 //   - `targets` surfaces per-kind disposition / budget unit alongside the (preserved) honesty
 //     footer (C-BUDGET-HONESTY).
-//   - `tokens` gates per-artifact reporting on `resolve(...).disposition != Drop`, not the legacy
-//     `host.supports_subagents` bool, and keeps the "approximations" honesty note.
-//
-// The honesty/six-id/init-value guards stay GREEN by design (they pin a stated repo invariant and
-// the registry source). The disposition-surface, registry-derived-help, and resolver-gate guards
-// are RED now: today `targets` shows no disposition, the unknown-target help omits `gemini-cli`,
-// and `tokens` reports a skill even on a host whose Skill cell drops.
+//   - `tokens` gates per-artifact reporting on `resolve(...).disposition != Drop` and keeps the
+//     "approximations" honesty note.
 
 /// Write a minimal project declaring exactly one skill, supported only by `host`, returning the
 /// project root. One artifact keeps the `tokens` reporting assertions unambiguous: whether the
@@ -558,8 +547,7 @@ fn init_default_targets_are_registry_derived() {
 #[test]
 fn targets_lists_all_six_hosts_with_honesty_footer() {
     // The `targets` table must list every registered host id and keep the honesty footer verbatim
-    // (C-BUDGET-HONESTY: budgets are weaft heuristics; token counts are approximate). This guard
-    // stays GREEN — it pins the stated repo invariant and that no host silently drops off the table.
+    // (C-BUDGET-HONESTY: budgets are weaft heuristics; token counts are approximate).
     let mut cmd = weaft();
     let assert = cmd.arg("targets").assert().success();
     let assert = [
@@ -572,7 +560,7 @@ fn targets_lists_all_six_hosts_with_honesty_footer() {
     ]
     .into_iter()
     .fold(assert, |a, id| a.stdout(predicate::str::contains(id)));
-    // The honesty footer must survive WU-20's table changes: match the load-bearing word stems
+    // Match the load-bearing word stems
     // ("heuristic"/"approximat") rather than the exact sentence, so a reworded-but-honest footer
     // still passes while a removed disclaimer fails.
     assert
@@ -582,14 +570,8 @@ fn targets_lists_all_six_hosts_with_honesty_footer() {
 
 #[test]
 fn targets_surfaces_per_kind_disposition() {
-    // WU-20 extends the `targets` table to show what each host does per kind (disposition) and/or
-    // the budget unit. With six hosts, several kind cells are `Drop` (agents-md subagents, every
-    // gemini-cli cell, cursor's config kinds), so a disposition-aware table MUST surface "drop"
-    // somewhere in its output.
-    //
-    // RED: today `targets` prints only the v1 host-wide bool columns (subagents/assets/tools/ask/
-    // budget) and never the word "drop", so this assertion fails until WU-20 adds the per-kind
-    // disposition surface. (Case-insensitive to allow "Drop"/"drop" headers either way.)
+    // Several kind cells are `Drop` (agents-md subagents, all of gemini-cli, cursor config kinds),
+    // so a disposition-aware table must surface "drop" somewhere.
     weaft()
         .arg("targets")
         .assert()
@@ -599,10 +581,8 @@ fn targets_surfaces_per_kind_disposition() {
 
 #[test]
 fn tokens_preserves_honesty_and_reports_a_supported_skill_budget() {
-    // Companion to `tokens_reports_budget`, pinned at WU-20: the quickstart's claude-code Skill
-    // cell is non-Drop, so its 8000-token budget must be reported, and the "approximations" honesty
-    // note must remain (C-BUDGET-HONESTY). Stays GREEN — guards that the kind-aware rewrite does not
-    // drop the budget line for an artifact the host actually emits, nor the honesty disclaimer.
+    // The claude-code Skill cell is non-Drop, so its 8000-token budget is reported alongside the
+    // "approximations" honesty note (C-BUDGET-HONESTY).
     weaft()
         .args(["tokens", "--manifest-path"])
         .arg(quickstart())
@@ -614,15 +594,8 @@ fn tokens_preserves_honesty_and_reports_a_supported_skill_budget() {
 
 #[test]
 fn tokens_omits_a_skill_whose_host_skill_cell_drops() {
-    // WU-20 secondary fix: `tokens` must gate per-artifact reporting on the disposition resolver
-    // (`resolve(...).disposition != Drop`), not whether the artifact merely targets the host. The
-    // gemini-cli Skill cell is `Drop`, so a skill targeting only gemini-cli is emitted by NO host
-    // and must NOT appear in `tokens` output — reporting a budget for a file that is never produced
-    // would be dishonest.
-    //
-    // RED: today the `tokens` skill loop prints every skill whose `targets.supported` includes the
-    // host, with no disposition gate, so `cleaner` IS printed under gemini-cli. The `.not()`
-    // assertion below fails until WU-20 wires the resolver gate. The honesty note must still print.
+    // A skill targeting only gemini-cli (Skill cell `Drop`) is never emitted, so reporting a budget
+    // for it would be dishonest.
     let root = project_with_one_skill("tokens-gemini-drop", "gemini-cli");
 
     weaft()
@@ -640,15 +613,8 @@ fn tokens_omits_a_skill_whose_host_skill_cell_drops() {
 
 #[test]
 fn unknown_target_help_is_registry_derived_listing_gemini_cli() {
-    // The `UnknownTarget` diagnostic help must list `capability::known_ids()` (registry-derived),
-    // not the hardcoded five-host literal in `diag.rs` that predates gemini-cli. `gemini-cli` is a
-    // registered host, so an unknown-target error must name it in the "known targets" help — that
-    // it appears proves the list is derived from the registry, not the stale literal.
-    //
-    // RED: today `diag.rs` carries `help("known targets: claude-code, cursor, agents-md, opencode,
-    // codex")` — a hardcoded literal MISSING `gemini-cli` — so the help omits it. The assertion
-    // fails until WU-20 makes the help registry-derived. The miette diagnostic (help included)
-    // renders to stderr.
+    // The help lists `capability::known_ids()`; seeing the newest host (gemini-cli) proves it is
+    // registry-derived. The miette diagnostic renders to stderr.
     let root = project_with_one_skill("unknown-target-help", "claude-code");
 
     weaft()
@@ -722,12 +688,7 @@ fn lint_reports_findings_even_when_a_render_fails() {
 //
 // These integration tests exercise the full directory-layout pipeline (parse → per-skill loader →
 // render → emit → lint) against temp-dir projects, so the committed quickstart and its snapshots
-// stay untouched (the snapshot oracle remains flat-only, ADR §11). They are RED until WU-1/WU-2
-// (directory parse + per-skill loader root) and WU-3/WU-4 (layout lint passes) land:
-// - the directory-layout builds parse a `skills/<name>/SKILL.md` the flat-only parser ignores
-//   today, so no claude-code skill file is emitted → the `is_file()` assertions fail;
-// - the duplicate/missing-SKILL.md lint assertions look for diagnostic codes no pass emits yet;
-// - the missing-include build expects a hard render failure the flat parser never reaches.
+// stay untouched (the snapshot oracle remains flat-only, ADR §11).
 
 /// Write a directory-layout project targeting `host` with one `skills/greeter/SKILL.md` whose body
 /// includes a sibling phase file, returning the project root. Mirrors the temp-dir convention used

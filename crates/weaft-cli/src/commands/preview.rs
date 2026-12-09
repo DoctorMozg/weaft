@@ -1,6 +1,7 @@
 //! `weaft preview` — render artifacts for one target and print to stdout (no files).
 
-use super::build::{compile_target, resolve_params, select_targets};
+use super::build::{compile_target, merge_and_check, resolve_params, select_targets};
+use super::report;
 use std::path::Path;
 use std::process::ExitCode;
 use weaft_core::diag::WeftError;
@@ -24,21 +25,25 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
         .first()
         .ok_or_else(|| WeftError::unknown_target("<none supported>"))?;
 
-    let (tagged, diags) = compile_target(&project, target, &resolved)?;
-
-    for d in &diags {
-        eprintln!("{}[{}]: {}", d.severity.label(), d.code, d.message);
-    }
+    // Same merge + hard-byte path as `build`, so preview shows exactly the files build writes.
+    let (tagged, mut diags) = compile_target(&project, target, &resolved)?;
+    let (merged, merge_diags) = merge_and_check(tagged);
+    diags.extend(merge_diags);
+    let tally = report(&diags);
 
     println!(
         "# preview: {} ({})\n",
         target.capabilities().display_name,
         target.id()
     );
-    for (spec, _budget, _host_id) in tagged {
-        println!("# === {} ===", spec.relative_path.display());
-        println!("{}\n", spec.contents);
+    for (relative, contents) in merged {
+        println!("# === {} ===", relative.display());
+        println!("{}\n", String::from_utf8_lossy(&contents));
     }
 
-    Ok(ExitCode::SUCCESS)
+    Ok(if tally.has_errors() {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
 }

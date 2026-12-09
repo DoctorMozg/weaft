@@ -4,12 +4,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What weaft is
 
-weaft is a **capability-aware compiler** for agent skills and subagents. One source
-*project* compiles to host-specific files for multiple coding-agent hosts (`claude-code`,
-`cursor`, `agents-md`). The compiler branches on a **host capability matrix** so a single
-source produces *meaningfully different* output per target — different instructions and
-different frontmatter, not just a renamed file. Read `README.md` for the two showcase
-demos (the `safe-deleter` skill and the `code-reviewer` subagent).
+weaft is a **capability-aware compiler** for coding-agent configuration. One source
+*project* compiles to host-specific files for six hosts: `claude-code`, `cursor`,
+`agents-md`, `opencode`, `codex` and `gemini-cli`. It handles nine artifact kinds:
+instructions, skills, subagents, commands, MCP servers, settings, plugins, hooks and ignore
+files. The compiler branches on a **(host × kind) capability matrix**, so one source
+produces *meaningfully different* output per target (different instructions, different
+frontmatter, or an honest drop warning), not just a renamed file. Read `README.md` for the
+showcase demos (the `safe-deleter` skill and the `code-reviewer` subagent).
 
 ## Commands
 
@@ -43,53 +45,78 @@ diff dist/claude-code/agents/code-reviewer.md      dist/cursor/agents/code-revie
 ## Architecture
 
 Three crates; the dependency direction is **cli → targets → core** (core depends on
-nothing internal). A compile is a three-stage pipeline: **parse → render → emit**.
+nothing internal). A compile is the seven-stage pipeline from ADR-0001:
 
-- **`weaft-core`** — the library. Key modules:
-  - `capability.rs` — **the load-bearing artifact.** `HostCapabilities` (a `Serialize`
-    struct) + one `const` per host. It lives here, *not* in `weaft-targets`, specifically
-    to avoid a core↔targets dependency cycle (targets needs core's IR; core's
-    compile/lint needs the capability matrix). The whole struct is exposed to templates
-    as `{{ host.* }}`, so **adding a field to `HostCapabilities` instantly makes it
-    available in every template** — no other wiring.
-  - `ir.rs` — `Project { info, skills, agents, root }`. `Targets { supported, overrides }`
-    carries per-target override blocks as raw `serde_yaml::Value` (flattened), which each
-    backend parses itself.
-  - `parse.rs` — `load_project`: reads `weaft.yaml`, globs `skills/*.md` + `agents/*.md`,
-    splits `---`-fenced YAML frontmatter from the Jinja body.
-  - `compile.rs` — `render_skill` / `render_agent` via minijinja with
-    **`UndefinedBehavior::Strict`** (a `{{ host.* }}` typo is a hard error, by design) and
-    a `path_loader` rooted at the **project root** (so includes use the `fragments/`
-    prefix).
-  - `lint/` — free-function passes aggregated by `run()`: `required`, `targets`
-    (unknown id / asset+subagent unsupported), `unused`, `budget`.
-  - also `params.rs`, `tokens.rs`, `diag.rs`, `fs.rs`.
-- **`weaft-targets`** — the `Target` trait (`emit_skill` / `emit_agent`) + one backend per
-  host (`claude_code`, `cursor`, `agents_md`). Backends receive the *already-rendered*
-  body and only handle format/layout/frontmatter. `EmittedFile.concatenate` lets multiple
-  artifacts merge into one file (the single `AGENTS.md`).
-- **`weaft-cli`** — `commands/` with one module per subcommand. `build.rs` holds the
-  shared `compile_target` helper (also used by `preview`/`tokens`), merges emitted files,
-  and copies `assets/` into Claude skill dirs.
+```
+parse → resolve → render → map → serialize → emit → merge
+ core     core     core    core   targets    core    cli
+```
+
+`render` is the only stage that runs templates. Every other stage reads the capability
+matrix as data.
+
+- **`weaft-core`**: the library.
+  - `capability.rs` is **the load-bearing artifact**: one `HostCapabilities` const per host,
+    registered in `by_id`/`all`. Each host carries host-wide flags plus a `kinds` table with
+    one `KindCapabilities` cell per kind: `disposition` (`Native` / `Fold { into }` /
+    `Drop`), `layout` (path template), `format`, `frontmatter_dialect`, `field_map` and
+    `budget`. It lives in core, not targets, to avoid a core↔targets dependency cycle.
+  - `kind.rs`: the closed `ArtifactKind` set. Five prose kinds come from folders (`skills/`,
+    `agents/`, `instructions/`, `commands/`, `hooks/`); `mcp_servers`, `settings`, `plugin`
+    and `ignore` are manifest-only singletons in `weaft.yaml`. Adding a kind is an ADR.
+  - `ir.rs`: `Project { info, artifacts, root }` holds one kind-tagged `Vec<Artifact>`.
+    Per-target override blocks stay raw YAML under `targets.<id>`.
+  - `parse.rs`: `load_project` reads `weaft.yaml`, walks the kind folders (flat `name.md`
+    or directory `name/SKILL.md` skills, ADR-0007) and synthesizes manifest singletons.
+  - `compile.rs`: `render` uses minijinja with **`UndefinedBehavior::Strict`** (a
+    `{{ host.* }}` typo is a hard error, by design). Templates see `host` as a kind-scoped
+    view: host-wide fields, `host.kind` (the current cell) and `host.supports.<kind>`. A
+    directory skill's loader root is its own directory (`phases/…` includes); `fragments/`
+    resolves from the project root. The `ask` macro (`templates/ask.j2`) is auto-imported
+    into skills and subagents.
+  - `pipeline/`: `resolve` (disposition per artifact × host), `map` (canonical fields →
+    host-keyed fields via `field_map` + `FieldTransformSet`), and `emit` (path from the
+    layout template).
+  - `lint/`: passes aggregated by `run()`: `required`, `targets`, `unused`, `budget`,
+    `layout`, `ask_user`.
+  - also `budget.rs` (unit tokens|bytes × severity soft|hard, ADR-0005), `params.rs`,
+    `tokens.rs`, `serfmt.rs`, `diag.rs`, `fs.rs`.
+- **`weaft-targets`**: the `Target` trait (`id`, `capabilities`, `field_transforms`,
+  `emit_artifact`, `post_emit`) with one backend per host. Backends receive the
+  already-rendered body; most are a few lines because layout and fields are matrix data.
+  `serialize/` frames output as YAML-frontmatter Markdown, `.mdc`, plain Markdown, TOML
+  or JSON.
+- **`weaft-cli`**: `commands/` holds one module per subcommand (`build`, `preview`, `lint`,
+  `tokens`, `targets`, `init`). `build.rs` owns the shared `compile_target` driver and
+  `merge_and_check`. That is the merge stage: it concatenates files that share a path
+  (`AGENTS.md`) and enforces hard byte budgets on the final bytes. `build`, `preview` and
+  `lint` all go through it. `build` also copies skill `assets/` to the matrix-derived skill
+  directory.
 
 ### Extending
 
-- **New target**: add a `HostCapabilities` const + `by_id`/`all` arms in `capability.rs`,
-  implement `Target` in `weaft-targets`, register it in `target_by_id`/`all_targets`.
-- **New subagent dialect detail**: it is driven by capability flags
-  (`agent_supports_tools` vs `agent_supports_readonly`), branched on in both the backend
-  frontmatter emit and the template body — keep those two in sync.
+- **New host**: add a `HostCapabilities` const with all nine `kinds` cells and its
+  `by_id`/`all` arms in `capability.rs`; implement `Target` in `weaft-targets` and
+  register it at the same position in `target_by_id`/`all_targets`
+  (`tests/registry_consistency.rs` fails on order drift).
+- **Host format detail**: prefer data (a `field_map` entry or a layout template). Use a
+  per-host `FieldTransformSet` only for value rewrites, and `post_emit` only when files
+  must change after emission (ADR-0002 escape-hatch tiers).
+- A host-wide field on `HostCapabilities` is visible to every template as `{{ host.* }}`
+  with no other wiring.
 
 ## Repo-specific invariants (don't regress these)
 
-- **Honesty about budgets/tokenizers.** `max_skill_tokens` (8000/6000) are weaft
-  *heuristics*, not host limits; token counts use `cl100k_base` as an *approximation* of
-  Claude's non-public tokenizer. The disclaimers in `tokens`/`targets` `--help` and the
+- **Honesty about budgets/tokenizers.** Token budgets (e.g. 8000 Claude / 6000 Cursor
+  skills) are weaft *heuristics*, not host limits; token counts use `cl100k_base` as an
+  *approximation* of Claude's non-public tokenizer. Hard byte caps (codex `AGENTS.md`,
+  32 KiB) are real host limits. The disclaimers in `tokens`/`targets` output and the
   README must stay.
 - **Frontmatter key casing is deliberate**: Claude emits `allowed-tools` (hyphen) though
   the override key is `allowed_tools`; Cursor emits `alwaysApply` (camelCase).
-- Targets that can't represent an artifact **skip with a warning** rather than emit
-  something broken (e.g. subagents on `agents-md`).
+- A kind a host can't represent resolves to `Drop`: **skip with a warning** naming the
+  artifact and host, never emit something broken. Only declared artifacts can drop.
+- **Determinism**: output is byte-identical across runs and platforms (`tests/determinism.rs`).
 
 ## Git
 

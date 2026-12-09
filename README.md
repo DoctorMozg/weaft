@@ -31,7 +31,7 @@ host, branching on a capability matrix so every target gets output adapted to wh
 actually do — different instructions and different frontmatter, not a renamed file.
 
 > **Status:** v0.1. Targets include `claude-code`, `cursor`, `agents-md`,
-> `opencode` and `codex`. The CLI also lists `gemini-cli` as a placeholder
+> `opencode` and `codex`. The CLI also lists `antigravity` as a placeholder
 > that emits no artifacts.
 
 ## Why weaft

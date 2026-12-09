@@ -360,15 +360,15 @@ fn lint_quickstart_warns_only() {
     }
 }
 
-// --- A build targeting only gemini-cli emits nothing but drop-warnings ---
+// --- A build targeting only antigravity emits nothing but drop-warnings ---
 //
-// gemini-cli is the conservative sixth host: every kind cell is `Drop` (RFD-0001
-// §C-OPEN-QUESTIONS), so a build targeting only gemini-cli writes ZERO files and raises exactly
+// antigravity is the conservative sixth host: every kind cell is `Drop` (RFD-0001
+// §C-OPEN-QUESTIONS), so a build targeting only antigravity writes ZERO files and raises exactly
 // one drop-warning per *declared* artifact (not per kind), with no errors: a Drop is honest
 // under-claiming, not a failure, so the build exits 0.
 
 /// Build a temp project declaring exactly one skill and one subagent, both supported by `host`.
-/// Returns the project root. The two declared artifacts are what the gemini-cli build must turn
+/// Returns the project root. The two declared artifacts are what the antigravity build must turn
 /// into exactly two drop-warnings (one per artifact) — a self-contained fixture independent of the
 /// quickstart's evolving artifact set.
 fn project_with_skill_and_subagent(tag: &str, host: &str) -> PathBuf {
@@ -393,7 +393,7 @@ fn project_with_skill_and_subagent(tag: &str, host: &str) -> PathBuf {
     root
 }
 
-/// Count the files written under an output directory tree (recursively). A gemini-cli build must
+/// Count the files written under an output directory tree (recursively). A antigravity build must
 /// leave this at zero — every artifact drops, so no file is emitted.
 fn count_files(dir: &std::path::Path) -> usize {
     fn walk(dir: &std::path::Path, count: &mut usize) {
@@ -415,14 +415,14 @@ fn count_files(dir: &std::path::Path) -> usize {
 }
 
 #[test]
-fn build_gemini_cli_only_emits_zero_files() {
-    // A build targeting only gemini-cli (all kind cells Drop) must succeed (warnings, no errors)
+fn build_antigravity_only_emits_zero_files() {
+    // A build targeting only antigravity (all kind cells Drop) must succeed (warnings, no errors)
     // and write NO files — honest under-claiming, not a broken emit.
-    let root = project_with_skill_and_subagent("gemini-zero-files", "gemini-cli");
+    let root = project_with_skill_and_subagent("antigravity-zero-files", "antigravity");
     let out = root.join("dist");
 
     weaft()
-        .args(["build", "--target", "gemini-cli", "--manifest-path"])
+        .args(["build", "--target", "antigravity", "--manifest-path"])
         .arg(&root)
         .arg("--out")
         .arg(&out)
@@ -432,23 +432,23 @@ fn build_gemini_cli_only_emits_zero_files() {
     assert_eq!(
         count_files(&out),
         0,
-        "a gemini-cli build must emit zero files (every kind cell is Drop)",
+        "a antigravity build must emit zero files (every kind cell is Drop)",
     );
 
     drop(std::fs::remove_dir_all(&root));
 }
 
 #[test]
-fn build_gemini_cli_only_warns_once_per_declared_artifact() {
+fn build_antigravity_only_warns_once_per_declared_artifact() {
     // The drop-warnings are scoped per *declared* artifact, not per kind: this project
     // declares exactly two artifacts (the `cleaner` skill + the `reviewer` subagent), so the build
     // must emit exactly one drop-warning naming each — two `weaft::emit::dropped` warnings total,
     // each naming the artifact, and zero error-level diagnostics.
-    let root = project_with_skill_and_subagent("gemini-warns-per-artifact", "gemini-cli");
+    let root = project_with_skill_and_subagent("antigravity-warns-per-artifact", "antigravity");
     let out = root.join("dist");
 
     weaft()
-        .args(["build", "--target", "gemini-cli", "--manifest-path"])
+        .args(["build", "--target", "antigravity", "--manifest-path"])
         .arg(&root)
         .arg("--out")
         .arg(&out)
@@ -458,7 +458,7 @@ fn build_gemini_cli_only_warns_once_per_declared_artifact() {
         .stderr(predicate::str::contains("weaft::emit::dropped"))
         .stderr(predicate::str::contains("cleaner"))
         .stderr(predicate::str::contains("reviewer"))
-        // Drops are warnings, never errors — gemini-cli under-claims honestly, it does not fail.
+        // Drops are warnings, never errors — antigravity under-claims honestly, it does not fail.
         .stderr(predicate::str::contains("error[").not());
 
     drop(std::fs::remove_dir_all(&root));
@@ -556,7 +556,7 @@ fn targets_lists_all_six_hosts_with_honesty_footer() {
         "agents-md",
         "opencode",
         "codex",
-        "gemini-cli",
+        "antigravity",
     ]
     .into_iter()
     .fold(assert, |a, id| a.stdout(predicate::str::contains(id)));
@@ -570,7 +570,7 @@ fn targets_lists_all_six_hosts_with_honesty_footer() {
 
 #[test]
 fn targets_surfaces_per_kind_disposition() {
-    // Several kind cells are `Drop` (agents-md subagents, all of gemini-cli, cursor config kinds),
+    // Several kind cells are `Drop` (agents-md subagents, all of antigravity, cursor config kinds),
     // so a disposition-aware table must surface "drop" somewhere.
     weaft()
         .arg("targets")
@@ -594,16 +594,16 @@ fn tokens_preserves_honesty_and_reports_a_supported_skill_budget() {
 
 #[test]
 fn tokens_omits_a_skill_whose_host_skill_cell_drops() {
-    // A skill targeting only gemini-cli (Skill cell `Drop`) is never emitted, so reporting a budget
+    // A skill targeting only antigravity (Skill cell `Drop`) is never emitted, so reporting a budget
     // for it would be dishonest.
-    let root = project_with_one_skill("tokens-gemini-drop", "gemini-cli");
+    let root = project_with_one_skill("tokens-antigravity-drop", "antigravity");
 
     weaft()
         .args(["tokens", "--manifest-path"])
         .arg(&root)
         .assert()
         .success()
-        // The skill is never emitted (Skill cell drops on gemini-cli) → no budget line for it.
+        // The skill is never emitted (Skill cell drops on antigravity) → no budget line for it.
         .stdout(predicate::str::contains("cleaner").not())
         // Honesty disclaimer is preserved regardless of which artifacts report.
         .stdout(predicate::str::contains("approximat"));
@@ -612,8 +612,8 @@ fn tokens_omits_a_skill_whose_host_skill_cell_drops() {
 }
 
 #[test]
-fn unknown_target_help_is_registry_derived_listing_gemini_cli() {
-    // The help lists `capability::known_ids()`; seeing the newest host (gemini-cli) proves it is
+fn unknown_target_help_is_registry_derived_listing_antigravity() {
+    // The help lists `capability::known_ids()`; seeing the newest host (antigravity) proves it is
     // registry-derived. The miette diagnostic renders to stderr.
     let root = project_with_one_skill("unknown-target-help", "claude-code");
 
@@ -624,8 +624,8 @@ fn unknown_target_help_is_registry_derived_listing_gemini_cli() {
         .failure()
         // The diagnostic still names the offending id...
         .stderr(predicate::str::contains("bogus"))
-        // ...and the registry-derived help must list gemini-cli (absent from the old literal).
-        .stderr(predicate::str::contains("gemini-cli"));
+        // ...and the registry-derived help must list antigravity (absent from the old literal).
+        .stderr(predicate::str::contains("antigravity"));
 
     drop(std::fs::remove_dir_all(&root));
 }

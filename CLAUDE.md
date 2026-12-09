@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 weaft is a **capability-aware compiler** for coding-agent configuration. One source
 *project* compiles to host-specific files for six hosts: `claude-code`, `cursor`,
-`agents-md`, `opencode`, `codex` and `gemini-cli`. It handles nine artifact kinds:
+`agents-md`, `opencode`, `codex` and `antigravity`. It handles nine artifact kinds:
 instructions, skills, subagents, commands, MCP servers, settings, plugins, hooks and ignore
 files. The compiler branches on a **(host × kind) capability matrix**, so one source
 produces *meaningfully different* output per target (different instructions, different

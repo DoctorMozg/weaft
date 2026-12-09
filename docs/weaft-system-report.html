@@ -213,7 +213,7 @@ section { margin-bottom: 48px; }
         <div><code>agents_md.rs</code> — merged AGENTS.md</div>
         <div><code>opencode.rs</code> — .opencode/skills & agents</div>
         <div><code>codex.rs</code> — Agent Skills std + TOML agents</div>
-        <div><code>gemini_cli.rs</code> — all-Drop (unresearched)</div>
+        <div><code>antigravity.rs</code> — all-Drop (unresearched)</div>
         <div><code>serialize/</code> — YAML, TOML, JSON helpers</div>
       </div>
     </div>
@@ -554,7 +554,7 @@ const STAGE_DATA = {
   serialize: {
     num: '⑥', name: 'Serialize', file: 'crates/weaft-targets/src/{claude_code,cursor,agents_md,…}.rs',
     color: '#bc8cff',
-    io: `// Input: (MappedFields, rendered_body: String, SerFormat, FrontmatterDialect)\n// Output: framed: String  (the final file content as text)\n\n// SerFormat variants:\nYamlFrontmatterMarkdown  // --- \\n key: val \\n --- \\n body\nMdc                      // same as above (Cursor .mdc extension)\nPlainMarkdown            // body only, no frontmatter block\nToml                     // TOML key=val document (Codex agents)\nJson                     // {\"key\": val} (Settings, MCP JSON)\n\n// FrontmatterDialect variants:\nYamlDashes  // ---\\n...\\n---  (Claude, Cursor, opencode, codex skills)\nToml        // TOML document (Codex subagent .toml files)\nNone        // No frontmatter (agents-md, gemini-cli)`,
+    io: `// Input: (MappedFields, rendered_body: String, SerFormat, FrontmatterDialect)\n// Output: framed: String  (the final file content as text)\n\n// SerFormat variants:\nYamlFrontmatterMarkdown  // --- \\n key: val \\n --- \\n body\nMdc                      // same as above (Cursor .mdc extension)\nPlainMarkdown            // body only, no frontmatter block\nToml                     // TOML key=val document (Codex agents)\nJson                     // {\"key\": val} (Settings, MCP JSON)\n\n// FrontmatterDialect variants:\nYamlDashes  // ---\\n...\\n---  (Claude, Cursor, opencode, codex skills)\nToml        // TOML document (Codex subagent .toml files)\nNone        // No frontmatter (agents-md, antigravity)`,
     algo: [
       ['Format dispatch', 'SerFormat determines the serializer: YAML serializer (serde_yaml_ng) for most hosts, TOML serializer for Codex agents, JSON for settings/MCP.'],
       ['YAML emission', 'MappedFields Vec is written in order. Key casing is already resolved by map stage — serializer emits whatever key it receives.'],
@@ -933,12 +933,12 @@ setTimeout(() => selectStage('source'), 100);
       <div class="cap-row"><span>Permission</span><span style="font-size:11px;color:var(--purple);">Sandboxed</span></div>
     </div>
 
-    <div class="host-card" data-host="gemini-cli" onclick="selectHost('gemini-cli')">
+    <div class="host-card" data-host="antigravity" onclick="selectHost('antigravity')">
       <div style="display:flex; justify-content:space-between; align-items:flex-start;">
-        <h3>Gemini CLI</h3>
+        <h3>Antigravity</h3>
         <span class="badge badge-red" style="font-size:10px;">unresearched</span>
       </div>
-      <div class="host-id">id: gemini-cli</div>
+      <div class="host-id">id: antigravity</div>
       <div class="cap-row"><span>Subagents</span><span class="cross">✗</span></div>
       <div class="cap-row"><span>Tool allowlist</span><span class="cross">✗</span></div>
       <div class="cap-row"><span>Assets</span><span class="cross">✗</span></div>
@@ -977,7 +977,7 @@ setTimeout(() => selectStage('source'), 100);
       <thead>
         <tr>
           <th class="row-header">Capability</th>
-          <th>claude-code</th><th>cursor</th><th>agents-md</th><th>opencode</th><th>codex</th><th>gemini-cli</th>
+          <th>claude-code</th><th>cursor</th><th>agents-md</th><th>opencode</th><th>codex</th><th>antigravity</th>
         </tr>
       </thead>
       <tbody>
@@ -1008,7 +1008,7 @@ setTimeout(() => selectStage('source'), 100);
       <thead>
         <tr>
           <th class="row-header">Kind</th>
-          <th>claude-code</th><th>cursor</th><th>agents-md</th><th>opencode</th><th>codex</th><th>gemini-cli</th>
+          <th>claude-code</th><th>cursor</th><th>agents-md</th><th>opencode</th><th>codex</th><th>antigravity</th>
         </tr>
       </thead>
       <tbody>
@@ -1074,7 +1074,7 @@ setTimeout(() => selectStage('source'), 100);
         <tr><td class="row-label">agents-md</td><td>AgentsMd</td><td><code>AGENTS.md</code> (merged)</td><td>PlainMarkdown</td><td>None</td><td>—</td></tr>
         <tr><td class="row-label">opencode</td><td>OpencodeSkill</td><td><code>.opencode/skills/{name}/SKILL.md</code></td><td>YamlFrontmatter+Markdown</td><td>OpencodeAgents</td><td><code>.opencode/agent/{name}.md</code></td></tr>
         <tr><td class="row-label">codex</td><td>CodexSkill</td><td><code>.agents/skills/{name}/SKILL.md</code></td><td>YamlFrontmatter+Markdown</td><td>CodexAgents</td><td><code>.codex/agents/{name}.toml</code></td></tr>
-        <tr><td class="row-label">gemini-cli</td><td>AgentsMd</td><td>— (all Drop)</td><td>None</td><td>None</td><td>—</td></tr>
+        <tr><td class="row-label">antigravity</td><td>AgentsMd</td><td>— (all Drop)</td><td>None</td><td>None</td><td>—</td></tr>
       </tbody>
     </table>
     </div>
@@ -1096,7 +1096,7 @@ setTimeout(() => selectStage('source'), 100);
           </div>
           <div style="padding:8px; background:var(--bg3); border-radius:6px;">
             <div style="color:var(--muted); font-weight:700; margin-bottom:4px;">None — No frontmatter</div>
-            <div style="color:var(--muted);">Used by: agents-md, gemini-cli. Pure Markdown, no metadata block.</div>
+            <div style="color:var(--muted);">Used by: agents-md, antigravity. Pure Markdown, no metadata block.</div>
           </div>
         </div>
       </div>
@@ -1596,8 +1596,8 @@ const HOSTS = {
       {name:'Ignore', cls:'drop-c', disp:'DROP'},
     ]
   },
-  'gemini-cli': {
-    name: 'Gemini CLI', badge: 'unresearched',
+  'antigravity': {
+    name: 'Antigravity', badge: 'unresearched',
     fields: {
       'Status': '⚠️ UNRESEARCHED — all capabilities conservatively set to off',
       'Skill layout': 'AgentsMd (placeholder)',

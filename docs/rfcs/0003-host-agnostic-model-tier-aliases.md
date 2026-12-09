@@ -20,7 +20,7 @@ human_signoff: drmozg@2026-06-10T00:00:00Z
 
 ## Summary
 
-weaft compiles a single source skill or subagent to multiple host targets. The repo currently ships six hosts: `claude-code`, `cursor`, `opencode`, `codex`, `agents-md`, and `gemini-cli`. Each host uses vendor-specific model identifiers where it supports them at all, and handling differs significantly by both host and artifact kind. This RFD asks whether weaft should introduce a set of host-agnostic **model tier aliases** (e.g. `fast`, `medium`, `high`, `xhigh`) that the compiler resolves to each host's equivalent model at compile time, so a single source file can express capability intent without naming a vendor.
+weaft compiles a single source skill or subagent to multiple host targets. The repo currently ships six hosts: `claude-code`, `cursor`, `opencode`, `codex`, `agents-md`, and `antigravity`. Each host uses vendor-specific model identifiers where it supports them at all, and handling differs significantly by both host and artifact kind. This RFD asks whether weaft should introduce a set of host-agnostic **model tier aliases** (e.g. `fast`, `medium`, `high`, `xhigh`) that the compiler resolves to each host's equivalent model at compile time, so a single source file can express capability intent without naming a vendor.
 
 ## Problem statement
 
@@ -33,7 +33,7 @@ weaft compiles a single source skill or subagent to multiple host targets. The r
 | `opencode` | Emitted (inherits `CLAUDE_SKILL_FIELDS`) | Emitted (inherits `CLAUDE_SUBAGENT_FIELDS`) |
 | `codex` | Emitted (inherits `CLAUDE_SKILL_FIELDS`) | **Dropped** (`CODEX_SUBAGENT_FIELDS` at `capability.rs:492` has no `model` rule) |
 | `agents-md` | **Dropped** — merged-markdown cell with no frontmatter | **Not supported** — subagents skipped entirely |
-| `gemini-cli` | **Dropped** — all cells `Drop` (UNRESEARCHED target) | **Dropped** |
+| `antigravity` | **Dropped** — all cells `Drop` (UNRESEARCHED target) | **Dropped** |
 
 Key implications: a skill's `model` field is dropped silently for four of six hosts. The motivating harm — "produces a meaningless or invalid model field for Cursor or agents-md" — is incorrect for skills (Cursor drops it; agents-md has no frontmatter). The real portability concern is narrower: **subagent** `model` is emitted for claude-code and cursor, so a Claude-specific model id does reach Cursor's output unchanged. The problem is real for subagents; the problem statement overstates it for skills.
 
@@ -135,8 +135,8 @@ The compiler emits the first entry it can validate against the target host's ros
 **`inherit` in this model:** Authors can write `fast` and if no list entry matches the host's roster, the tier resolves to `inherit`, making the behavior identical to today's portable value. This competes directly with the current `inherit` convention rather than conflicting with it.
 
 **Unresolved implementation questions:**
-- What is the host's "model roster" format — a `HashSet<&str>` in each `HostCapabilities` const? Only claude-code and cursor have known, enumerable model catalogs; opencode/codex may share Claude's; gemini-cli is UNRESEARCHED.
-- What is the "first known" rule for hosts with no roster (gemini-cli, agents-md)? Drop? The last entry? `inherit`?
+- What is the host's "model roster" format — a `HashSet<&str>` in each `HostCapabilities` const? Only claude-code and cursor have known, enumerable model catalogs; opencode/codex may share Claude's; antigravity is UNRESEARCHED.
+- What is the "first known" rule for hosts with no roster (antigravity, agents-md)? Drop? The last entry? `inherit`?
 - Does the list live in `weaft.yaml` (project-configured) or in `capability.rs` (compiler-controlled)?
 
 **Trade-offs:**
@@ -169,11 +169,11 @@ Instead of a named tier ladder, express model intent as structured capability hi
 **Implementation — reversible decisions:**
 - **Resolution site and seam shape**: The `map` stage is the correct location (not `render_skill`/`render_agent`, which renders only the Jinja body). However, the existing `FieldTransformSet` seam is a **stateless static** — its one live implementation (`CodexTransforms`) returns `None` to suppress a carrier field; it has no catalog input. Options A/B/D require either const-baked per-host maps inside each transform impl or a signature/ADR-0002 amendment. Option F (prioritized list) allows an alternative: a filter pass over the list using the host's declared model roster, which may fit as a pre-emit step outside the transform seam. The resolution site and its implementation shape must be confirmed before the vocabulary one-way door is committed.
 - **Two FieldSource paths**: How does resolution cover both `FieldSource::TargetOverride("model")` (skills) and `FieldSource::TopLevel("model")` (subagents)?
-- **Per-host alias behavior**: For hosts with `supports_per_skill_model: false` (five of six), should an alias drop (mirroring today's behavior), warn, or error? For gemini-cli (all-`Drop`, UNRESEARCHED), what does the alias resolve to?
+- **Per-host alias behavior**: For hosts with `supports_per_skill_model: false` (five of six), should an alias drop (mirroring today's behavior), warn, or error? For antigravity (all-`Drop`, UNRESEARCHED), what does the alias resolve to?
 - **`inherit` reservation and value taxonomy**: The `model:` field already carries three categories of value — reserved keywords (`inherit`, empty/absent), vendor-specific IDs (`claude-sonnet-4-6`), and proposed tier aliases (`fast`). Any implementation must define how each category is recognized and handled. Critically, `inherit` must be reserved as a passthrough before strict-mode error policy can be applied without breaking the canonical quickstart example.
 - **Error policy**: Should an unresolved alias be a hard compile error (`UndefinedBehavior::Strict`, already in place), a warning, or a fallthrough (Option D)? The answer depends on whether `inherit` and other keywords are first carved out from the alias namespace.
 - **User extensibility**: Is Option B (project-level overrides) worth the added complexity over Option A's fixed vocabulary?
-- **Option F — prioritized list**: If the list approach is preferred, does the list live in `weaft.yaml` (project-configured) or in the compiler's vocabulary? What is the per-host "model roster" format (a `HashSet<&str>` in each `HostCapabilities` const)? What is the fallback behavior for hosts with no roster (gemini-cli, agents-md)?
+- **Option F — prioritized list**: If the list approach is preferred, does the list live in `weaft.yaml` (project-configured) or in the compiler's vocabulary? What is the per-host "model roster" format (a `HashSet<&str>` in each `HostCapabilities` const)? What is the fallback behavior for hosts with no roster (antigravity, agents-md)?
 
 ## Determinations
 

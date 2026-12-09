@@ -56,7 +56,7 @@ Per-host matrix as of v0.1:
 | opencode | `Structured` | Uses structured tool |
 | agents-md | `None` | Plain prose fallback |
 | codex | `None` | Plain prose fallback |
-| gemini-cli | `None` | Plain prose fallback |
+| antigravity | `None` | Plain prose fallback |
 
 **API status of `weaft/ask.j2`**: the import path is currently treated as an internal
 implementation detail — it is not explicitly committed as public API in any governance artifact.

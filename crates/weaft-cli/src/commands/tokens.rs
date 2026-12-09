@@ -7,7 +7,7 @@
 //! Per-artifact reporting is gated on the **disposition resolver**: a line is printed
 //! only when `resolve(artifact, host).disposition != Drop`, i.e. only for artifacts the host
 //! actually emits. Reporting a budget for a file that is never produced would be dishonest, so a
-//! skill targeting a host whose Skill cell drops (e.g. gemini-cli) is omitted. The budget unit is
+//! skill targeting a host whose Skill cell drops (e.g. antigravity) is omitted. The budget unit is
 //! taken from the resolved cell, so byte budgets are labeled distinctly from token budgets.
 
 use super::build::{resolve_params, select_targets};

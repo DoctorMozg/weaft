@@ -1,10 +1,10 @@
-//! gemini-cli backend.
+//! antigravity backend.
 //!
-//! The most conservative backend in the registry. gemini-cli is UNRESEARCHED, so its
-//! capability matrix (`weaft_core::capability::GEMINI_CLI`) marks every one of the nine kind
+//! The most conservative backend in the registry. antigravity is UNRESEARCHED, so its
+//! capability matrix (`weaft_core::capability::ANTIGRAVITY`) marks every one of the nine kind
 //! cells `Drop` — the backend deliberately *under-claims*, emitting no file for any artifact
 //! until the host's real layout and per-kind support are validated (RFD-0001
-//! §C-OPEN-QUESTIONS). A build targeting only gemini-cli therefore produces zero files and one
+//! §C-OPEN-QUESTIONS). A build targeting only antigravity therefore produces zero files and one
 //! drop-warning per declared artifact, never a broken emit.
 //!
 //! It still needs a registered [`Target`] purely so the core capability slice
@@ -15,14 +15,14 @@
 use crate::Target;
 use weaft_core::capability::{self, HostCapabilities};
 
-pub struct GeminiCli;
+pub struct Antigravity;
 
-impl Target for GeminiCli {
+impl Target for Antigravity {
     fn id(&self) -> &'static str {
-        "gemini-cli"
+        "antigravity"
     }
 
     fn capabilities(&self) -> &'static HostCapabilities {
-        &capability::GEMINI_CLI
+        &capability::ANTIGRAVITY
     }
 }

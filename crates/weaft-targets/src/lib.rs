@@ -14,10 +14,10 @@
 //! concatenates them — see [`EmittedFile::concatenate`].
 
 pub mod agents_md;
+pub mod antigravity;
 pub mod claude_code;
 pub mod codex;
 pub mod cursor;
-pub mod gemini_cli;
 pub mod opencode;
 pub mod serialize;
 
@@ -106,7 +106,7 @@ static CURSOR: cursor::Cursor = cursor::Cursor;
 static AGENTS_MD: agents_md::AgentsMd = agents_md::AgentsMd;
 static OPENCODE: opencode::Opencode = opencode::Opencode;
 static CODEX: codex::Codex = codex::Codex;
-static GEMINI_CLI: gemini_cli::GeminiCli = gemini_cli::GeminiCli;
+static ANTIGRAVITY: antigravity::Antigravity = antigravity::Antigravity;
 
 /// Resolve a target backend by its id.
 pub fn target_by_id(id: &str) -> Option<&'static dyn Target> {
@@ -116,13 +116,13 @@ pub fn target_by_id(id: &str) -> Option<&'static dyn Target> {
         "agents-md" => Some(&AGENTS_MD),
         "opencode" => Some(&OPENCODE),
         "codex" => Some(&CODEX),
-        "gemini-cli" => Some(&GEMINI_CLI),
+        "antigravity" => Some(&ANTIGRAVITY),
         _ => None,
     }
 }
 
 /// All target backends, in display order — the same order as [`weaft_core::capability::all`]
-/// (ADR-0003 parallel slices, joined by id). gemini-cli is appended last.
+/// (ADR-0003 parallel slices, joined by id). antigravity is appended last.
 pub fn all_targets() -> Vec<&'static dyn Target> {
     vec![
         &CLAUDE_CODE,
@@ -130,7 +130,7 @@ pub fn all_targets() -> Vec<&'static dyn Target> {
         &AGENTS_MD,
         &OPENCODE,
         &CODEX,
-        &GEMINI_CLI,
+        &ANTIGRAVITY,
     ]
 }
 
@@ -359,44 +359,44 @@ mod new_backend_tests {
     }
 }
 
-/// The gemini-cli backend + its registration in the parallel targets slice.
+/// The antigravity backend + its registration in the parallel targets slice.
 ///
-/// gemini-cli is the conservative sixth host (all kind cells `Drop` — see the matrix tests in
+/// antigravity is the conservative sixth host (all kind cells `Drop` — see the matrix tests in
 /// `weaft-core::capability`). On the targets side it still needs a registered [`Target`] backend
 /// so the core slice ([`weaft_core::capability::all`]) and the targets slice ([`all_targets`])
 /// stay equal id-for-id and in order (ADR-0003) — that parity is what the consistency test
 /// in `weaft-cli` guards. The backend must be registered at the END of both registration
 /// functions (after opencode/codex).
 #[cfg(test)]
-mod gemini_cli_backend_tests {
+mod antigravity_backend_tests {
     use super::{all_targets, target_by_id};
     use weaft_core::capability;
 
     #[test]
-    fn target_by_id_resolves_gemini_cli_backend() {
-        // `target_by_id("gemini-cli")` must return the gemini-cli backend, the
-        // backend must report id == "gemini-cli", and it must carry the gemini-cli capability matrix
+    fn target_by_id_resolves_antigravity_backend() {
+        // `target_by_id("antigravity")` must return the antigravity backend, the
+        // backend must report id == "antigravity", and it must carry the antigravity capability matrix
         // (the registry key joins the two parallel slices by id — ADR-0003).
-        let backend = target_by_id("gemini-cli")
-            .expect("target_by_id(\"gemini-cli\") must resolve to a backend");
+        let backend = target_by_id("antigravity")
+            .expect("target_by_id(\"antigravity\") must resolve to a backend");
         assert_eq!(
             backend.id(),
-            "gemini-cli",
-            "the gemini-cli backend must report id == \"gemini-cli\"",
+            "antigravity",
+            "the antigravity backend must report id == \"antigravity\"",
         );
         assert_eq!(
             backend.capabilities().id,
-            "gemini-cli",
-            "the gemini-cli backend must carry the gemini-cli capability matrix",
+            "antigravity",
+            "the antigravity backend must carry the antigravity capability matrix",
         );
     }
 
     #[test]
-    fn all_targets_appends_gemini_cli_last_in_parallel_with_capability_all() {
+    fn all_targets_appends_antigravity_last_in_parallel_with_capability_all() {
         // ADR-0003 parallel-slice ordering, extended to the sixth host: both the
         // targets slice (`all_targets`) and the core slice (`capability::all`) must read
-        // [claude-code, cursor, agents-md, opencode, codex, gemini-cli] — same ids, same order, with
-        // gemini-cli last. An exact id-sequence equality pins both the membership and the ordering;
+        // [claude-code, cursor, agents-md, opencode, codex, antigravity] — same ids, same order, with
+        // antigravity last. An exact id-sequence equality pins both the membership and the ordering;
         // the explicit trailing-position assertion makes a "registered but mis-ordered" regression
         // unambiguous. (This is the targets-side half of what the cli consistency test checks across crates.)
         let target_ids: Vec<&'static str> = all_targets().iter().map(|t| t.id()).collect();
@@ -405,12 +405,12 @@ mod gemini_cli_backend_tests {
         assert_eq!(
             target_ids, capability_ids,
             "all_targets() must list backend ids in the same order as capability::all() \
-             (ADR-0003 parallel slices); gemini-cli is missing or mis-ordered",
+             (ADR-0003 parallel slices); antigravity is missing or mis-ordered",
         );
         assert_eq!(
             target_ids.last().copied(),
-            Some("gemini-cli"),
-            "gemini-cli must be the LAST backend in all_targets() (appended after opencode/codex); \
+            Some("antigravity"),
+            "antigravity must be the LAST backend in all_targets() (appended after opencode/codex); \
              got {target_ids:?}",
         );
     }

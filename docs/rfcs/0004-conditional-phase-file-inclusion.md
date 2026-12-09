@@ -41,7 +41,7 @@ the host loads on demand, and if so, what mechanism unlocks that behaviour?
 Three sub-problems are entangled:
 
 1. **Capability gap**: no current host (claude-code, cursor, agents-md, opencode, codex,
-   gemini-cli) has a **validated**, documented, machine-readable mechanism to load a second
+   antigravity) has a **validated**, documented, machine-readable mechanism to load a second
    instruction file and inject it into an agent's context on demand. This claim is asserted, not
    per-host verified (see Q1).
 
@@ -302,7 +302,7 @@ same emit pipeline change required.
 
 1. **Does any current host actually support on-demand phase-file loading?** This claim must be
    validated per-host with a document reference and date (the same discipline `capability.rs`
-   applies — gemini-cli is marked "UNRESEARCHED" rather than assumed). Until validated, the
+   applies — antigravity is marked "UNRESEARCHED" rather than assumed). Until validated, the
    correct call is to ship A and revisit when a specific host capability is confirmed. (Gate
    condition: if Q1 resolves to "no host, none planned", the choice collapses to A vs. defer,
    and B/C/D/E become forward-looking infrastructure with zero present benefit.)

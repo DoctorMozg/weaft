@@ -77,7 +77,7 @@ pub enum WeftError {
         id: String,
         /// The "known targets: ..." help, built from [`crate::capability::known_ids`] at
         /// construction time so the list follows the registry (C-REGISTRY) rather than a frozen
-        /// literal that silently omits later hosts like `gemini-cli`. miette interpolates it via
+        /// literal that silently omits later hosts like `antigravity`. miette interpolates it via
         /// the `help("{help}")` attribute.
         help: String,
     },

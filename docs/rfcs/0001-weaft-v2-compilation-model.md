@@ -28,7 +28,7 @@ template exposure, serialization and frontmatter fidelity, budget honesty, the v
 source-project layout, and the host registry. It governs externally observable behavior and
 the user-facing project contract; it does not prescribe internal code structure.
 
-- **Hosts in scope:** `claude-code`, `cursor`, `agents-md`, `opencode`, `codex`, `gemini-cli`.
+- **Hosts in scope:** `claude-code`, `cursor`, `agents-md`, `opencode`, `codex`, `antigravity`.
 - **Kinds in scope:** instruction, skill, subagent, command, mcp_server, settings, plugin,
   hook, ignore.
 
@@ -235,8 +235,8 @@ checkouts.
 The following are unresolved at ratification and SHOULD be closed before the affected
 behavior leaves the spec phase.
 
-- **Research gap — `gemini-cli`:** the `gemini-cli` host has not been researched to the depth
-  of the other hosts. Until it is verified, every `gemini-cli` capability MUST default to the
+- **Research gap — `antigravity`:** the `antigravity` host has not been researched to the depth
+  of the other hosts. Until it is verified, every `antigravity` capability MUST default to the
   most conservative disposition (unsupported, unbounded, or drop) so weaft never over-claims
   support.
 - **Per-kind field validity:** field-level validity for the mcp_server, plugin, and hook

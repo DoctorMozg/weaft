@@ -556,13 +556,13 @@ const fn codex_kinds() -> KindCapabilitiesTable {
     ])
 }
 
-// gemini-cli is the conservative sixth host. It is UNRESEARCHED: until its real layout,
+// antigravity is the conservative sixth host. It is UNRESEARCHED: until its real layout,
 // frontmatter dialect, and per-kind support are validated, RFD-0001 §C-OPEN-QUESTIONS mandates
 // the safest possible matrix so weaft never over-claims — every one of the nine kind cells is
-// `Drop` (no file is ever emitted; a build targeting only gemini-cli raises a drop-warning per
+// `Drop` (no file is ever emitted; a build targeting only antigravity raises a drop-warning per
 // declared artifact and writes nothing). Promoting any cell to `Native`/`Fold` is a deliberate,
 // reviewable edit gated on research, not a default. Validation date: pending (no source yet).
-const fn gemini_cli_kinds() -> KindCapabilitiesTable {
+const fn antigravity_kinds() -> KindCapabilitiesTable {
     KindCapabilitiesTable([
         drop_cell(ArtifactKind::Instruction),
         drop_cell(ArtifactKind::Skill),
@@ -722,12 +722,12 @@ pub const CODEX: HostCapabilities = HostCapabilities {
 
 /// The conservative sixth host. UNRESEARCHED — every host-wide flag is set to its safest value
 /// (all features off, no ask primitive, no budget) to match the all-`Drop` kind table in
-/// [`gemini_cli_kinds`]. RFD-0001 §C-OPEN-QUESTIONS: weaft must under-claim a host it has not
+/// [`antigravity_kinds`]. RFD-0001 §C-OPEN-QUESTIONS: weaft must under-claim a host it has not
 /// validated rather than emit something that may be wrong. Each field flips from this default
-/// only when a real Gemini CLI source is consulted (validation date: pending).
-pub const GEMINI_CLI: HostCapabilities = HostCapabilities {
-    id: "gemini-cli",
-    display_name: "Gemini CLI",
+/// only when a real Antigravity source is consulted (validation date: pending).
+pub const ANTIGRAVITY: HostCapabilities = HostCapabilities {
+    id: "antigravity",
+    display_name: "Antigravity",
     init_default: false,
     supports_tool_allowlist: false,
     supports_per_skill_model: false,
@@ -745,11 +745,11 @@ pub const GEMINI_CLI: HostCapabilities = HostCapabilities {
     ask_user_primitive: None,
     ask_user_in_subagents: false,
     max_skill_tokens: None,
-    // Gemini CLI runs Gemini models, so token budgets (none today) would count with this approx.
+    // Antigravity defaults to Gemini models, so token budgets (none today) would count with this approx.
     tokenizer: Tokenizer::GeminiApprox,
     skill_layout: SkillLayout::AgentsMd,
     frontmatter_dialect: FrontmatterDialect::None,
-    kinds: gemini_cli_kinds(),
+    kinds: antigravity_kinds(),
 };
 
 /// Look up a host by its stable id.
@@ -760,7 +760,7 @@ pub fn by_id(id: &str) -> Option<&'static HostCapabilities> {
         "agents-md" => Some(&AGENTS_MD),
         "opencode" => Some(&OPENCODE),
         "codex" => Some(&CODEX),
-        "gemini-cli" => Some(&GEMINI_CLI),
+        "antigravity" => Some(&ANTIGRAVITY),
         _ => None,
     }
 }
@@ -773,7 +773,7 @@ pub fn all() -> &'static [&'static HostCapabilities] {
         &AGENTS_MD,
         &OPENCODE,
         &CODEX,
-        &GEMINI_CLI,
+        &ANTIGRAVITY,
     ]
 }
 
@@ -1357,8 +1357,8 @@ mod v2_matrix_tests {
 /// registry-derived helpers `known_ids()` / `init_default_ids()` that replace the hardcoded id
 /// literals in `diag.rs` and `lint/targets.rs`.
 ///
-/// `known_ids` lists all six hosts including `gemini-cli`; the `init_default` set is unaffected
-/// because gemini-cli is not an init default.
+/// `known_ids` lists all six hosts including `antigravity`; the `init_default` set is unaffected
+/// because antigravity is not an init default.
 #[cfg(test)]
 mod v2_registry_tests {
     use super::*;
@@ -1377,7 +1377,7 @@ mod v2_registry_tests {
     #[test]
     fn known_ids_contains_the_six_current_hosts() {
         // The registry-derived id list that backs the `UnknownTarget` help and lint help strings.
-        // gemini-cli is a registry host, so it must appear here too.
+        // antigravity is a registry host, so it must appear here too.
         let ids = known_ids_helper_known();
         for expected in [
             "claude-code",
@@ -1385,7 +1385,7 @@ mod v2_registry_tests {
             "agents-md",
             "opencode",
             "codex",
-            "gemini-cli",
+            "antigravity",
         ] {
             assert!(
                 ids.contains(&expected),
@@ -1459,91 +1459,91 @@ mod v2_registry_tests {
     }
 }
 
-/// The sixth host `gemini-cli`, defined with the most conservative disposition.
+/// The sixth host `antigravity`, defined with the most conservative disposition.
 ///
-/// RFD-0001 §C-OPEN-QUESTIONS mandates that, until gemini-cli is researched, **every**
+/// RFD-0001 §C-OPEN-QUESTIONS mandates that, until antigravity is researched, **every**
 /// capability defaults to the safest value so weaft never over-claims support: all nine kind
 /// cells `Drop`, no budgets, `init_default: false`, and the `GeminiApprox` tokenizer. These
-/// tests pin that conservative `GEMINI_CLI` const, driven through the runtime registry
+/// tests pin that conservative `ANTIGRAVITY` const, driven through the runtime registry
 /// ([`by_id`] / [`all`]).
 ///
-/// Note: the `unknown_id_is_none` test asserts `by_id("gemini")` (no `-cli` suffix) stays
-/// `None` — that bare id is never a host.
+/// Note: the `unknown_id_is_none` test asserts `by_id("gemini")` stays `None`: Gemini is a model
+/// family, not a host id.
 #[cfg(test)]
-mod gemini_cli_tests {
+mod antigravity_tests {
     use super::{Disposition, Tokenizer, all, by_id};
     use crate::kind::ArtifactKind;
 
     #[test]
-    fn by_id_resolves_gemini_cli() {
-        // `by_id("gemini-cli")` must resolve to it and the const
+    fn by_id_resolves_antigravity() {
+        // `by_id("antigravity")` must resolve to it and the const
         // must report its own id (the lookup key and the matrix id must agree).
-        let host = by_id("gemini-cli")
-            .expect("by_id(\"gemini-cli\") must resolve to the gemini-cli host const");
+        let host = by_id("antigravity")
+            .expect("by_id(\"antigravity\") must resolve to the antigravity host const");
         assert_eq!(
-            host.id, "gemini-cli",
-            "the gemini-cli const must carry id == \"gemini-cli\"",
+            host.id, "antigravity",
+            "the antigravity const must carry id == \"antigravity\"",
         );
     }
 
     #[test]
-    fn gemini_cli_is_not_an_init_default() {
-        // gemini-cli is not scaffolded by `weaft init` (only claude-code + cursor are). Its
+    fn antigravity_is_not_an_init_default() {
+        // antigravity is not scaffolded by `weaft init` (only claude-code + cursor are). Its
         // `init_default` flag must be false (the conservative default for a new, unresearched host).
-        let host = by_id("gemini-cli").expect("gemini-cli host must exist");
+        let host = by_id("antigravity").expect("antigravity host must exist");
         assert!(
             !host.init_default,
-            "gemini-cli.init_default must be false (not scaffolded by `weaft init`)",
+            "antigravity.init_default must be false (not scaffolded by `weaft init`)",
         );
     }
 
     #[test]
-    fn gemini_cli_uses_the_gemini_approx_tokenizer() {
-        // gemini-cli runs Gemini models, so its budget tokenizer is the GeminiApprox approximation
+    fn antigravity_uses_the_gemini_approx_tokenizer() {
+        // antigravity defaults to Gemini models, so its budget tokenizer is the GeminiApprox approximation
         // (the `Tokenizer::GeminiApprox` arm already exists for exactly this host).
-        let host = by_id("gemini-cli").expect("gemini-cli host must exist");
+        let host = by_id("antigravity").expect("antigravity host must exist");
         assert_eq!(
             host.tokenizer,
             Tokenizer::GeminiApprox,
-            "gemini-cli must count with the GeminiApprox tokenizer",
+            "antigravity must count with the GeminiApprox tokenizer",
         );
     }
 
     #[test]
-    fn every_gemini_cli_kind_cell_is_drop() {
-        // The C-OPEN-QUESTIONS conservative default in full: gemini-cli cannot be claimed to
+    fn every_antigravity_kind_cell_is_drop() {
+        // The C-OPEN-QUESTIONS conservative default in full: antigravity cannot be claimed to
         // represent ANY kind until researched, so every one of the nine kind cells must be `Drop`
         // (no Native, no Fold). Looping over `ArtifactKind::all()` proves all nine, not just a
         // sampled few, so a future "promote one kind to Native" change is a deliberate, visible edit.
-        let host = by_id("gemini-cli").expect("gemini-cli host must exist");
+        let host = by_id("antigravity").expect("antigravity host must exist");
         for kind in ArtifactKind::all() {
             let cell = host.kinds.get(*kind);
             assert_eq!(
                 cell.disposition,
                 Disposition::Drop,
-                "gemini-cli {kind:?} cell must be Drop (conservative default until researched)",
+                "antigravity {kind:?} cell must be Drop (conservative default until researched)",
             );
             assert!(
                 cell.budget.is_none(),
-                "gemini-cli {kind:?} cell must carry no budget (nothing is emitted, so nothing is budgeted)",
+                "antigravity {kind:?} cell must carry no budget (nothing is emitted, so nothing is budgeted)",
             );
         }
     }
 
     #[test]
-    fn all_slice_includes_gemini_cli_last() {
-        // The registry slice must include gemini-cli, appended AFTER the five existing hosts
+    fn all_slice_includes_antigravity_last() {
+        // The registry slice must include antigravity, appended AFTER the five existing hosts
         // (the end of `all()` keeps the declared order stable and matches the
         // targets slice order — ADR-0003). Pin both membership and the trailing position.
         let ids: Vec<&'static str> = all().iter().map(|h| h.id).collect();
         assert!(
-            ids.contains(&"gemini-cli"),
-            "all() must include the gemini-cli host; got {ids:?}",
+            ids.contains(&"antigravity"),
+            "all() must include the antigravity host; got {ids:?}",
         );
         assert_eq!(
             ids.last().copied(),
-            Some("gemini-cli"),
-            "gemini-cli must be the LAST host in all() (appended after the five existing hosts); got {ids:?}",
+            Some("antigravity"),
+            "antigravity must be the LAST host in all() (appended after the five existing hosts); got {ids:?}",
         );
     }
 }

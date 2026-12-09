@@ -1,0 +1,84 @@
+<!doctype html>
+<!--
+  README GIF: one skill, two dialects. The safe-deleter template branches on host.permission_model,
+  so Claude Code and Cursor get different frontmatter and a different permission step.
+  Gold marks the one branch point in the template. Render: ./render.sh weaft-skill
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>weaft skill GIF</title>
+<link rel="stylesheet" href="kit/fonts.css">
+<link rel="stylesheet" href="kit/tokens.css">
+<link rel="stylesheet" href="video.css">
+<link rel="stylesheet" href="gif.css">
+<style>
+  .abs { position: absolute; }
+  .tpl { inset-inline: 0; box-sizing: border-box; padding: 16px 28px; }
+  .ln { font-family: var(--font-code); font-size: 28px; line-height: 42px; white-space: pre; }
+  .ln.dim { color: var(--ink-dim); }
+  .out { inline-size: 872px; box-sizing: border-box; padding: 16px 28px; }
+  .out .head { display: flex; align-items: center; gap: 20px; margin-block-end: 8px; }
+  .out .head .fn { font-family: var(--font-code); font-size: 26px; color: var(--ink-dim); flex: 1; }
+  .sep { border-block-start: 2px solid var(--rule); margin-block: 8px; }
+</style>
+</head>
+<body class="v-card">
+<div class="g-stage">
+  <div class="g-body" id="body">
+    <div class="g-box tpl abs" id="tpl" style="top:0">
+      <div class="ln dim">## Permission step</div>
+      <div class="ln" id="cond">{% if host.permission_model == "explicit" %}  …  {% elif … == "implicit" %}</div>
+      <div class="ln dim">{{ host.ask_user_syntax }} List exactly which files you will delete…</div>
+    </div>
+
+    <div class="g-box out abs" id="o0" style="left:0;top:220px">
+      <div class="head"><span class="g-pin">claude-code</span><span class="fn">SKILL.md</span><span class="g-status idle" id="p0">explicit</span></div>
+      <div class="ln" id="a0">allowed-tools: [Read, Bash]</div>
+      <div class="ln" id="a1">model: claude-sonnet-4-5</div>
+      <div class="sep"></div>
+      <div class="ln" id="a2">Pause and ask the user explicitly</div>
+      <div class="ln" id="a3">in chat before proceeding.</div>
+    </div>
+    <div class="g-box out abs" id="o1" style="left:920px;top:220px">
+      <div class="head"><span class="g-pin">cursor</span><span class="fn">safe-deleter.mdc</span><span class="g-status idle" id="p1">implicit</span></div>
+      <div class="ln" id="b0">globs: ['**/*']</div>
+      <div class="ln" id="b1">alwaysApply: false</div>
+      <div class="sep"></div>
+      <div class="ln" id="b2">Output a clear question in the chat</div>
+      <div class="ln" id="b3">panel and wait for the user's reply.</div>
+    </div>
+
+    <div class="g-verdict abs" id="verdict" style="left:0;top:540px">Same source, different instructions</div>
+  </div>
+</div>
+<script src="/__ffkit/ffkit-page.js"></script>
+<script src="stage.js"></script>
+<script src="gif.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+G.start({
+  cmd: "weaft build --manifest-path examples/quickstart",
+  duration: 13,
+  steps: [
+    { at: 0, caption: "The skill branches on {{ host.permission_model }}" },
+    { at: 3.4, caption: "Claude Code asks explicitly and allowlists tools" },
+    { at: 6.4, caption: "Cursor leans on its own approval UI and globs" },
+    { at: 9.6, caption: "Different frontmatter and steps, not a renamed file" },
+  ],
+  render(t) {
+    const { show } = G;
+    show($("tpl"), t, 0.6);
+    $("cond").parentElement.classList.toggle("is-turn", t >= 1.4 && t < 9.6);
+    show($("o0"), t, 3.4);
+    ["a0", "a1", "a2", "a3"].forEach((id, i) => show($(id), t, 3.8 + i * 0.3));
+    $("p0").className = "g-status " + (t >= 4.2 ? "ok" : "idle");
+    show($("o1"), t, 6.4);
+    ["b0", "b1", "b2", "b3"].forEach((id, i) => show($(id), t, 6.8 + i * 0.3));
+    $("p1").className = "g-status " + (t >= 7.2 ? "ok" : "idle");
+    show($("verdict"), t, 10.2);
+  },
+});
+</script>
+</body>
+</html>

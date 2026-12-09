@@ -1,0 +1,17 @@
+[package]
+name = "weaft-targets"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Target backends for weaft: emit host-specific skill and subagent files."
+
+[lints]
+workspace = true
+
+[dependencies]
+weaft-core = { workspace = true }
+serde_yaml_ng = { workspace = true }
+toml = { workspace = true }
+serde_json = { workspace = true }

@@ -1,0 +1,86 @@
+<!doctype html>
+<!--
+  README GIF: strict templates. A typo in a host.* capability fails the build with the skill and
+  line, instead of quietly rendering nothing; the fix rebuilds every target.
+  Gold marks the one edit that fixes it. Render: ./render.sh weaft-strict
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>weaft strict GIF</title>
+<link rel="stylesheet" href="kit/fonts.css">
+<link rel="stylesheet" href="kit/tokens.css">
+<link rel="stylesheet" href="video.css">
+<link rel="stylesheet" href="gif.css">
+<style>
+  .abs { position: absolute; }
+  .box { inset-inline: 0; box-sizing: border-box; padding: 16px 28px; }
+  .ln { font-family: var(--font-code); font-size: 30px; line-height: 46px; white-space: pre; }
+  .ln.dim { color: var(--ink-dim); }
+  .typo { text-decoration: underline wavy var(--danger); text-underline-offset: 8px; }
+  .head { display: flex; align-items: center; gap: 16px; margin-block-end: 8px; }
+</style>
+</head>
+<body class="v-card">
+<div class="g-stage">
+  <div class="g-body" id="body">
+    <div class="g-box box abs" id="src" style="top:0">
+      <div class="head"><i data-icon="file-text"></i><span class="g-code">skills/safe-deleter.md</span></div>
+      <div class="ln dim">## Permission step</div>
+      <div class="ln">{% if <span id="cap">host.<span id="word" class="typo">permision_model</span></span> == "explicit" %}</div>
+    </div>
+
+    <div class="g-box box is-fail abs" id="err" style="top:250px">
+      <div class="ln">weaft::compile::render</div>
+      <div class="ln">  × template render failed for safe-deleter</div>
+      <div class="ln">  ╰─▶ undefined value (in &lt;string&gt;:7)</div>
+    </div>
+    <span class="g-status danger abs" id="exit1" style="left:0;top:470px">exit 1 · nothing emitted</span>
+
+    <div class="g-box box is-ok abs" id="ok" style="top:250px">
+      <div class="ln">built 10 file(s) for 3 target(s) → dist</div>
+    </div>
+    <span class="g-status ok abs" id="exit0" style="left:0;top:370px">exit 0</span>
+
+    <div class="g-verdict abs" id="verdict" style="left:0;top:580px">A capability typo fails loud</div>
+  </div>
+</div>
+<script src="/__ffkit/ffkit-page.js"></script>
+<script src="stage.js"></script>
+<script src="gif.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const FIX_AT = 7.0;
+const REBUILD_AT = 8.6;
+G.start({
+  cmd: "weaft build",
+  duration: 13,
+  steps: [
+    { at: 0, caption: "A template reads host.* with one letter missing" },
+    { at: 2.6, caption: "Strict mode stops the build at the undefined value" },
+    { at: FIX_AT, caption: "Fix the name and build again" },
+    { at: REBUILD_AT + 0.8, caption: "Every target compiles; no silent empty output" },
+  ],
+  render(t, p, f, s) {
+    const { show } = G;
+    // The band types the same command twice: once to fail, once after the fix.
+    if (t >= REBUILD_AT) {
+      const typing = G.type(s.g.cmdNode, "weaft build", t, REBUILD_AT, 0.04);
+      s.g.cursor.style.opacity = typing ? 1 : 0;
+    }
+    show($("src"), t, 0.6);
+    const fixed = t >= FIX_AT + 0.6;
+    $("word").textContent = fixed ? "permission_model" : "permision_model";
+    $("word").classList.toggle("typo", !fixed);
+    $("src").classList.toggle("is-turn", t >= FIX_AT && t < REBUILD_AT + 0.8);
+    const failing = t >= 2.8 && t < FIX_AT;
+    $("err").style.opacity = failing ? Math.min(1, (t - 2.8) / 0.36) : 0;
+    $("exit1").style.opacity = t >= 3.8 && t < FIX_AT ? 1 : 0;
+    $("ok").style.opacity = t >= REBUILD_AT + 0.8 ? 1 : 0;
+    $("exit0").style.opacity = t >= REBUILD_AT + 1.0 ? 1 : 0;
+    show($("verdict"), t, 10.6);
+  },
+});
+</script>
+</body>
+</html>

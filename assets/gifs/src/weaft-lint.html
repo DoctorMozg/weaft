@@ -1,0 +1,111 @@
+<!doctype html>
+<!--
+  README GIF: weaft lint --strict. A skill that grew too long sits under Claude Code's budget but
+  over Cursor's, and --strict turns that warning into a CI failure. Gold marks the one live
+  measurement while the bars grow. Render: ./render.sh weaft-lint
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>weaft lint GIF</title>
+<link rel="stylesheet" href="kit/fonts.css">
+<link rel="stylesheet" href="kit/tokens.css">
+<link rel="stylesheet" href="video.css">
+<link rel="stylesheet" href="gif.css">
+<style>
+  .abs { position: absolute; }
+  .check { display: flex; align-items: center; gap: 16px; inline-size: 520px; }
+  .check .g-title { flex: 1; }
+  .row-label { position: absolute; inset-inline-start: 600px; }
+  .track { position: absolute; inset-inline-start: 900px; block-size: 44px; inline-size: 720px; border: 2px solid var(--rule-strong); box-sizing: border-box; }
+  .bar { position: absolute; inset-block: 0; inset-inline-start: 0; background: var(--ink); }
+  .bar.over { background: var(--danger); }
+  .num { position: absolute; inset-inline-start: 900px; font-family: var(--font-code); font-size: 28px; line-height: 36px; white-space: nowrap; }
+  .out { inset-inline: 0; box-sizing: border-box; padding: 12px 24px; }
+  .out .ln { font-family: var(--font-code); font-size: 26px; line-height: 38px; white-space: pre; }
+</style>
+</head>
+<body class="v-card">
+<div class="g-stage">
+  <div class="g-body" id="body">
+    <div class="check abs" id="k0" style="top:0"><span class="g-title">required fields</span><span class="g-status ok" id="ks0">ok</span></div>
+    <div class="check abs" id="k1" style="top:70px"><span class="g-title">target ids</span><span class="g-status ok" id="ks1">ok</span></div>
+    <div class="check abs" id="k2" style="top:140px"><span class="g-title">unused params</span><span class="g-status ok" id="ks2">ok</span></div>
+    <div class="check abs" id="k3" style="top:210px"><span class="g-title">token budget</span><span class="g-status idle" id="ks3"></span></div>
+
+    <span class="g-label row-label" id="l0" style="top:4px">claude-code</span>
+    <div class="track" id="tr0" style="top:0"><span class="bar" id="b0"></span></div>
+    <span class="num" id="n0" style="top:52px"></span>
+    <span class="g-label row-label" id="l1" style="top:144px">cursor</span>
+    <div class="track" id="tr1" style="top:140px"><span class="bar" id="b1"></span></div>
+    <span class="num" id="n1" style="top:192px"></span>
+
+    <div class="g-box out is-fail abs" id="out" style="top:300px">
+      <div class="ln">error[weaft::lint::token_budget]: 7304/6000 tokens (122%)</div>
+      <div class="ln">  — over the cursor budget (safe-deleter → cursor)</div>
+      <div class="ln">  help: trim the body or move detail into assets/ (Claude) or fragments</div>
+    </div>
+
+    <div class="g-verdict abs" id="verdict" style="left:0;top:560px">1 error: exit 1, CI fails</div>
+    <span class="g-text abs" id="note" style="left:0;top:660px">Budgets are weaft heuristics, not host limits; counts approximate.</span>
+  </div>
+</div>
+<script src="/__ffkit/ffkit-page.js"></script>
+<script src="stage.js"></script>
+<script src="gif.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+// Track width stands for 125% of each host's budget, so the budget line sits at 80% of it.
+const TRACK = 720;
+const ROWS = [
+  { bar: "b0", num: "n0", used: 7293, budget: 8000, t0: 4.0 },
+  { bar: "b1", num: "n1", used: 7304, budget: 6000, t0: 5.6 },
+];
+G.start({
+  cmd: "weaft lint --strict --manifest-path big-skill",
+  duration: 13,
+  steps: [
+    { at: 0, caption: "Lint checks fields, targets and parameters" },
+    { at: 3.6, caption: "Then it counts tokens per host against a budget" },
+    { at: 7.2, caption: "Over Cursor's 6000 tokens is a warning by default" },
+    { at: 9.6, caption: "--strict makes it an error that fails CI" },
+  ],
+  setup() {
+    for (const id of ["tr0", "tr1"]) {
+      const line = G.el("span", "", $(id));
+      line.style.cssText = `position:absolute;inset-block:-12px;inset-inline-start:${TRACK * 0.8}px;border-inline-start:3px dashed var(--ink)`;
+    }
+  },
+  render(t) {
+    const { seg, show, DUR, EASE } = G;
+    for (let i = 0; i < 4; i++) show($("k" + i), t, 0.6 + i * 0.4);
+    for (let i = 0; i < 3; i++) $("ks" + i).style.opacity = t >= 1.2 + i * 0.4 ? 1 : 0;
+    ["l0", "tr0", "l1", "tr1"].forEach((id, i) => show($(id), t, 3.6 + (i >> 1) * 1.6));
+    let live = null;
+    ROWS.forEach((r) => {
+      const k = seg(t, r.t0, 1.2, EASE.linear);
+      const full = (r.used / r.budget) * TRACK * 0.8;
+      const bar = $(r.bar);
+      bar.style.inlineSize = `${full * k}px`;
+      const over = r.used > r.budget;
+      if (k > 0 && k < 1) live = bar;
+      bar.className = "bar" + (over && k >= 1 ? " over" : "");
+      const n = $(r.num);
+      n.textContent = `${Math.round(r.used * k)}/${r.budget} (${Math.round((r.used / r.budget) * 100 * k)}%)`;
+      n.style.opacity = k > 0 ? 1 : 0;
+    });
+    if (live) live.style.background = "var(--signal)";
+    else for (const r of ROWS) $(r.bar).style.background = "";
+    const ks3 = $("ks3");
+    const failed = t >= 7.2;
+    ks3.textContent = failed ? (t >= 9.6 ? "error" : "warning") : "";
+    ks3.className = "g-status " + (t >= 9.6 ? "danger" : failed ? "warn" : "idle");
+    ks3.style.opacity = failed ? 1 : 0;
+    show($("out"), t, 9.8);
+    show($("verdict"), t, 10.6);
+    show($("note"), t, 11.0);
+  },
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,172 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What weaft is
+
+weaft is a **capability-aware compiler** for coding-agent configuration. One source
+*project* compiles to host-specific files for six hosts: `claude-code`, `cursor`,
+`agents-md`, `opencode`, `codex` and `antigravity`. It handles nine artifact kinds:
+instructions, skills, subagents, commands, MCP servers, settings, plugins, hooks and ignore
+files. The compiler branches on a **(host × kind) capability matrix**, so one source
+produces *meaningfully different* output per target (different instructions, different
+frontmatter, or an honest drop warning), not just a renamed file. Read `README.md` for the
+showcase demos (the `safe-deleter` skill and the `code-reviewer` subagent).
+
+## Commands
+
+```bash
+cargo build                                   # build the workspace
+cargo test                                    # unit + snapshot + CLI integration tests
+cargo test -p weaft-cli safe_deleter_cursor   # run a single test by name
+cargo clippy --all-targets -- -D warnings     # lint (CI-equivalent; must be clean)
+cargo fmt --check                             # formatting gate (run `cargo fmt` to fix)
+
+# Run the CLI
+cargo run -p weaft-cli -- build   --manifest-path examples/quickstart
+cargo run -p weaft-cli -- preview --target cursor --manifest-path examples/quickstart
+cargo run -p weaft-cli -- lint    --manifest-path examples/quickstart   # --strict to fail on budget
+cargo run -p weaft-cli -- tokens  --manifest-path examples/quickstart
+cargo run -p weaft-cli -- targets                                       # print the capability matrix
+```
+
+**Snapshot tests** use `insta`. After an intentional output change, regenerate with
+`INSTA_UPDATE=always cargo test` and review the `.snap` diffs before committing.
+Snapshots live in `crates/weaft-cli/tests/snapshots/`.
+
+**End-to-end demo check** (the project's reason to exist — keep these diffs meaningful):
+
+```bash
+cargo run -p weaft-cli -- build --manifest-path examples/quickstart
+diff dist/claude-code/skills/safe-deleter/SKILL.md dist/cursor/rules/safe-deleter.mdc
+diff dist/claude-code/agents/code-reviewer.md      dist/cursor/agents/code-reviewer.md
+```
+
+**README images** are in the SGON brand style (`/home/drmozg/Work/Petproj/sgon-brand`). Edit the
+source and rerender; never edit a `.gif` or lockup `.svg` by hand:
+
+- `assets/gifs/<name>.gif` ← `assets/gifs/src/<name>.html`, rendered by
+  `assets/gifs/src/render.sh <name>` (needs ffkit from the mozg-video ffmpeg-render plugin).
+  The text in each GIF is real CLI output; if the output changes, update the page.
+- `assets/hero/weaft-{paper,enamel}.webp` ← `assets/hero/src/hero.html` and its Drafting-sheet
+  plate `plate-drafting.webp` (Nano Banana Pro, BRANDBOOK §9.2), rendered by `assets/hero/src/render.sh`.
+- `assets/logo/weaft-mark-*.svg` is the mark (five rounded bars tracing a "w", one gold); keep it in
+  sync with `MARK_BARS` in `assets/logo/src/lockup.py`, which writes `weaft-lockup-*.svg` from
+  `<Archivo[wdth,wght].ttf>`. Copy the enamel lockup to `assets/gifs/src/kit/` for the GIF band.
+
+## Architecture
+
+Three crates; the dependency direction is **cli → targets → core** (core depends on
+nothing internal). A compile is the seven-stage pipeline from ADR-0001:
+
+```
+parse → resolve → render → map → serialize → emit → merge
+ core     core     core    core   targets    core    cli
+```
+
+`render` is the only stage that runs templates. Every other stage reads the capability
+matrix as data.
+
+- **`weaft-core`**: the library.
+  - `capability.rs` is **the load-bearing artifact**: one `HostCapabilities` const per host,
+    registered in `by_id`/`all`. Each host carries host-wide flags plus a `kinds` table with
+    one `KindCapabilities` cell per kind: `disposition` (`Native` / `Fold { into }` /
+    `Drop`), `layout` (path template), `format`, `frontmatter_dialect`, `field_map` and
+    `budget`. It lives in core, not targets, to avoid a core↔targets dependency cycle.
+  - `kind.rs`: the closed `ArtifactKind` set. Five prose kinds come from folders (`skills/`,
+    `agents/`, `instructions/`, `commands/`, `hooks/`); `mcp_servers`, `settings`, `plugin`
+    and `ignore` are manifest-only singletons in `weaft.yaml`. Adding a kind is an ADR.
+  - `ir.rs`: `Project { info, artifacts, root }` holds one kind-tagged `Vec<Artifact>`.
+    Per-target override blocks stay raw YAML under `targets.<id>`.
+  - `parse.rs`: `load_project` reads `weaft.yaml`, walks the kind folders (flat `name.md`
+    or directory `name/SKILL.md` skills, ADR-0007) and synthesizes manifest singletons.
+  - `compile.rs`: `render` uses minijinja with **`UndefinedBehavior::Strict`** (a
+    `{{ host.* }}` typo is a hard error, by design). Templates see `host` as a kind-scoped
+    view: host-wide fields, `host.kind` (the current cell) and `host.supports.<kind>`. A
+    directory skill's loader root is its own directory (`phases/…` includes); `fragments/`
+    resolves from the project root. The `ask` macro (`templates/ask.j2`) is auto-imported
+    into skills and subagents.
+  - `pipeline/`: `resolve` (disposition per artifact × host), `map` (canonical fields →
+    host-keyed fields via `field_map` + `FieldTransformSet`), and `emit` (path from the
+    layout template).
+  - `lint/`: passes aggregated by `run()`: `required`, `targets`, `unused`, `budget`,
+    `layout`, `ask_user`.
+  - also `budget.rs` (unit tokens|bytes × severity soft|hard, ADR-0005), `params.rs`,
+    `tokens.rs`, `serfmt.rs`, `diag.rs`, `fs.rs`.
+- **`weaft-targets`**: the `Target` trait (`id`, `capabilities`, `field_transforms`,
+  `emit_artifact`, `post_emit`) with one backend per host. Backends receive the
+  already-rendered body; most are a few lines because layout and fields are matrix data.
+  `serialize/` frames output as YAML-frontmatter Markdown, `.mdc`, plain Markdown, TOML
+  or JSON.
+- **`weaft-cli`**: `commands/` holds one module per subcommand (`build`, `preview`, `lint`,
+  `tokens`, `targets`, `init`). `build.rs` owns the shared `compile_target` driver and
+  `merge_and_check`. That is the merge stage: it concatenates files that share a path
+  (`AGENTS.md`) and enforces hard byte budgets on the final bytes. `build`, `preview` and
+  `lint` all go through it. `build` also copies skill `assets/` to the matrix-derived skill
+  directory.
+
+### Extending
+
+- **New host**: add a `HostCapabilities` const with all nine `kinds` cells and its
+  `by_id`/`all` arms in `capability.rs`; implement `Target` in `weaft-targets` and
+  register it at the same position in `target_by_id`/`all_targets`
+  (`tests/registry_consistency.rs` fails on order drift).
+- **Host format detail**: prefer data (a `field_map` entry or a layout template). Use a
+  per-host `FieldTransformSet` only for value rewrites, and `post_emit` only when files
+  must change after emission (ADR-0002 escape-hatch tiers).
+- A host-wide field on `HostCapabilities` is visible to every template as `{{ host.* }}`
+  with no other wiring.
+
+## Repo-specific invariants (don't regress these)
+
+- **Honesty about budgets/tokenizers.** Token budgets (e.g. 8000 Claude / 6000 Cursor
+  skills) are weaft *heuristics*, not host limits; token counts use `cl100k_base` as an
+  *approximation* of Claude's non-public tokenizer. Hard byte caps (codex `AGENTS.md`,
+  32 KiB) are real host limits. The disclaimers in `tokens`/`targets` output and the
+  README must stay.
+- **Frontmatter key casing is deliberate**: Claude emits `allowed-tools` (hyphen) though
+  the override key is `allowed_tools`; Cursor emits `alwaysApply` (camelCase).
+- A kind a host can't represent resolves to `Drop`: **skip with a warning** naming the
+  artifact and host, never emit something broken. Only declared artifacts can drop.
+- **Determinism**: output is byte-identical across runs and platforms (`tests/determinism.rs`).
+
+## Git
+
+Develop on branch `claude/weaft-v0-1-spec-pKbqm`. Licensed AGPL-3.0-only, with a
+commercial option (see `LICENSE-COMMERCIAL.md`).
+
+<!-- mz-gov:governance-policy v=unknown start -->
+<!-- source: governance-policy.md -->
+## Development Governance Policy
+
+This project records the *why* behind substantial design decisions and keeps AI-proposed decisions traceable and human-approved. The `govern` pipeline does the work; this policy says when to reach for it.
+
+## When governance applies
+
+Run `/govern <the decision>` for a change that is **substantial AND ambiguous** — both must hold.
+
+- **Substantial** — it changes externally observable behavior, a public API or wire format, a data schema or migration, a dependency, a module boundary, or the security posture; or it is **hard to reverse** (a one-way door).
+- **Ambiguous** — more than one reasonable approach a competent engineer could defend.
+
+**Exempt** (no artifact needed): a behavior-preserving refactor; an objective improvement along a numeric axis (speedup, warning removal, dependency bump with no API change); a dev-invisible / tool-internal change; a throwaway prototype or spike.
+
+When in doubt, run `/govern` — it tells you if no artifact is needed and records a one-line exemption note. Manufacturing ambiguity that isn't there is not the goal; skipping a genuine one-way door is the failure.
+
+## Where artifacts live
+
+Durable governance artifacts are committed to the repository:
+
+- `docs/decisions/` — ADRs (a decision made; record the why)
+- `docs/rfcs/` — RFC/RFD (a decision still open; structure the debate)
+- `docs/design/` — design docs (a decision made; specify the build)
+
+Transient pipeline state lives under `.mz/task/` and is not committed.
+
+## AI-provenance and human sign-off (non-negotiable)
+
+Every governed decision carries an AI-provenance block — the proposing **agent**, the exact **model id**, a **timestamp**, and the **trigger** — and a recorded **human sign-off**. An agent **proposes**; a human **approves**. A decision artifact without a recorded sign-off is **not done**.
+
+## How to act (be proactive)
+
+Before you encode a substantial, ambiguous design choice into code, invoke `/govern <the decision>` yourself. Do not silently bake such a decision into a diff and leave the reasoning unrecorded — surface it through the pipeline so it gets a real artifact and a human's name on it.
+<!-- mz-gov:governance-policy end -->

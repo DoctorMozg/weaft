@@ -1,1 +1,14 @@
+# Rust build output
+/target
+
+# weaft compiled output
+/dist
+dist/
+
+# Editor noise
+*.swp
 .mz
+.DS_Store
+
+temp
+.claude

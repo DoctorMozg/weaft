@@ -1,0 +1,99 @@
+<!doctype html>
+<!--
+  README GIF: one subagent, three dialects. code-reviewer gets a tool allowlist on Claude Code,
+  a read-only flag on Cursor, and is skipped with a warning on AGENTS.md, which has no subagents.
+  Gold marks the capability lookup that picks each branch. Render: ./render.sh weaft-subagent
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>weaft subagent GIF</title>
+<link rel="stylesheet" href="kit/fonts.css">
+<link rel="stylesheet" href="kit/tokens.css">
+<link rel="stylesheet" href="video.css">
+<link rel="stylesheet" href="gif.css">
+<style>
+  .abs { position: absolute; }
+  .ln { font-family: var(--font-code); font-size: 28px; line-height: 42px; white-space: pre; }
+  .ln.dim { color: var(--ink-dim); }
+  .src { inset-inline: 0; box-sizing: border-box; padding: 16px 28px; display: flex; gap: 64px; }
+  .col { inline-size: 576px; box-sizing: border-box; padding: 16px 24px; block-size: 300px; }
+  .col .head { display: flex; align-items: center; gap: 16px; margin-block-end: 8px; }
+  .col .ln { font-size: 26px; line-height: 38px; white-space: normal; }
+  .cap { font-family: var(--font-code); font-size: 24px; line-height: 32px; color: var(--ink-dim); margin-block-end: 12px; }
+</style>
+</head>
+<body class="v-card">
+<div class="g-stage">
+  <div class="g-body" id="body">
+    <div class="g-box src abs" id="src" style="top:0">
+      <div>
+        <div class="ln dim">agents/code-reviewer.md</div>
+        <div class="ln">tools: [Read, Grep, Bash]</div>
+        <div class="ln">readonly: true</div>
+      </div>
+      <div>
+        <div class="ln" id="cond">{% if host.agent_supports_tools %}</div>
+        <div class="ln dim">{% elif host.agent_supports_readonly %}</div>
+      </div>
+    </div>
+
+    <div class="g-box col abs" id="c0" style="left:0;top:200px">
+      <div class="head"><span class="g-pin">claude-code</span><span class="g-status idle" id="s0"></span></div>
+      <div class="cap">agent_supports_tools: true</div>
+      <div class="ln">tools: [Read, Grep, Bash]</div>
+      <div class="ln">Use only these tools: Read, Grep, Bash.</div>
+    </div>
+    <div class="g-box col abs" id="c1" style="left:608px;top:200px">
+      <div class="head"><span class="g-pin">cursor</span><span class="g-status idle" id="s1"></span></div>
+      <div class="cap">agent_supports_readonly: true</div>
+      <div class="ln">readonly: true</div>
+      <div class="ln">You run in read-only mode; report findings without editing files.</div>
+    </div>
+    <div class="g-box col is-idle abs" id="c2" style="left:1216px;top:200px">
+      <div class="head"><span class="g-pin idle">agents-md</span><span class="g-status idle" id="s2"></span></div>
+      <div class="cap">subagent: drop</div>
+      <div class="ln" id="warn">warning[weaft::emit::dropped]: subagent `code-reviewer` skipped: host `agents-md` cannot represent its kind</div>
+    </div>
+
+    <div class="g-verdict abs" id="verdict" style="left:0;top:580px">Each host gets the guard it can enforce</div>
+  </div>
+</div>
+<script src="/__ffkit/ffkit-page.js"></script>
+<script src="stage.js"></script>
+<script src="gif.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const COLS = [
+  { at: 3.4, word: "Allowlist", cls: "ok" },
+  { at: 6.0, word: "Read-only", cls: "ok" },
+  { at: 8.4, word: "Skipped", cls: "warn" },
+];
+G.start({
+  cmd: "weaft build --manifest-path examples/quickstart",
+  duration: 13,
+  steps: [
+    { at: 0, caption: "One subagent, branching on host capabilities" },
+    { at: 3.4, caption: "Claude Code enforces a tool allowlist" },
+    { at: 6.0, caption: "Cursor has no allowlist, so it runs read-only" },
+    { at: 8.4, caption: "AGENTS.md has no subagents: skipped with a warning" },
+  ],
+  render(t) {
+    const { show } = G;
+    show($("src"), t, 0.6);
+    $("cond").closest(".g-box").classList.toggle("is-turn", t >= 1.4 && t < 10.4);
+    COLS.forEach((c, i) => {
+      show($("c" + i), t, c.at);
+      const s = $("s" + i);
+      const on = t >= c.at + 0.6;
+      s.textContent = on ? c.word : "";
+      s.className = "g-status " + (on ? c.cls : "idle");
+      s.style.opacity = on ? 1 : 0;
+    });
+    show($("warn"), t, 9.0);
+    show($("verdict"), t, 10.6);
+  },
+});
+</script>
+</body>
+</html>

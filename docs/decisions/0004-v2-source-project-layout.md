@@ -90,3 +90,7 @@ override, and keep singleton configuration in `weaft.yaml`**.
 - Migrated to mz-gov format on 2026-05-31 by `gov-artifact-writer` (`claude-sonnet-4-6`)
   from the govctl record `ADR-0004`; the provenance `timestamp` and `human_signoff`
   preserve the original 2026-05-30 decision and approval.
+
+## Amendment (2026-12-10)
+
+Amended by [ADR-0012](0012-plugin-collections.md): Manifest singletons may also come from a plugin's `plugin.yaml` in collection mode (`settings`, `mcp_servers`), synthesized per plugin (item 7).

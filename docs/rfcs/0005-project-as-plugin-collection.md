@@ -1,6 +1,6 @@
 # RFD-0005: Project-as-plugin-collection — one project, multiple named plugins
 
-**Status**: prediscussion
+**Status**: committed (resolved by [ADR-0012](../decisions/0012-plugin-collections.md), 2026-12-10)
 **Authors**: Stanislav Gonorovskii (drmozg)
 **Created**: 2026-06-21
 
@@ -480,9 +480,12 @@ This is a **mixed-door decision** — each surface must be classified separately
   everything else is ignored with a debug log"). Raw directory names fed as plugin
   identifiers must be validated against a normalization-collision rule (same logical name
   after case/separator normalization = error, not last-wins).
-- **All other determinations**: `<to be resolved — Q1, Q3, Q_SF, and host-discovery
-  verification (see Flag §2) are blocking gates; Q2, Q4, Q5, Q6, Q7, Q_FRAG must resolve
-  before implementation closes>`
+- **All other determinations**: resolved. Q1 by ADR-0009, Q3 by ADR-0010; Proposal B2,
+  Q2, Q4, Q5, Q6, Q7, Q_SF and Q_FRAG by
+  [ADR-0012](../decisions/0012-plugin-collections.md) (2026-12-10). The collision check
+  above is refined there (item 11): logical `(plugin, kind, name)` identity plus a
+  final-path check. Host-discovery verification remains a gate before ADR-0012 item 9
+  (path widening) ships.
 
 ---
 
@@ -494,7 +497,7 @@ timestamp: 2026-06-21T00:00:00Z
 agent: gov-artifact-writer
 model: claude-sonnet-4-6
 trigger: user-prompt
-status: prediscussion
+status: committed
 human_signoff: drmozg 2026-06-21
 <!-- mz-gov:agdr end -->
 

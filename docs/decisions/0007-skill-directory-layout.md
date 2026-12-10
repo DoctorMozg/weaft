@@ -293,3 +293,7 @@ flat-skill backward compat without a two-root fallback or reserved-prefix magic.
 - **Criticals resolved**: 4 (minijinja two-root loader, `add_template` vs `add_template_owned`, `unused::check` false-positive, Option B / Option A collapse)
 - **Human sign-off**: drmozg, 2026-06-09
 - **Implemented**: 2026-06-13 — all 14 spec points shipped on branch `claude/weaft-v0-1-spec-pKbqm`; 23 unit tests + 5 CLI integration tests green; 8 committed snapshots unchanged.
+
+## Amendment (2026-12-10)
+
+Amended by [ADR-0012](0012-plugin-collections.md): With two or more plugins, every non-merged output path, skill assets included, gains a `plugins/<plugin>/` segment after `dist/<host>/` (item 9). Plugin directories reuse this ADR's directory-as-identity rule.

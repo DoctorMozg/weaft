@@ -377,3 +377,7 @@ A doc section for adopters consolidating projects: move each project's sources t
 - **Discuss iterations**: 2 (heavy panel: 4 critics + synthesizer). Iteration 1 FAIL
   (11 Critical), iteration 2 PASS (0 Critical).
 - **Human sign-off**: drmozg, 2026-12-10 (all [proposed] items approved; Q4 (i) kept).
+
+## Amendment (2026-12-10)
+
+Amended by [ADR-0013](0013-plugin-packages.md) after the per-host research answered precondition (b) "no" for every host. Q4 (i) → (ii): every collection project, one plugin included, emits real per-host packages (plugin layout + manifest + per-host marketplace index) at `dist/<host>/plugins/<plugin>/`; this replaces item 9's layout rule. Item 10's fences now appear in every collection. Item 2's name rule narrows to kebab-case; item 6's `plugin.yaml` keys gain typed metadata and lose `settings`; item 7's settings move to project scope; item 11's gate adds the cross-plugin clash error. The release-gating section is replaced by ADR-0013 item 13 (`plugins_dir:` is a parse error in default builds). The "one-plugin collection equals the flat project" consequence and confirmation no longer hold.

@@ -93,4 +93,4 @@ override, and keep singleton configuration in `weaft.yaml`**.
 
 ## Amendment (2026-12-10)
 
-Amended by [ADR-0012](0012-plugin-collections.md): Manifest singletons may also come from a plugin's `plugin.yaml` in collection mode (`settings`, `mcp_servers`), synthesized per plugin (item 7).
+Amended by [ADR-0012](0012-plugin-collections.md): Manifest singletons may also come from a plugin's `plugin.yaml` in collection mode (`settings`, `mcp_servers`), synthesized per plugin (item 7). [ADR-0013](0013-plugin-packages.md) item 9 narrows this: `settings` comes from `weaft.yaml` only and is emitted once at project scope; `mcp_servers` stays per plugin.

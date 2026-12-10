@@ -215,4 +215,4 @@ Branch: `claude/weaft-v0-1-spec-pKbqm` · Base commit: `79051fc`
 
 ## Amendment (2026-12-10)
 
-Amended by [ADR-0012](0012-plugin-collections.md): The collection-mode key is `plugins_dir:`. In collection mode, `settings` and `mcp_servers` singletons are synthesized per plugin rather than skipped (item 7); the `plugin` template variable falls back to the `plugin:` block in non-collection projects (item 8).
+Amended by [ADR-0012](0012-plugin-collections.md): The collection-mode key is `plugins_dir:`. In collection mode, `settings` and `mcp_servers` singletons are synthesized per plugin rather than skipped (item 7; [ADR-0013](0013-plugin-packages.md) item 9 moves `settings` back to `weaft.yaml` at project scope); the `plugin` template variable falls back to the `plugin:` block in non-collection projects (item 8).

@@ -296,4 +296,4 @@ flat-skill backward compat without a two-root fallback or reserved-prefix magic.
 
 ## Amendment (2026-12-10)
 
-Amended by [ADR-0012](0012-plugin-collections.md): With two or more plugins, every non-merged output path, skill assets included, gains a `plugins/<plugin>/` segment after `dist/<host>/` (item 9). Plugin directories reuse this ADR's directory-as-identity rule.
+Amended by [ADR-0012](0012-plugin-collections.md): In a collection project, every non-merged output path, skill assets included, gains a `plugins/<plugin>/` segment after `dist/<host>/` (item 9; [ADR-0013](0013-plugin-packages.md) items 1–4 make this apply whenever `plugins_dir:` is set and replace the project layout inside the segment with the host's plugin layout). Plugin directories reuse this ADR's directory-as-identity rule.

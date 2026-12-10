@@ -484,8 +484,10 @@ This is a **mixed-door decision** — each surface must be classified separately
   Q2, Q4, Q5, Q6, Q7, Q_SF and Q_FRAG by
   [ADR-0012](../decisions/0012-plugin-collections.md) (2026-12-10). The collision check
   above is refined there (item 11): logical `(plugin, kind, name)` identity plus a
-  final-path check. Host-discovery verification remains a gate before ADR-0012 item 9
-  (path widening) ships.
+  final-path check. Host-discovery verification answered "no" for every host; the
+  layout question is settled by [ADR-0013](../decisions/0013-plugin-packages.md)
+  (per-host packages, manifests and marketplace indexes), whose item 13 is now the release
+  gate.
 
 ---
 

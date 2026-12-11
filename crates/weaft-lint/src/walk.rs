@@ -101,10 +101,8 @@ pub fn collect(root: &Path, cwd: &Path, inputs: &[PathBuf]) -> Result<Vec<Checke
         } else if metadata.is_file() {
             let installed = root_spelling(root, &path, path.file_name(), &mut physical_root)?;
             let directory = installed.parent().unwrap_or(&installed);
-            let classification_root = checkout_boundary(root, directory)?
-                .or_else(|| markerless_host_root(directory))
-                .unwrap_or(directory);
-            scan.add_file(installed.clone(), InputFile::Explicit, classification_root)?;
+            let boundary = checkout_boundary(root, directory)?;
+            scan.add_file(installed.clone(), InputFile::Explicit, boundary)?;
         } else {
             return Err(ToolError::new(format!(
                 "input {} is not a regular file or directory",
@@ -218,7 +216,7 @@ struct Scan<'a> {
 
 /// Where a walk interprets installed paths and whether its start is inside a host layout.
 struct WalkScope<'a> {
-    classification_root: &'a Path,
+    boundary: Option<&'a Path>,
     inside_host: bool,
 }
 
@@ -241,7 +239,7 @@ impl Scan<'_> {
                         pending.push((path, inside_host));
                     }
                 } else if let Some(input) = walked_file(file_type) {
-                    self.add_file(path, input, scope.classification_root)?;
+                    self.add_file(path, input, scope.boundary)?;
                 }
             }
         }
@@ -253,12 +251,15 @@ impl Scan<'_> {
         &mut self,
         abs: PathBuf,
         input: InputFile,
-        classification_root: &Path,
+        boundary: Option<&Path>,
     ) -> Result<(), ToolError> {
         let relative = relative_path(self.root, &abs)?;
         let rel = slash_path(&relative);
-        let entry =
-            relative_suffix(&abs, classification_root).and_then(|path| classify(&slash_path(path)));
+        let classification_root = self.classification_root(&abs, boundary);
+        let entry = match relative_suffix(&abs, classification_root) {
+            Some(path) => classify(&slash_path(path)),
+            None => classify(&rel),
+        };
         if entry.is_none() && !matches!(input, InputFile::Explicit) {
             return Ok(());
         }
@@ -274,6 +275,24 @@ impl Scan<'_> {
 
         self.files.entry(rel).or_insert(Candidate { abs, entry });
         Ok(())
+    }
+
+    /// Choose the same installed layout regardless of which input reached the file.
+    fn classification_root<'a>(&'a self, file: &'a Path, boundary: Option<&'a Path>) -> &'a Path {
+        if let Some(checkout) = boundary {
+            if relative_suffix(file, self.root).is_some()
+                && relative_suffix(self.root, checkout).is_some()
+            {
+                return self.root;
+            }
+            return checkout;
+        }
+        if relative_suffix(file, self.root).is_some() {
+            return self.root;
+        }
+        file.parent()
+            .and_then(markerless_host_root)
+            .unwrap_or(self.root)
     }
 }
 
@@ -305,8 +324,12 @@ fn markerless_host_root(start: &Path) -> Option<&Path> {
         return start.parent();
     }
     for (child, parent) in start.ancestors().zip(start.ancestors().skip(1)) {
-        let host_dir = parent.file_name()?.to_str()?;
-        let layout_dir = child.file_name()?.to_str()?;
+        let host_dir = parent.file_name().filter(|name| is_host_dir(name));
+        let layout_dir = child.file_name().and_then(OsStr::to_str);
+        let (Some(host_dir), Some(layout_dir)) = (host_dir.and_then(OsStr::to_str), layout_dir)
+        else {
+            continue;
+        };
         if TABLE.iter().any(|entry| {
             let mut parts = entry.pattern.split('/');
             parts.next() == Some(host_dir)
@@ -322,10 +345,9 @@ fn markerless_host_root(start: &Path) -> Option<&Path> {
 /// Preserve checkout boundaries for pruning and classification, independent of report paths.
 fn start_scope<'a>(root: &Path, start: &'a Path) -> Result<Option<WalkScope<'a>>, ToolError> {
     let Some(boundary) = checkout_boundary(root, start)? else {
-        let host_root = markerless_host_root(start);
         return Ok(Some(WalkScope {
-            classification_root: host_root.unwrap_or(start),
-            inside_host: host_root.is_some(),
+            boundary: None,
+            inside_host: markerless_host_root(start).is_some(),
         }));
     };
     let ancestors: Vec<_> = start
@@ -340,7 +362,7 @@ fn start_scope<'a>(root: &Path, start: &'a Path) -> Result<Option<WalkScope<'a>>
         inside_host = scope;
     }
     Ok(Some(WalkScope {
-        classification_root: boundary,
+        boundary: Some(boundary),
         inside_host,
     }))
 }
@@ -595,6 +617,63 @@ mod tests {
         .unwrap();
         assert_eq!(ctx.files.len(), 2);
         assert_eq!(ctx.files[1].kind, FileKind::Prompt);
+    }
+
+    #[test]
+    fn overlapping_inputs_use_the_invocation_root_for_its_files() {
+        let tree = Tree::new();
+        tree.git_dir(".");
+        let selected = ".claude/agents/sub";
+        let file = ".claude/agents/sub/a.md";
+        tree.file(file, BODY);
+
+        for inputs in [[".", file], [file, "."]] {
+            let mut opts = options(&inputs);
+            opts.root = Some(selected.into());
+            let ctx = build_context(&opts, tree.path()).unwrap();
+            assert!(ctx.hosts.is_empty());
+            assert_eq!(ctx.files.len(), 1);
+            assert_eq!(ctx.files[0].kind, FileKind::Prompt);
+            assert_eq!(ctx.files[0].rel, "a.md");
+        }
+    }
+
+    #[test]
+    fn overlapping_markerless_inputs_use_the_installed_layout() {
+        let tree = Tree::new();
+        tree.git_dir("caller");
+        tree.file("external/.claude/agents/pkg/.cursor/agents/a.md", BODY);
+        let directory = "../external/.claude/agents";
+        let file = "../external/.claude/agents/pkg/.cursor/agents/a.md";
+
+        for inputs in [[directory, file], [file, directory]] {
+            let ctx = build_context(&options(&inputs), &tree.path().join("caller")).unwrap();
+            assert_eq!(ctx.hosts, BTreeSet::from(["cursor"]));
+            assert_eq!(ctx.files.len(), 1);
+            assert_eq!(ctx.files[0].kind, FileKind::CursorAgent);
+        }
+    }
+
+    #[test]
+    fn overlapping_markerless_inputs_do_not_change_claude_memory_readers() {
+        let tree = Tree::new();
+        tree.git_dir("caller");
+        tree.file("external/pkg/CLAUDE.md", BODY);
+        tree.file("external/.opencode/agent/a.md", BODY);
+        let directory = "../external";
+        let file = "../external/pkg/CLAUDE.md";
+
+        for inputs in [[directory, file], [file, directory]] {
+            let ctx = build_context(&options(&inputs), &tree.path().join("caller")).unwrap();
+            assert!(ctx.hosts.contains("opencode"));
+            let memory = ctx
+                .files
+                .iter()
+                .find(|candidate| candidate.rel == file)
+                .unwrap();
+            assert_eq!(memory.kind, FileKind::ClaudeMemory);
+            assert!(!ctx.host_reads("opencode", memory));
+        }
     }
 
     #[test]

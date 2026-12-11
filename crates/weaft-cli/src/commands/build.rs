@@ -1,13 +1,14 @@
 //! `weaft build` — compile skills and subagents to host-specific files under `dist/`.
 
 use super::{report, write_file};
-use miette::IntoDiagnostic;
+use miette::{IntoDiagnostic, WrapErr};
 use std::collections::BTreeMap;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use weaft_core::compile;
 use weaft_core::diag::{Diagnostic, WeftError};
-use weaft_core::ir::Project;
+use weaft_core::ir::{Artifact, Project};
 use weaft_core::params::{self, ParamValues};
 use weaft_core::pipeline::emit::EmittedSpec;
 use weaft_core::pipeline::map::map_fields;
@@ -16,7 +17,10 @@ use weaft_core::{fs, lint};
 use weaft_hosts::budget::{Budget, BudgetSeverity, BudgetUnit};
 use weaft_hosts::capability::{self, Disposition};
 use weaft_hosts::rules;
-use weaft_targets::{EmittedFile, Target, serialize, target_by_id};
+use weaft_hosts::sourcemap::{
+    SourceEntry, SourceMap, SourceMapFile, VERSION, fnv1a64_hex, sidecar_path,
+};
+use weaft_targets::{ArtifactEmission, Target, serialize, target_by_id};
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -29,6 +33,9 @@ pub struct Args {
     /// Override a declared parameter, repeatable: `--param key=value`.
     #[arg(long = "param", value_name = "KEY=VALUE")]
     pub params: Vec<String>,
+    /// Write source maps alongside host directories (unstable).
+    #[arg(long)]
+    pub sourcemap: bool,
 }
 
 pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
@@ -46,16 +53,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
         // Drive the single merge stage so the hard-byte check fires on real builds.
         let (merged, merge_diags) = merge_and_check(tagged);
         all_diags.extend(merge_diags);
-
-        let target_dir = args.out.join(target.id());
-        for (relative, contents) in merged {
-            write_file(&target_dir, &relative, &contents)?;
-            total_files += 1;
-        }
-
-        if target.capabilities().supports_assets {
-            total_files += copy_assets(&project, *target, &target_dir)?;
-        }
+        total_files += write_target(&project, *target, args, merged)?;
     }
 
     let tally = report(&all_diags);
@@ -70,6 +68,60 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     } else {
         ExitCode::SUCCESS
     })
+}
+
+/// Invalidate the old map before writing, and publish the new one after copying assets.
+fn write_target(
+    project: &Project,
+    target: &dyn Target,
+    args: &Args,
+    mut merged: BTreeMap<PathBuf, MergedFile>,
+) -> miette::Result<usize> {
+    let relative_sidecar = sidecar_path(Path::new(""), target.id());
+    let sidecar = args.out.join(&relative_sidecar);
+    remove_sidecar(&sidecar)?;
+
+    let target_dir = args.out.join(target.id());
+    for (relative, file) in &merged {
+        write_file(&target_dir, relative, &file.contents)?;
+    }
+
+    let emitted = merged.len();
+    let copied = if target.capabilities().supports_assets {
+        copy_assets(project, target, &target_dir, &mut merged)?
+    } else {
+        0
+    };
+
+    if args.sourcemap && emitted != 0 {
+        let map = SourceMap {
+            version: VERSION,
+            files: merged
+                .into_iter()
+                .map(|(path, file)| SourceMapFile {
+                    path: normalize_separators(&path),
+                    fnv1a64: fnv1a64_hex(&file.contents),
+                    sources: file.sources,
+                })
+                .collect(),
+        };
+        write_file(&args.out, &relative_sidecar, map.to_json().as_bytes())
+            .wrap_err_with(|| format!("writing source map {}", sidecar.display()))?;
+    }
+
+    Ok(emitted + copied)
+}
+
+/// A fresh output tree has no sidecar to invalidate.
+fn remove_sidecar(path: &Path) -> miette::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            Ok(())
+        },
+        result => result
+            .into_diagnostic()
+            .wrap_err_with(|| format!("removing source map {}", path.display())),
+    }
 }
 
 /// Resolve declared parameters against `--param` overrides.
@@ -118,9 +170,13 @@ pub(crate) fn project_targets(project: &Project) -> Vec<&'static dyn Target> {
         .collect()
 }
 
-/// A merge-ready emitted item: the framed spec plus the per-path budget and host id the
-/// hard-byte check needs (so [`merge_and_check`] never re-enters the capability matrix).
-pub(crate) type TaggedSpec = (EmittedSpec, Option<Budget>, &'static str);
+/// An emitted spec with its source and the budget assigned to its output path.
+pub(crate) struct TaggedSpec {
+    spec: EmittedSpec,
+    budget: Option<Budget>,
+    host_id: &'static str,
+    source: SourceEntry,
+}
 
 /// The generic v2 pipeline driver: drive resolve → render → map → serialize → emit over every
 /// artifact for one target (ADR-0001).
@@ -140,7 +196,7 @@ pub fn compile_target(
     params: &ParamValues,
 ) -> miette::Result<(Vec<TaggedSpec>, Vec<Diagnostic>)> {
     let host = target.capabilities();
-    let mut files: Vec<EmittedFile> = Vec::new();
+    let mut files = Vec::new();
     let mut diags: Vec<Diagnostic> = Vec::new();
     // Budget + host id keyed by normalized emit path: path-scoped metadata that survives any
     // reordering `post_emit` might do, mirroring how `merge_and_check` keys budgets by path.
@@ -165,14 +221,17 @@ pub fn compile_target(
         path_meta
             .entry(key)
             .or_insert((resolved.cell.budget, host.id));
-        files.push(file);
+        files.push(ArtifactEmission {
+            file,
+            source: source_entry(artifact, &project.root)?,
+        });
     }
 
     target.post_emit(&mut files);
 
     let tagged = files
         .into_iter()
-        .map(|file| {
+        .map(|ArtifactEmission { file, source }| {
             let key = normalize_separators(&file.relative_path);
             let (budget, host_id) = path_meta.get(&key).copied().unwrap_or((None, ""));
             // EmittedFile contents are built from a String (text/section/emit_artifact), so the
@@ -180,25 +239,52 @@ pub fn compile_target(
             let contents = String::from_utf8(file.contents).expect(
                 "emitted files are rendered UTF-8 text (built from String, never raw bytes)",
             );
-            (
-                EmittedSpec {
+            TaggedSpec {
+                spec: EmittedSpec {
                     relative_path: file.relative_path,
                     contents,
                     merge: file.concatenate,
                 },
                 budget,
                 host_id,
-            )
+                source,
+            }
         })
         .collect();
 
     Ok((tagged, diags))
 }
 
+/// Resolve parser paths against the manifest directory, including synthetic singleton paths.
+fn source_entry(artifact: &Artifact, project_root: &Path) -> miette::Result<SourceEntry> {
+    let name = &artifact.frontmatter.name;
+    let sentinel = format!("<manifest:{name}>");
+    let relative = if artifact.source_path == Path::new(&sentinel) {
+        Path::new("weaft.yaml")
+    } else {
+        artifact
+            .source_path
+            .strip_prefix(project_root)
+            .into_diagnostic()
+            .wrap_err_with(|| {
+                format!(
+                    "making source path {} relative to {}",
+                    artifact.source_path.display(),
+                    project_root.display(),
+                )
+            })?
+    };
+    Ok(SourceEntry {
+        artifact: name.clone(),
+        kind: artifact.kind.serde_name().to_owned(),
+        source_path: normalize_separators(relative),
+    })
+}
+
 /// The matrix-driven drop warning for a present `(artifact, host)` pair whose cell is `Drop`.
 /// Replaces the v1 hardcoded backend skip (e.g. agents-md subagents) with one generic, data-driven
 /// diagnostic naming both the artifact and the host (C-SUPPORT-DISPOSITION).
-fn drop_warning(artifact: &weaft_core::ir::Artifact, host_id: &str) -> Diagnostic {
+fn drop_warning(artifact: &Artifact, host_id: &str) -> Diagnostic {
     Diagnostic::warning(
         &rules::WLC001,
         format!(
@@ -208,6 +294,12 @@ fn drop_warning(artifact: &weaft_core::ir::Artifact, host_id: &str) -> Diagnosti
         ),
     )
     .with_artifact(artifact.kind, &artifact.frontmatter.name)
+}
+
+/// The bytes build writes and the sources that contributed to those bytes.
+pub(crate) struct MergedFile {
+    pub(crate) contents: Vec<u8>,
+    sources: Vec<SourceEntry>,
 }
 
 /// The merge stage — deterministic concatenation + hard-byte enforcement.
@@ -225,16 +317,20 @@ fn drop_warning(artifact: &weaft_core::ir::Artifact, host_id: &str) -> Diagnosti
 /// 3. *After* merging, each final path's hard-byte budget (`Bytes` + `Hard`) is checked against
 ///    the final size; an overflow yields a blocking error naming the host and warning of silent
 ///    truncation. The over-budget file is still produced — the check reports, it does not drop.
-pub fn merge_and_check(
-    items: Vec<(EmittedSpec, Option<Budget>, &'static str)>,
-) -> (BTreeMap<PathBuf, Vec<u8>>, Vec<Diagnostic>) {
+pub fn merge_and_check(items: Vec<TaggedSpec>) -> (BTreeMap<PathBuf, MergedFile>, Vec<Diagnostic>) {
     // Group on the normalized forward-slash path string so two specs that differ only in
     // separator style still merge into one entry. Insertion order is preserved within a path so
     // sections concatenate in emit order; the final BTreeMap re-sorts paths deterministically.
-    let mut merged: BTreeMap<String, String> = BTreeMap::new();
+    let mut merged: BTreeMap<String, (String, Vec<SourceEntry>)> = BTreeMap::new();
     let mut path_meta: BTreeMap<String, (Option<Budget>, &'static str)> = BTreeMap::new();
 
-    for (spec, budget, host_id) in items {
+    for TaggedSpec {
+        spec,
+        budget,
+        host_id,
+        source,
+    } in items
+    {
         let key = normalize_separators(&spec.relative_path);
 
         // All specs sharing a merged path come from the same (host, kind) cell, so they carry the
@@ -249,12 +345,13 @@ pub fn merge_and_check(
             .or_insert((budget, host_id));
 
         match merged.get_mut(&key) {
-            Some(existing) if spec.merge => {
-                existing.push('\n');
-                existing.push_str(&spec.contents);
+            Some((contents, sources)) if spec.merge => {
+                contents.push('\n');
+                contents.push_str(&spec.contents);
+                sources.push(source);
             },
             _ => {
-                merged.insert(key, spec.contents);
+                merged.insert(key, (spec.contents, vec![source]));
             },
         }
     }
@@ -262,12 +359,18 @@ pub fn merge_and_check(
     let mut diags = Vec::new();
     let out = merged
         .into_iter()
-        .map(|(key, contents)| {
+        .map(|(key, (contents, sources))| {
             let contents = normalize_newlines(&contents);
             if let Some((Some(budget), host_id)) = path_meta.get(&key) {
                 check_hard_bytes(budget, contents.len(), &key, host_id, &mut diags);
             }
-            (PathBuf::from(key), contents.into_bytes())
+            (
+                PathBuf::from(key),
+                MergedFile {
+                    contents: contents.into_bytes(),
+                    sources,
+                },
+            )
         })
         .collect();
 
@@ -323,7 +426,12 @@ fn normalize_newlines(contents: &str) -> String {
 /// `SKILL.md` in. Only hosts whose skill cell bundles assets reach here (claude-code, codex); each
 /// host gets the assets in the right place — `skills/<name>/` for claude, `.agents/skills/<name>/`
 /// for codex — instead of a hardcoded `skills/<name>/` that misplaced codex's.
-fn copy_assets(project: &Project, target: &dyn Target, target_dir: &Path) -> miette::Result<usize> {
+fn copy_assets(
+    project: &Project,
+    target: &dyn Target,
+    target_dir: &Path,
+    merged: &mut BTreeMap<PathBuf, MergedFile>,
+) -> miette::Result<usize> {
     let assets = fs::list_assets(&project.root)?;
     if assets.is_empty() {
         return Ok(0);
@@ -339,14 +447,16 @@ fn copy_assets(project: &Project, target: &dyn Target, target_dir: &Path) -> mie
         if resolved.disposition == Disposition::Drop {
             continue;
         }
-        let skill_dir = target_dir.join(skill_asset_dir(&resolved, &skill.frontmatter.name));
+        let skill_dir = skill_asset_dir(&resolved, &skill.frontmatter.name);
         for asset in &assets {
             let bytes = fs::read_bytes(&asset.absolute)?;
-            let dest = skill_dir.join(&asset.relative);
+            let relative = skill_dir.join(&asset.relative);
+            let dest = target_dir.join(&relative);
             if let Some(parent) = dest.parent() {
                 std::fs::create_dir_all(parent).into_diagnostic()?;
             }
             std::fs::write(&dest, bytes).into_diagnostic()?;
+            merged.remove(&relative);
             count += 1;
         }
     }
@@ -367,20 +477,15 @@ fn skill_asset_dir(resolved: &Resolved, name: &str) -> PathBuf {
 
 /// `merge_and_check`: deterministic merge + hard-byte enforcement.
 ///
-/// Inline because `weaft-cli` is a binary-only crate (no `lib.rs`), so a `tests/` integration
-/// target cannot import `merge_and_check`.
-///
-/// Each input item is `(EmittedSpec, Option<Budget>, host_id)`: the budget is copied from the
-/// resolved cell so a `Bytes`+`Hard` budget applies to the *final* merged file without a matrix
-/// lookup (ADR-0005), and the host id lets the overflow diagnostic name the host and mention
-/// silent truncation. Items sharing a merged path carry the same budget and host.
+/// Inline because the CLI is a binary-only crate.
 #[cfg(test)]
 mod tests {
-    use super::merge_and_check;
+    use super::{TaggedSpec, merge_and_check};
     use std::path::{Path, PathBuf};
     use weaft_core::diag::Diagnostic;
     use weaft_core::pipeline::emit::EmittedSpec;
     use weaft_hosts::budget::{Budget, BudgetSeverity, BudgetUnit};
+    use weaft_hosts::sourcemap::SourceEntry;
 
     /// The one concrete hard-byte cell ADR-0005 requires: Codex's merged `AGENTS.md` silently
     /// truncates past ~32 KiB. Attached to a merged item, it drives the `merge_and_check` byte
@@ -401,16 +506,21 @@ mod tests {
         contents: &str,
         budget: Option<Budget>,
         host_id: &'static str,
-    ) -> (EmittedSpec, Option<Budget>, &'static str) {
-        (
-            EmittedSpec {
+    ) -> TaggedSpec {
+        TaggedSpec {
+            spec: EmittedSpec {
                 relative_path: PathBuf::from(path),
                 contents: contents.to_string(),
                 merge: true,
             },
             budget,
             host_id,
-        )
+            source: SourceEntry {
+                artifact: "demo".to_owned(),
+                kind: "instruction".to_owned(),
+                source_path: "instructions/demo.md".to_owned(),
+            },
+        }
     }
 
     /// A non-merging (standalone) spec — for paths that never concatenate.
@@ -419,10 +529,10 @@ mod tests {
         contents: &str,
         budget: Option<Budget>,
         host_id: &'static str,
-    ) -> (EmittedSpec, Option<Budget>, &'static str) {
-        let (mut spec, b, h) = item(path, contents, budget, host_id);
-        spec.merge = false;
-        (spec, b, h)
+    ) -> TaggedSpec {
+        let mut tagged = item(path, contents, budget, host_id);
+        tagged.spec.merge = false;
+        tagged
     }
 
     #[test]
@@ -440,7 +550,7 @@ mod tests {
             .get(Path::new("AGENTS.md"))
             .expect("the two sections must merge into one AGENTS.md entry");
         assert_eq!(
-            String::from_utf8(body.clone()).expect("merged AGENTS.md is utf-8"),
+            std::str::from_utf8(&body.contents).expect("merged AGENTS.md is utf-8"),
             "first section\nsecond section",
             "merged sections must join with exactly one newline (v1 merge parity)",
         );
@@ -477,7 +587,7 @@ mod tests {
             .get(Path::new("AGENTS.md"))
             .expect("the oversized instruction file is still merged (the check only reports)");
         assert_eq!(
-            body.len(),
+            body.contents.len(),
             40_000,
             "the final merged size is the body length the byte budget is checked against",
         );
@@ -571,7 +681,7 @@ mod tests {
         let body = merged
             .get(Path::new("skills/demo/SKILL.md"))
             .expect("the standalone file must be present in the merged map");
-        let text = String::from_utf8(body.clone()).expect("merged file is utf-8");
+        let text = std::str::from_utf8(&body.contents).expect("merged file is utf-8");
         assert!(
             !text.contains('\r'),
             "merge_and_check must normalize CRLF to LF; got carriage returns in: {text:?}",

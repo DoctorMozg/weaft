@@ -1,0 +1,18 @@
+[package]
+name = "weaft-hosts"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "AGPL-3.0-only"
+repository.workspace = true
+description = "Host capability registry shared by weaft and weaft-lint."
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }
+tiktoken-rs = { workspace = true }
+
+[dev-dependencies]
+serde_yaml_ng = { workspace = true }

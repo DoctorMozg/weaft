@@ -1,7 +1,7 @@
 //! Generic AGENTS.md backend.
 //!
 //! A thin shell since the v2 migration: the host's layout, format, and disposition are
-//! matrix data (`weaft_core::capability::AGENTS_MD`). Skills and instructions fold into a
+//! matrix data (`weaft_hosts::capability::AGENTS_MD`). Skills and instructions fold into a
 //! single root `AGENTS.md` as plain-Markdown sections (`merge=true`, no frontmatter);
 //! subagents resolve `Drop`, so the generic driver emits a warning and no file (the drop is
 //! matrix-driven now, not a hardcoded skip here).
@@ -16,9 +16,9 @@
 //! `hello` agents-md snapshot is pinned to.
 
 use crate::{EmittedFile, Target};
-use weaft_core::capability::{self, HostCapabilities};
 use weaft_core::pipeline::emit::emit;
-use weaft_core::serfmt::SerFormat;
+use weaft_hosts::capability::{self, HostCapabilities};
+use weaft_hosts::serfmt::SerFormat;
 
 pub struct AgentsMd;
 

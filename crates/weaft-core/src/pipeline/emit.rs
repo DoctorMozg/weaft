@@ -3,7 +3,7 @@
 //! `emit` is the sixth stage of the seven-stage pipeline (parse → resolve → render → map →
 //! serialize → **emit** → merge). It is a *pure* function of the resolved capability cell and
 //! the already-framed body: it substitutes `{name}` into the cell's
-//! [`crate::capability::Layout::path_template`] to compute the relative output path, copies the
+//! [`weaft_hosts::capability::Layout::path_template`] to compute the relative output path, copies the
 //! `merge` flag off the layout, and carries the framed contents through unchanged.
 //!
 //! It performs **no byte check** — at this stage no file has been merged yet, so the final size
@@ -20,7 +20,7 @@ use std::path::PathBuf;
 /// The output spec for one artifact: where it lands, what it contains, and whether it merges.
 ///
 /// Produced by [`emit`] purely from the resolved capability cell's
-/// [`crate::capability::Layout`] and the already-framed body. The downstream merge stage
+/// [`weaft_hosts::capability::Layout`] and the already-framed body. The downstream merge stage
 /// (`weaft-cli`'s `merge_and_check`) concatenates specs whose `merge` is `true` and that share a
 /// `relative_path`, and applies the hard-byte budget to the final merged bytes.
 #[derive(Debug, Clone)]
@@ -36,7 +36,7 @@ pub struct EmittedSpec {
 /// The pure `emit` stage: compute an artifact's [`EmittedSpec`] from its resolved cell.
 ///
 /// The relative path comes *only* from the cell's
-/// [`crate::capability::Layout::path_template`] with `{name}` substituted by `name` — never a
+/// [`weaft_hosts::capability::Layout::path_template`] with `{name}` substituted by `name` — never a
 /// hardcoded `format!` (C-CAPABILITY-MATRIX). The `merge` flag is copied off the layout, and the
 /// `framed` body is carried through unchanged. This function is pure: no I/O and no byte check
 /// (no file has been merged yet, so the final size is unknown — that enforcement lives downstream
@@ -57,12 +57,12 @@ pub fn emit(resolved: &Resolved, name: &str, framed: String) -> EmittedSpec {
 #[cfg(test)]
 mod tests {
     use super::{EmittedSpec, emit};
-    use crate::capability;
     use crate::ir::{Artifact, ArtifactMeta, Targets};
-    use crate::kind::ArtifactKind;
     use crate::pipeline::resolve::{Resolved, resolve};
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
+    use weaft_hosts::capability;
+    use weaft_hosts::kind::ArtifactKind;
 
     /// A bare file-backed artifact of `kind` named `name`. `emit` reads only the name (for path
     /// templating); the rest of the frontmatter is irrelevant to a pure path/spec computation.

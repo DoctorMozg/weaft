@@ -15,6 +15,7 @@ name = "weaft"
 path = "src/main.rs"
 
 [dependencies]
+weaft-hosts = { workspace = true }
 weaft-core = { workspace = true }
 weaft-targets = { workspace = true }
 miette = { workspace = true }

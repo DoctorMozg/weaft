@@ -4,7 +4,7 @@ use super::write_file;
 use miette::{IntoDiagnostic, miette};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use weaft_core::capability;
+use weaft_hosts::capability;
 
 #[derive(clap::Args)]
 pub struct Args {

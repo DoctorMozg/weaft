@@ -273,17 +273,18 @@ fn read_children(directory: &Path) -> Result<Vec<DirEntry>, ToolError> {
 
 /// Resolve the scope of an explicitly named directory without inheriting above its checkout.
 fn start_scope(root: &Path, start: &Path) -> Result<Option<bool>, ToolError> {
-    let within_root = relative_suffix(start, root).is_some();
+    let mut bounded = false;
     let mut ancestors = Vec::new();
     for directory in start.ancestors() {
         if relative_suffix(directory, root).is_some_and(|suffix| suffix.as_os_str().is_empty())
             || has_git_marker(directory)?
         {
+            bounded = true;
             break;
         }
         ancestors.push(directory);
     }
-    if !within_root {
+    if !bounded {
         return Ok(Some(
             ancestors
                 .iter()

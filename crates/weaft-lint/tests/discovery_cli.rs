@@ -127,12 +127,39 @@ fn explicitly_named_subdirectory_of_nested_checkout_is_walked() {
     tree.git_dir("checkout/sub/nested");
     tree.file("checkout/sub/nested/AGENTS.md", [0xff]);
 
-    tree.cmd().arg("--allow-empty").assert().success();
+    tree.cmd()
+        .arg("--allow-empty")
+        .assert()
+        .success()
+        .stdout("0 files checked, no issues\n");
     tree.cmd()
         .arg("checkout/sub")
         .assert()
         .success()
         .stdout("1 file checked, no issues\n");
+}
+
+#[test]
+fn external_checkout_paths_respect_ancestor_exclusions() {
+    let tree = Tree::new();
+    tree.git_dir("caller");
+    tree.git_dir("other");
+    tree.file("other/dist/pkg/AGENTS.md", "# Excluded\n");
+    tree.file("other/.git/AGENTS.md", "# Git metadata\n");
+    tree.file("other/dist/.claude/skills/example/SKILL.md", "# Excluded\n");
+
+    for path in [
+        "../other/dist/pkg",
+        "../other/.git",
+        "../other/dist/.claude",
+    ] {
+        tree.cmd()
+            .current_dir(tree.path().join("caller"))
+            .args(["--allow-empty", path])
+            .assert()
+            .success()
+            .stdout("0 files checked, no issues\n");
+    }
 }
 
 #[test]

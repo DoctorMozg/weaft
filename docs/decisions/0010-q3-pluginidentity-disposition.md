@@ -27,7 +27,7 @@ as a blocking gate:
 
 `PluginIdentity` currently occupies three positions in the codebase:
 
-1. **Public re-export** at `lib.rs:26` — part of the published `weaft-core` crate API.
+1. **Public re-export** at `lib.rs:20` [line moved with ADR-0011's extraction] — part of the published `weaft-core` crate API.
 2. **Live parse consumer** at `parse.rs:85-96` (`singleton_artifacts`) — when
    `ProjectInfo.plugin` is `Some`, the type is re-serialized to a `serde_yaml_ng::Value`
    and pushed as an `ArtifactKind::Plugin` singleton into the artifact vec.
@@ -100,7 +100,7 @@ users who write both `plugin:` and `plugins:` in the same manifest (even experim
 ### Option B — Delete `PluginIdentity`
 
 Remove the type, the `ProjectInfo.plugin` field, the `parse.rs:85-96` singleton path, and
-the `lib.rs:26` re-export. The `ArtifactKind::Plugin` slot becomes a dead index with no
+the `lib.rs:20` re-export. The `ArtifactKind::Plugin` slot becomes a dead index with no
 producer.
 
 **Pros**: clean slate for the collection model; no legacy type to reason about.  
@@ -172,7 +172,7 @@ if stricter enforcement is warranted.
 
 - `PluginIdentity`, `ProjectInfo.plugin`, `parse.rs:85-96` singleton path, and
   `ArtifactKind::Plugin` are all **unchanged**.
-- The `lib.rs:26` public re-export of `PluginIdentity` is **unchanged**.
+- The `lib.rs:20` public re-export of `PluginIdentity` is **unchanged**.
 - `ArtifactKind::Plugin` is currently a `drop_cell` on all shipped targets (`capability.rs`
   — claude-code, cursor, agents-md); Option C's single-plugin-mode behavior therefore
   produces no visible emit output. The blast radius of this decision is intra-core only.

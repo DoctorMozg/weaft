@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "path": "skills/safe-deleter/SKILL.md",
+      "fnv1a64": "85944171f73967e8",
+      "sources": [
+        {
+          "artifact": "safe-deleter",
+          "kind": "skill",
+          "source_path": "skills/safe-deleter/SKILL.md"
+        }
+      ]
+    },
+    {
+      "path": "AGENTS.md",
+      "fnv1a64": "af63dc4c8601ec8c",
+      "sources": [
+        {
+          "artifact": "workspace",
+          "kind": "instruction",
+          "source_path": "instructions/workspace.md"
+        },
+        {
+          "artifact": "style",
+          "kind": "instruction",
+          "source_path": "instructions/style.md"
+        }
+      ]
+    }
+  ]
+}

@@ -10,6 +10,10 @@ tools:
 - Grep
 - Bash
 model: inherit
+disallowedTools:
+- Write
+- Edit
+- NotebookEdit
 ---
 
 You are an expert code reviewer for quickstart, focused on correctness.

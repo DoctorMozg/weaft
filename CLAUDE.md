@@ -80,6 +80,7 @@ matrix as data.
     `agents/`, `instructions/`, `commands/`, `hooks/`); `mcp_servers`, `settings`, `plugin`
     and `ignore` are manifest-only singletons in `weaft.yaml`. Adding a kind is an ADR.
   - `budget.rs` defines token and byte budgets with soft or hard severity (ADR-0005).
+  - `rules.rs` is the `WL` rule registry. It defines IDs, names, and strict-mode escalation.
   - `tokens.rs` counts tokens. `serfmt.rs` defines serialization formats.
 - **`weaft-core`**: the compiler library.
   - `ir.rs`: `Project { info, artifacts, root }` holds one kind-tagged `Vec<Artifact>`.
@@ -96,7 +97,9 @@ matrix as data.
     host-keyed fields via `field_map` + `FieldTransformSet`), and `emit` (path from the
     layout template).
   - `lint/`: passes aggregated by `run()`: `required`, `targets`, `unused`, `budget`,
-    `layout`, `ask_user`.
+    `layout`, `ask_user`, `tools`. Findings carry `WL` rule IDs through typed `&'static Rule`
+    handles from `crates/weaft-hosts/src/rules.rs`. `--strict` upgrades warnings according to
+    each rule's `escalates` column.
   - also `params.rs`, `diag.rs`, `fs.rs`.
 - **`weaft-targets`**: the `Target` trait (`id`, `capabilities`, `field_transforms`,
   `emit_artifact`, `post_emit`) with one backend per host. Backends receive the

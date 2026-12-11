@@ -27,7 +27,7 @@ const EXPECTED_CODEX_V1: &str = r#"{
     },
     {
       "path": "AGENTS.md",
-      "fnv1a64": "138ba387fdc7ad4a",
+      "fnv1a64": "eb0f5a9748916cb1",
       "sources": [
         {
           "artifact": "a",
@@ -229,6 +229,13 @@ fn build_maps_each_emitted_file_including_merged_instructions() {
         .success()
         .stderr(predicate::str::contains("built 4 file(s) for 2 target(s)"));
 
+    let agents_size = fs::metadata(out.0.join("codex/AGENTS.md")).unwrap().len();
+    // The downstream linter fixture warns at 4 KiB without failing the compiler's hard cap.
+    assert!(
+        (4 * 1024 + 1..=32 * 1024).contains(&agents_size),
+        "expected Codex AGENTS.md between the configured linter limit and compiler cap, got {agents_size} bytes"
+    );
+
     let other_out = TestDir::new();
     build(&fixture(), &other_out.0)
         .arg("--sourcemap")
@@ -387,13 +394,18 @@ fn plain_build_matches_the_existing_output_tree() {
         .success()
         .stderr(predicate::str::contains("built 4 file(s) for 2 target(s)"));
 
-    let instructions = "Run the relevant checks before sharing changes.\nKeep each change focused on the requested behavior.";
+    let [first, second] = [
+        include_str!("fixtures/sourcemap/instructions/a.md"),
+        include_str!("fixtures/sourcemap/instructions/b.md"),
+    ]
+    .map(|source| source.split_once("\n---\n").unwrap().1.trim_end());
+    let instructions = format!("{first}\n{second}");
     let skill = "---\nname: s\ndescription: Summarize verification results.\n---\n\nList the checks and their results.";
     let expected = [
-        ("claude-code/CLAUDE.md", instructions),
+        ("claude-code/CLAUDE.md", instructions.as_str()),
         ("claude-code/skills/s/SKILL.md", skill),
         ("codex/.agents/skills/s/SKILL.md", skill),
-        ("codex/AGENTS.md", instructions),
+        ("codex/AGENTS.md", instructions.as_str()),
     ];
     assert!(!out.0.join(".weaft").exists());
     assert_eq!(paths_under(&out.0), expected.map(|(path, _)| path));

@@ -7,6 +7,7 @@
 use miette::SourceSpan;
 use std::path::PathBuf;
 use thiserror::Error;
+use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::{Owner, Rule};
 
 /// A hard error that aborts the current operation.
@@ -139,6 +140,13 @@ impl Severity {
     }
 }
 
+/// The kind and canonical name of the artifact a finding concerns.
+#[derive(Debug, Clone)]
+pub struct ArtifactRef {
+    pub kind: ArtifactKind,
+    pub name: String,
+}
+
 /// A single lint finding. Collected into a `Vec` and reported together.
 #[derive(Debug, Clone)]
 pub struct Diagnostic {
@@ -146,8 +154,10 @@ pub struct Diagnostic {
     pub severity: Severity,
     pub message: String,
     pub help: Option<String>,
-    /// Which artifact (skill/agent name or file) the finding concerns.
-    pub artifact: Option<String>,
+    pub artifact: Option<ArtifactRef>,
+    pub host: Option<String>,
+    /// File path for a finding whose displayed context is a location.
+    pub location: Option<String>,
 }
 
 impl Diagnostic {
@@ -168,6 +178,8 @@ impl Diagnostic {
             message,
             help: None,
             artifact: None,
+            host: None,
+            location: None,
         }
     }
 
@@ -182,12 +194,77 @@ impl Diagnostic {
     }
 
     #[must_use]
-    pub fn with_artifact(mut self, artifact: impl Into<String>) -> Self {
-        self.artifact = Some(artifact.into());
+    pub fn with_artifact(mut self, kind: ArtifactKind, name: impl Into<String>) -> Self {
+        debug_assert!(self.location.is_none());
+        self.artifact = Some(ArtifactRef {
+            kind,
+            name: name.into(),
+        });
         self
+    }
+
+    #[must_use]
+    pub fn with_host(mut self, host: impl Into<String>) -> Self {
+        self.host = Some(host.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_location(mut self, location: impl Into<String>) -> Self {
+        debug_assert!(self.artifact.is_none());
+        self.location = Some(location.into());
+        self
+    }
+
+    /// The parenthesized context appended to the diagnostic message.
+    pub fn display_context(&self) -> String {
+        debug_assert!(self.artifact.is_none() || self.location.is_none());
+        match (&self.artifact, &self.host, &self.location) {
+            (Some(artifact), Some(host), _) => format!(" ({} → {host})", artifact.name),
+            (Some(artifact), None, _) => format!(" ({})", artifact.name),
+            (None, _, Some(location)) => format!(" ({location})"),
+            (None, _, None) => String::new(),
+        }
     }
 
     pub fn is_error(&self) -> bool {
         self.severity == Severity::Error
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Diagnostic;
+    use weaft_hosts::kind::ArtifactKind;
+    use weaft_hosts::rules::{WLB001, WLB003, WLC001};
+
+    #[test]
+    fn displays_artifact_name() {
+        let diagnostic = Diagnostic::warning(&WLC001, "dropped")
+            .with_artifact(ArtifactKind::Settings, "settings");
+
+        assert_eq!(diagnostic.display_context(), " (settings)");
+        assert!(diagnostic.artifact.as_ref().is_some_and(|artifact| {
+            artifact.kind == ArtifactKind::Settings && artifact.name == "settings"
+        }));
+    }
+
+    #[test]
+    fn displays_artifact_name_and_host() {
+        let diagnostic = Diagnostic::warning(&WLB001, "over budget")
+            .with_artifact(ArtifactKind::Skill, "review")
+            .with_host("claude-code");
+
+        assert_eq!(diagnostic.display_context(), " (review → claude-code)");
+        assert_eq!(diagnostic.host.as_deref(), Some("claude-code"));
+    }
+
+    #[test]
+    fn displays_emitted_location_without_artifact() {
+        let diagnostic = Diagnostic::error(&WLB003, "over byte limit").with_location("AGENTS.md");
+
+        assert_eq!(diagnostic.display_context(), " (AGENTS.md)");
+        assert!(diagnostic.artifact.is_none());
+        assert_eq!(diagnostic.location.as_deref(), Some("AGENTS.md"));
     }
 }

@@ -3,6 +3,7 @@
 
 pub mod ask_user;
 pub mod budget;
+mod config;
 pub mod layout;
 mod represented;
 pub mod required;
@@ -17,7 +18,7 @@ use std::collections::BTreeSet;
 use weaft_hosts::capability::{self, FieldRule, FieldSource, HostCapabilities};
 use weaft_hosts::kind::ArtifactKind;
 
-/// Run every lint pass over a project. `strict` upgrades warnings for rules marked as escalating.
+/// Run the lint passes, apply strict escalation, then apply the manifest lint configuration.
 pub fn run(project: &Project, strict: bool) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     out.extend(required::check(project));
@@ -35,6 +36,7 @@ pub fn run(project: &Project, strict: bool) -> Vec<Diagnostic> {
             }
         }
     }
+    config::apply(project, &mut out);
     out
 }
 
@@ -189,6 +191,7 @@ mod layout_registration_tests {
                 mcp_servers: BTreeMap::new(),
                 ignore: Vec::new(),
                 plugin: None,
+                lint: None,
             },
             artifacts: Vec::new(),
             root,

@@ -22,7 +22,7 @@ pub(super) fn check(project: &Project) -> Vec<Diagnostic> {
             }
 
             let mut finding = Diagnostic::warning(&WLC005, format!("unknown field `{key}`"))
-                .with_artifact(artifact.frontmatter.name.clone());
+                .with_artifact(artifact.kind, &artifact.frontmatter.name);
             let supplied = host_supplies_field(artifact.kind, key);
             let suggestion = known
                 .iter()

@@ -189,7 +189,7 @@ Claude Code because it can still write.
 | `weaft init <name>` | scaffold a new project (`--target` repeatable, `--minimal`, `--path`) |
 | `weaft build` | compile every skill + subagent for every supported target into `dist/` (`--target`, `--out`) |
 | `weaft preview --target <id>` | render one target to stdout without writing files |
-| `weaft lint` | check required fields, targets, unused parameters, token budgets, and host capabilities (`--strict` fails on overflow) |
+| `weaft lint` | check required fields, targets, unused parameters, token budgets, and host capabilities (`--strict` fails on overflow). See [lint configuration](docs/src/lint-config.md) to silence advisory findings. |
 | `weaft tokens` | per-target token usage |
 | `weaft targets` | print the capability matrix |
 

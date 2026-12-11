@@ -21,13 +21,9 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
     let mut out = Vec::new();
 
     // Unknown target ids — hard errors — across the project and every artifact.
-    check_ids(&project.info.targets, "weaft.yaml", &mut out);
+    check_ids(&project.info.targets, None, &mut out);
     for artifact in &project.artifacts {
-        check_ids(
-            &artifact.frontmatter.targets,
-            &artifact.frontmatter.name,
-            &mut out,
-        );
+        check_ids(&artifact.frontmatter.targets, Some(artifact), &mut out);
     }
 
     // Disposition-driven drop warning, scoped to present artifacts: one warning per
@@ -59,7 +55,7 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
                         explicit,
                     ),
                 )
-                .with_artifact(artifact.frontmatter.name.clone()),
+                .with_artifact(artifact.kind, &artifact.frontmatter.name),
             );
         }
     }
@@ -77,38 +73,25 @@ fn drop_warning(artifact: &Artifact, host_id: &str) -> Diagnostic {
             artifact.frontmatter.name,
         ),
     )
-    .with_artifact(artifact.frontmatter.name.clone())
+    .with_artifact(artifact.kind, &artifact.frontmatter.name)
 }
 
-fn check_ids(targets: &Targets, artifact: &str, out: &mut Vec<Diagnostic>) {
-    for id in &targets.supported {
+/// Validate both declared targets and override keys, which build otherwise ignores when unknown.
+fn check_ids(targets: &Targets, artifact: Option<&Artifact>, out: &mut Vec<Diagnostic>) {
+    let ids = targets.supported.iter().map(|id| (id, "target"));
+    let overrides = targets.overrides.keys().map(|id| (id, "override target"));
+    for (id, label) in ids.chain(overrides) {
         if capability::by_id(id).is_none() {
-            out.push(
-                Diagnostic::error(&rules::WLF002, format!("unknown target id `{id}`"))
-                    .with_artifact(artifact.to_string())
-                    .with_help(format!(
-                        "known targets: {}",
-                        capability::known_ids().join(", ")
-                    )),
-            );
-        }
-    }
-    // Override keys are per-target customization blocks (`cursor: { ... }`) — they must also
-    // be valid target ids. An unknown override key is silently ignored at build time, causing
-    // the author's customizations to disappear without error.
-    for key in targets.overrides.keys() {
-        if capability::by_id(key).is_none() {
-            out.push(
-                Diagnostic::error(
-                    &rules::WLF002,
-                    format!("unknown override target id `{key}`"),
-                )
-                .with_artifact(artifact.to_string())
-                .with_help(format!(
-                    "known targets: {}",
-                    capability::known_ids().join(", ")
-                )),
-            );
+            let diagnostic =
+                Diagnostic::error(&rules::WLF002, format!("unknown {label} id `{id}`")).with_help(
+                    format!("known targets: {}", capability::known_ids().join(", ")),
+                );
+            out.push(match artifact {
+                Some(artifact) => {
+                    diagnostic.with_artifact(artifact.kind, &artifact.frontmatter.name)
+                },
+                None => diagnostic.with_location("weaft.yaml"),
+            });
         }
     }
 }
@@ -192,6 +175,7 @@ mod disposition_drop_tests {
                 mcp_servers: BTreeMap::new(),
                 ignore: Vec::new(),
                 plugin: None,
+                lint: None,
             },
             artifacts,
             root: PathBuf::from("/weaft-nonexistent-root"),
@@ -415,6 +399,7 @@ mod override_key_tests {
                 mcp_servers: BTreeMap::new(),
                 ignore: Vec::new(),
                 plugin: None,
+                lint: None,
             },
             artifacts,
             root: PathBuf::from("/weaft-nonexistent-root"),
@@ -531,6 +516,7 @@ mod empty_intersection_tests {
                 mcp_servers: BTreeMap::new(),
                 ignore: Vec::new(),
                 plugin: None,
+                lint: None,
             },
             artifacts,
             root: PathBuf::from("/weaft-nonexistent-root"),

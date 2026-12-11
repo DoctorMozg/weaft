@@ -23,7 +23,7 @@
 use crate::ir::{Artifact, SINGLETON_KEY};
 use crate::pipeline::resolve::Resolved;
 use serde_yaml_ng::Value;
-use weaft_hosts::capability::FieldSource;
+use weaft_hosts::capability::{FieldSource, FlagEmit};
 use weaft_hosts::kind::ArtifactKind;
 
 /// The ordered output of the `map` stage: `(emitted_key, value)` pairs in field-map order, ready
@@ -139,8 +139,8 @@ fn expand_singleton(artifact: &Artifact) -> MappedFields {
 /// Read a canonical field's value from the source its [`FieldSource`] names.
 ///
 /// `TargetOverride` reads `targets.<host>` then the key; `TopLevel("name")`/`("description")`
-/// read the structural fields; any other `TopLevel(key)` reads the flattened `fields` map. The
-/// value is cloned out so the result is owned and the stage stays pure.
+/// read the structural fields; any other `TopLevel(key)` reads the flattened `fields` map.
+/// `TopLevelFlag` emits its fixed value only for a YAML boolean `true`. Values are cloned out.
 fn read_canonical(artifact: &Artifact, host_id: &str, source: FieldSource) -> Option<Value> {
     match source {
         FieldSource::TargetOverride(key) => {
@@ -152,6 +152,16 @@ fn read_canonical(artifact: &Artifact, host_id: &str, source: FieldSource) -> Op
         },
         FieldSource::TopLevel(key) => artifact.frontmatter.fields.get(key).cloned(),
         FieldSource::Const { value, .. } => Some(Value::String(value.to_string())),
+        FieldSource::TopLevelFlag { key, emit } => match artifact.frontmatter.fields.get(key) {
+            Some(Value::Bool(true)) => Some(match emit {
+                FlagEmit::Bool(b) => Value::Bool(b),
+                FlagEmit::List(items) => items
+                    .iter()
+                    .map(|i| Value::String((*i).to_string()))
+                    .collect(),
+            }),
+            _ => None,
+        },
     }
 }
 
@@ -367,6 +377,79 @@ is_background: false
             Some("code-reviewer"),
             "subagent `name` is a top-level structural field and must map",
         );
+    }
+
+    /// Map a claude-code subagent built from `fm`, for the ADR-0015 flag-source tests.
+    fn map_claude_subagent(fm: &str) -> MappedFields {
+        let art = artifact_from(ArtifactKind::Subagent, fm, "You review code.\n");
+        map_fields(&resolve(&art, host("claude-code")), &art, &NoTransforms)
+    }
+
+    /// Subagent frontmatter with the given raw YAML lines appended after `name`/`description`.
+    fn subagent_fm(extra: &str) -> String {
+        format!("name: worker\ndescription: Does work.\n{extra}")
+    }
+
+    #[test]
+    fn claude_subagent_readonly_true_emits_disallowed_tools_after_model() {
+        // ADR-0015 §2: Claude has no readonly key, so `readonly: true` becomes a deny list of
+        // the write tools, emitted after `model`. `is_background: false` emits nothing.
+        let mapped = map_claude_subagent(CODE_REVIEWER_FM);
+
+        assert_eq!(
+            keys_in_order(&mapped),
+            ["name", "description", "tools", "model", "disallowedTools"],
+        );
+        assert_eq!(
+            value_for(&mapped, "disallowedTools").map(as_str_seq),
+            Some(vec!["Write", "Edit", "NotebookEdit"]),
+        );
+        assert!(value_for(&mapped, "background").is_none());
+        assert!(value_for(&mapped, "readonly").is_none());
+    }
+
+    #[test]
+    fn claude_subagent_is_background_true_emits_background_true() {
+        let mapped = map_claude_subagent(&subagent_fm("readonly: false\nis_background: true\n"));
+
+        assert_eq!(value_for(&mapped, "background"), Some(&Value::Bool(true)));
+        assert!(
+            value_for(&mapped, "disallowedTools").is_none(),
+            "readonly: false must not emit a deny list",
+        );
+        assert!(value_for(&mapped, "is_background").is_none());
+    }
+
+    #[test]
+    fn claude_subagent_both_flags_true_emit_both_fixed_values_in_order() {
+        let mapped = map_claude_subagent(&subagent_fm("readonly: true\nis_background: true\n"));
+
+        assert_eq!(
+            keys_in_order(&mapped),
+            ["name", "description", "disallowedTools", "background"],
+        );
+        assert_eq!(
+            value_for(&mapped, "disallowedTools").map(as_str_seq),
+            Some(vec!["Write", "Edit", "NotebookEdit"]),
+        );
+        assert_eq!(value_for(&mapped, "background"), Some(&Value::Bool(true)));
+    }
+
+    #[test]
+    fn claude_subagent_flags_absent_false_or_non_bool_emit_nothing() {
+        // Only a YAML boolean `true` triggers the flag; a quoted "true" is a string, not a flag.
+        for extra in [
+            "",
+            "readonly: false\nis_background: false\n",
+            "readonly: \"true\"\nis_background: \"true\"\n",
+        ] {
+            let mapped = map_claude_subagent(&subagent_fm(extra));
+            assert_eq!(
+                keys_in_order(&mapped),
+                ["name", "description"],
+                "frontmatter extra {extra:?} must emit neither flag",
+            );
+        }
     }
 
     #[test]

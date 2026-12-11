@@ -187,7 +187,7 @@ Claude Code because it can still write.
 | command | what it does |
 | --- | --- |
 | `weaft init <name>` | scaffold a new project (`--target` repeatable, `--minimal`, `--path`) |
-| `weaft build` | compile every skill + subagent for every supported target into `dist/` (`--target`, `--out`) |
+| `weaft build` | compile every skill + subagent for every supported target into `dist/` (`--target`, `--out`). Use `--sourcemap` (unstable) to write source maps alongside the host directories. |
 | `weaft preview --target <id>` | render one target to stdout without writing files |
 | `weaft lint` | check required fields, targets, unused parameters, token budgets, and host capabilities (`--strict` fails on overflow). See [lint configuration](docs/src/lint-config.md) to silence advisory findings. |
 | `weaft tokens` | per-target token usage |

@@ -13,7 +13,7 @@ use serde_yaml_ng::{Mapping, Value};
 /// fields, then one blank line, then the rendered body.
 ///
 /// Both formats share this shape (Cursor's `.mdc` is a YAML-frontmatter Markdown variant), so
-/// one impl serves both [`weaft_core::serfmt::SerFormat`] variants.
+/// one impl serves both [`weaft_hosts::serfmt::SerFormat`] variants.
 pub struct YamlFrontmatter;
 
 impl Serializer for YamlFrontmatter {
@@ -56,7 +56,7 @@ fn frontmatter_block(fields: &[(String, Value)]) -> String {
 mod tests {
     use crate::serialize::frame;
     use serde_yaml_ng::Value;
-    use weaft_core::serfmt::SerFormat;
+    use weaft_hosts::serfmt::SerFormat;
 
     /// A YAML string scalar — mirrors `yaml::s` so test data reads like the matrix output.
     fn s(value: &str) -> Value {

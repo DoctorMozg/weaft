@@ -2,10 +2,10 @@
 
 use crate::diag::WeftError;
 use crate::ir::{AgentMeta, Artifact, ArtifactMeta, Project, ProjectInfo};
-use crate::kind::ArtifactKind;
 use serde::de::DeserializeOwned;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use weaft_hosts::kind::ArtifactKind;
 
 // v1 per-kind frontmatter types, used only by the test-only `parse_skill`/`parse_agent`.
 #[cfg(test)]
@@ -472,7 +472,7 @@ mod tests {
 /// These tests drive the whole [`load_project`] path against a real on-disk project tree built
 /// in a temp dir:
 /// - kind-folders beyond `skills/`/`agents/` (here `instructions/`) load via
-///   [`crate::kind::ArtifactKind::from_folder`];
+///   [`weaft_hosts::kind::ArtifactKind::from_folder`];
 /// - a `kind:` frontmatter override reclassifies a file regardless of its folder;
 /// - the final `artifacts` vec is sorted deterministically by `(kind.index(), source_path)`;
 /// - an unknown top-level folder is ignored, not an error;
@@ -488,9 +488,9 @@ mod tests {
 mod v2_folder_kind_tests {
     use super::*;
     use crate::ir::Artifact;
-    use crate::kind::ArtifactKind;
     use std::fs;
     use std::path::PathBuf;
+    use weaft_hosts::kind::ArtifactKind;
 
     /// A fresh, empty project directory unique to `(tag, pid)`. Removed first so a re-run after a
     /// crash starts clean; the caller writes `weaft.yaml` + kind-folders into it.
@@ -699,9 +699,9 @@ mod v2_folder_kind_tests {
 mod v2_singleton_tests {
     use super::*;
     use crate::ir::Artifact;
-    use crate::kind::ArtifactKind;
     use std::fs;
     use std::path::PathBuf;
+    use weaft_hosts::kind::ArtifactKind;
 
     /// The documented `frontmatter.fields` key under which `Artifact::from_singleton` packs the
     /// opaque singleton value. Kept in lockstep with the IR-level test in `ir.rs`.
@@ -935,10 +935,10 @@ plugin:
 mod skill_dir_layout_tests {
     use super::*;
     use crate::ir::Artifact;
-    use crate::kind::ArtifactKind;
     use std::ffi::OsStr;
     use std::fs;
     use std::path::PathBuf;
+    use weaft_hosts::kind::ArtifactKind;
 
     /// A fresh, empty `skills/` directory unique to `(tag, pid)`. The whole project dir is removed
     /// first so a re-run after a crash starts clean; the caller writes the skill sources into the

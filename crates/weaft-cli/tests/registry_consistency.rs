@@ -1,18 +1,17 @@
 //! Registry consistency between the core capability slice and the targets backend slice.
 //!
 //! ADR-0003 / C-REGISTRY model the host set as **two parallel ordered slices joined by id**: the
-//! core slice is [`weaft_core::capability::all`]; the targets slice is [`weaft_targets::all_targets`].
+//! core slice is [`weaft_hosts::capability::all`]; the targets slice is [`weaft_targets::all_targets`].
 //! Every declared host MUST have a backend and every backend MUST have a declared host, **in the
 //! same order**. This test is the fail-closed gate for that invariant.
 //!
-//! It lives in `weaft-cli` because that is the only crate depending on **both** `weaft-core` and
-//! `weaft-targets` (the dependency direction is cli → targets → core, so neither core nor targets
-//! can see both slices). The check therefore cannot live anywhere else without violating the
-//! crate-layering rule.
+//! It lives in `weaft-cli`, the top of the dependency direction cli → targets → core → hosts,
+//! so it sees **both** slices through their public APIs: the core slice in `weaft-hosts` and
+//! the targets slice in `weaft-targets`.
 //!
 //! It fails when a host is added to one slice but not the other, or in a different position.
 
-use weaft_core::capability;
+use weaft_hosts::capability;
 use weaft_targets::{all_targets, target_by_id};
 
 /// The rule, stated once, reused in every failure message so a drift report reads as the policy.

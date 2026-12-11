@@ -6,7 +6,7 @@
 //! - [`resolve`] — decides native / fold / drop and the effective target kind for an
 //!   `(artifact, host)` pair, before rendering.
 //! - [`map`] — turns canonical artifact fields into host-keyed, ordered output fields, reading
-//!   each field from the source its [`crate::capability::FieldSource`] names.
+//!   each field from the source its [`weaft_hosts::capability::FieldSource`] names.
 //! - [`emit`] — computes the output spec (relative path from the layout template + merge flag)
 //!   for a resolved artifact and its framed body. Pure: no byte check (the merged size does not
 //!   exist yet — that enforcement lives in `weaft-cli`'s `merge_and_check`).

@@ -1,6 +1,6 @@
 //! Report unrecognized top-level source fields on kinds with authored field mappings.
 
-use super::{is_set, known_fields};
+use super::known_fields;
 use crate::diag::Diagnostic;
 use crate::ir::{Project, SINGLETON_KEY};
 use weaft_hosts::capability::{self, CODEX, FieldSource};
@@ -16,8 +16,8 @@ pub(super) fn check(project: &Project) -> Vec<Diagnostic> {
             continue;
         }
 
-        for (key, value) in &artifact.frontmatter.fields {
-            if key == SINGLETON_KEY || known.contains(key.as_str()) || !is_set(value) {
+        for key in artifact.frontmatter.fields.keys() {
+            if key == SINGLETON_KEY || known.contains(key.as_str()) {
                 continue;
             }
 
@@ -257,11 +257,19 @@ mod tests {
     }
 
     #[test]
-    fn inert_values_on_known_and_unknown_fields_are_silent() {
+    fn inert_values_still_expose_unknown_keys() {
         for value in ["false", "null", "''", "[]"] {
-            let fields = format!("model: {value}\nread_only: {value}");
+            let fields = format!("model: {value}\nread_only: {value}\nbackground: {value}");
             let actual = findings(&project(Subagent, &fields, &["codex"]), false);
-            assert!(actual.is_empty(), "{value}: {actual:?}");
+            assert_eq!(actual.len(), 2, "{value}: {actual:?}");
+            for key in ["read_only", "background"] {
+                assert!(
+                    actual.iter().any(|finding| {
+                        finding.rule() == &WLC005 && finding.message.contains(key)
+                    }),
+                    "{key} with {value}: {actual:?}"
+                );
+            }
         }
     }
 

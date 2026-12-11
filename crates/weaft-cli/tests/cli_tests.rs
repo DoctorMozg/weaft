@@ -405,7 +405,7 @@ fn lint_init_starter_warns_only_for_cursor_tools() {
     let stderr = String::from_utf8(output.stderr).expect("lint stderr is utf-8");
     let diagnostics: Vec<_> = stderr
         .lines()
-        .filter(|line| line.starts_with("warning[WLC") || line.starts_with("error[WLC"))
+        .filter(|line| line.starts_with("warning[") || line.starts_with("error["))
         .collect();
     assert_eq!(diagnostics.len(), 1, "{stderr}");
     let line = diagnostics[0];

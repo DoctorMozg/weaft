@@ -1302,11 +1302,23 @@ setTimeout(() => selectStage('source'), 100);
     </div>
     <div class="lint-item">
       <div>
-        <div class="lint-code">tools</div>
-        <div style="font-size:11px; color:var(--muted);">lint/tools.rs</div>
+        <div class="lint-code">represented</div>
+        <div style="font-size:11px; color:var(--muted);">lint/represented.rs</div>
       </div>
       <div>
-        <div class="lint-desc"><code>WLC003 field-not-represented</code> warns when a subagent lists tools on a host with no tool allowlist field.</div>
+        <div class="lint-desc">
+          <code>WLC003 field-not-represented</code> warns when the target does not emit a known field as authored.
+          <code>WLC004 field-partly-represented</code> describes limits of Claude Code's read-only tool restrictions.
+        </div>
+      </div>
+    </div>
+    <div class="lint-item">
+      <div>
+        <div class="lint-code">unknown_field</div>
+        <div style="font-size:11px; color:var(--muted);">lint/unknown_field.rs</div>
+      </div>
+      <div>
+        <div class="lint-desc"><code>WLC005 field-unknown</code> warns about unrecognized top-level skill and subagent fields and suggests a known key when one is close.</div>
       </div>
     </div>
     <div class="lint-item">

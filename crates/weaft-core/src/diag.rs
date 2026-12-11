@@ -7,6 +7,7 @@
 use miette::SourceSpan;
 use std::path::PathBuf;
 use thiserror::Error;
+use weaft_hosts::rules::{Owner, Rule};
 
 /// A hard error that aborts the current operation.
 #[derive(Error, Debug, miette::Diagnostic)]
@@ -141,7 +142,7 @@ impl Severity {
 /// A single lint finding. Collected into a `Vec` and reported together.
 #[derive(Debug, Clone)]
 pub struct Diagnostic {
-    pub code: &'static str,
+    rule: &'static Rule,
     pub severity: Severity,
     pub message: String,
     pub help: Option<String>,
@@ -150,24 +151,28 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
-    pub fn error(code: &'static str, message: impl Into<String>) -> Self {
+    pub fn error(rule: &'static Rule, message: impl Into<String>) -> Self {
+        Self::new(rule, Severity::Error, message.into())
+    }
+
+    pub fn warning(rule: &'static Rule, message: impl Into<String>) -> Self {
+        Self::new(rule, Severity::Warning, message.into())
+    }
+
+    /// Only live rules owned by weaft may be emitted by this compiler.
+    fn new(rule: &'static Rule, severity: Severity, message: String) -> Self {
+        debug_assert!(rule.owner() == Owner::Weaft && rule.is_live());
         Self {
-            code,
-            severity: Severity::Error,
-            message: message.into(),
+            rule,
+            severity,
+            message,
             help: None,
             artifact: None,
         }
     }
 
-    pub fn warning(code: &'static str, message: impl Into<String>) -> Self {
-        Self {
-            code,
-            severity: Severity::Warning,
-            message: message.into(),
-            help: None,
-            artifact: None,
-        }
+    pub fn rule(&self) -> &'static Rule {
+        self.rule
     }
 
     #[must_use]

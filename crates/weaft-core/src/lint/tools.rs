@@ -6,8 +6,7 @@ use crate::diag::Diagnostic;
 use crate::ir::Project;
 use weaft_hosts::capability::Disposition;
 use weaft_hosts::kind::ArtifactKind;
-
-const NOT_ENFORCED: &str = "weaft::lint::tools_not_enforced";
+use weaft_hosts::rules;
 
 pub fn check(project: &Project) -> Vec<Diagnostic> {
     let mut out = Vec::new();
@@ -29,7 +28,7 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
             if !emits_tools {
                 out.push(
                     Diagnostic::warning(
-                        NOT_ENFORCED,
+                        &rules::WLC003,
                         format!(
                             "subagent `{}` lists `tools`, but `{}` has no tool allowlist field, so the restriction is not enforced there",
                             agent.frontmatter.name, host.id
@@ -96,7 +95,7 @@ mod tests {
         check(p)
             .iter()
             .map(|d| {
-                assert_eq!(d.code, NOT_ENFORCED);
+                assert_eq!(d.rule(), &rules::WLC003);
                 d.message.split('`').nth(5).unwrap_or_default().to_string()
             })
             .collect()

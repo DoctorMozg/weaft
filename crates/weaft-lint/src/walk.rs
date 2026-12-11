@@ -236,6 +236,10 @@ impl Scan<'_> {
                     .map_err(|error| ToolError::io("inspect directory entry", &path, &error))?;
                 if file_type.is_dir() {
                     if let Some(inside_host) = descend_scope(&path, inside_host)? {
+                        // Exemptions are relative to the invocation root even in ancestor walks.
+                        let inside_host = inside_host
+                            && relative_suffix(&path, self.root)
+                                .is_none_or(|suffix| !suffix.as_os_str().is_empty());
                         pending.push((path, inside_host));
                     }
                 } else if let Some(input) = walked_file(file_type) {
@@ -255,11 +259,7 @@ impl Scan<'_> {
     ) -> Result<(), ToolError> {
         let relative = relative_path(self.root, &abs)?;
         let rel = slash_path(&relative);
-        let classification_root = self.classification_root(&abs, boundary);
-        let entry = match relative_suffix(&abs, classification_root) {
-            Some(path) => classify(&slash_path(path)),
-            None => classify(&rel),
-        };
+        let entry = self.classify_file(&abs, &rel, boundary);
         if entry.is_none() && !matches!(input, InputFile::Explicit) {
             return Ok(());
         }
@@ -277,22 +277,32 @@ impl Scan<'_> {
         Ok(())
     }
 
-    /// Choose the same installed layout regardless of which input reached the file.
-    fn classification_root<'a>(&'a self, file: &'a Path, boundary: Option<&'a Path>) -> &'a Path {
-        if let Some(checkout) = boundary {
-            if relative_suffix(file, self.root).is_some()
-                && relative_suffix(self.root, checkout).is_some()
+    /// Classify from the same installed layout regardless of which input reached the file.
+    fn classify_file(
+        &self,
+        file: &Path,
+        rel: &str,
+        boundary: Option<&Path>,
+    ) -> Option<&'static Entry> {
+        let inside_root = relative_suffix(file, self.root).is_some();
+        let installed_root = boundary
+            .filter(|checkout| !inside_root || relative_suffix(self.root, checkout).is_none())
+            .unwrap_or(self.root);
+        if let Some(path) = relative_suffix(file, installed_root) {
+            return classify(&slash_path(path));
+        }
+
+        // An inner host directory can be an ordinary folder in a matching outer layout.
+        let mut directory = file.parent();
+        while let Some(outer) = directory.and_then(markerless_host_root) {
+            if let Some(entry) =
+                relative_suffix(file, outer).and_then(|path| classify(&slash_path(path)))
             {
-                return self.root;
+                return Some(entry);
             }
-            return checkout;
+            directory = Some(outer);
         }
-        if relative_suffix(file, self.root).is_some() {
-            return self.root;
-        }
-        file.parent()
-            .and_then(markerless_host_root)
-            .unwrap_or(self.root)
+        classify(rel)
     }
 }
 
@@ -639,6 +649,24 @@ mod tests {
     }
 
     #[test]
+    fn ancestor_walk_resets_host_exemptions_inside_the_invocation_root() {
+        let tree = Tree::new();
+        tree.git_dir(".");
+        tree.file(".claude/agents/sub/AGENTS.md", BODY);
+        tree.file(".claude/agents/sub/dist/AGENTS.md", BODY);
+
+        for inputs in [&[][..], &[".claude/agents/sub"][..], &["."][..]] {
+            let mut opts = options(inputs);
+            opts.root = Some(".claude/agents/sub".into());
+            let outcome = execute(&opts, tree.path()).unwrap();
+            assert_eq!(
+                outcome.files_checked,
+                [("AGENTS.md".to_owned(), FileKind::AgentsMd)]
+            );
+        }
+    }
+
+    #[test]
     fn overlapping_markerless_inputs_use_the_installed_layout() {
         let tree = Tree::new();
         tree.git_dir("caller");
@@ -652,6 +680,39 @@ mod tests {
             assert_eq!(ctx.files.len(), 1);
             assert_eq!(ctx.files[0].kind, FileKind::CursorAgent);
         }
+    }
+
+    #[test]
+    fn markerless_inputs_preserve_matching_layouts_above_unmatched_host_directories() {
+        let tree = Tree::new();
+        tree.git_dir("caller");
+        let fixtures = [
+            (".claude/agents/team/.claude/a.md", FileKind::ClaudeSubagent),
+            (
+                ".claude/agents/team/.cursor/rules/b.md",
+                FileKind::ClaudeSubagent,
+            ),
+            (
+                ".claude/agents/team/.opencode/agent/.cursor/rules/c.md",
+                FileKind::ClaudeSubagent,
+            ),
+            (".claude/skills/.cursor/SKILL.md", FileKind::ClaudeSkill),
+            (".cursor/rules/sub/.claude/a.mdc", FileKind::CursorRule),
+        ];
+        let cwd = tree.path().join("caller");
+        let expected: Vec<_> = fixtures
+            .into_iter()
+            .map(|(path, kind)| {
+                tree.file(&format!("external/{path}"), BODY);
+                (format!("../external/{path}"), kind)
+            })
+            .collect();
+        let walked = execute(&options(&["../external"]), &cwd).unwrap();
+        assert_eq!(walked.files_checked, expected);
+
+        let inputs: Vec<_> = expected.iter().map(|(path, _)| path.as_str()).collect();
+        let explicit = execute(&options(&inputs), &cwd).unwrap();
+        assert_eq!(explicit.files_checked, expected);
     }
 
     #[test]

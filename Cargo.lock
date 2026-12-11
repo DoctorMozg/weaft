@@ -1127,6 +1127,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "weaft-lint"
+version = "0.1.0"
+dependencies = [
+ "assert_cmd",
+ "clap",
+ "insta",
+ "predicates",
+ "weaft-hosts",
+]
+
+[[package]]
 name = "weaft-targets"
 version = "0.1.0"
 dependencies = [

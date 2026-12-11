@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = [ "crates/weaft-hosts", "crates/weaft-core", "crates/weaft-targets", "crates/weaft-cli" ]
+members = [ "crates/weaft-hosts", "crates/weaft-core", "crates/weaft-targets", "crates/weaft-cli", "crates/weaft-lint" ]
 
 [workspace.package]
 version = "0.1.0"

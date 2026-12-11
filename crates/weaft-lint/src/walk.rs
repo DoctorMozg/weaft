@@ -1,0 +1,707 @@
+//! Filesystem root selection, traversal and installed file reads.
+
+use std::collections::BTreeMap;
+use std::ffi::OsStr;
+use std::fs::{self, DirEntry, FileType};
+use std::io::ErrorKind;
+use std::path::{Component, Path, PathBuf};
+
+use crate::context::CheckedFile;
+use crate::discovery::{Entry, FileKind, classify};
+use crate::run::ToolError;
+
+const HOST_DIRS: &[&str] = &[".claude", ".cursor", ".opencode", ".agents"];
+const EXCLUDED_DIRS: &[&str] = &["node_modules", "target", "vendor", ".venv", "dist"];
+
+/// Select the nearest Git root, unless the caller chose a root.
+pub fn resolve_root(cwd: &Path, root: Option<&Path>) -> Result<PathBuf, ToolError> {
+    if let Some(root) = root {
+        let root = cwd.join(root);
+        let metadata = fs::metadata(&root)
+            .map_err(|error| ToolError::io("inspect scan root", &root, &error))?;
+        if !metadata.is_dir() {
+            return Err(ToolError::new(format!(
+                "scan root {} is not a directory",
+                root.display()
+            )));
+        }
+        return normalize_input(&root);
+    }
+
+    for directory in cwd.ancestors() {
+        if has_git_marker(directory)? {
+            return Ok(directory.to_owned());
+        }
+    }
+    Ok(cwd.to_owned())
+}
+
+/// Cancel parent components without rewriting unrelated installed path segments.
+fn normalize_input(path: &Path) -> Result<PathBuf, ToolError> {
+    let mut normalized = PathBuf::new();
+    for part in path.components() {
+        if part != Component::ParentDir {
+            normalized.push(part);
+            continue;
+        }
+        if normalized.parent().is_none() {
+            continue;
+        }
+
+        let metadata = fs::symlink_metadata(&normalized)
+            .map_err(|error| ToolError::io("resolve input", path, &error))?;
+        let redirects = metadata.is_symlink();
+        #[cfg(windows)]
+        let redirects = {
+            use std::os::windows::fs::MetadataExt;
+
+            const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+            redirects || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        };
+        // Only a redirect on the directory being removed changes its parent.
+        if redirects {
+            normalized = normalized
+                .canonicalize()
+                .map_err(|error| ToolError::io("resolve input", path, &error))?;
+        }
+        normalized.pop();
+    }
+    Ok(normalized)
+}
+
+/// Worktrees use a file where ordinary checkouts use a directory.
+fn has_git_marker(directory: &Path) -> Result<bool, ToolError> {
+    let path = directory.join(".git");
+    match fs::metadata(&path) {
+        Ok(metadata) => Ok(metadata.is_file() || metadata.is_dir()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(ToolError::io("inspect Git marker", &path, &error)),
+    }
+}
+
+/// Discover, deduplicate and read the requested files in report order.
+pub fn collect(root: &Path, cwd: &Path, inputs: &[PathBuf]) -> Result<Vec<CheckedFile>, ToolError> {
+    let mut scan = Scan {
+        root,
+        files: BTreeMap::new(),
+    };
+
+    if inputs.is_empty() {
+        scan.walk(root.to_owned())?;
+    }
+    let mut physical_root = None;
+    for input in inputs {
+        let input = cwd.join(input);
+        // Probe first so a trailing slash or dot still requires a directory.
+        let metadata =
+            fs::metadata(&input).map_err(|error| ToolError::io("inspect input", &input, &error))?;
+        let path = normalize_input(&input)?;
+        if metadata.is_dir() {
+            scan.walk(root_spelling(root, &path, None, &mut physical_root)?)?;
+        } else if metadata.is_file() {
+            let installed = root_spelling(root, &path, path.file_name(), &mut physical_root)?;
+            scan.add_file(installed, InputFile::Explicit(&path))?;
+        } else {
+            return Err(ToolError::new(format!(
+                "input {} is not a regular file or directory",
+                path.display()
+            )));
+        }
+    }
+
+    scan.files
+        .into_iter()
+        .map(|(rel, candidate)| candidate.read(rel))
+        .collect()
+}
+
+/// Resolve directory identity while keeping the installed name of an explicit file.
+fn root_spelling(
+    root: &Path,
+    path: &Path,
+    file_name: Option<&OsStr>,
+    physical_root: &mut Option<PathBuf>,
+) -> Result<PathBuf, ToolError> {
+    let directory = file_name.and_then(|_| path.parent()).unwrap_or(path);
+    if relative_suffix(directory, root).is_some_and(|suffix| suffix.as_os_str().is_empty()) {
+        return Ok(path.to_owned());
+    }
+    let physical_root = match physical_root {
+        Some(physical_root) => physical_root,
+        None => physical_root.insert(
+            root.canonicalize()
+                .map_err(|error| ToolError::io("resolve scan root", root, &error))?,
+        ),
+    };
+    let physical_directory = directory
+        .canonicalize()
+        .map_err(|error| ToolError::io("resolve input directory", directory, &error))?;
+    let physical_suffix = relative_suffix(&physical_directory, physical_root);
+    if physical_suffix.is_some() && relative_suffix(directory, root) == physical_suffix {
+        return Ok(path.to_owned());
+    }
+    let suffix = match physical_suffix {
+        Some(suffix) if suffix.as_os_str().is_empty() => suffix,
+        _ => {
+            let Some(suffix) = root_alias_suffix(directory, root, physical_root)? else {
+                return Ok(path.to_owned());
+            };
+            suffix
+        },
+    };
+    let mut installed = root.join(suffix);
+    if let Some(file_name) = file_name {
+        installed.push(file_name);
+    }
+    Ok(installed)
+}
+
+/// Cut the alias prefix while preserving the installed directory names below it.
+fn root_alias_suffix<'a>(
+    directory: &'a Path,
+    root: &Path,
+    physical_root: &Path,
+) -> Result<Option<&'a Path>, ToolError> {
+    for ancestor in directory.ancestors().skip(1) {
+        if relative_suffix(ancestor, root).is_some_and(|suffix| suffix.as_os_str().is_empty()) {
+            break;
+        }
+        let resolved = ancestor
+            .canonicalize()
+            .map_err(|error| ToolError::io("resolve input directory", ancestor, &error))?;
+        if relative_suffix(&resolved, physical_root)
+            .is_some_and(|suffix| suffix.as_os_str().is_empty())
+        {
+            return Ok(relative_suffix(directory, ancestor));
+        }
+    }
+    Ok(None)
+}
+
+/// A unique path and its discovery entry, ready to be read.
+struct Candidate {
+    abs: PathBuf,
+    entry: Option<&'static Entry>,
+}
+
+impl Candidate {
+    fn read(self, rel: String) -> Result<CheckedFile, ToolError> {
+        let contents = fs::read_to_string(&self.abs)
+            .map_err(|error| ToolError::io("read file", &self.abs, &error))?;
+        Ok(CheckedFile {
+            rel,
+            abs: self.abs,
+            kind: self.entry.map_or(FileKind::Prompt, |entry| entry.kind),
+            entry: self.entry,
+            contents,
+        })
+    }
+}
+
+/// Explicit files bypass pruning, while walked links need a target check.
+#[derive(Clone, Copy)]
+enum InputFile<'a> {
+    Explicit(&'a Path),
+    WalkedRegular,
+    WalkedLink,
+}
+
+/// Collect paths before reading so overlaps never check a file twice.
+struct Scan<'a> {
+    root: &'a Path,
+    files: BTreeMap<String, Candidate>,
+}
+
+impl Scan<'_> {
+    /// Walk down without opening excluded or nested Git directories.
+    fn walk(&mut self, start: PathBuf) -> Result<(), ToolError> {
+        let Some(inside_host) = start_scope(self.root, &start)? else {
+            return Ok(());
+        };
+        let mut pending = vec![(start, inside_host)];
+
+        while let Some((directory, inside_host)) = pending.pop() {
+            for entry in read_children(&directory)? {
+                let path = entry.path();
+                let file_type = entry
+                    .file_type()
+                    .map_err(|error| ToolError::io("inspect directory entry", &path, &error))?;
+                if file_type.is_dir() {
+                    if let Some(inside_host) = descend_scope(&path, inside_host)? {
+                        pending.push((path, inside_host));
+                    }
+                } else if let Some(input) = walked_file(file_type) {
+                    self.add_file(path, input)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Keep the installed name when inspecting a file symlink.
+    fn add_file(&mut self, abs: PathBuf, input: InputFile<'_>) -> Result<(), ToolError> {
+        let relative = relative_path(self.root, &abs)?;
+        let rel = slash_path(&relative);
+        let entry = classify(&rel).or_else(|| match input {
+            InputFile::Explicit(original) => {
+                classify(&slash_path(original)).or_else(|| classify(&slash_path(&abs)))
+            },
+            _ => None,
+        });
+        if entry.is_none() && !matches!(input, InputFile::Explicit(_)) {
+            return Ok(());
+        }
+        if matches!(input, InputFile::WalkedLink) && !link_to_regular_file(&abs)? {
+            return Ok(());
+        }
+        if relative.to_str().is_none() {
+            return Err(ToolError::new(format!(
+                "file path {} is not valid UTF-8",
+                abs.display()
+            )));
+        }
+
+        self.files.entry(rel).or_insert(Candidate { abs, entry });
+        Ok(())
+    }
+}
+
+/// Visit siblings in a consistent order even when an I/O error stops a scan.
+fn read_children(directory: &Path) -> Result<Vec<DirEntry>, ToolError> {
+    let mut entries = fs::read_dir(directory)
+        .map_err(|error| ToolError::io("open directory", directory, &error))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| ToolError::io("list directory", directory, &error))?;
+    entries.sort_by_cached_key(DirEntry::file_name);
+    Ok(entries)
+}
+
+/// Check directory ancestors that a named subtree would otherwise skip.
+fn start_scope(root: &Path, start: &Path) -> Result<Option<bool>, ToolError> {
+    let (base, relative) = shared_prefix(root, start)?;
+    let mut inside_host = base
+        .ancestors()
+        .any(|dir| dir.file_name().is_some_and(is_host_dir));
+    let mut directory = base.to_owned();
+    for component in relative.components() {
+        directory.push(component);
+        let Some(scope) = descend_scope(&directory, inside_host)? else {
+            return Ok(None);
+        };
+        inside_host = scope;
+    }
+    Ok(Some(inside_host))
+}
+
+/// A host directory exempts its descendants from ordinary skip names.
+fn descend_scope(path: &Path, inside_host: bool) -> Result<Option<bool>, ToolError> {
+    let name = path.file_name().unwrap_or_default();
+    if name == ".git"
+        || (!inside_host
+            && name
+                .to_str()
+                .is_some_and(|name| EXCLUDED_DIRS.contains(&name)))
+        || has_git_marker(path)?
+    {
+        return Ok(None);
+    }
+    Ok(Some(inside_host || is_host_dir(name)))
+}
+
+fn is_host_dir(name: &OsStr) -> bool {
+    name.to_str().is_some_and(|name| HOST_DIRS.contains(&name))
+}
+
+fn walked_file(file_type: FileType) -> Option<InputFile<'static>> {
+    if file_type.is_file() {
+        Some(InputFile::WalkedRegular)
+    } else if file_type.is_symlink() {
+        Some(InputFile::WalkedLink)
+    } else {
+        None
+    }
+}
+
+/// Dangling links and directory links are not regular installed files.
+fn link_to_regular_file(path: &Path) -> Result<bool, ToolError> {
+    match fs::metadata(path) {
+        Ok(metadata) => Ok(metadata.is_file()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(ToolError::io("inspect file link", path, &error)),
+    }
+}
+
+/// Find the longest common absolute prefix on this volume.
+fn shared_prefix<'a>(root: &'a Path, path: &'a Path) -> Result<(&'a Path, &'a Path), ToolError> {
+    for ancestor in root.ancestors().filter(|ancestor| ancestor.is_absolute()) {
+        if let Some(relative) = relative_suffix(path, ancestor) {
+            return Ok((ancestor, relative));
+        }
+    }
+    Err(ToolError::new(format!(
+        "input {} cannot be made relative to scan root {}",
+        path.display(),
+        root.display()
+    )))
+}
+
+/// Compare lexical paths without treating Windows prefix spelling as identity.
+fn relative_suffix<'a>(path: &'a Path, base: &Path) -> Option<&'a Path> {
+    let relative = path.strip_prefix(base).ok();
+    #[cfg(windows)]
+    let relative = relative.or_else(|| strip_verbatim_prefix(path, base));
+    relative
+}
+
+/// Canonicalization can switch Windows drive and UNC paths to verbatim form.
+#[cfg(windows)]
+fn strip_verbatim_prefix<'a>(path: &'a Path, base: &Path) -> Option<&'a Path> {
+    use std::path::Prefix::{Disk, UNC, VerbatimDisk, VerbatimUNC};
+
+    let mut path = path.components();
+    let mut base = base.components();
+    let (Component::Prefix(path_volume), Component::Prefix(base_volume)) =
+        (path.next()?, base.next()?)
+    else {
+        return None;
+    };
+    let same_volume = match (path_volume.kind(), base_volume.kind()) {
+        (Disk(left), VerbatimDisk(right)) | (VerbatimDisk(left), Disk(right)) => left == right,
+        (UNC(left_server, left_share), VerbatimUNC(right_server, right_share))
+        | (VerbatimUNC(left_server, left_share), UNC(right_server, right_share)) => {
+            left_server == right_server && left_share == right_share
+        },
+        _ => false,
+    };
+    if !same_volume || !base.all(|part| path.next() == Some(part)) {
+        return None;
+    }
+    Some(path.as_path())
+}
+
+/// Keep explicit paths outside the root representable with parent components.
+fn relative_path(root: &Path, path: &Path) -> Result<PathBuf, ToolError> {
+    let (base, suffix) = shared_prefix(root, path)?;
+    let mut relative = PathBuf::new();
+    for _ in root.ancestors().take_while(|parent| *parent != base) {
+        relative.push("..");
+    }
+    relative.push(suffix);
+    Ok(relative)
+}
+
+/// Use slash separators without treating Unix backslashes as separators.
+fn slash_path(path: &Path) -> String {
+    path.components()
+        .filter_map(|component| match component {
+            Component::ParentDir | Component::Normal(_) => {
+                Some(component.as_os_str().to_string_lossy())
+            },
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::discovery::{FileKind, tests::FIXTURES};
+    use crate::run::{Options, build_context, execute};
+    use crate::test_tree::Tree;
+    use std::collections::BTreeSet;
+    use std::fs;
+    use std::io::ErrorKind;
+    use std::path::PathBuf;
+
+    const BODY: &str = "Fixture contents\n";
+
+    fn options(paths: &[&str]) -> Options {
+        Options {
+            paths: paths.iter().map(PathBuf::from).collect(),
+            root: None,
+            allow_empty: false,
+            strict: false,
+        }
+    }
+
+    #[test]
+    fn inventory_is_sorted_and_excludes_non_host_subtrees_from_any_cwd() {
+        let tree = Tree::new();
+        tree.git_dir(".");
+        tree.file(".gitignore", ".claude/\n");
+        for (path, _, _, _) in FIXTURES.iter().rev() {
+            tree.file(path, BODY);
+            for excluded in [".git", "node_modules", "target", "vendor", ".venv", "dist"] {
+                tree.file(&format!("{excluded}/{path}"), BODY);
+            }
+        }
+        tree.file("notes/random.md", BODY);
+        let expected: Vec<_> = FIXTURES
+            .iter()
+            .map(|(path, kind, _, _)| ((*path).to_owned(), *kind))
+            .collect();
+
+        for cwd in [tree.path().to_path_buf(), tree.path().join("some/dir")] {
+            let result = execute(&options(&[]), &cwd).unwrap();
+            assert_eq!(result.files_checked, expected);
+            assert!(result.findings.is_empty());
+            assert!(result.skipped.is_empty());
+        }
+    }
+
+    #[test]
+    fn root_detection_uses_git_files_and_stops_at_nested_git_markers() {
+        let tree = Tree::new();
+        tree.git_file(".");
+        tree.file("AGENTS.md", BODY);
+        tree.dir("pkg/src");
+        tree.git_dir("pkg/nested-dir");
+        tree.file("pkg/nested-dir/CLAUDE.md", BODY);
+        tree.dir("pkg/nested-dir/child");
+        tree.git_file("pkg/nested-file");
+        tree.file("pkg/nested-file/AGENTS.override.md", BODY);
+        tree.dir("pkg/nested-file/child");
+
+        let outer = execute(&options(&[]), &tree.path().join("pkg/src")).unwrap();
+        assert_eq!(
+            outer.files_checked,
+            [("AGENTS.md".to_owned(), FileKind::AgentsMd)]
+        );
+
+        let inner = execute(&options(&[]), &tree.path().join("pkg/nested-dir/child")).unwrap();
+        assert_eq!(
+            inner.files_checked,
+            [("CLAUDE.md".to_owned(), FileKind::ClaudeMemory)]
+        );
+
+        let inner = execute(&options(&[]), &tree.path().join("pkg/nested-file/child")).unwrap();
+        assert_eq!(
+            inner.files_checked,
+            [("AGENTS.override.md".to_owned(), FileKind::AgentsOverride)]
+        );
+    }
+
+    #[test]
+    fn root_defaults_to_cwd_when_no_git_marker_exists() {
+        let bases = [
+            std::env::temp_dir(),
+            #[cfg(unix)]
+            PathBuf::from("/tmp"),
+        ];
+        let tree = bases
+            .iter()
+            .find_map(|base| {
+                let base = base.canonicalize().ok()?;
+                let markerless = base.ancestors().all(|ancestor| {
+                    fs::symlink_metadata(ancestor.join(".git"))
+                        .is_err_and(|error| error.kind() == ErrorKind::NotFound)
+                });
+                if markerless {
+                    Tree::new_in(&base).ok()
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_else(|| {
+                panic!("no writable fixture base without a .git ancestor: {bases:?}")
+            });
+        tree.file("CLAUDE.md", BODY);
+        tree.file("pkg/AGENTS.md", BODY);
+        let result = execute(&options(&[]), &tree.path().join("pkg")).unwrap();
+        assert_eq!(
+            result.files_checked,
+            [("AGENTS.md".to_owned(), FileKind::AgentsMd)]
+        );
+    }
+
+    #[test]
+    fn explicit_files_are_checked_by_suffix_or_as_prompts() {
+        let tree = Tree::new();
+        tree.git_dir(".");
+        tree.file("AGENTS.md", BODY);
+        tree.file("some/dir/.cursor/rules/a.mdc", BODY);
+        tree.file("prompts/x.md", BODY);
+
+        let result = execute(
+            &options(&["some/dir/.cursor/rules/a.mdc", "prompts/x.md"]),
+            tree.path(),
+        )
+        .unwrap();
+        assert_eq!(
+            result.files_checked,
+            [
+                ("prompts/x.md".to_owned(), FileKind::Prompt),
+                (
+                    "some/dir/.cursor/rules/a.mdc".to_owned(),
+                    FileKind::CursorRule
+                ),
+            ]
+        );
+
+        let result = execute(
+            &options(&["./.cursor/rules/a.mdc", ".cursor"]),
+            &tree.path().join("some/dir"),
+        )
+        .unwrap();
+        assert_eq!(
+            result.files_checked,
+            [(
+                "some/dir/.cursor/rules/a.mdc".to_owned(),
+                FileKind::CursorRule
+            )]
+        );
+    }
+
+    #[test]
+    fn root_override_controls_inventory_but_relative_inputs_use_cwd() {
+        let tree = Tree::new();
+        tree.git_dir(".");
+        tree.file("AGENTS.md", BODY);
+        tree.file("some/dir/.cursor/rules/a.mdc", BODY);
+        for paths in [&[][..], &["some/dir/.cursor/rules/a.mdc"][..]] {
+            let mut opts = options(paths);
+            opts.root = Some("some/dir".into());
+            let result = execute(&opts, tree.path()).unwrap();
+            assert_eq!(
+                result.files_checked,
+                [(".cursor/rules/a.mdc".to_owned(), FileKind::CursorRule)]
+            );
+        }
+    }
+
+    #[test]
+    fn explicit_directories_respect_walk_exclusions_but_explicit_files_bypass_them() {
+        let tree = Tree::new();
+        tree.git_dir(".");
+        tree.file("dist/pkg/AGENTS.md", BODY);
+        tree.file(".claude/rules/dist/vendor/a.md", BODY);
+
+        let result = execute(&options(&["dist/pkg", ".claude/rules/dist"]), tree.path()).unwrap();
+        assert_eq!(
+            result.files_checked,
+            [(
+                ".claude/rules/dist/vendor/a.md".to_owned(),
+                FileKind::ClaudeRule
+            )]
+        );
+
+        let result = execute(&options(&["dist/pkg/AGENTS.md"]), tree.path()).unwrap();
+        assert_eq!(
+            result.files_checked,
+            [("dist/pkg/AGENTS.md".to_owned(), FileKind::AgentsMd)]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn explicit_file_links_keep_the_installed_name() {
+        let tree = Tree::new();
+        tree.git_dir(".");
+        tree.file("prompts/x.md", BODY);
+        tree.symlink("AGENTS.md", "prompts/x.md");
+
+        let result = execute(&options(&["AGENTS.md"]), tree.path()).unwrap();
+        assert_eq!(
+            result.files_checked,
+            [("AGENTS.md".to_owned(), FileKind::AgentsMd)]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn implicit_walk_follows_regular_file_links_but_not_directory_or_dangling_links() {
+        let outside = Tree::new();
+        outside.git_dir(".");
+        outside.file("assets/CLAUDE.md", BODY);
+
+        let tree = Tree::new();
+        tree.git_dir(".");
+        tree.file("prompts/x.md", BODY);
+        tree.symlink("AGENTS.md", "prompts/x.md");
+        tree.symlink("CLAUDE.local.md", "missing.md");
+        tree.symlink("linked", outside.path().join("assets"));
+
+        let result = execute(&options(&[]), tree.path()).unwrap();
+        assert_eq!(
+            result.files_checked,
+            [("AGENTS.md".to_owned(), FileKind::AgentsMd)]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn parent_component_follows_the_directory_links_target() {
+        let tree = Tree::new();
+        tree.git_dir(".");
+        tree.file("AGENTS.md", "Wrong file\n");
+        tree.file("elsewhere/AGENTS.md", "Linked file\n");
+        tree.dir("elsewhere/child");
+        tree.symlink("link", "elsewhere/child");
+
+        let ctx = build_context(&options(&["link/../AGENTS.md"]), tree.path()).unwrap();
+        let [file] = ctx.files.as_slice() else {
+            panic!("expected exactly one file");
+        };
+        assert_eq!(file.rel, "elsewhere/AGENTS.md");
+        assert_eq!(file.contents, "Linked file\n");
+    }
+
+    #[test]
+    fn real_discovery_selects_primaries_and_enables_selected_readers() {
+        let tree = Tree::new();
+        tree.git_dir(".");
+        tree.file("AGENTS.md", BODY);
+        tree.file(".agents/skills/x/SKILL.md", BODY);
+        let opts = options(&[]);
+
+        let ctx = build_context(&opts, tree.path()).unwrap();
+        assert_eq!(ctx.hosts, BTreeSet::from(["agents-md"]));
+        let agents = ctx
+            .files
+            .iter()
+            .find(|file| file.rel == "AGENTS.md")
+            .unwrap();
+        assert!(ctx.host_reads("agents-md", agents));
+        assert!(!ctx.host_reads("codex", agents));
+
+        tree.file(".claude/skills/x/SKILL.md", BODY);
+        let ctx = build_context(&opts, tree.path()).unwrap();
+        assert_eq!(ctx.hosts, BTreeSet::from(["agents-md", "claude-code"]));
+
+        tree.file("AGENTS.override.md", BODY);
+        let ctx = build_context(&opts, tree.path()).unwrap();
+        assert_eq!(
+            ctx.hosts,
+            BTreeSet::from(["agents-md", "claude-code", "codex"])
+        );
+        let agents = ctx
+            .files
+            .iter()
+            .find(|file| file.rel == "AGENTS.md")
+            .unwrap();
+        assert!(ctx.host_reads("codex", agents));
+        let claude_skill = ctx
+            .files
+            .iter()
+            .find(|file| file.rel == ".claude/skills/x/SKILL.md")
+            .unwrap();
+        assert!(!ctx.host_reads("codex", claude_skill));
+
+        tree.file("prompts/x.md", BODY);
+        let ctx = build_context(&options(&["prompts/x.md"]), tree.path()).unwrap();
+        assert!(ctx.hosts.is_empty());
+
+        let ctx = build_context(
+            &options(&["prompts/x.md", "AGENTS.override.md"]),
+            tree.path(),
+        )
+        .unwrap();
+        assert_eq!(ctx.hosts, BTreeSet::from(["codex"]));
+        let prompt = ctx
+            .files
+            .iter()
+            .find(|file| file.kind == FileKind::Prompt)
+            .unwrap();
+        assert!(!ctx.host_reads("codex", prompt));
+    }
+}

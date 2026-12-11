@@ -74,6 +74,20 @@ pub struct ProjectInfo {
     /// Optional plugin identity (C-SOURCE-LAYOUT singleton).
     #[serde(default)]
     pub plugin: Option<PluginIdentity>,
+    /// Raw lint config, validated only by the lint command.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_lint",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub lint: Option<serde_yaml_ng::Value>,
+}
+
+/// Preserve explicit YAML null so lint can distinguish it from an absent block.
+fn deserialize_lint<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<serde_yaml_ng::Value>, D::Error> {
+    serde_yaml_ng::Value::deserialize(deserializer).map(Some)
 }
 
 /// Plugin identity declared in `weaft.yaml`. Validation begins permissive

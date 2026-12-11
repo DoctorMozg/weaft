@@ -170,6 +170,7 @@ mod soft_token_tests {
                 mcp_servers: BTreeMap::new(),
                 ignore: Vec::new(),
                 plugin: None,
+                lint: None,
             },
             artifacts: skills.into_iter().map(Artifact::from_skill).collect(),
             root: PathBuf::from("/weaft-nonexistent-root"),

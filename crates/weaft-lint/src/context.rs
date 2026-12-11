@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use crate::discovery::{Entry, FileKind};
+use crate::frontmatter::Frontmatter;
 
 /// One installed file selected for checking.
 pub struct CheckedFile {
@@ -20,8 +21,9 @@ pub struct CheckedFile {
     /// Discovery entry, absent for an explicitly named prompt.
     pub entry: Option<&'static Entry>,
     /// UTF-8 input supplied to the rule engine.
-    #[cfg_attr(not(test), expect(dead_code, reason = "rule execution lands in U16"))]
     pub contents: String,
+    /// The parsed leading YAML block, if present.
+    pub frontmatter: Option<Frontmatter>,
 }
 
 /// Inventory and selections for one invocation.
@@ -39,10 +41,6 @@ pub struct Context {
 
 impl Context {
     /// Whether the selected host reads this installed file.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "host-specific rules land in U16")
-    )]
     pub fn host_reads(&self, host: &str, file: &CheckedFile) -> bool {
         self.hosts.contains(host)
             && file.entry.is_some_and(|entry| {

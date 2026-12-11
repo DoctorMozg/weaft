@@ -196,6 +196,7 @@ impl Candidate {
             kind: self.entry.map_or(FileKind::Prompt, |entry| entry.kind),
             entry: self.entry,
             contents,
+            frontmatter: None,
         })
     }
 }

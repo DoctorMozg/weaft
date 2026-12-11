@@ -2,7 +2,6 @@
 
 use weaft_hosts::capability;
 
-#[expect(unused_imports, reason = "findings use this registry in U16")]
 pub use weaft_hosts::rules;
 
 /// Registered hosts whose input formats are outside this linter's scope.

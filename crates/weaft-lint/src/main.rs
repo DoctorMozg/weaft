@@ -9,8 +9,17 @@
 mod cli;
 mod context;
 mod discovery;
+mod finding;
+mod frontmatter;
 mod hosts;
+mod output;
+#[cfg(test)]
+mod reference;
+mod rules;
 mod run;
+mod spec;
+#[cfg(test)]
+mod spec_tests;
 mod walk;
 
 #[cfg(test)]
@@ -35,10 +44,13 @@ fn main() -> ExitCode {
 
     match result {
         Ok(outcome) => {
-            let count = outcome.files_checked.len();
-            let unit = if count == 1 { "file" } else { "files" };
-            println!("{count} {unit} checked, no issues");
-            ExitCode::SUCCESS
+            print!("{}", output::text::render(&outcome));
+            ExitCode::from(u8::from(
+                outcome
+                    .findings
+                    .iter()
+                    .any(|finding| finding.severity == finding::Severity::Error),
+            ))
         },
         Err(error) => {
             eprintln!("weaft-lint: {error}");

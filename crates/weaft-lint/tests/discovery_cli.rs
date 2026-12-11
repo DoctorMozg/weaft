@@ -102,6 +102,40 @@ fn explicit_external_directories_walk_from_the_named_path() {
 }
 
 #[test]
+fn explicit_external_host_directories_keep_host_exemptions() {
+    let tree = Tree::new();
+    tree.git_dir("caller");
+    tree.git_dir("other");
+    tree.file("other/.claude/skills/dist/SKILL.md", "# Skill\n");
+
+    for path in ["../other/.claude", "../other/.claude/skills"] {
+        tree.cmd()
+            .current_dir(tree.path().join("caller"))
+            .arg(path)
+            .assert()
+            .success()
+            .stdout("1 file checked, no issues\n");
+    }
+}
+
+#[test]
+fn explicitly_named_subdirectory_of_nested_checkout_is_walked() {
+    let tree = Tree::new();
+    tree.git_dir(".");
+    tree.git_file("checkout");
+    tree.file("checkout/sub/AGENTS.md", "# Instructions\n");
+    tree.git_dir("checkout/sub/nested");
+    tree.file("checkout/sub/nested/AGENTS.md", [0xff]);
+
+    tree.cmd().arg("--allow-empty").assert().success();
+    tree.cmd()
+        .arg("checkout/sub")
+        .assert()
+        .success()
+        .stdout("1 file checked, no issues\n");
+}
+
+#[test]
 fn root_override_limits_the_cli_scan() {
     let tree = Tree::new();
     tree.git_dir(".");

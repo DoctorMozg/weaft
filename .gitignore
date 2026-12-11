@@ -12,3 +12,7 @@ dist/
 
 temp
 .claude
+
+# Tool caches
+__pycache__/
+.impeccable/

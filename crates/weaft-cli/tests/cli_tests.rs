@@ -268,7 +268,7 @@ fn build_lint_and_preview_agree_on_an_over_cap_codex_project() {
         .arg(&root)
         .assert()
         .failure()
-        .stderr(predicate::str::contains("weaft::budget::hard_bytes"));
+        .stderr(predicate::str::contains("WLB003 hard-bytes"));
 
     drop(std::fs::remove_dir_all(&root));
 }
@@ -322,7 +322,7 @@ fn lint_quickstart_warns_only() {
 
     // Every drop is a warning under the one generic disposition code — and there are no errors.
     assert_eq!(
-        stderr.matches("weaft::lint::dropped").count(),
+        stderr.matches("WLC001 dropped").count(),
         6,
         "exactly six drop-warnings expected (cursor: overview/mcp/settings; agents-md: \
          code-reviewer/mcp/settings); got stderr:\n{stderr}",
@@ -343,13 +343,20 @@ fn lint_quickstart_warns_only() {
         ("settings", "agents-md"),
     ] {
         let named = stderr.lines().any(|line| {
-            line.contains("weaft::lint::dropped") && line.contains(artifact) && line.contains(host)
+            line.contains("WLC001 dropped") && line.contains(artifact) && line.contains(host)
         });
         assert!(
             named,
             "expected a drop-warning naming `{artifact}` -> `{host}`; got stderr:\n{stderr}",
         );
     }
+
+    assert!(stderr.lines().any(|line| {
+        line.starts_with("warning[WLC003 field-not-represented]:")
+            && line.contains("code-reviewer")
+            && line.contains("cursor")
+    }));
+    assert!(!stderr.contains(concat!("weaft::", "lint::")));
 
     // Undeclared config kinds must not appear: no synthetic artifact, no warning.
     for kind in ["plugin", "hook", "ignore", "command"] {
@@ -442,7 +449,7 @@ fn build_antigravity_only_emits_zero_files() {
 fn build_antigravity_only_warns_once_per_declared_artifact() {
     // The drop-warnings are scoped per *declared* artifact, not per kind: this project
     // declares exactly two artifacts (the `cleaner` skill + the `reviewer` subagent), so the build
-    // must emit exactly one drop-warning naming each — two `weaft::emit::dropped` warnings total,
+    // must emit exactly one drop-warning naming each — two `WLC001 dropped` warnings total,
     // each naming the artifact, and zero error-level diagnostics.
     let root = project_with_skill_and_subagent("antigravity-warns-per-artifact", "antigravity");
     let out = root.join("dist");
@@ -455,7 +462,7 @@ fn build_antigravity_only_warns_once_per_declared_artifact() {
         .assert()
         .success()
         // One drop-warning per declared artifact, each naming the artifact by name.
-        .stderr(predicate::str::contains("weaft::emit::dropped"))
+        .stderr(predicate::str::contains("WLC001 dropped"))
         .stderr(predicate::str::contains("cleaner"))
         .stderr(predicate::str::contains("reviewer"))
         // Drops are warnings, never errors — antigravity under-claims honestly, it does not fail.
@@ -652,22 +659,28 @@ fn build_refuses_an_unknown_declared_target_id() {
 
 #[test]
 fn lint_reports_findings_even_when_a_render_fails() {
-    // A render failure in the dry-run must NOT abort the lint report: an already-collected finding
-    // (here an unknown target id on an artifact) must still be reported alongside the render error.
-    // Before the fix the dry-run propagated the render error via `?`, so `report` never ran and the
-    // entire collected report was discarded.
-    let root = tmp_dir("lint-render-no-abort");
-    std::fs::create_dir_all(root.join("agents")).unwrap();
+    assert_lint_render_count("lint-render-no-abort", "agents/rev.md");
+}
+
+#[test]
+fn lint_deduplicates_a_render_failure_seen_by_the_budget_pass() {
+    assert_lint_render_count("lint-render-dedup", "skills/rev.md");
+}
+
+/// A dry-run render failure should appear once alongside findings already collected by lint.
+fn assert_lint_render_count(tag: &str, path: &str) {
+    let root = tmp_dir(tag);
+    let artifact = root.join(path);
+    std::fs::create_dir_all(artifact.parent().unwrap()).unwrap();
     std::fs::write(
         root.join("weaft.yaml"),
         "name: render-abort\nversion: 0.1.0\ntargets:\n  supported:\n    - claude-code\n",
     )
     .unwrap();
-    // The subagent body references an undefined `host.*` (strict-undefined → render error) AND the
-    // artifact targets an unknown host id (a finding the report must still surface).
+    // An undefined host field fails rendering, and an unknown target adds a separate finding.
     std::fs::write(
-        root.join("agents/rev.md"),
-        "---\nname: rev\ndescription: reviewer.\ntargets:\n  supported:\n    - claude-code\n    - nonexistent-host\n---\nUses {{ host.does_not_exist }}.\n",
+        artifact,
+        "---\nname: rev\ndescription: render fixture.\ntargets:\n  supported:\n    - claude-code\n    - nonexistent-host\n---\nUses {{ host.does_not_exist }}.\n",
     )
     .unwrap();
 
@@ -679,7 +692,7 @@ fn lint_reports_findings_even_when_a_render_fails() {
         // The non-render finding survives (proves the report was not aborted)...
         .stderr(predicate::str::contains("nonexistent-host"))
         // ...and the render failure is itself surfaced as a collected diagnostic.
-        .stderr(predicate::str::contains("weaft::lint::render"));
+        .stderr(predicate::str::contains("error[WLT001 render]:").count(1));
 
     drop(std::fs::remove_dir_all(&root));
 }
@@ -787,6 +800,102 @@ fn build_mixed_flat_and_directory_skills() {
     drop(std::fs::remove_dir_all(&root));
 }
 
+/// Build a Claude project with one finding in each budget band and one duplicate skill.
+fn strict_lint_project_at(tag: &str) -> PathBuf {
+    let root = tmp_dir(tag);
+    std::fs::create_dir_all(root.join("skills/dup")).unwrap();
+    std::fs::write(
+        root.join("weaft.yaml"),
+        "name: strict-lint-rules\nversion: 0.1.0\ntargets:\n  supported: [claude-code]\n",
+    )
+    .unwrap();
+    // Each repeated word is one cl100k_base token, well away from the band boundaries.
+    for (path, name, words) in [
+        ("over.md", "over", 9_000),
+        ("near.md", "near", 7_200),
+        ("dup.md", "dup", 1),
+        ("dup/SKILL.md", "dup", 1),
+    ] {
+        std::fs::write(
+            root.join("skills").join(path),
+            format!(
+                "---\nname: {name}\ndescription: test skill.\n---\n{}\n",
+                " word".repeat(words)
+            ),
+        )
+        .unwrap();
+    }
+    root
+}
+
+/// Check every emitted finding against the registry and return the IDs for coverage assertions.
+fn strict_fixture_rule_ids(root: &std::path::Path, strict: bool) -> Vec<&'static str> {
+    let mut command = weaft();
+    command.arg("lint");
+    if strict {
+        command.arg("--strict");
+    }
+    let assertion = command.arg("--manifest-path").arg(root).assert();
+    let assertion = if strict {
+        assertion.failure()
+    } else {
+        assertion.success()
+    };
+    let stderr = std::str::from_utf8(&assertion.get_output().stderr).unwrap();
+    stderr
+        .lines()
+        .filter(|line| line.starts_with("warning[") || line.starts_with("error["))
+        .map(|line| {
+            let (severity, rest) = line.split_once('[').unwrap();
+            let (label, _) = rest.split_once("]: ").unwrap();
+            let (code, name) = label
+                .split_once(' ')
+                .unwrap_or_else(|| panic!("missing rule name in {line}"));
+            let rule = weaft_hosts::rules::by_code(code).unwrap();
+            assert_eq!(name, rule.name());
+            assert_eq!(
+                severity,
+                if strict && rule.escalates() {
+                    "error"
+                } else {
+                    "warning"
+                }
+            );
+            rule.code()
+        })
+        .collect()
+}
+
+#[test]
+fn lint_strict_escalates_only_registered_rules() {
+    // ADR-0016's strict test lives here because weaft-hosts cannot run weaft's passes without a cycle.
+    let root = strict_lint_project_at("strict-lint-rules");
+    for strict in [false, true] {
+        let mut ids = strict_fixture_rule_ids(&root, strict);
+        ids.sort_unstable();
+        assert_eq!(ids, ["WLB001", "WLB002", "WLX002"]);
+    }
+    drop(std::fs::remove_dir_all(&root));
+}
+
+#[test]
+fn lint_corpus_uses_live_weaft_rules() {
+    use weaft_hosts::rules::Owner;
+
+    let strict_fixture = strict_lint_project_at("lint-rule-corpus");
+    for root in [&quickstart(), &strict_fixture] {
+        let project = weaft_core::parse::load_project(root).unwrap();
+        let findings = weaft_core::lint::run(&project, false);
+        assert!(!findings.is_empty(), "expected lint findings in {root:?}");
+        for finding in findings {
+            let rule = finding.rule();
+            assert_eq!(rule.owner(), Owner::Weaft, "{rule}");
+            assert!(rule.is_live(), "{rule}");
+        }
+    }
+    drop(std::fs::remove_dir_all(strict_fixture));
+}
+
 #[test]
 fn lint_warns_on_duplicate_skill_forms() {
     // ADR §6: both `skills/dup.md` and `skills/dup/SKILL.md` present → `weaft lint` exits 0 with a
@@ -814,14 +923,14 @@ fn lint_warns_on_duplicate_skill_forms() {
         .arg(&root)
         .assert()
         .success()
-        .stderr(predicate::str::contains("duplicate_skill"));
+        .stderr(predicate::str::contains("WLX002 duplicate-skill"));
 
     weaft()
         .args(["lint", "--strict", "--manifest-path"])
         .arg(&root)
         .assert()
         .failure()
-        .stderr(predicate::str::contains("duplicate_skill"));
+        .stderr(predicate::str::contains("WLX002 duplicate-skill"));
 
     drop(std::fs::remove_dir_all(&root));
 }
@@ -848,7 +957,7 @@ fn lint_warns_on_directory_without_skill_md() {
         .arg(&root)
         .assert()
         .success()
-        .stderr(predicate::str::contains("missing_skill_md"));
+        .stderr(predicate::str::contains("WLS003 missing-skill-md"));
 
     drop(std::fs::remove_dir_all(&root));
 }

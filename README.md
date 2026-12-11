@@ -207,7 +207,7 @@ override declared parameters.
 ![A skill that reads host.permision_model fails weaft build with "undefined value" and exit 1, emitting nothing; after fixing the name the build writes 10 files for 3 targets](assets/gifs/weaft-strict.gif)
 
 <!-- markdownlint-disable-next-line MD013 -->
-![weaft lint --strict: required fields, target ids and unused params pass; safe-deleter uses 7293 of Claude Code's 8000-token budget and 7304 of Cursor's 6000, a warning by default and an error with exit 1 under --strict](assets/gifs/weaft-lint.gif)
+![weaft lint --strict: required fields, target ids and unused params pass; safe-deleter uses 7293 of Claude Code's 8000-token budget and 7304 of Cursor's 6000, a warning by default and an error with exit 1 under --strict](assets/gifs/weaft-source-lint.gif)
 
 ## Documentation
 

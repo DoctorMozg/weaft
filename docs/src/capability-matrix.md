@@ -17,6 +17,16 @@ serialized into your templates as `{{ host.* }}`.
 | `max_skill_tokens` | 8000 | 6000 | — | — | — |
 | `skill_layout` | `SKILL.md` | `.mdc` | `AGENTS.md` | `SKILL.md` | `SKILL.md` |
 
+For Claude Code subagents, `readonly: true` emits
+`disallowedTools: [Write, Edit, NotebookEdit]` and `is_background: true` emits
+`background: true`. The editor denylist covers only part of the read-only restriction,
+so `agent_supports_readonly` stays `no` and templates keep their prose fallback.
+
+weaft deliberately omits `is_background` on opencode and codex. The subagent cells
+record this exception in `omitted_on_purpose`. Sources checked 2026-12-10.
+[OpenCode agents](https://opencode.ai/docs/agents/) ·
+[Codex subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents)
+
 Run `weaft targets` to print the live matrix.
 
 ## Using it in templates

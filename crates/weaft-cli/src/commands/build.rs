@@ -15,6 +15,7 @@ use weaft_core::pipeline::resolve::{Resolved, resolve};
 use weaft_core::{fs, lint};
 use weaft_hosts::budget::{Budget, BudgetSeverity, BudgetUnit};
 use weaft_hosts::capability::{self, Disposition};
+use weaft_hosts::rules;
 use weaft_targets::{EmittedFile, Target, serialize, target_by_id};
 
 #[derive(clap::Args)]
@@ -199,14 +200,14 @@ pub fn compile_target(
 /// diagnostic naming both the artifact and the host (C-SUPPORT-DISPOSITION).
 fn drop_warning(artifact: &weaft_core::ir::Artifact, host_id: &str) -> Diagnostic {
     Diagnostic::warning(
-        "weaft::emit::dropped",
+        &rules::WLC001,
         format!(
             "{} `{}` skipped: host `{host_id}` cannot represent its kind",
             artifact.kind.serde_name(),
             artifact.frontmatter.name,
         ),
     )
-    .with_artifact(artifact.frontmatter.name.clone())
+    .with_artifact(artifact.kind, &artifact.frontmatter.name)
 }
 
 /// The merge stage — deterministic concatenation + hard-byte enforcement.
@@ -291,7 +292,7 @@ fn check_hard_bytes(
     };
     diags.push(
         Diagnostic::error(
-            "weaft::budget::hard_bytes",
+            &rules::WLB003,
             format!(
                 "{path} is {} bytes — {} bytes over the {}-byte limit for host `{host_id}`, \
                  which truncates silently past {} bytes",
@@ -302,7 +303,7 @@ fn check_hard_bytes(
             "trim the merged output: `{host_id}` silently truncates this file past {} bytes ({})",
             violation.limit, violation.source
         ))
-        .with_artifact(path.to_string()),
+        .with_location(path),
     );
 }
 

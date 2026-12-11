@@ -5,11 +5,9 @@
 //! structured experience is lost for that target.
 
 use crate::diag::Diagnostic;
-use crate::ir::{Project, Targets};
+use crate::ir::Project;
 use weaft_hosts::capability::AskUserSupport;
-
-const IN_SUBAGENT: &str = "weaft::lint::ask_user_in_subagent";
-const UNSUPPORTED: &str = "weaft::lint::ask_user_unsupported";
+use weaft_hosts::rules;
 
 pub fn check(project: &Project) -> Vec<Diagnostic> {
     let mut out = Vec::new();
@@ -23,13 +21,13 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
             if host.ask_user_support != AskUserSupport::None && !host.ask_user_in_subagents {
                 out.push(
                     Diagnostic::warning(
-                        IN_SUBAGENT,
+                        &rules::WLC007,
                         format!(
                             "subagent `{}` asks the user, but `{}` cannot use its question tool inside a subagent",
                             agent.frontmatter.name, host.id
                         ),
                     )
-                    .with_artifact(agent.frontmatter.name.clone())
+                    .with_artifact(agent.kind, &agent.frontmatter.name)
                     .with_help(
                         "weaft's `ask` macro auto-degrades to prose here; confirm the fallback reads well",
                     ),
@@ -39,21 +37,22 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
     }
 
     // (b) Any artifact asks on a host that has no structured question primitive at all.
-    for (name, body, targets) in artifacts(project) {
-        if !uses_ask(body) {
+    for artifact in project.skills().chain(project.agents()) {
+        if !uses_ask(&artifact.body) {
             continue;
         }
-        for host in super::artifact_hosts(project, targets) {
+        let name = &artifact.frontmatter.name;
+        for host in super::artifact_hosts(project, &artifact.frontmatter.targets) {
             if host.ask_user_support == AskUserSupport::None {
                 out.push(
                     Diagnostic::warning(
-                        UNSUPPORTED,
+                        &rules::WLC006,
                         format!(
                             "`{name}` asks the user, but `{}` has no structured question primitive",
                             host.id
                         ),
                     )
-                    .with_artifact(name.to_string())
+                    .with_artifact(artifact.kind, name)
                     .with_help(
                         "the `ask` macro degrades to `host.ask_user_syntax` prose for this target",
                     ),
@@ -71,30 +70,10 @@ fn uses_ask(body: &str) -> bool {
     body.contains("weaft/ask.j2") || body.contains("ask_user_primitive") || body.contains("{{ ask(")
 }
 
-/// Every artifact as `(name, body, targets)` — skills first, then agents.
-fn artifacts(project: &Project) -> Vec<(&str, &str, &Targets)> {
-    let mut v = Vec::new();
-    for s in project.skills() {
-        v.push((
-            s.frontmatter.name.as_str(),
-            s.body.as_str(),
-            &s.frontmatter.targets,
-        ));
-    }
-    for a in project.agents() {
-        v.push((
-            a.frontmatter.name.as_str(),
-            a.body.as_str(),
-            &a.frontmatter.targets,
-        ));
-    }
-    v
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::{Agent, AgentMeta, Artifact, Meta, ProjectInfo, Skill, SkillMeta};
+    use crate::ir::{Agent, AgentMeta, Artifact, Meta, ProjectInfo, Skill, SkillMeta, Targets};
     use std::collections::BTreeMap;
     use std::path::PathBuf;
 
@@ -152,14 +131,15 @@ mod tests {
                 mcp_servers: BTreeMap::new(),
                 ignore: Vec::new(),
                 plugin: None,
+                lint: None,
             },
             artifacts,
             root: PathBuf::from("."),
         }
     }
 
-    fn codes(diags: &[Diagnostic]) -> Vec<&str> {
-        diags.iter().map(|d| d.code).collect()
+    fn emitted_rules(diags: &[Diagnostic]) -> Vec<&'static rules::Rule> {
+        diags.iter().map(Diagnostic::rule).collect()
     }
 
     #[test]
@@ -174,14 +154,14 @@ mod tests {
     fn warns_when_subagent_asks_on_claude() {
         // Claude's AskUserQuestion is unavailable to subagents → in_subagent warning.
         let p = project(vec![], vec![agent("rev", ASK, &["claude-code"])]);
-        assert_eq!(codes(&check(&p)), vec![IN_SUBAGENT]);
+        assert_eq!(emitted_rules(&check(&p)), vec![&rules::WLC007]);
     }
 
     #[test]
     fn warns_when_artifact_asks_on_host_without_primitive() {
         // agents-md has no question primitive → unsupported warning (skill, no subagent rule).
         let p = project(vec![skill("greet", ASK, &["agents-md"])], vec![]);
-        assert_eq!(codes(&check(&p)), vec![UNSUPPORTED]);
+        assert_eq!(emitted_rules(&check(&p)), vec![&rules::WLC006]);
     }
 
     #[test]

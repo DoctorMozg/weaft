@@ -4,3 +4,4 @@
 - [Quickstart](./quickstart.md)
 - [Capability matrix](./capability-matrix.md)
 - [Subagents](./subagents.md)
+- [Lint configuration](./lint-config.md)

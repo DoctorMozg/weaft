@@ -2,7 +2,9 @@
 
 use crate::diag::WeftError;
 use crate::ir::{AgentMeta, Artifact, ArtifactMeta, Project, ProjectInfo};
-use serde::de::DeserializeOwned;
+use serde::de::value::{MapAccessDeserializer, StringDeserializer};
+use serde::de::{DeserializeOwned, DeserializeSeed, IgnoredAny, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use weaft_hosts::kind::ArtifactKind;
@@ -14,6 +16,9 @@ use crate::ir::{Agent, Skill, SkillMeta};
 /// The project info file name.
 const MANIFEST_NAME: &str = "weaft.yaml";
 
+/// Carries a YAML decoding error from the lint subtree to the lint command.
+pub(crate) const INVALID_LINT_TAG: &str = "weaft-invalid-lint";
+
 /// Load a whole project given a path to `weaft.yaml` (or a directory containing it).
 pub fn load_project(manifest_path: &Path) -> Result<Project, WeftError> {
     let manifest = resolve_manifest(manifest_path)?;
@@ -22,7 +27,7 @@ pub fn load_project(manifest_path: &Path) -> Result<Project, WeftError> {
         .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
 
     let src = read(&manifest)?;
-    let info: ProjectInfo = parse_yaml(&src).map_err(|e| WeftError::Manifest {
+    let info = parse_project_info(&src).map_err(|e| WeftError::Manifest {
         label: yaml_label(&e),
         span: yaml_span(&e, &src),
         src,
@@ -39,6 +44,91 @@ pub fn load_project(manifest_path: &Path) -> Result<Project, WeftError> {
         artifacts,
         root,
     })
+}
+
+/// Retry only to distinguish a malformed lint value from a malformed manifest.
+fn parse_project_info(src: &str) -> Result<ProjectInfo, serde_yaml_ng::Error> {
+    use serde_yaml_ng::Value;
+
+    let error = match parse_yaml(src) {
+        Ok(info) => return Ok(info),
+        Err(error) => error,
+    };
+    let WithoutLint { mut info, skipped } = parse_yaml(src)?;
+    if !skipped {
+        return Err(error);
+    }
+    info.lint = Some(Value::Tagged(Box::new(serde_yaml_ng::value::TaggedValue {
+        tag: serde_yaml_ng::value::Tag::new(INVALID_LINT_TAG),
+        value: Value::String(yaml_label(&error)),
+    })));
+    Ok(info)
+}
+
+/// Deserialize the same manifest schema while consuming lint as opaque YAML events.
+struct WithoutLint {
+    info: ProjectInfo,
+    skipped: bool,
+}
+
+impl<'de> Deserialize<'de> for WithoutLint {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_map(WithoutLintVisitor)
+    }
+}
+
+/// Pass every non-lint field through the ordinary manifest deserializer.
+struct WithoutLintVisitor;
+
+impl<'de> Visitor<'de> for WithoutLintVisitor {
+    type Value = WithoutLint;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("a project manifest map")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        let mut map = SkipLint {
+            map,
+            skipped: false,
+        };
+        let info = ProjectInfo::deserialize(MapAccessDeserializer::new(&mut map))?;
+        Ok(WithoutLint {
+            info,
+            skipped: map.skipped,
+        })
+    }
+}
+
+/// Ignore lint entries at the manifest root without reinterpreting other fields.
+struct SkipLint<A> {
+    map: A,
+    skipped: bool,
+}
+
+impl<'de, A: MapAccess<'de>> MapAccess<'de> for SkipLint<A> {
+    type Error = A::Error;
+
+    fn next_key_seed<K: DeserializeSeed<'de>>(
+        &mut self,
+        seed: K,
+    ) -> Result<Option<K::Value>, Self::Error> {
+        while let Some(key) = self.map.next_key::<String>()? {
+            if key != "lint" {
+                return seed.deserialize(StringDeserializer::new(key)).map(Some);
+            }
+            self.map.next_value::<IgnoredAny>()?;
+            self.skipped = true;
+        }
+        Ok(None)
+    }
+
+    fn next_value_seed<V: DeserializeSeed<'de>>(
+        &mut self,
+        seed: V,
+    ) -> Result<V::Value, Self::Error> {
+        self.map.next_value_seed(seed)
+    }
 }
 
 /// Synthesize singleton config artifacts from the declared manifest fields (C-SOURCE-LAYOUT).

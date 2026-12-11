@@ -506,7 +506,7 @@ const STAGE_DATA = {
     ],
     invariants: [
       { label: 'C-SOURCE-LAYOUT', text: 'Only 5 prose folders (skills, agents, instructions, commands, hooks) + 4 manifest singletons (settings, mcp_servers, ignore, plugin).' },
-      { label: 'ADR-0007', text: 'Directory skill wins over flat when stems match. Lint fires duplicate_skill warning (error under --strict).' },
+      { label: 'ADR-0007', text: 'Directory skill wins over flat when stems match. Lint reports WLX002 duplicate-skill as a warning, or as an error under --strict.' },
     ],
   },
   parse: {
@@ -560,11 +560,11 @@ const STAGE_DATA = {
   map: {
     num: '⑤', name: 'Map', file: 'crates/weaft-core/src/pipeline/map.rs',
     color: '#3fb950',
-    io: `// Input: (Resolved, Artifact, &dyn FieldTransformSet)\n// Output:\ntype MappedFields = Vec<(String, Value)>;\n// ordered (emitted_key, value) pairs — deterministic C-DETERMINISM\n\n// FieldRule anatomy:\nFieldRule {\n  canonical: FieldSource,  // WHERE to read the value:\n    TargetOverride("key"), //   → targets.<host_id>["key"]\n    TopLevel("key"),       //   → frontmatter.name/description\n                           //     or frontmatter.fields["key"]\n  emitted: Option<&str>,   // WHAT key to emit (None = drop)\n  transform: bool,         // true → delegate to FieldTransformSet hook\n}\n\n// Recasing examples:\n// allowed_tools  →  "allowed-tools"   (hyphen, Claude)\n// always_apply   →  "alwaysApply"     (camelCase, Cursor)\n// Cursor Skill omits "name" entirely  (emitted: None on that rule)`,
+    io: `// Input: (Resolved, Artifact, &dyn FieldTransformSet)\n// Output:\ntype MappedFields = Vec<(String, Value)>;\n// ordered (emitted_key, value) pairs — deterministic C-DETERMINISM\n\n// FieldRule anatomy:\nFieldRule {\n  canonical: FieldSource,  // WHERE to read the value:\n    TargetOverride("key"), //   → targets.<host_id>["key"]\n    TopLevel("key"),       //   → frontmatter.name/description\n                           //     or frontmatter.fields["key"]\n    TopLevelFlag { key, emit }, // fixed value when the top-level field is YAML true\n  emitted: Option<&str>,   // WHAT key to emit (None = drop)\n  transform: bool,         // true → delegate to FieldTransformSet hook\n}\n\n// Recasing examples:\n// allowed_tools  →  "allowed-tools"   (hyphen, Claude)\n// always_apply   →  "alwaysApply"     (camelCase, Cursor)\n// Cursor Skill omits "name" entirely  (emitted: None on that rule)`,
     algo: [
       ['Singleton fast-path', 'If cell.field_map is empty (Settings/McpServer cells) → expand_singleton(): reads artifact.frontmatter.fields["__singleton"] mapping pairs verbatim.'],
       ['FieldRule iteration', 'Walk field_map in declaration order (= emission order, C-DETERMINISM). Skip rules with emitted: None (drop tier of ADR-0002).'],
-      ['read_canonical()', 'TargetOverride → artifact.frontmatter.targets.override_for(host_id)? then get key. TopLevel("name"/"description") → structural fields. TopLevel(other) → fields map.'],
+      ['read_canonical()', 'TargetOverride → artifact.frontmatter.targets.override_for(host_id)? then get key. TopLevel("name"/"description") → structural fields. TopLevel(other) → fields map. TopLevelFlag emits a fixed value only for YAML true.'],
       ['Transform hook', 'If rule.transform == true: pass current value to FieldTransformSet::transform(). The hook may override, pass through, or drop. Default NoTransforms passes through.'],
       ['Absent values omitted', 'None values are silently dropped (matching v1 frontmatter() behavior). Present values emitted under the recased emitted key.'],
     ],
@@ -1133,6 +1133,13 @@ setTimeout(() => selectStage('source'), 100);
             <div style="color:var(--green); font-weight:700; margin-bottom:4px;">TopLevel("key")</div>
             <div style="color:var(--muted);">Reads from a top-level frontmatter field. Used for structural fields (<code>name</code>, <code>description</code>) and subagent fields (<code>tools</code>, <code>readonly</code>, <code>is_background</code>).</div>
           </div>
+          <div style="padding:8px; background:var(--bg3); border-radius:6px; margin-bottom:8px;">
+            <div style="color:var(--green); font-weight:700; margin-bottom:4px;">TopLevelFlag { key, emit }</div>
+            <div style="color:var(--muted);">Emits a fixed value only when a top-level field is YAML <code>true</code>. Claude Code uses it to map <code>readonly</code> to <code>disallowedTools</code> and <code>is_background</code> to <code>background</code>.</div>
+          </div>
+          <div style="padding:8px; background:var(--bg3); border-radius:6px; margin-bottom:8px;">
+            <div style="color:var(--muted);">Capability lint reads the cell's <code>omitted_on_purpose</code> list and skips dropped-field warnings for those keys.</div>
+          </div>
           <div style="padding:8px; background:var(--bg3); border-radius:6px;">
             <div style="color:var(--yellow); font-weight:700; margin-bottom:4px;">Notable key casing rules</div>
             <div style="color:var(--muted);"><code>allowed_tools</code> → emitted as <code>allowed-tools</code> (hyphen, Claude)<br><code>always_apply</code> → emitted as <code>alwaysApply</code> (camelCase, Cursor)<br>Cursor Skill omits <code>name</code> key entirely</div>
@@ -1208,7 +1215,7 @@ setTimeout(() => selectStage('source'), 100);
       </div>
       <div style="font-size:12px; color:var(--muted); margin-top:12px;">
         <div style="padding:8px; background:var(--bg3); border-radius:4px; border-left:3px solid var(--yellow);">
-          <strong style="color:var(--yellow);">Coexistence rule:</strong> if both forms exist for the same stem, directory wins. Flat is shadowed silently. <code>duplicate_skill</code> lint warning fires (error under <code>--strict</code>).
+          <strong style="color:var(--yellow);">Coexistence rule:</strong> if both forms exist for the same stem, directory wins. Lint reports <code>WLX002 duplicate-skill</code> as a warning, or as an error under <code>--strict</code>.
         </div>
       </div>
     </div>
@@ -1235,7 +1242,10 @@ setTimeout(() => selectStage('source'), 100);
 <!-- SECTION 7: Lint Passes -->
 <section>
   <h2>🔍 Lint Passes</h2>
-  <p style="font-size:13px; color:var(--muted); margin-bottom:16px;">Run by <code>weaft lint</code> and automatically before <code>weaft build</code>. Pass <code>--strict</code> to escalate budget and layout warnings to errors.</p>
+  <p style="font-size:13px; color:var(--muted); margin-bottom:16px;">
+    <code>weaft lint</code> prints rule IDs and names from the registry in <a href="../crates/weaft-hosts/src/rules.rs"><code>crates/weaft-hosts/src/rules.rs</code></a>.
+    <code>--strict</code> upgrades <code>WLB001 token-budget</code> and <code>WLX002 duplicate-skill</code> to errors.
+  </p>
   <div class="lint-list">
     <div class="lint-item">
       <div>
@@ -1243,7 +1253,11 @@ setTimeout(() => selectStage('source'), 100);
         <div style="font-size:11px; color:var(--muted);">lint/required.rs</div>
       </div>
       <div>
-        <div class="lint-desc">Checks that every artifact has a <code>name</code> and <code>description</code> field. Hard error — never downgraded.</div>
+        <div class="lint-desc">
+          <code>WLS001 required-field</code> checks the project name and version and the name and description of prose artifacts.
+          <code>WLS002 invalid-name</code> flags invalid prose artifact names.
+          <code>WLX001 duplicate-name</code> flags repeated names within the same artifact kind. All three are errors.
+        </div>
       </div>
     </div>
     <div class="lint-item">
@@ -1252,7 +1266,11 @@ setTimeout(() => selectStage('source'), 100);
         <div style="font-size:11px; color:var(--muted);">lint/targets.rs</div>
       </div>
       <div>
-        <div class="lint-desc">Checks for unknown target ids in <code>targets.supported</code> and artifacts that use unsupported host combinations (e.g. Subagent on agents-md).</div>
+        <div class="lint-desc">
+          <code>WLF002 invalid-target-id</code> flags unknown target IDs in supported lists and override keys.
+          <code>WLC001 dropped</code> warns when a host cannot represent a targeted artifact.
+          <code>WLC002 empty-intersection</code> warns when an artifact's target list has no host in common with the project.
+        </div>
       </div>
     </div>
     <div class="lint-item">
@@ -1262,8 +1280,11 @@ setTimeout(() => selectStage('source'), 100);
       </div>
       <div>
         <div>
-          <div class="lint-desc">Two passes: <strong>duplicate_skill</strong> (flat + directory coexistence) and <strong>missing_skill_md</strong> (skill directory with no SKILL.md).</div>
-          <div class="lint-escalates">⚠️ duplicate_skill: warn by default, hard error with <code>--strict</code><br>missing_skill_md: always warn, never escalated</div>
+          <div class="lint-desc">
+            <code>WLX002 duplicate-skill</code> flags a flat skill and directory skill with the same stem.
+            <code>WLS003 missing-skill-md</code> warns when a skill directory has no <code>SKILL.md</code>.
+          </div>
+          <div class="lint-escalates"><code>WLX002</code> is a warning by default and an error with <code>--strict</code>.</div>
         </div>
       </div>
     </div>
@@ -1273,7 +1294,31 @@ setTimeout(() => selectStage('source'), 100);
         <div style="font-size:11px; color:var(--muted);">lint/ask_user.rs</div>
       </div>
       <div>
-        <div class="lint-desc">Validates use of <code>AskUserQuestion</code> / ask primitives against host support. Warns when a skill uses structured ask on a host that only supports non-blocking or no ask.</div>
+        <div class="lint-desc">
+          <code>WLC006 ask-user-unsupported</code> warns when an artifact asks the user on a host with no question primitive.
+          <code>WLC007 ask-user-in-subagent</code> warns when the host's question tool is unavailable inside a subagent.
+        </div>
+      </div>
+    </div>
+    <div class="lint-item">
+      <div>
+        <div class="lint-code">represented</div>
+        <div style="font-size:11px; color:var(--muted);">lint/represented.rs</div>
+      </div>
+      <div>
+        <div class="lint-desc">
+          <code>WLC003 field-not-represented</code> warns when the target does not emit a known field as authored.
+          <code>WLC004 field-partly-represented</code> describes limits of Claude Code's read-only tool restrictions.
+        </div>
+      </div>
+    </div>
+    <div class="lint-item">
+      <div>
+        <div class="lint-code">unknown_field</div>
+        <div style="font-size:11px; color:var(--muted);">lint/unknown_field.rs</div>
+      </div>
+      <div>
+        <div class="lint-desc"><code>WLC005 field-unknown</code> warns about unrecognized top-level skill and subagent fields and suggests a known key when one is close.</div>
       </div>
     </div>
     <div class="lint-item">
@@ -1283,7 +1328,7 @@ setTimeout(() => selectStage('source'), 100);
       </div>
       <div>
         <div>
-          <div class="lint-desc">Checks for <code>{{ params.* }}</code> declarations that never appear in any artifact body. Helps catch stale parameter declarations.</div>
+          <div class="lint-desc"><code>WLT002 unused-parameter</code> warns when a declared parameter has no reference in an artifact body.</div>
           <div class="lint-escalates">⚠️ Known v1 limitation: for directory skills, only <code>SKILL.md</code> body is searched (not phase files). False-positives possible for params used only in phases.</div>
         </div>
       </div>
@@ -1295,8 +1340,13 @@ setTimeout(() => selectStage('source'), 100);
       </div>
       <div>
         <div>
-          <div class="lint-desc">Token/byte budget check. Renders each skill to count tokens (cl100k_base approximation). Hard byte budget: Codex AGENTS.md 32 KiB. Soft token budgets: claude-code 8000, cursor 6000.</div>
-          <div class="lint-escalates">⚠️ Budget overflow: warn by default, hard error with <code>--strict</code></div>
+          <div class="lint-desc">
+            <code>WLB001 token-budget</code> reports counts over budget. <code>WLB002 token-budget-near</code> warns at 80–100% of budget.
+            Skill budgets of 8000 for Claude Code and 6000 for Cursor are weaft heuristics. Token counts use the <code>cl100k_base</code> approximation.
+            <code>WLT001 render</code> reports errors that prevent rendering.
+            The CLI checks merged output separately. <code>WLB003 hard-bytes</code> is an error when Codex <code>AGENTS.md</code> exceeds 32 KiB.
+          </div>
+          <div class="lint-escalates"><code>WLB001</code> is a warning by default and an error with <code>--strict</code>.</div>
         </div>
       </div>
     </div>

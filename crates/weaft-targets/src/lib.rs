@@ -25,6 +25,7 @@ use weaft_core::pipeline::emit::emit;
 use weaft_core::pipeline::map::{FieldTransformSet, NoTransforms};
 use weaft_core::pipeline::resolve::Resolved;
 use weaft_hosts::capability::HostCapabilities;
+use weaft_hosts::sourcemap::SourceEntry;
 
 /// A file produced by a target backend.
 #[derive(Debug, Clone)]
@@ -53,6 +54,13 @@ impl EmittedFile {
             concatenate: true,
         }
     }
+}
+
+/// An emitted file and the source that must follow it through post-processing.
+#[derive(Debug)]
+pub struct ArtifactEmission {
+    pub file: EmittedFile,
+    pub source: SourceEntry,
 }
 
 /// The shared no-op transform set returned by [`Target::field_transforms`]'s default. Most
@@ -96,7 +104,7 @@ pub trait Target {
     /// A post-emission hook over all of this host's files (ADR-0002's second seam). The
     /// default is a no-op; a host that needs to rewrite or inject files after the per-artifact
     /// emit (none today) overrides it.
-    fn post_emit(&self, _files: &mut Vec<EmittedFile>) {}
+    fn post_emit(&self, _files: &mut Vec<ArtifactEmission>) {}
 }
 
 static CLAUDE_CODE: claude_code::ClaudeCode = claude_code::ClaudeCode;

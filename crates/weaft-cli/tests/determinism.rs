@@ -240,3 +240,32 @@ fn first_iso_date(text: &str) -> Option<String> {
         is_iso.then(|| String::from_utf8_lossy(w).into_owned())
     })
 }
+
+#[test]
+fn sourcemaps_are_byte_identical_for_different_output_directories() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sourcemap");
+    let out_a = unique_out("sourcemap-a");
+    let out_b = unique_out("sourcemap-b");
+    for out in [&out_a, &out_b] {
+        weaft()
+            .args(["build", "--sourcemap", "--manifest-path"])
+            .arg(&fixture)
+            .arg("--out")
+            .arg(out)
+            .assert()
+            .success();
+    }
+
+    for host in ["codex", "claude-code"] {
+        let relative = format!(".weaft/{host}.sourcemap.json");
+        let first = std::fs::read_to_string(out_a.join(&relative)).unwrap();
+        let second = std::fs::read_to_string(out_b.join(&relative)).unwrap();
+        assert_eq!(first, second, "{host} sidecar changed with --out");
+        for out in [&out_a, &out_b] {
+            assert!(!first.contains(out.file_name().unwrap().to_str().unwrap()));
+        }
+    }
+
+    drop(std::fs::remove_dir_all(&out_a));
+    drop(std::fs::remove_dir_all(&out_b));
+}

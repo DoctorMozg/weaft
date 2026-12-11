@@ -165,19 +165,22 @@ Cursor gets `globs:` / `alwaysApply:`.
 ### Subagent — `code-reviewer`
 
 [`examples/quickstart/agents/code-reviewer.md`](examples/quickstart/agents/code-reviewer.md)
-is one subagent. weaft knows Claude Code subagents use a **tool allowlist** while Cursor
-subagents use a **`readonly`** flag, so the frontmatter *and* the body diverge:
+shows how weaft adapts one subagent to Claude Code and Cursor. Claude Code gets a tool
+allowlist and a denylist for built-in editors. Cursor gets its native `readonly` flag.
 
 | | Claude Code | Cursor |
 | --- | --- | --- |
-| frontmatter | `tools: [Read, Grep, Bash]`, `model: inherit` | `model: inherit`, `readonly: true`, `is_background: false` |
+| frontmatter | `tools: [Read, Grep, Bash]`, `model: inherit`, `disallowedTools: [Write, Edit, NotebookEdit]` | `model: inherit`, `readonly: true`, `is_background: false` |
 | body line | `Use only these tools: Read, Grep, Bash.` | `You run in read-only mode; report findings without editing files.` |
 
-`agents-md` has no subagent format, so weaft **skips it with a warning** rather than emitting
-something the host can't use.
+`weaft lint` warns when a target drops a restriction or keeps only part of it. In this
+example, `WLC003` flags the missing tool allowlist on Cursor and `WLC004` flags Bash on
+Claude Code because it can still write.
+
+`agents-md` has no subagent format, so weaft **skips it with a warning**.
 
 <!-- markdownlint-disable-next-line MD013 -->
-![code-reviewer compiled three ways: a tool allowlist on claude-code, a read-only flag on cursor, and a dropped-kind warning on agents-md](assets/gifs/weaft-subagent.gif)
+![code-reviewer compiled three ways: a tool allowlist and an editor denylist on Claude Code, a read-only flag on Cursor, and a dropped-kind warning on agents-md](assets/gifs/weaft-subagent.gif)
 
 ## Commands
 
@@ -186,7 +189,7 @@ something the host can't use.
 | `weaft init <name>` | scaffold a new project (`--target` repeatable, `--minimal`, `--path`) |
 | `weaft build` | compile every skill + subagent for every supported target into `dist/` (`--target`, `--out`) |
 | `weaft preview --target <id>` | render one target to stdout without writing files |
-| `weaft lint` | required-field, target-validity, and unused-parameter checks, plus a token-budget pass (`--strict` fails on overflow) |
+| `weaft lint` | check required fields, targets, unused parameters, token budgets, and host capabilities (`--strict` fails on overflow). See [lint configuration](docs/src/lint-config.md) to silence advisory findings. |
 | `weaft tokens` | per-target token usage |
 | `weaft targets` | print the capability matrix |
 
@@ -207,7 +210,7 @@ override declared parameters.
 ![A skill that reads host.permision_model fails weaft build with "undefined value" and exit 1, emitting nothing; after fixing the name the build writes 10 files for 3 targets](assets/gifs/weaft-strict.gif)
 
 <!-- markdownlint-disable-next-line MD013 -->
-![weaft lint --strict: required fields, target ids and unused params pass; safe-deleter uses 7293 of Claude Code's 8000-token budget and 7304 of Cursor's 6000, a warning by default and an error with exit 1 under --strict](assets/gifs/weaft-lint.gif)
+![weaft lint --strict: required fields, target ids and unused params pass; safe-deleter uses 7293 of Claude Code's 8000-token budget and 7304 of Cursor's 6000, a warning by default and an error with exit 1 under --strict](assets/gifs/weaft-source-lint.gif)
 
 ## Documentation
 

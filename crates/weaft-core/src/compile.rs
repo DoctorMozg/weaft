@@ -165,6 +165,35 @@ fn host_view(host: &HostCapabilities, artifact_kind: ArtifactKind) -> HostView<'
     }
 }
 
+/// Project metadata visible to templates. Lint-only input has no effect on rendering.
+fn project_view(project: &ProjectInfo) -> minijinja::Value {
+    let ProjectInfo {
+        name,
+        version,
+        description,
+        meta,
+        targets,
+        parameters,
+        settings,
+        mcp_servers,
+        ignore,
+        plugin,
+        lint: _,
+    } = project;
+    context! {
+        name => name,
+        version => version,
+        description => description,
+        meta => meta,
+        targets => targets,
+        parameters => parameters,
+        settings => settings,
+        mcp_servers => mcp_servers,
+        ignore => ignore,
+        plugin => plugin,
+    }
+}
+
 /// Render a skill body. Templates see `skill`, `project`, `host`, and `params`. The `host`
 /// context is the [`HostView`] projection scoped to the `Skill` kind cell.
 pub(crate) fn render_skill(
@@ -178,7 +207,7 @@ pub(crate) fn render_skill(
     let env = environment(loader_root, project_root)?;
     let ctx = context! {
         skill => &skill.frontmatter,
-        project => project,
+        project => project_view(project),
         host => host_view(host, ArtifactKind::Skill),
         params => params,
     };
@@ -198,7 +227,7 @@ pub(crate) fn render_agent(
     let env = environment(project_root, project_root)?;
     let ctx = context! {
         agent => &agent.frontmatter,
-        project => project,
+        project => project_view(project),
         host => host_view(host, ArtifactKind::Subagent),
         params => params,
     };
@@ -219,7 +248,7 @@ fn render_instruction(
 ) -> Result<String, WeftError> {
     let env = environment(project_root, project_root)?;
     let ctx = context! {
-        project => project,
+        project => project_view(project),
         host => host_view(host, ArtifactKind::Instruction),
         params => params,
     };
@@ -304,6 +333,7 @@ mod tests {
             mcp_servers: BTreeMap::new(),
             ignore: Vec::new(),
             plugin: None,
+            lint: None,
         }
     }
 
@@ -609,6 +639,7 @@ mod v2_kind_scoped_context_tests {
             mcp_servers: BTreeMap::new(),
             ignore: Vec::new(),
             plugin: None,
+            lint: None,
         }
     }
 
@@ -750,6 +781,7 @@ mod skill_dir_loader_tests {
             mcp_servers: BTreeMap::new(),
             ignore: Vec::new(),
             plugin: None,
+            lint: None,
         }
     }
 

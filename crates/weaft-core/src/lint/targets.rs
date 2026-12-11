@@ -15,32 +15,15 @@ use crate::diag::Diagnostic;
 use crate::ir::{Artifact, Project, Targets};
 use crate::pipeline::resolve::resolve;
 use weaft_hosts::capability::{self, Disposition};
-
-const UNKNOWN: &str = "weaft::lint::invalid_target_id";
-const DROPPED: &str = "weaft::lint::dropped";
-const EMPTY_INTERSECTION: &str = "weaft::lint::empty_intersection";
-
-// The two bespoke v1 target-validity codes the generic disposition rule retires. They are no
-// longer emitted by `check`; the names are kept solely so the read-only `disposition_drop_tests`
-// module can assert (via `RETIRED_CODES`) that they never reappear in the lint output. Gated on
-// `cfg(test)` (rather than an `allow`/`expect(dead_code)` attribute) so they exist only in the test
-// build that references them — no dead-code lint in the non-test compile, and nothing to suppress.
-#[cfg(test)]
-const ASSET: &str = "weaft::lint::asset_unsupported_by_target";
-#[cfg(test)]
-const SUBAGENT: &str = "weaft::lint::subagent_unsupported_by_target";
+use weaft_hosts::rules;
 
 pub fn check(project: &Project) -> Vec<Diagnostic> {
     let mut out = Vec::new();
 
     // Unknown target ids — hard errors — across the project and every artifact.
-    check_ids(&project.info.targets, "weaft.yaml", &mut out);
+    check_ids(&project.info.targets, None, &mut out);
     for artifact in &project.artifacts {
-        check_ids(
-            &artifact.frontmatter.targets,
-            &artifact.frontmatter.name,
-            &mut out,
-        );
+        check_ids(&artifact.frontmatter.targets, Some(artifact), &mut out);
     }
 
     // Disposition-driven drop warning, scoped to present artifacts: one warning per
@@ -63,7 +46,7 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
         {
             out.push(
                 Diagnostic::warning(
-                    EMPTY_INTERSECTION,
+                    &rules::WLC002,
                     format!(
                         "{} `{}` targets {:?} but none overlap the project's effective host set; \
                          it will never be compiled",
@@ -72,7 +55,7 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
                         explicit,
                     ),
                 )
-                .with_artifact(artifact.frontmatter.name.clone()),
+                .with_artifact(artifact.kind, &artifact.frontmatter.name),
             );
         }
     }
@@ -80,48 +63,35 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
     out
 }
 
-/// One generic, data-driven drop warning naming both the artifact and the host. Replaces the v1
-/// bespoke `asset_unsupported_by_target` / `subagent_unsupported_by_target` codes with the single
-/// disposition rule (C-SUPPORT-DISPOSITION). Mirrors the build-time `weaft::emit::dropped` warning
-/// so `lint` and `build` describe a drop the same way.
+/// Share the disposition rule with build so both commands identify drops the same way.
 fn drop_warning(artifact: &Artifact, host_id: &str) -> Diagnostic {
     Diagnostic::warning(
-        DROPPED,
+        &rules::WLC001,
         format!(
             "{} `{}` targets `{host_id}`, which cannot represent its kind; it will be skipped",
             artifact.kind.serde_name(),
             artifact.frontmatter.name,
         ),
     )
-    .with_artifact(artifact.frontmatter.name.clone())
+    .with_artifact(artifact.kind, &artifact.frontmatter.name)
 }
 
-fn check_ids(targets: &Targets, artifact: &str, out: &mut Vec<Diagnostic>) {
-    for id in &targets.supported {
+/// Validate both declared targets and override keys, which build otherwise ignores when unknown.
+fn check_ids(targets: &Targets, artifact: Option<&Artifact>, out: &mut Vec<Diagnostic>) {
+    let ids = targets.supported.iter().map(|id| (id, "target"));
+    let overrides = targets.overrides.keys().map(|id| (id, "override target"));
+    for (id, label) in ids.chain(overrides) {
         if capability::by_id(id).is_none() {
-            out.push(
-                Diagnostic::error(UNKNOWN, format!("unknown target id `{id}`"))
-                    .with_artifact(artifact.to_string())
-                    .with_help(format!(
-                        "known targets: {}",
-                        capability::known_ids().join(", ")
-                    )),
-            );
-        }
-    }
-    // Override keys are per-target customization blocks (`cursor: { ... }`) — they must also
-    // be valid target ids. An unknown override key is silently ignored at build time, causing
-    // the author's customizations to disappear without error.
-    for key in targets.overrides.keys() {
-        if capability::by_id(key).is_none() {
-            out.push(
-                Diagnostic::error(UNKNOWN, format!("unknown override target id `{key}`"))
-                    .with_artifact(artifact.to_string())
-                    .with_help(format!(
-                        "known targets: {}",
-                        capability::known_ids().join(", ")
-                    )),
-            );
+            let diagnostic =
+                Diagnostic::error(&rules::WLF002, format!("unknown {label} id `{id}`")).with_help(
+                    format!("known targets: {}", capability::known_ids().join(", ")),
+                );
+            out.push(match artifact {
+                Some(artifact) => {
+                    diagnostic.with_artifact(artifact.kind, &artifact.frontmatter.name)
+                },
+                None => diagnostic.with_location("weaft.yaml"),
+            });
         }
     }
 }
@@ -134,11 +104,11 @@ fn check_ids(targets: &Targets, artifact: &str, out: &mut Vec<Diagnostic>) {
 /// artifact and the host (C-SUPPORT-DISPOSITION). The scope is **present artifacts only**: an
 /// undeclared config kind synthesizes no artifact, so it never floods the lint with warnings.
 ///
-/// The "known targets:" help on the [`UNKNOWN`] diagnostic is derived from
+/// The "known targets:" help on the [`rules::WLF002`] diagnostic is derived from
 /// [`weaft_hosts::capability::known_ids`] rather than a hardcoded literal.
 ///
 /// A declared config singleton whose cell drops (e.g. `Settings` on cursor/agents-md) yields
-/// exactly one drop warning, and the retired bespoke codes ([`SUBAGENT`], [`ASSET`]) never appear.
+/// exactly one drop warning.
 ///
 /// They build an in-memory [`Project`] from kind-tagged [`Artifact`]s (the same fixture shape the
 /// sibling `ask_user` tests use), so no on-disk scaffolding is needed. The `root` is a path with
@@ -153,10 +123,6 @@ mod disposition_drop_tests {
     use std::path::PathBuf;
     use weaft_hosts::capability;
     use weaft_hosts::kind::ArtifactKind;
-
-    /// The two bespoke v1 target-validity codes retired in favor of one generic
-    /// disposition-driven drop code; they must be ABSENT from the output.
-    const RETIRED_CODES: [&str; 2] = [SUBAGENT, ASSET];
 
     fn targets(supported: &[&str]) -> Targets {
         Targets {
@@ -209,14 +175,11 @@ mod disposition_drop_tests {
                 mcp_servers: BTreeMap::new(),
                 ignore: Vec::new(),
                 plugin: None,
+                lint: None,
             },
             artifacts,
             root: PathBuf::from("/weaft-nonexistent-root"),
         }
-    }
-
-    fn codes(diags: &[Diagnostic]) -> Vec<&str> {
-        diags.iter().map(|d| d.code).collect()
     }
 
     /// Drop warnings: warnings that name a host id the project targets, i.e. the
@@ -236,10 +199,8 @@ mod disposition_drop_tests {
     }
 
     #[test]
-    fn agents_md_subagent_drop_uses_the_generic_disposition_rule_not_the_bespoke_code() {
-        // A Subagent targeting agents-md (whose Subagent cell is Drop) must still warn — but via
-        // the new generic disposition rule, NOT the bespoke `subagent_unsupported_by_target` code.
-        // The message must name both the artifact and `agents-md`.
+    fn agents_md_subagent_drop_uses_the_generic_disposition_rule() {
+        // The generic drop warning must name both the artifact and `agents-md`.
         let p = project(
             vec![Artifact::from_agent(agent("code-reviewer", &["agents-md"]))],
             &["agents-md"],
@@ -264,13 +225,7 @@ mod disposition_drop_tests {
             drop.message,
         );
 
-        for retired in RETIRED_CODES {
-            assert!(
-                !codes(&diags).contains(&retired),
-                "the bespoke `{retired}` code is retired in favor of one disposition rule; \
-                 it must no longer appear, got: {diags:?}",
-            );
-        }
+        assert_eq!(drop.rule(), &rules::WLC001);
     }
 
     #[test]
@@ -387,7 +342,7 @@ mod disposition_drop_tests {
 
         let unknown = diags
             .iter()
-            .find(|d| d.code == UNKNOWN)
+            .find(|d| d.rule() == &rules::WLF002)
             .expect("an unknown target id must raise the UnknownTarget error");
         let help = unknown
             .help
@@ -444,6 +399,7 @@ mod override_key_tests {
                 mcp_servers: BTreeMap::new(),
                 ignore: Vec::new(),
                 plugin: None,
+                lint: None,
             },
             artifacts,
             root: PathBuf::from("/weaft-nonexistent-root"),
@@ -463,17 +419,17 @@ mod override_key_tests {
 
         let unknown_errors: Vec<_> = diags
             .iter()
-            .filter(|d| d.code == UNKNOWN && d.is_error())
+            .filter(|d| d.rule() == &rules::WLF002 && d.is_error())
             .collect();
         assert!(
             !unknown_errors.is_empty(),
-            "a typo'd override key must produce an UNKNOWN error; got: {diags:?}",
+            "a typo'd override key must produce a WLF002 error; got: {diags:?}",
         );
         assert!(
             unknown_errors
                 .iter()
                 .any(|d| d.message.contains("claud-code")),
-            "the UNKNOWN error must name the typo'd key; got: {diags:?}",
+            "the WLF002 error must name the typo'd key; got: {diags:?}",
         );
     }
 
@@ -490,8 +446,8 @@ mod override_key_tests {
         let diags = check(&p);
 
         assert!(
-            diags.iter().all(|d| d.code != UNKNOWN),
-            "a valid override key must not produce any UNKNOWN error; got: {diags:?}",
+            diags.iter().all(|d| d.rule() != &rules::WLF002),
+            "a valid override key must not produce any WLF002 error; got: {diags:?}",
         );
     }
 
@@ -505,12 +461,12 @@ mod override_key_tests {
 
         let unknown = diags
             .iter()
-            .find(|d| d.code == UNKNOWN && d.message.contains("not-a-host"))
-            .expect("must find UNKNOWN error for the bad override key");
+            .find(|d| d.rule() == &rules::WLF002 && d.message.contains("not-a-host"))
+            .expect("must find WLF002 error for the bad override key");
         let help = unknown
             .help
             .as_deref()
-            .expect("UNKNOWN error must carry help text");
+            .expect("WLF002 error must carry help text");
         for id in capability::known_ids() {
             assert!(
                 help.contains(id),
@@ -560,6 +516,7 @@ mod empty_intersection_tests {
                 mcp_servers: BTreeMap::new(),
                 ignore: Vec::new(),
                 plugin: None,
+                lint: None,
             },
             artifacts,
             root: PathBuf::from("/weaft-nonexistent-root"),
@@ -569,13 +526,13 @@ mod empty_intersection_tests {
     #[test]
     fn disjoint_artifact_and_project_targets_warns() {
         // Artifact targets `cursor` but the project only targets `claude-code` — the artifact
-        // will never be compiled. This must produce an EMPTY_INTERSECTION warning.
+        // will never be compiled. This must produce a WLC002 warning.
         let p = project_for(vec![skill_artifact("greet", &["cursor"])], &["claude-code"]);
         let diags = check(&p);
 
         let warns: Vec<_> = diags
             .iter()
-            .filter(|d| d.code == EMPTY_INTERSECTION)
+            .filter(|d| d.rule() == &rules::WLC002)
             .collect();
         assert_eq!(
             warns.len(),
@@ -598,7 +555,7 @@ mod empty_intersection_tests {
         let diags = check(&p);
 
         assert!(
-            diags.iter().all(|d| d.code != EMPTY_INTERSECTION),
+            diags.iter().all(|d| d.rule() != &rules::WLC002),
             "an artifact that overlaps the project hosts must not warn; got: {diags:?}",
         );
     }
@@ -610,7 +567,7 @@ mod empty_intersection_tests {
         let diags = check(&p);
 
         assert!(
-            diags.iter().all(|d| d.code != EMPTY_INTERSECTION),
+            diags.iter().all(|d| d.rule() != &rules::WLC002),
             "an artifact with an empty `supported` list must not warn; got: {diags:?}",
         );
     }

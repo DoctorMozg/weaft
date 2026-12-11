@@ -81,6 +81,7 @@ impl std::error::Error for ToolError {}
 pub(crate) fn build_context(opts: &Options, cwd: &Path) -> Result<Context, ToolError> {
     let cwd = std::path::absolute(cwd)
         .map_err(|error| ToolError::io("resolve working directory", cwd, &error))?;
+    let cwd = walk::normalize_input(&cwd)?;
     let root = walk::resolve_root(&cwd, opts.root.as_deref())?;
     let files = walk::collect(&root, &cwd, &opts.paths)?;
     let hosts = infer_hosts(&files);

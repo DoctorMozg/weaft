@@ -33,6 +33,75 @@ fn git_file_marks_the_root_when_called_from_a_subdirectory() {
 }
 
 #[test]
+fn worktree_under_claude_keeps_exclusions_outside_its_own_host_dirs() {
+    let tree = Tree::new();
+    let checkout = ".claude/worktrees/feature";
+    tree.git_file(checkout);
+    tree.file(
+        &format!("{checkout}/AGENTS.md"),
+        "# Worktree instructions\n",
+    );
+    tree.file(
+        &format!("{checkout}/.claude/skills/dist/SKILL.md"),
+        "# Worktree skill\n",
+    );
+    for excluded in ["dist", "node_modules", "target", "vendor", ".venv"] {
+        tree.file(&format!("{checkout}/{excluded}/AGENTS.md"), [0xff]);
+    }
+
+    tree.cmd()
+        .current_dir(tree.path().join(checkout))
+        .assert()
+        .success()
+        .stdout("2 files checked, no issues\n");
+}
+
+#[test]
+fn explicit_nested_checkout_from_its_parent_keeps_its_own_walk_boundary() {
+    let tree = Tree::new();
+    tree.file("AGENTS.md", "# Parent instructions\n");
+    tree.git_dir("checkout");
+    tree.file("checkout/AGENTS.md", "# Selected instructions\n");
+    tree.file("checkout/dist/AGENTS.md", [0xff]);
+    tree.git_file("checkout/nested");
+    tree.file("checkout/nested/AGENTS.md", [0xff]);
+
+    for parent_is_checkout in [false, true] {
+        if parent_is_checkout {
+            tree.git_dir(".");
+        }
+        tree.cmd()
+            .arg("checkout")
+            .assert()
+            .success()
+            .stdout("1 file checked, no issues\n");
+    }
+}
+
+#[test]
+fn explicit_external_directories_walk_from_the_named_path() {
+    let tree = Tree::new();
+    tree.git_dir("caller");
+    tree.git_file("vendor/checkout");
+    tree.file("vendor/checkout/AGENTS.md", "# Selected instructions\n");
+    tree.file("vendor/checkout/node_modules/AGENTS.md", [0xff]);
+    tree.file("vendor/pkg/AGENTS.md", "# External instructions\n");
+
+    for path in [
+        tree.path().join("vendor/checkout"),
+        "../vendor/checkout".into(),
+        "../vendor/pkg".into(),
+    ] {
+        tree.cmd()
+            .current_dir(tree.path().join("caller"))
+            .arg(path)
+            .assert()
+            .success()
+            .stdout("1 file checked, no issues\n");
+    }
+}
+
+#[test]
 fn root_override_limits_the_cli_scan() {
     let tree = Tree::new();
     tree.git_dir(".");

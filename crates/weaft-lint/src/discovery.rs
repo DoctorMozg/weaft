@@ -86,6 +86,7 @@ const OPENCODE_LAYOUT: &str =
     "crates/weaft-hosts/src/capability.rs (weaft templates; ADR-0011 Assumptions)";
 const CODEX_AGENTS: &str = "https://learn.chatgpt.com/docs/agent-configuration/agents-md";
 const CHECKED_ON: &str = "2026-12-10";
+const SHARED_SKILL_READERS_CHECKED_ON: &str = "2026-12-11";
 
 const AGENTS_MD_READERS: &[Reader] = &[
     Reader {
@@ -113,18 +114,19 @@ const AGENTS_MD_READERS: &[Reader] = &[
 const SHARED_SKILL_READERS: &[Reader] = &[
     Reader {
         host: "codex",
-        source: "https://learn.chatgpt.com/docs/build-skills",
-        checked_on: CHECKED_ON,
+        source: "https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills",
+        checked_on: SHARED_SKILL_READERS_CHECKED_ON,
     },
     Reader {
         host: "cursor",
-        source: "https://docs.grok.com/build/agents-window/skills",
-        checked_on: CHECKED_ON,
+        // Project-level discovery is documented for Agents Window.
+        source: "https://docs.grok.com/build/agents-window/skills#skill-directories",
+        checked_on: SHARED_SKILL_READERS_CHECKED_ON,
     },
     Reader {
         host: "opencode",
-        source: "https://opencode.ai/docs/skills",
-        checked_on: CHECKED_ON,
+        source: "https://opencode.ai/docs/skills#discovery",
+        checked_on: SHARED_SKILL_READERS_CHECKED_ON,
     },
 ];
 

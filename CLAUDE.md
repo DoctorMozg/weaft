@@ -112,6 +112,15 @@ matrix as data.
   (`AGENTS.md`) and enforces hard byte budgets on the final bytes. `build`, `preview` and
   `lint` all go through it. `build` also copies skill `assets/` to the matrix-derived skill
   directory.
+  With `--sourcemap`, `build.rs` writes `<out>/.weaft/<host>.sourcemap.json` for each host
+  that emitted at least one compiled file. Copying just the host directory leaves the
+  sidecar under the output root. Plain builds remove existing sidecars for the hosts they
+  build. `preview` and `weaft lint` leave sidecars untouched. The flag remains unstable
+  until the `weaft-lint` release gate. The version 1 type is in
+  `crates/weaft-hosts/src/sourcemap.rs`. Each entry covers a whole compiled file that
+  survives asset copying. For a merged `AGENTS.md`, the entry lists all contributing
+  sources in section order and includes the emitted bytes' FNV-1a hash so a reader can
+  check whether the map still matches the file.
 
 ### Extending
 

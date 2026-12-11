@@ -36,9 +36,9 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
         target.capabilities().display_name,
         target.id()
     );
-    for (relative, contents) in merged {
+    for (relative, file) in merged {
         println!("# === {} ===", relative.display());
-        println!("{}\n", String::from_utf8_lossy(&contents));
+        println!("{}\n", String::from_utf8_lossy(&file.contents));
     }
 
     Ok(if tally.has_errors() {

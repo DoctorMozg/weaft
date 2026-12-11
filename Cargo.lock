@@ -1097,6 +1097,8 @@ dependencies = [
  "insta",
  "miette",
  "predicates",
+ "serde",
+ "serde_json",
  "tracing-subscriber",
  "weaft-core",
  "weaft-hosts",

@@ -72,7 +72,7 @@ fn hard_byte_dry_run(
     for target in project_targets(project) {
         match compile_target(project, target, &resolved) {
             Ok((tagged, _drop_warnings)) => {
-                let (_files, byte_diags) = merge_and_check(tagged);
+                let (_, byte_diags) = merge_and_check(tagged);
                 out.extend(byte_diags);
             },
             // Collect at most one render error (the core budget lint owns precise per-cell

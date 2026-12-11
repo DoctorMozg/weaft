@@ -149,7 +149,7 @@ existing escape hatch; removal would be a coordinated semver-major break.
 - **`lint/ask_user::uses_ask()` at `lint/ask_user.rs:71` is a required co-change.** The probe
   currently checks for `"weaft/ask.j2"` and `"ask_user_primitive"` in the raw body. An importless
   skill body containing only `{{ ask(host, "q") }}` matches neither string, silently suppressing
-  both lint codes (`ask_user_unsupported`, `ask_user_in_subagent`) for the promoted usage pattern.
+  both lint rules (`WLC006 ask-user-unsupported`, `WLC007 ask-user-in-subagent`) for the promoted usage pattern.
   `uses_ask()` must be extended (e.g. also match `{{ ask(` or `ask(host,`) as a co-change shipped
   with Option B, not as a follow-up.
 - Existing snapshot tests (8 files): unaffected. No current skill uses the macro in a way that
@@ -197,7 +197,8 @@ any adoption; disproportionate to the ceremony gap this RFD is actually trying t
 
 A lint pass recognizes `<!-- ask-gate: ... -->` comment markers in skill bodies and warns when
 rendered output is likely host-inappropriate. Authors still write the body manually; weaft catches
-common mistakes.
+common mistakes. Any new lint rule gets its ID from the registry in
+[`crates/weaft-hosts/src/rules.rs`](../../crates/weaft-hosts/src/rules.rs).
 
 **Reversibility**: **Two-way door.** Rollback cost = disable a lint pass. An afternoon.
 
@@ -270,7 +271,7 @@ Auto-prepend of `{% from "weaft/ask.j2" import ask %}` MUST be placed in `render
 
 1. **Macro signature + all call sites.** Drop `host` from `templates/ask.j2`; update the `ASK_BODY` / subagent test fixtures in `compile.rs` from `ask(host, ...)` to `ask(...)`. (No production skill currently uses the macro — `safe-deleter` uses `{{ host.ask_user_syntax }}` directly — so the call-site blast radius is the test fixtures only.)
 
-2. **`lint/ask_user::uses_ask()` at `lint/ask_user.rs:71`** must be extended to match the importless form (e.g. `body.contains("{{ ask(")`), plus a unit-test assertion for that form, so `ask_user_unsupported` / `ask_user_in_subagent` still fire for the promoted pattern.
+2. **`lint/ask_user::uses_ask()` at `lint/ask_user.rs:71`** must be extended to match the importless form (e.g. `body.contains("{{ ask(")`), plus a unit-test assertion for that form, so `WLC006 ask-user-unsupported` and `WLC007 ask-user-in-subagent` still fire for the promoted pattern.
 
 3. **Test: double-import coexistence** — assert a body that *still* carries the explicit `{% from "weaft/ask.j2" import ask %}` import renders correctly when the compiler also auto-prepends it (minijinja must tolerate the duplicate import). Must pass before ship.
 

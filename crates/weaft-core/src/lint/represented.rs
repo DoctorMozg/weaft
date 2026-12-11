@@ -99,17 +99,16 @@ fn emits_at(cell: &KindCapabilities, position: FieldPosition, key: &str) -> bool
 /// Describe the effective restrictions, including a valid top-level setting beside an unused override.
 fn restriction_help(artifact: &Artifact, cell: &KindCapabilities, key: &str) -> String {
     let fields = &artifact.frontmatter.fields;
+    let top_level_tools = fields.get("tools").filter(|value| !value.is_null());
     let tools = match (
-        fields.get("tools").is_some_and(is_set),
+        top_level_tools.is_some_and(is_set),
         emits_at(cell, FieldPosition::TopLevel, "tools"),
     ) {
         (true, true) => "The host keeps the top-level tool allowlist.",
         (true, false) => {
             "The host uses its default tools. The authored tool allowlist is not enforced."
         },
-        (false, true) if fields.contains_key("tools") => {
-            "The host uses its top-level tools setting."
-        },
+        (false, true) if top_level_tools.is_some() => "The host uses its top-level tools setting.",
         (false, _) if key == "tools" => {
             "The host uses its default tools. The authored tool allowlist is not enforced."
         },
@@ -150,7 +149,7 @@ fn check_claude_readonly(artifact: &Artifact, findings: &mut Vec<Diagnostic>) {
     let finding = |detail| {
         Diagnostic::warning(&WLC004, detail).with_artifact(artifact.frontmatter.name.clone())
     };
-    let Some(tools) = fields.get("tools") else {
+    let Some(tools) = fields.get("tools").filter(|value| !value.is_null()) else {
         findings.push(finding(
             "`claude-code` applies `readonly` to known write tools only. Without an explicit `tools` list, other default tools may still write.".to_owned(),
         ));
@@ -264,9 +263,28 @@ mod tests {
 
     #[test]
     fn warns_about_default_tools_when_project_only_targets_claude_code() {
-        let actual = subagent_findings("readonly: true", &["claude-code"]);
+        for fields in [
+            "readonly: true",
+            "readonly: true\ntools: null",
+            "readonly: true\ntools: # no active entries",
+        ] {
+            let actual = subagent_findings(fields, &["claude-code"]);
+            assert_eq!(actual.len(), 1, "{fields}: {actual:?}");
+            assert_finding(&actual[0], &WLC004, &["claude-code", "default", "tools"]);
+        }
+    }
+
+    #[test]
+    fn null_top_level_tools_help_names_default_tools() {
+        let actual = subagent_findings(
+            "tools: null\ntargets:\n  claude-code:\n    tools: [Read]",
+            &["claude-code"],
+        );
         assert_eq!(actual.len(), 1, "{actual:?}");
-        assert_finding(&actual[0], &WLC004, &["claude-code", "default", "tools"]);
+        assert_finding(&actual[0], &WLC003, &["tools", "claude-code"]);
+        let help = actual[0].help.as_deref().expect("Claude tools help");
+        assert!(help.contains("default tools"), "{help}");
+        assert!(help.contains("allowlist is not enforced"), "{help}");
     }
 
     #[test]

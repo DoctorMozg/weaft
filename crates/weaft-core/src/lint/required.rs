@@ -11,23 +11,20 @@ use crate::diag::Diagnostic;
 use crate::ir::{Artifact, Project};
 use std::collections::HashMap;
 use weaft_hosts::kind::ArtifactKind;
-
-const CODE: &str = "weaft::lint::required";
-const DUPLICATE: &str = "weaft::lint::duplicate_name";
-const NAME_FORMAT: &str = "weaft::lint::invalid_name";
+use weaft_hosts::rules;
 
 pub fn check(project: &Project) -> Vec<Diagnostic> {
     let mut out = Vec::new();
 
     if project.info.name.trim().is_empty() {
         out.push(Diagnostic::error(
-            CODE,
+            &rules::WLS001,
             "project `name` is empty in weaft.yaml",
         ));
     }
     if project.info.version.trim().is_empty() {
         out.push(Diagnostic::error(
-            CODE,
+            &rules::WLS001,
             "project `version` is empty in weaft.yaml",
         ));
     }
@@ -44,7 +41,7 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
         if let Some(first_path) = seen.get(&key) {
             out.push(
                 Diagnostic::error(
-                    DUPLICATE,
+                    &rules::WLX001,
                     format!(
                         "{} `{}` is declared more than once",
                         artifact.kind.serde_name(),
@@ -94,7 +91,7 @@ fn check_name_format(artifact: &Artifact, out: &mut Vec<Diagnostic>) {
     if !name.trim().is_empty() && !is_valid_name(name) {
         out.push(
             Diagnostic::error(
-                NAME_FORMAT,
+                &rules::WLS002,
                 format!(
                     "{} name `{name}` is not a valid slug",
                     artifact.kind.serde_name(),
@@ -114,13 +111,13 @@ fn check_prose(artifact: &Artifact, out: &mut Vec<Diagnostic>) {
     let kind = artifact.kind.serde_name();
     if artifact.frontmatter.name.trim().is_empty() {
         out.push(
-            Diagnostic::error(CODE, format!("{kind} `name` is empty"))
+            Diagnostic::error(&rules::WLS001, format!("{kind} `name` is empty"))
                 .with_artifact(artifact.source_path.display().to_string()),
         );
     }
     if artifact.frontmatter.description.trim().is_empty() {
         out.push(
-            Diagnostic::error(CODE, format!("{kind} `description` is empty"))
+            Diagnostic::error(&rules::WLS001, format!("{kind} `description` is empty"))
                 .with_artifact(artifact.frontmatter.name.clone())
                 .with_help("a description is required so hosts can route to the artifact"),
         );
@@ -133,7 +130,7 @@ fn check_prose(artifact: &Artifact, out: &mut Vec<Diagnostic>) {
 /// empty-description skill is still a hard error. Both are asserted on the SAME project.
 #[cfg(test)]
 mod kind_aware_required_tests {
-    use super::{CODE, check};
+    use super::{check, rules};
     use crate::ir::{Artifact, ArtifactMeta, Meta, Project, ProjectInfo, Targets};
     use std::collections::BTreeMap;
     use std::path::PathBuf;
@@ -179,7 +176,7 @@ mod kind_aware_required_tests {
     fn required_errors_for<'a>(diags: &'a [crate::diag::Diagnostic], name: &str) -> Vec<&'a str> {
         diags
             .iter()
-            .filter(|d| d.code == CODE && d.is_error())
+            .filter(|d| d.rule() == &rules::WLS001 && d.is_error())
             .filter(|d| {
                 d.artifact.as_deref().is_some_and(|a| a.contains(name)) || d.message.contains(name)
             })
@@ -226,7 +223,7 @@ mod kind_aware_required_tests {
         let diags = check(&p);
 
         assert!(
-            diags.iter().all(|d| d.code != CODE),
+            diags.iter().all(|d| d.rule() != &rules::WLS001),
             "a lone config singleton must not trip the required-field lint; got: {diags:?}",
         );
     }
@@ -234,7 +231,7 @@ mod kind_aware_required_tests {
 
 #[cfg(test)]
 mod duplicate_name_tests {
-    use super::{DUPLICATE, check};
+    use super::{check, rules};
     use crate::ir::{Artifact, ArtifactMeta, Meta, Project, ProjectInfo, Targets};
     use std::collections::BTreeMap;
     use std::path::PathBuf;
@@ -285,8 +282,8 @@ mod duplicate_name_tests {
         assert!(
             diags
                 .iter()
-                .any(|d| d.code == DUPLICATE && d.message.contains("greet")),
-            "two skills with the same name must produce a DUPLICATE error; got: {diags:?}",
+                .any(|d| d.rule() == &rules::WLX001 && d.message.contains("greet")),
+            "two skills with the same name must produce a WLX001 error; got: {diags:?}",
         );
     }
 
@@ -300,7 +297,7 @@ mod duplicate_name_tests {
         let diags = check(&p);
 
         assert!(
-            diags.iter().all(|d| d.code != DUPLICATE),
+            diags.iter().all(|d| d.rule() != &rules::WLX001),
             "a skill and a subagent sharing a name must not be flagged as duplicate; got: {diags:?}",
         );
     }
@@ -314,15 +311,15 @@ mod duplicate_name_tests {
         let diags = check(&p);
 
         assert!(
-            diags.iter().all(|d| d.code != DUPLICATE),
-            "skills with distinct names must not produce a DUPLICATE error; got: {diags:?}",
+            diags.iter().all(|d| d.rule() != &rules::WLX001),
+            "skills with distinct names must not produce a WLX001 error; got: {diags:?}",
         );
     }
 }
 
 #[cfg(test)]
 mod name_format_tests {
-    use super::{NAME_FORMAT, check, is_valid_name};
+    use super::{check, is_valid_name, rules};
     use crate::ir::{Artifact, ArtifactMeta, Meta, Project, ProjectInfo, Targets};
     use std::collections::BTreeMap;
     use std::path::PathBuf;
@@ -400,8 +397,8 @@ mod name_format_tests {
         assert!(
             diags
                 .iter()
-                .any(|d| d.code == NAME_FORMAT && d.message.contains("MySkill")),
-            "a skill with an uppercase name must produce NAME_FORMAT error; got: {diags:?}",
+                .any(|d| d.rule() == &rules::WLS002 && d.message.contains("MySkill")),
+            "a skill with an uppercase name must produce WLS002 error; got: {diags:?}",
         );
     }
 
@@ -411,8 +408,8 @@ mod name_format_tests {
         let diags = check(&p);
 
         assert!(
-            diags.iter().all(|d| d.code != NAME_FORMAT),
-            "a skill with a valid slug must not produce NAME_FORMAT error; got: {diags:?}",
+            diags.iter().all(|d| d.rule() != &rules::WLS002),
+            "a skill with a valid slug must not produce WLS002 error; got: {diags:?}",
         );
     }
 }

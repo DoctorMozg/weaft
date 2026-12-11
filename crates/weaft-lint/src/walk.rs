@@ -37,7 +37,7 @@ pub fn resolve_root(cwd: &Path, root: Option<&Path>) -> Result<PathBuf, ToolErro
 }
 
 /// Cancel parent components without rewriting unrelated installed path segments.
-fn normalize_input(path: &Path) -> Result<PathBuf, ToolError> {
+pub(crate) fn normalize_input(path: &Path) -> Result<PathBuf, ToolError> {
     let mut normalized = PathBuf::new();
     for part in path.components() {
         if part != Component::ParentDir {
@@ -100,7 +100,7 @@ pub fn collect(root: &Path, cwd: &Path, inputs: &[PathBuf]) -> Result<Vec<Checke
             scan.walk(root_spelling(root, &path, None, &mut physical_root)?)?;
         } else if metadata.is_file() {
             let installed = root_spelling(root, &path, path.file_name(), &mut physical_root)?;
-            scan.add_file(installed, InputFile::Explicit(&path))?;
+            scan.add_file(installed, InputFile::Explicit)?;
         } else {
             return Err(ToolError::new(format!(
                 "input {} is not a regular file or directory",
@@ -200,8 +200,8 @@ impl Candidate {
 
 /// Explicit files bypass pruning, while walked links need a target check.
 #[derive(Clone, Copy)]
-enum InputFile<'a> {
-    Explicit(&'a Path),
+enum InputFile {
+    Explicit,
     WalkedRegular,
     WalkedLink,
 }
@@ -239,16 +239,11 @@ impl Scan<'_> {
     }
 
     /// Keep the installed name when inspecting a file symlink.
-    fn add_file(&mut self, abs: PathBuf, input: InputFile<'_>) -> Result<(), ToolError> {
+    fn add_file(&mut self, abs: PathBuf, input: InputFile) -> Result<(), ToolError> {
         let relative = relative_path(self.root, &abs)?;
         let rel = slash_path(&relative);
-        let entry = classify(&rel).or_else(|| match input {
-            InputFile::Explicit(original) => {
-                classify(&slash_path(original)).or_else(|| classify(&slash_path(&abs)))
-            },
-            _ => None,
-        });
-        if entry.is_none() && !matches!(input, InputFile::Explicit(_)) {
+        let entry = classify(&rel);
+        if entry.is_none() && !matches!(input, InputFile::Explicit) {
             return Ok(());
         }
         if matches!(input, InputFile::WalkedLink) && !link_to_regular_file(&abs)? {
@@ -276,13 +271,17 @@ fn read_children(directory: &Path) -> Result<Vec<DirEntry>, ToolError> {
     Ok(entries)
 }
 
-/// Check directory ancestors that a named subtree would otherwise skip.
+/// Apply ancestor exclusions within the root unless a named directory starts its own walk.
 fn start_scope(root: &Path, start: &Path) -> Result<Option<bool>, ToolError> {
-    let (base, relative) = shared_prefix(root, start)?;
-    let mut inside_host = base
-        .ancestors()
-        .any(|dir| dir.file_name().is_some_and(is_host_dir));
-    let mut directory = base.to_owned();
+    let Some(relative) = relative_suffix(start, root) else {
+        return Ok(Some(false));
+    };
+    if !relative.as_os_str().is_empty() && has_git_marker(start)? {
+        return Ok(Some(false));
+    }
+
+    let mut inside_host = false;
+    let mut directory = root.to_owned();
     for component in relative.components() {
         directory.push(component);
         let Some(scope) = descend_scope(&directory, inside_host)? else {
@@ -312,7 +311,7 @@ fn is_host_dir(name: &OsStr) -> bool {
     name.to_str().is_some_and(|name| HOST_DIRS.contains(&name))
 }
 
-fn walked_file(file_type: FileType) -> Option<InputFile<'static>> {
+fn walked_file(file_type: FileType) -> Option<InputFile> {
     if file_type.is_file() {
         Some(InputFile::WalkedRegular)
     } else if file_type.is_symlink() {
@@ -479,6 +478,37 @@ mod tests {
             inner.files_checked,
             [("AGENTS.override.md".to_owned(), FileKind::AgentsOverride)]
         );
+    }
+
+    #[test]
+    fn cwd_parent_components_are_resolved_before_selecting_a_git_root() {
+        let tree = Tree::new();
+        tree.git_dir(".");
+        tree.file("AGENTS.md", BODY);
+        tree.git_dir("outer/nested");
+        tree.file("outer/nested/CLAUDE.md", BODY);
+
+        let ctx = build_context(&options(&[]), &tree.path().join("outer/nested/..")).unwrap();
+        assert_eq!(ctx.root, tree.path());
+        let [file] = ctx.files.as_slice() else {
+            panic!("expected exactly one file");
+        };
+        assert_eq!(file.rel, "AGENTS.md");
+    }
+
+    #[test]
+    fn explicit_prompt_ignores_host_directories_above_its_checkout() {
+        let tree = Tree::new();
+        let checkout = ".claude/agents/checkout";
+        tree.git_dir(checkout);
+        tree.file(&format!("{checkout}/prompts/x.md"), BODY);
+
+        let ctx = build_context(&options(&["prompts/x.md"]), &tree.path().join(checkout)).unwrap();
+        let [file] = ctx.files.as_slice() else {
+            panic!("expected exactly one file");
+        };
+        assert_eq!(file.kind, FileKind::Prompt);
+        assert!(ctx.hosts.is_empty());
     }
 
     #[test]

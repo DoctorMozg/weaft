@@ -16,7 +16,7 @@ pub struct Args {
     /// Parent directory in which to create the project.
     #[arg(long, default_value = ".")]
     pub path: PathBuf,
-    /// Scaffold only `weaft.yaml` + one skill (no parameters, fragments, or subagent).
+    /// Scaffold only `weaft.yaml` and one skill (no fragments or subagent).
     #[arg(long)]
     pub minimal: bool,
 }
@@ -45,7 +45,7 @@ pub fn run(args: &Args) -> miette::Result<ExitCode> {
     write_file(
         &root,
         Path::new("weaft.yaml"),
-        manifest(&args.name, &targets, args.minimal).as_bytes(),
+        manifest(&args.name, &targets).as_bytes(),
     )?;
     write_file(
         &root,
@@ -71,21 +71,14 @@ pub fn run(args: &Args) -> miette::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn manifest(name: &str, targets: &[String], minimal: bool) -> String {
+fn manifest(name: &str, targets: &[String]) -> String {
     use std::fmt::Write as _;
     let supported = targets.iter().fold(String::new(), |mut acc, t| {
         let _ = writeln!(acc, "    - {t}");
         acc
     });
-    let params = if minimal {
-        String::new()
-    } else {
-        format!(
-            "\nparameters:\n  project_name:\n    type: string\n    default: {name}\n    description: Name injected into rendered bodies.\n"
-        )
-    };
     format!(
-        "name: {name}\nversion: 0.1.0\ndescription: A weaft project.\n\ntargets:\n  supported:\n{supported}{params}\nmeta:\n  authors: []\n  tags: []\n"
+        "name: {name}\nversion: 0.1.0\ndescription: A weaft project.\n\ntargets:\n  supported:\n{supported}\nmeta:\n  authors: []\n  tags: []\n"
     )
 }
 
@@ -101,7 +94,7 @@ fn hello_skill(minimal: bool) -> String {
 }
 
 fn reviewer_agent() -> String {
-    // Same source, capability-aware: Claude emits `tools:`, Cursor emits `readonly:`.
+    // Claude emits `tools:` and `disallowedTools:`. Cursor emits `readonly:`.
     "---\nname: reviewer\ndescription: Reviews code changes for correctness and clarity. Use after writing code.\ntools:\n  - Read\n  - Grep\nmodel: inherit\nreadonly: true\n---\nYou are a meticulous code reviewer for {{ project.name }}.\n\n{% if host.agent_supports_tools %}You may use only these tools: {{ agent.tools | join(\", \") }}.{% else %}You operate in read-only mode and never modify files.{% endif %}\n\n## Example\nGiven a diff, list issues grouped by severity (critical, high, medium).\n"
         .to_string()
 }

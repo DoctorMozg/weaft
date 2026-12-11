@@ -3,8 +3,7 @@
 
 use crate::diag::Diagnostic;
 use crate::ir::Project;
-
-const UNUSED: &str = "weaft::lint::unused_parameter";
+use weaft_hosts::rules;
 
 pub fn check(project: &Project) -> Vec<Diagnostic> {
     let mut out = Vec::new();
@@ -21,7 +20,7 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
         if !references_param(&all_bodies, name) {
             out.push(
                 Diagnostic::warning(
-                    UNUSED,
+                    &rules::WLT002,
                     format!("parameter `{name}` is declared but never referenced"),
                 )
                 .with_help(format!(

@@ -12,6 +12,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use weaft_core::diag::Diagnostic;
 use weaft_core::lint;
+use weaft_hosts::rules;
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -41,10 +42,6 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     })
 }
 
-/// The diagnostic code the core budget lint emits for render failures. The dry-run reuses it so a
-/// render error it surfaces deduplicates against (and reads the same as) the core one.
-const RENDER: &str = "weaft::lint::render";
-
 /// Drive the build pipeline's merge stage for every target the project compiles for, returning the
 /// hard-byte diagnostics without writing any files.
 ///
@@ -71,7 +68,7 @@ fn hard_byte_dry_run(
     };
 
     let mut out = Vec::new();
-    let mut render_reported = existing.iter().any(|d| d.code == RENDER);
+    let mut render_reported = existing.iter().any(|d| d.rule() == &rules::WLT001);
     for target in project_targets(project) {
         match compile_target(project, target, &resolved) {
             Ok((tagged, _drop_warnings)) => {
@@ -84,7 +81,7 @@ fn hard_byte_dry_run(
                 if !render_reported {
                     render_reported = true;
                     out.push(
-                        Diagnostic::error(RENDER, e.to_string())
+                        Diagnostic::error(&rules::WLT001, e.to_string())
                             .with_help("check `host.*` references and `{% include %}` paths"),
                     );
                 }

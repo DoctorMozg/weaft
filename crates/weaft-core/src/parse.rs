@@ -329,7 +329,8 @@ fn parse_agent(path: &Path, src: &str) -> Result<Agent, WeftError> {
 /// Split a Markdown source into its leading `---`-fenced YAML frontmatter and the
 /// remaining body. Returns `(frontmatter_yaml, body)`.
 fn split_frontmatter<'a>(path: &Path, src: &'a str) -> Result<(&'a str, String), WeftError> {
-    // Tolerate a leading BOM / whitespace-free `---\n` opener.
+    // Editors on Windows often save a UTF-8 BOM; it must not hide the `---` opener.
+    let src = src.strip_prefix('\u{feff}').unwrap_or(src);
     let rest = src
         .strip_prefix("---\n")
         .or_else(|| src.strip_prefix("---\r\n"))
@@ -405,6 +406,14 @@ mod tests {
         let (fm, body) = split_frontmatter(Path::new("x.md"), src).unwrap();
         assert_eq!(fm, "name: x\ndescription: y\n");
         assert_eq!(body, "# Body\nhello\n");
+    }
+
+    #[test]
+    fn tolerates_leading_bom() {
+        let src = "\u{feff}---\nname: x\n---\nbody\n";
+        let (fm, body) = split_frontmatter(Path::new("x.md"), src).unwrap();
+        assert_eq!(fm, "name: x\n");
+        assert_eq!(body, "body\n");
     }
 
     #[test]

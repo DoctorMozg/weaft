@@ -448,7 +448,30 @@ const fn agents_md_kinds() -> KindCapabilitiesTable {
     ])
 }
 
-// opencode skill/subagent share the Claude YAML-frontmatter field shape.
+// ADR-0008: opencode derives the name from the filename and treats a Claude `tools` list as
+// deprecated, so both are dropped; `mode: subagent` stops opencode defaulting the agent to `all`.
+const OPENCODE_SUBAGENT_FIELDS: &[FieldRule] = &[
+    FieldRule {
+        canonical: FieldSource::TopLevel("description"),
+        emitted: Some("description"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::Const {
+            field: "mode",
+            value: "subagent",
+        },
+        emitted: Some("mode"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::TopLevel("model"),
+        emitted: Some("model"),
+        transform: false,
+    },
+];
+
+// opencode skills share the Claude YAML-frontmatter field shape; subagents have their own map.
 const fn opencode_kinds() -> KindCapabilitiesTable {
     KindCapabilitiesTable([
         drop_cell(ArtifactKind::Instruction),
@@ -475,7 +498,7 @@ const fn opencode_kinds() -> KindCapabilitiesTable {
             },
             format: SerFormat::YamlFrontmatterMarkdown,
             frontmatter_dialect: Some(FrontmatterDialect::YamlDashes),
-            field_map: FieldMap(CLAUDE_SUBAGENT_FIELDS),
+            field_map: FieldMap(OPENCODE_SUBAGENT_FIELDS),
             budget: None,
         },
         drop_cell(ArtifactKind::Command),
@@ -880,6 +903,11 @@ pub enum FieldSource {
     /// `model`, `readonly`, `is_background`) are authored, and how the structural `name` /
     /// `description` are always read.
     TopLevel(&'static str),
+    /// A host-required constant with no source field (ADR-0008: opencode's `mode: subagent`).
+    Const {
+        field: &'static str,
+        value: &'static str,
+    },
 }
 
 impl FieldSource {
@@ -887,7 +915,9 @@ impl FieldSource {
     #[must_use]
     pub const fn key(&self) -> &'static str {
         match self {
-            FieldSource::TargetOverride(k) | FieldSource::TopLevel(k) => k,
+            FieldSource::TargetOverride(k)
+            | FieldSource::TopLevel(k)
+            | FieldSource::Const { field: k, .. } => k,
         }
     }
 }

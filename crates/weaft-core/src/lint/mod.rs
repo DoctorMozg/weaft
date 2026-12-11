@@ -6,6 +6,7 @@ pub mod budget;
 pub mod layout;
 pub mod required;
 pub mod targets;
+pub mod tools;
 pub mod unused;
 
 use crate::capability::{self, HostCapabilities};
@@ -19,6 +20,7 @@ pub fn run(project: &Project, strict: bool) -> Vec<Diagnostic> {
     out.extend(targets::check(project));
     out.extend(layout::check(project, strict));
     out.extend(ask_user::check(project));
+    out.extend(tools::check(project));
     out.extend(unused::check(project));
     out.extend(budget::check(project, strict));
     out

@@ -187,3 +187,7 @@ verification remain as blocking gates.
 ## Provenance / Links
 
 Branch: `claude/weaft-v0-1-spec-pKbqm` · Base commit: `79051fc`
+
+## Amendment (2026-12-10)
+
+Amended by [ADR-0012](0012-plugin-collections.md): The collection-mode trigger key is `plugins_dir:`, not `plugins:`; this ADR's key-presence rule and the capture-not-drop requirement apply to it (item 1).

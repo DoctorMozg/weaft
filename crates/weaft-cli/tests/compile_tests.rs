@@ -143,6 +143,23 @@ fn code_reviewer_codex() {
     insta::assert_snapshot!(agent_output("codex", "code-reviewer"));
 }
 
+/// ADR-0008: an opencode subagent carries `mode: subagent` (opencode defaults an omitted mode to
+/// `all`), keeps `description`/`model`, and omits `name` (filename-derived) and the Claude `tools`.
+#[test]
+fn code_reviewer_opencode() {
+    let out = agent_output("opencode", "code-reviewer");
+    let frontmatter = out
+        .split("---")
+        .nth(1)
+        .expect("opencode subagent has frontmatter");
+    assert!(frontmatter.contains("mode: subagent"), "{out}");
+    assert!(frontmatter.contains("description:"), "{out}");
+    assert!(frontmatter.contains("model:"), "{out}");
+    assert!(!frontmatter.contains("name:"), "{out}");
+    assert!(!frontmatter.contains("tools:"), "{out}");
+    insta::assert_snapshot!(out);
+}
+
 /// The same instruction compiled for two hosts must differ (claude `CLAUDE.md` names "Claude Code",
 /// agents-md names the generic host) — the new kind also branches on the capability matrix.
 #[test]

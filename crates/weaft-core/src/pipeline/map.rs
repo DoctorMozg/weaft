@@ -151,6 +151,7 @@ fn read_canonical(artifact: &Artifact, host_id: &str, source: FieldSource) -> Op
             Some(Value::String(artifact.frontmatter.description.clone()))
         },
         FieldSource::TopLevel(key) => artifact.frontmatter.fields.get(key).cloned(),
+        FieldSource::Const { value, .. } => Some(Value::String(value.to_string())),
     }
 }
 

@@ -193,8 +193,7 @@ pub struct AgentMeta {
     /// Preferred model, e.g. `"inherit"` or a model id.
     #[serde(default)]
     pub model: Option<String>,
-    /// Cursor-style read-only restriction. Hosts without `agent_supports_readonly`
-    /// ignore it.
+    /// Cursor-style read-only restriction. Claude Code maps it to a partial tool denylist.
     #[serde(default)]
     pub readonly: Option<bool>,
     #[serde(default)]

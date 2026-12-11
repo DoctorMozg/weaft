@@ -3,7 +3,9 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
+use crate::config::Config;
 use crate::discovery::{Entry, FileKind};
+use crate::finding::Finding;
 use crate::frontmatter::Frontmatter;
 
 /// One installed file selected for checking.
@@ -33,10 +35,14 @@ pub struct Context {
     /// Selected host IDs.
     pub hosts: BTreeSet<&'static str>,
     /// Selected profile IDs.
-    #[expect(dead_code, reason = "profile selection lands with configuration")]
+    #[expect(dead_code, reason = "profile-specific rules land in later units")]
     pub profiles: BTreeSet<&'static str>,
     /// Checked files in report order.
     pub files: Vec<CheckedFile>,
+    /// Configuration resolved from the invocation root.
+    pub config: Config,
+    /// Warnings emitted while resolving configuration.
+    pub config_notices: Vec<Finding>,
 }
 
 impl Context {

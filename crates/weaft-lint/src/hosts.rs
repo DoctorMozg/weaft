@@ -11,10 +11,6 @@ pub const NOT_SELECTABLE: &[&str] = &["antigravity"];
 pub const HOST_ALIASES: &[(&str, &str)] = &[];
 
 /// Selectable IDs in registry order.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "config diagnostics use this list in U17")
-)]
 pub fn selectable_hosts() -> Vec<&'static str> {
     capability::all()
         .iter()

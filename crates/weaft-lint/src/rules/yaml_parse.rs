@@ -52,6 +52,10 @@ pub fn check(ctx: &Context, out: &mut Vec<Finding>) {
             continue;
         };
 
+        if ctx.config.hosts.is_some() && !ctx.hosts.iter().any(|host| ctx.host_reads(host, file)) {
+            continue;
+        }
+
         let claude_reads = ctx.host_reads("claude-code", file);
         let (severity, help) = match file.kind {
             FileKind::ClaudeSubagent if claude_reads => (

@@ -1,6 +1,5 @@
 //! Lint pipeline independent of CLI parsing and output.
 
-use std::collections::BTreeSet;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -9,7 +8,8 @@ use crate::cli::Args;
 use crate::context::Context;
 use crate::discovery::{FileKind, infer_hosts};
 use crate::finding::{Finding, Severity};
-use crate::{frontmatter, rules, walk};
+use crate::hosts::rules::Level;
+use crate::{config, frontmatter, rules, walk};
 
 /// Settings for one invocation.
 pub struct Options {
@@ -49,21 +49,35 @@ pub struct Outcome {
 }
 
 /// Failure that makes a run invalid and exits with code 2.
-#[derive(Debug)]
 pub struct ToolError {
     /// Diagnostic shown to the caller.
     pub message: String,
+    /// Notices collected before the scan failed.
+    pub notices: Vec<Finding>,
 }
 
 impl ToolError {
     /// Make a diagnostic for a failed run.
     pub fn new(message: String) -> Self {
-        Self { message }
+        Self {
+            message,
+            notices: Vec::new(),
+        }
     }
 
     /// Preserve the path and the original I/O diagnostic.
     pub fn io(action: &str, path: &Path, error: &io::Error) -> Self {
         Self::new(format!("cannot {action} {}: {error}", path.display()))
+    }
+}
+
+impl fmt::Debug for ToolError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ToolError")
+            .field("message", &self.message)
+            .field("notice_count", &self.notices.len())
+            .finish()
     }
 }
 
@@ -75,25 +89,39 @@ impl fmt::Display for ToolError {
 
 impl std::error::Error for ToolError {}
 
-/// Discover and read files, and infer hosts from their primary entries.
+/// Load configuration, discover files and determine the effective host selection.
 pub(crate) fn build_context(opts: &Options, cwd: &Path) -> Result<Context, ToolError> {
     let cwd = std::path::absolute(cwd)
         .map_err(|error| ToolError::io("resolve working directory", cwd, &error))?;
     let cwd = walk::normalize_input(&cwd)?;
     let root = walk::resolve_root(&cwd, opts.root.as_deref())?;
-    let mut files = walk::collect(&root, &cwd, &opts.paths)?;
+    let (config, config_notices) = config::load(&root)?;
+    let mut files = match walk::collect(&root, &cwd, &opts.paths, &config.exclude) {
+        Ok(files) => files,
+        Err(mut error) => {
+            error.notices.extend(config_notices);
+            sort_findings(&mut error.notices);
+            return Err(error);
+        },
+    };
     for file in &mut files {
         if file.kind != FileKind::Prompt {
             file.frontmatter = frontmatter::parse(&file.contents);
         }
     }
-    let hosts = infer_hosts(&files);
+    let hosts = config
+        .hosts
+        .as_ref()
+        .map_or_else(|| infer_hosts(&files), |ids| ids.iter().copied().collect());
+    let profiles = config.profiles.iter().copied().collect();
 
     Ok(Context {
         root,
         hosts,
-        profiles: BTreeSet::new(),
+        profiles,
         files,
+        config,
+        config_notices,
     })
 }
 
@@ -101,13 +129,20 @@ pub(crate) fn build_context(opts: &Options, cwd: &Path) -> Result<Context, ToolE
 pub fn execute(opts: &Options, cwd: &Path) -> Result<Outcome, ToolError> {
     let context = build_context(opts, cwd)?;
     if context.files.is_empty() && !opts.allow_empty {
-        return Err(ToolError::new(format!(
-            "no files found under {} (use --allow-empty to allow an empty scan)",
-            context.root.display()
-        )));
+        let mut notices = context.config_notices;
+        sort_findings(&mut notices);
+        return Err(ToolError {
+            message: format!(
+                "no files found under {} (use --allow-empty to allow an empty scan)",
+                context.root.display()
+            ),
+            notices,
+        });
     }
 
     let mut findings = rules::run(&context);
+    apply_config(&context, &mut findings);
+    findings.extend(context.config_notices);
     if opts.strict {
         escalate_warnings(&mut findings);
     }
@@ -122,6 +157,24 @@ pub fn execute(opts: &Options, cwd: &Path) -> Result<Outcome, ToolError> {
             .collect(),
         skipped: Vec::new(),
     })
+}
+
+/// Apply rule levels before checking root-relative ignore prefixes.
+fn apply_config(context: &Context, findings: &mut Vec<Finding>) {
+    findings.retain_mut(|finding| {
+        let rule = finding.rule();
+        match context.config.levels.level_for(rule) {
+            Some(Level::Off) => return false,
+            Some(Level::Warn) => finding.severity = Severity::Warning,
+            Some(Level::Error) => finding.severity = Severity::Error,
+            None => {},
+        }
+        !context
+            .config
+            .ignores
+            .iter()
+            .any(|(prefix, set)| finding.path.starts_with(prefix) && set.contains(rule))
+    });
 }
 
 /// Apply strict mode according to each rule's escalation policy.

@@ -80,9 +80,15 @@ fn has_git_marker(directory: &Path) -> Result<bool, ToolError> {
 }
 
 /// Discover, deduplicate and read the requested files in report order.
-pub fn collect(root: &Path, cwd: &Path, inputs: &[PathBuf]) -> Result<Vec<CheckedFile>, ToolError> {
+pub fn collect(
+    root: &Path,
+    cwd: &Path,
+    inputs: &[PathBuf],
+    exclude: &[String],
+) -> Result<Vec<CheckedFile>, ToolError> {
     let mut scan = Scan {
         root,
+        exclude,
         files: BTreeMap::new(),
     };
 
@@ -212,6 +218,7 @@ enum InputFile {
 /// Collect paths before reading so overlaps never check a file twice.
 struct Scan<'a> {
     root: &'a Path,
+    exclude: &'a [String],
     files: BTreeMap<String, Candidate>,
 }
 
@@ -224,6 +231,9 @@ struct WalkScope<'a> {
 impl Scan<'_> {
     /// Walk down without opening excluded or nested Git directories.
     fn walk(&mut self, start: &Path) -> Result<(), ToolError> {
+        if self.excluded_directory(start) {
+            return Ok(());
+        }
         let Some(scope) = start_scope(self.root, start)? else {
             return Ok(());
         };
@@ -236,6 +246,9 @@ impl Scan<'_> {
                     .file_type()
                     .map_err(|error| ToolError::io("inspect directory entry", &path, &error))?;
                 if file_type.is_dir() {
+                    if self.excluded_directory(&path) {
+                        continue;
+                    }
                     if let Some(inside_host) = descend_scope(&path, inside_host)? {
                         // Exemptions are relative to the invocation root even in ancestor walks.
                         let inside_host = inside_host
@@ -251,6 +264,24 @@ impl Scan<'_> {
         Ok(())
     }
 
+    /// Match directory prefixes against descendants, even inside a host directory.
+    fn excluded_directory(&self, path: &Path) -> bool {
+        // An ancestor walk may still reach in-root paths with different report prefixes.
+        if self.exclude.is_empty()
+            || relative_suffix(self.root, path).is_some_and(|suffix| !suffix.as_os_str().is_empty())
+        {
+            return false;
+        }
+        // A directory on another volume has no report prefix. Files still require one.
+        relative_path(self.root, path).is_ok_and(|relative| {
+            let mut rel = slash_path(&relative);
+            if !rel.is_empty() {
+                rel.push('/');
+            }
+            self.exclude.iter().any(|prefix| rel.starts_with(prefix))
+        })
+    }
+
     /// Keep the installed name when inspecting a file symlink.
     fn add_file(
         &mut self,
@@ -260,6 +291,11 @@ impl Scan<'_> {
     ) -> Result<(), ToolError> {
         let relative = relative_path(self.root, &abs)?;
         let rel = slash_path(&relative);
+        if !matches!(input, InputFile::Explicit)
+            && self.exclude.iter().any(|prefix| rel.starts_with(prefix))
+        {
+            return Ok(());
+        }
         let entry = self.classify_file(&abs, &rel, boundary);
         if entry.is_none() && !matches!(input, InputFile::Explicit) {
             return Ok(());

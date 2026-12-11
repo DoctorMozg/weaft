@@ -7,6 +7,7 @@
 )]
 
 mod cli;
+mod config;
 mod context;
 mod discovery;
 mod finding;
@@ -30,6 +31,7 @@ mod walk;
 )]
 mod test_tree;
 
+use std::io::{self, Write};
 use std::process::ExitCode;
 
 use clap::Parser;
@@ -52,8 +54,19 @@ fn main() -> ExitCode {
                     .any(|finding| finding.severity == finding::Severity::Error),
             ))
         },
-        Err(error) => {
+        Err(mut error) => {
             eprintln!("weaft-lint: {error}");
+            if !error.notices.is_empty() {
+                let outcome = run::Outcome {
+                    findings: std::mem::take(&mut error.notices),
+                    files_checked: Vec::new(),
+                    skipped: Vec::new(),
+                };
+                let text = output::text::render(&outcome);
+                if let Err(error) = io::stdout().lock().write_all(text.as_bytes()) {
+                    eprintln!("weaft-lint: cannot write configuration notices to stdout: {error}");
+                }
+            }
             ExitCode::from(2)
         },
     }

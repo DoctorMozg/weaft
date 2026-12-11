@@ -1136,7 +1136,9 @@ dependencies = [
  "clap",
  "insta",
  "predicates",
+ "serde",
  "serde_yaml_ng",
+ "toml",
  "weaft-hosts",
 ]
 

@@ -13,7 +13,7 @@ pub mod toml_json;
 pub mod yaml;
 
 use serde_yaml_ng::Value;
-use weaft_core::serfmt::SerFormat;
+use weaft_hosts::serfmt::SerFormat;
 
 /// Frame ordered mapped fields plus a rendered body into the final emitted string for one
 /// [`SerFormat`].
@@ -50,7 +50,7 @@ pub trait Serializer {
 mod tests {
     use crate::serialize::frame;
     use serde_yaml_ng::Value;
-    use weaft_core::serfmt::SerFormat;
+    use weaft_hosts::serfmt::SerFormat;
 
     fn s(value: &str) -> Value {
         Value::String(value.to_string())

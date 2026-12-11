@@ -4,9 +4,9 @@
 //! warnings — the built-in `ask` macro degrades to prose, but the author should know the
 //! structured experience is lost for that target.
 
-use crate::capability::AskUserSupport;
 use crate::diag::Diagnostic;
 use crate::ir::{Project, Targets};
+use weaft_hosts::capability::AskUserSupport;
 
 const IN_SUBAGENT: &str = "weaft::lint::ask_user_in_subagent";
 const UNSUPPORTED: &str = "weaft::lint::ask_user_unsupported";

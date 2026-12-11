@@ -2,10 +2,10 @@
 //! whose subagent field map has no tool-allowlist field, the list is dropped and the subagent runs
 //! with the host's default tools. That is fail-open, so it is announced rather than left silent.
 
-use crate::capability::Disposition;
 use crate::diag::Diagnostic;
 use crate::ir::Project;
-use crate::kind::ArtifactKind;
+use weaft_hosts::capability::Disposition;
+use weaft_hosts::kind::ArtifactKind;
 
 const NOT_ENFORCED: &str = "weaft::lint::tools_not_enforced";
 

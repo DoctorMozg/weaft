@@ -13,11 +13,11 @@
 use super::build::{resolve_params, select_targets};
 use std::path::Path;
 use std::process::ExitCode;
-use weaft_core::budget::{Budget, BudgetUnit};
-use weaft_core::capability::{Disposition, HostCapabilities};
 use weaft_core::compile;
 use weaft_core::pipeline::resolve::resolve;
-use weaft_core::tokens;
+use weaft_hosts::budget::{Budget, BudgetUnit};
+use weaft_hosts::capability::{Disposition, HostCapabilities};
+use weaft_hosts::tokens;
 
 /// Report token usage per target.
 ///
@@ -72,7 +72,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
 /// a mixed-kind report stays readable (e.g. `code-reviewer (subagent)`).
 fn artifact_label(artifact: &weaft_core::ir::Artifact) -> String {
     match artifact.kind {
-        weaft_core::kind::ArtifactKind::Skill => artifact.frontmatter.name.clone(),
+        weaft_hosts::kind::ArtifactKind::Skill => artifact.frontmatter.name.clone(),
         kind => format!("{} ({})", artifact.frontmatter.name, kind.serde_name()),
     }
 }

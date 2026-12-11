@@ -21,6 +21,7 @@ cargo test                                    # unit + snapshot + CLI integratio
 cargo test -p weaft-cli safe_deleter_cursor   # run a single test by name
 cargo clippy --all-targets -- -D warnings     # lint (CI-equivalent; must be clean)
 cargo fmt --check                             # formatting gate (run `cargo fmt` to fix)
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps  # docs gate
 
 # Run the CLI
 cargo run -p weaft-cli -- build   --manifest-path examples/quickstart
@@ -56,8 +57,9 @@ source and rerender; never edit a `.gif` or lockup `.svg` by hand:
 
 ## Architecture
 
-Three crates; the dependency direction is **cli → targets → core** (core depends on
-nothing internal). A compile is the seven-stage pipeline from ADR-0001:
+The compiler spans four crates with the dependency direction **cli → targets → core → hosts**.
+Both CLI and targets also depend directly on hosts. A compile follows the seven-stage
+pipeline from ADR-0001:
 
 ```
 parse → resolve → render → map → serialize → emit → merge
@@ -67,15 +69,19 @@ parse → resolve → render → map → serialize → emit → merge
 `render` is the only stage that runs templates. Every other stage reads the capability
 matrix as data.
 
-- **`weaft-core`**: the library.
+- **`weaft-hosts`**: the host registry and shared types. Every other crate depends on it.
+  It has its own version (0.1.0) and is AGPL-3.0-only with the commercial option.
   - `capability.rs` is **the load-bearing artifact**: one `HostCapabilities` const per host,
     registered in `by_id`/`all`. Each host carries host-wide flags plus a `kinds` table with
     one `KindCapabilities` cell per kind: `disposition` (`Native` / `Fold { into }` /
     `Drop`), `layout` (path template), `format`, `frontmatter_dialect`, `field_map` and
-    `budget`. It lives in core, not targets, to avoid a core↔targets dependency cycle.
+    `budget`.
   - `kind.rs`: the closed `ArtifactKind` set. Five prose kinds come from folders (`skills/`,
     `agents/`, `instructions/`, `commands/`, `hooks/`); `mcp_servers`, `settings`, `plugin`
     and `ignore` are manifest-only singletons in `weaft.yaml`. Adding a kind is an ADR.
+  - `budget.rs` defines token and byte budgets with soft or hard severity (ADR-0005).
+  - `tokens.rs` counts tokens. `serfmt.rs` defines serialization formats.
+- **`weaft-core`**: the compiler library.
   - `ir.rs`: `Project { info, artifacts, root }` holds one kind-tagged `Vec<Artifact>`.
     Per-target override blocks stay raw YAML under `targets.<id>`.
   - `parse.rs`: `load_project` reads `weaft.yaml`, walks the kind folders (flat `name.md`
@@ -91,8 +97,7 @@ matrix as data.
     layout template).
   - `lint/`: passes aggregated by `run()`: `required`, `targets`, `unused`, `budget`,
     `layout`, `ask_user`.
-  - also `budget.rs` (unit tokens|bytes × severity soft|hard, ADR-0005), `params.rs`,
-    `tokens.rs`, `serfmt.rs`, `diag.rs`, `fs.rs`.
+  - also `params.rs`, `diag.rs`, `fs.rs`.
 - **`weaft-targets`**: the `Target` trait (`id`, `capabilities`, `field_transforms`,
   `emit_artifact`, `post_emit`) with one backend per host. Backends receive the
   already-rendered body; most are a few lines because layout and fields are matrix data.
@@ -108,7 +113,7 @@ matrix as data.
 ### Extending
 
 - **New host**: add a `HostCapabilities` const with all nine `kinds` cells and its
-  `by_id`/`all` arms in `capability.rs`; implement `Target` in `weaft-targets` and
+  `by_id`/`all` arms in `crates/weaft-hosts/src/capability.rs`. Implement `Target` in `weaft-targets` and
   register it at the same position in `target_by_id`/`all_targets`
   (`tests/registry_consistency.rs` fails on order drift).
 - **Host format detail**: prefer data (a `field_map` entry or a layout template). Use a

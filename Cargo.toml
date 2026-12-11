@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = [ "crates/weaft-core", "crates/weaft-targets", "crates/weaft-cli" ]
+members = [ "crates/weaft-hosts", "crates/weaft-core", "crates/weaft-targets", "crates/weaft-cli" ]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,6 +11,7 @@ repository = "https://github.com/doctormozg/weaft"
 authors = [ "Stanislav Gonorovskii" ]
 
 [workspace.dependencies]
+weaft-hosts = { path = "crates/weaft-hosts", version = "0.1.0" }
 weaft-core = { path = "crates/weaft-core", version = "0.1.0" }
 weaft-targets = { path = "crates/weaft-targets", version = "0.1.0" }
 
@@ -68,4 +69,4 @@ todo = "warn"
 unimplemented = "warn"
 allow_attributes = "warn"
 exit = "warn"
-exhaustive_enums = "allow" # deferred: weaft-core's pub enums are matched exhaustively cross-crate, so #[non_exhaustive] would force wildcard arms and drop variant-completeness checks (cf. orno deferring exhaustive_structs)
+exhaustive_enums = "allow" # deferred: weaft-hosts' pub enums are matched exhaustively cross-crate, so #[non_exhaustive] would force wildcard arms and drop variant-completeness checks (cf. orno deferring exhaustive_structs)

@@ -148,7 +148,7 @@ section { margin-bottom: 48px; }
     <span class="badge badge-blue">9 artifact kinds</span>
     <span class="badge badge-purple">7 pipeline stages</span>
     <span class="badge badge-orange">6 lint passes</span>
-    <span class="badge badge-yellow">3 crates</span>
+    <span class="badge badge-yellow">4 compiler crates</span>
   </div>
 </header>
 
@@ -157,17 +157,20 @@ section { margin-bottom: 48px; }
   <div class="stat"><div class="stat-num">6</div><div class="stat-label">Target hosts</div></div>
   <div class="stat"><div class="stat-num">9</div><div class="stat-label">Artifact kinds</div></div>
   <div class="stat"><div class="stat-num">7</div><div class="stat-label">Pipeline stages</div></div>
-  <div class="stat"><div class="stat-num">3</div><div class="stat-label">Crates</div></div>
+  <div class="stat"><div class="stat-num">4</div><div class="stat-label">Compiler crates</div></div>
   <div class="stat"><div class="stat-num">6</div><div class="stat-label">Lint passes</div></div>
   <div class="stat"><div class="stat-num">249</div><div class="stat-label">Tests</div></div>
 </div>
 
 <!-- SECTION 1: Architecture -->
 <section>
-  <h2>🏗️ Architecture — Three-Crate Workspace</h2>
+  <h2>🏗️ Architecture — Compiler Crates</h2>
   <div class="card" style="margin-bottom:16px;">
-    <p style="color:var(--muted); margin-bottom:14px;">Dependency direction: <code>weaft-cli → weaft-targets → weaft-core</code>. Core has no internal deps.</p>
-    <svg width="100%" height="120" viewBox="0 0 900 120">
+    <p style="color:var(--muted); margin-bottom:14px;">
+      The dependency chain is <code>weaft-cli → weaft-targets → weaft-core → weaft-hosts</code>.
+      The CLI and targets also depend directly on <code>weaft-hosts</code>.
+    </p>
+    <svg width="100%" height="220" viewBox="0 0 900 220" role="img" aria-label="The CLI depends on targets, targets depend on core, and all three depend on hosts.">
       <defs>
         <marker id="arr" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
           <polygon points="0 0, 8 3, 0 6" fill="#58a6ff"/>
@@ -176,18 +179,22 @@ section { margin-bottom: 48px; }
       <!-- Boxes -->
       <rect x="10" y="30" width="220" height="60" rx="8" fill="#1c2128" stroke="#58a6ff" stroke-width="2"/>
       <text x="120" y="55" text-anchor="middle" fill="#58a6ff" font-size="14" font-weight="700">weaft-cli</text>
-      <text x="120" y="74" text-anchor="middle" fill="#8b949e" font-size="11">commands/ (build, lint, preview, tokens…)</text>
+      <text x="120" y="74" text-anchor="middle" fill="#c9d1d9" font-size="14">Compiler commands</text>
       <rect x="340" y="30" width="220" height="60" rx="8" fill="#1c2128" stroke="#bc8cff" stroke-width="2"/>
       <text x="450" y="55" text-anchor="middle" fill="#bc8cff" font-size="14" font-weight="700">weaft-targets</text>
-      <text x="450" y="74" text-anchor="middle" fill="#8b949e" font-size="11">Target trait + 6 host backends</text>
+      <text x="450" y="74" text-anchor="middle" fill="#c9d1d9" font-size="14">Target trait + 6 host backends</text>
       <rect x="670" y="30" width="220" height="60" rx="8" fill="#1c2128" stroke="#3fb950" stroke-width="2"/>
       <text x="780" y="55" text-anchor="middle" fill="#3fb950" font-size="14" font-weight="700">weaft-core</text>
-      <text x="780" y="74" text-anchor="middle" fill="#8b949e" font-size="11">IR · capability · parse · compile · lint</text>
+      <text x="780" y="74" text-anchor="middle" fill="#c9d1d9" font-size="14">IR · parse · compile · lint</text>
+      <rect x="10" y="148" width="880" height="60" rx="8" fill="#1c2128" stroke="#d29922" stroke-width="2"/>
+      <text x="450" y="173" text-anchor="middle" fill="#d29922" font-size="14" font-weight="700">weaft-hosts</text>
+      <text x="450" y="192" text-anchor="middle" fill="#c9d1d9" font-size="14">Host capability registry · artifact kinds · budgets · tokenizer · serialization formats</text>
       <!-- Arrows -->
       <line x1="230" y1="60" x2="338" y2="60" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
       <line x1="560" y1="60" x2="668" y2="60" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
-      <text x="284" y="52" text-anchor="middle" fill="#8b949e" font-size="10">uses</text>
-      <text x="614" y="52" text-anchor="middle" fill="#8b949e" font-size="10">uses</text>
+      <line x1="120" y1="90" x2="120" y2="146" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
+      <line x1="450" y1="90" x2="450" y2="146" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
+      <line x1="780" y1="90" x2="780" y2="146" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
     </svg>
   </div>
 
@@ -195,14 +202,12 @@ section { margin-bottom: 48px; }
     <div class="card">
       <h3 style="color:#58a6ff;">weaft-core (library)</h3>
       <div style="font-size:12px; color:var(--muted); line-height:1.8;">
-        <div><code>capability.rs</code> — host capability matrix (the load-bearing artifact)</div>
         <div><code>ir.rs</code> — Project, Artifact, ArtifactMeta IR</div>
         <div><code>parse.rs</code> — disk → IR (flat + directory skill forms)</div>
         <div><code>compile.rs</code> — minijinja render w/ strict mode</div>
-        <div><code>kind.rs</code> — closed 9-variant ArtifactKind</div>
         <div><code>pipeline/</code> — resolve, map, emit stages</div>
         <div><code>lint/</code> — 6 lint passes</div>
-        <div><code>tokens.rs, budget.rs, diag.rs, params.rs</code></div>
+        <div><code>diag.rs, params.rs</code></div>
       </div>
     </div>
     <div class="card">
@@ -226,6 +231,16 @@ section { margin-bottom: 48px; }
         <div><code>commands/tokens.rs</code> — token usage report</div>
         <div><code>commands/targets.rs</code> — print matrix</div>
         <div><code>commands/init.rs</code> — project scaffold</div>
+      </div>
+    </div>
+    <div class="card" style="grid-column:1 / -1;">
+      <h3 style="color:#d29922;">weaft-hosts (shared library)</h3>
+      <div style="font-size:14px; color:var(--text); line-height:1.8;">
+        <div><code>capability.rs</code> — host capability registry and matrix</div>
+        <div><code>kind.rs</code> — closed 9-variant ArtifactKind</div>
+        <div><code>budget.rs</code> — token and byte budgets</div>
+        <div><code>tokens.rs</code> — token counting</div>
+        <div><code>serfmt.rs</code> — serialization formats</div>
       </div>
     </div>
   </div>
@@ -407,18 +422,25 @@ section { margin-bottom: 48px; }
     </div>
 
     <!-- Capability matrix label -->
-    <div style="display:flex; align-items:center; gap:8px; margin-top:8px; padding: 6px 12px; background:rgba(88,166,255,.07); border: 1px solid rgba(88,166,255,.2); border-radius:6px; font-size:11px; color:var(--accent);">
+    <div style="display:flex; align-items:center; gap:8px; margin-top:8px; padding: 6px 12px; background:rgba(88,166,255,.07); border: 1px solid rgba(88,166,255,.2); border-radius:6px; font-size:14px; color:var(--accent);">
       <svg width="16" height="16" viewBox="0 0 16 16"><rect x="1" y="1" width="14" height="14" rx="2" stroke="#58a6ff" stroke-width="1.5" fill="none"/><line x1="1" y1="6" x2="15" y2="6" stroke="#58a6ff" stroke-width="1"/><line x1="6" y1="1" x2="6" y2="15" stroke="#58a6ff" stroke-width="1"/></svg>
-      <strong>HostCapabilities matrix</strong> — <span style="color:var(--muted);">drives every stage decision: Resolve reads <code>kinds[artifact.kind].disposition</code>; Render exposes <code>{{ host.* }}</code>; Map reads <code>cell.field_map</code>; Emit reads <code>cell.layout.path_template</code>.</span>
+      <strong>HostCapabilities matrix (weaft-hosts)</strong>
+      <span style="color:var(--text);">
+        Resolve reads <code>kinds[artifact.kind].disposition</code>, Render exposes <code>{{ host.* }}</code>,
+        Map reads <code>cell.field_map</code>, and Emit reads <code>cell.layout.path_template</code>.
+      </span>
     </div>
   </div>
 
   <!-- Crate ownership bar -->
-  <div class="pl-crate-bar" style="margin-top:12px; margin-bottom:16px;">
+  <div class="pl-crate-bar" style="margin-top:12px;">
     <div class="pl-crate-seg" style="background:rgba(88,166,255,.1); color:#58a6ff; flex:0 0 auto; width:110px;">source (disk)</div>
     <div class="pl-crate-seg" style="background:rgba(63,185,80,.12); color:#3fb950; flex:4;">weaft-core (parse · resolve · render · map)</div>
     <div class="pl-crate-seg" style="background:rgba(188,140,255,.12); color:#bc8cff; flex:1;">weaft-targets (serialize)</div>
     <div class="pl-crate-seg" style="background:rgba(210,153,34,.12); color:#d29922; flex:1;">weaft-cli (emit · merge · write)</div>
+  </div>
+  <div class="pl-crate-bar" style="margin-top:4px; margin-bottom:16px;">
+    <div class="pl-crate-seg" style="background:rgba(210,153,34,.08); color:#d29922; font-size:14px;">weaft-hosts (shared capability registry · budgets · tokenizer)</div>
   </div>
 
   <!-- Detail + Trace tabs -->

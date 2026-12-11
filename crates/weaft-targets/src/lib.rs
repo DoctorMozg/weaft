@@ -2,7 +2,7 @@
 //!
 //! Since the v2 migration the per-host facts — file layout, frontmatter key
 //! casing, drop/fold disposition, serialization format — live in the capability matrix
-//! ([`weaft_core::capability`]) and the pure pipeline stages, not in the backends. A
+//! ([`weaft_hosts::capability`]) and the pure pipeline stages, not in the backends. A
 //! backend now declares only its [`Target::id`] and [`Target::capabilities`]; the generic
 //! [`Target::emit_artifact`] default turns a resolved cell + framed body into an
 //! [`EmittedFile`] via the matrix layout. Two seams stay open for the rare host that needs
@@ -21,12 +21,10 @@ pub mod cursor;
 pub mod opencode;
 pub mod serialize;
 
-use weaft_core::capability::HostCapabilities;
 use weaft_core::pipeline::emit::emit;
 use weaft_core::pipeline::map::{FieldTransformSet, NoTransforms};
 use weaft_core::pipeline::resolve::Resolved;
-
-pub use weaft_core::capability::{all, by_id};
+use weaft_hosts::capability::HostCapabilities;
 
 /// A file produced by a target backend.
 #[derive(Debug, Clone)]
@@ -121,7 +119,7 @@ pub fn target_by_id(id: &str) -> Option<&'static dyn Target> {
     }
 }
 
-/// All target backends, in display order — the same order as [`weaft_core::capability::all`]
+/// All target backends, in display order — the same order as [`weaft_hosts::capability::all`]
 /// (ADR-0003 parallel slices, joined by id). antigravity is appended last.
 pub fn all_targets() -> Vec<&'static dyn Target> {
     vec![
@@ -142,7 +140,7 @@ pub fn all_targets() -> Vec<&'static dyn Target> {
 /// backend's id, its `capabilities()` matrix cell, its `field_transforms()`, and the matrix-driven
 /// emit path.
 ///
-/// Both backends must be registered in the same order as [`weaft_core::capability::all`].
+/// Both backends must be registered in the same order as [`weaft_hosts::capability::all`].
 ///
 /// Note: the two codex hard-byte cli tests in `weaft-cli/tests/cli_tests.rs` cover the
 /// `merge_and_check` byte path; these are disjoint backend-behavior tests (registration, TOML
@@ -153,11 +151,11 @@ mod new_backend_tests {
     use crate::serialize::frame;
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
-    use weaft_core::capability;
     use weaft_core::ir::{Artifact, ArtifactMeta, Targets};
-    use weaft_core::kind::ArtifactKind;
     use weaft_core::pipeline::map::map_fields;
     use weaft_core::pipeline::resolve::resolve;
+    use weaft_hosts::capability;
+    use weaft_hosts::kind::ArtifactKind;
 
     /// A bare file-backed artifact of `kind` named `name`, with no per-target overrides and an
     /// optional set of top-level fields (the `FieldSource::TopLevel` read site used by subagent
@@ -362,15 +360,15 @@ mod new_backend_tests {
 /// The antigravity backend + its registration in the parallel targets slice.
 ///
 /// antigravity is the conservative sixth host (all kind cells `Drop` — see the matrix tests in
-/// `weaft-core::capability`). On the targets side it still needs a registered [`Target`] backend
-/// so the core slice ([`weaft_core::capability::all`]) and the targets slice ([`all_targets`])
+/// `weaft-hosts::capability`). On the targets side it still needs a registered [`Target`] backend
+/// so the core slice ([`weaft_hosts::capability::all`]) and the targets slice ([`all_targets`])
 /// stay equal id-for-id and in order (ADR-0003) — that parity is what the consistency test
 /// in `weaft-cli` guards. The backend must be registered at the END of both registration
 /// functions (after opencode/codex).
 #[cfg(test)]
 mod antigravity_backend_tests {
     use super::{all_targets, target_by_id};
-    use weaft_core::capability;
+    use weaft_hosts::capability;
 
     #[test]
     fn target_by_id_resolves_antigravity_backend() {

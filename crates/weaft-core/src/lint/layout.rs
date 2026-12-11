@@ -12,6 +12,7 @@ use crate::diag::Diagnostic;
 use crate::ir::Project;
 use std::collections::BTreeMap;
 use std::path::Path;
+use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules;
 
 pub fn check(project: &Project) -> Vec<Diagnostic> {
@@ -36,7 +37,7 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
             );
             out.push(
                 Diagnostic::warning(&rules::WLX002, message)
-                    .with_artifact(stem.clone())
+                    .with_artifact(ArtifactKind::Skill, stem)
                     .with_help("remove one of the two forms to avoid ambiguity"),
             );
         }
@@ -52,7 +53,7 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
                     &rules::WLS003,
                     format!("directory `skills/{dir_name}/` has no SKILL.md; ignored"),
                 )
-                .with_artifact(dir_name.clone())
+                .with_artifact(ArtifactKind::Skill, dir_name)
                 .with_help(
                     "rename the file to `SKILL.md` (uppercase) for it to be collected as a skill",
                 ),

@@ -5,7 +5,7 @@
 //! structured experience is lost for that target.
 
 use crate::diag::Diagnostic;
-use crate::ir::{Project, Targets};
+use crate::ir::Project;
 use weaft_hosts::capability::AskUserSupport;
 use weaft_hosts::rules;
 
@@ -27,7 +27,7 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
                             agent.frontmatter.name, host.id
                         ),
                     )
-                    .with_artifact(agent.frontmatter.name.clone())
+                    .with_artifact(agent.kind, &agent.frontmatter.name)
                     .with_help(
                         "weaft's `ask` macro auto-degrades to prose here; confirm the fallback reads well",
                     ),
@@ -37,11 +37,12 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
     }
 
     // (b) Any artifact asks on a host that has no structured question primitive at all.
-    for (name, body, targets) in artifacts(project) {
-        if !uses_ask(body) {
+    for artifact in project.skills().chain(project.agents()) {
+        if !uses_ask(&artifact.body) {
             continue;
         }
-        for host in super::artifact_hosts(project, targets) {
+        let name = &artifact.frontmatter.name;
+        for host in super::artifact_hosts(project, &artifact.frontmatter.targets) {
             if host.ask_user_support == AskUserSupport::None {
                 out.push(
                     Diagnostic::warning(
@@ -51,7 +52,7 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
                             host.id
                         ),
                     )
-                    .with_artifact(name.to_string())
+                    .with_artifact(artifact.kind, name)
                     .with_help(
                         "the `ask` macro degrades to `host.ask_user_syntax` prose for this target",
                     ),
@@ -69,30 +70,10 @@ fn uses_ask(body: &str) -> bool {
     body.contains("weaft/ask.j2") || body.contains("ask_user_primitive") || body.contains("{{ ask(")
 }
 
-/// Every artifact as `(name, body, targets)` — skills first, then agents.
-fn artifacts(project: &Project) -> Vec<(&str, &str, &Targets)> {
-    let mut v = Vec::new();
-    for s in project.skills() {
-        v.push((
-            s.frontmatter.name.as_str(),
-            s.body.as_str(),
-            &s.frontmatter.targets,
-        ));
-    }
-    for a in project.agents() {
-        v.push((
-            a.frontmatter.name.as_str(),
-            a.body.as_str(),
-            &a.frontmatter.targets,
-        ));
-    }
-    v
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::{Agent, AgentMeta, Artifact, Meta, ProjectInfo, Skill, SkillMeta};
+    use crate::ir::{Agent, AgentMeta, Artifact, Meta, ProjectInfo, Skill, SkillMeta, Targets};
     use std::collections::BTreeMap;
     use std::path::PathBuf;
 

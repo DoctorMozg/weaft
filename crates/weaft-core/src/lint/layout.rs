@@ -166,6 +166,7 @@ mod tests {
                 mcp_servers: BTreeMap::new(),
                 ignore: Vec::new(),
                 plugin: None,
+                lint: None,
             },
             artifacts: Vec::new(),
             root,

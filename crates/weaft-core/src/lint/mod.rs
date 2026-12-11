@@ -4,14 +4,18 @@
 pub mod ask_user;
 pub mod budget;
 pub mod layout;
+mod represented;
 pub mod required;
 pub mod targets;
-pub mod tools;
+mod unknown_field;
 pub mod unused;
 
 use crate::diag::{Diagnostic, Severity};
 use crate::ir::{Project, Targets};
-use weaft_hosts::capability::{self, HostCapabilities};
+use serde_yaml_ng::Value;
+use std::collections::BTreeSet;
+use weaft_hosts::capability::{self, FieldRule, FieldSource, HostCapabilities};
+use weaft_hosts::kind::ArtifactKind;
 
 /// Run every lint pass over a project. `strict` upgrades warnings for rules marked as escalating.
 pub fn run(project: &Project, strict: bool) -> Vec<Diagnostic> {
@@ -20,7 +24,8 @@ pub fn run(project: &Project, strict: bool) -> Vec<Diagnostic> {
     out.extend(targets::check(project));
     out.extend(layout::check(project));
     out.extend(ask_user::check(project));
-    out.extend(tools::check(project));
+    out.extend(represented::check(project));
+    out.extend(unknown_field::check(project));
     out.extend(unused::check(project));
     out.extend(budget::check(project));
     if strict {
@@ -59,6 +64,89 @@ pub fn artifact_hosts<'a>(
         .into_iter()
         .filter(|h| artifact_targets.supports(h.id))
         .collect()
+}
+
+/// The two positions from which a rule can emit an authored value.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FieldPosition {
+    TopLevel,
+    Override,
+}
+
+/// Constants and transforms supply their own values, even when their keys match.
+fn authored_position(rule: &FieldRule) -> Option<FieldPosition> {
+    if rule.transform || rule.emitted.is_none() {
+        return None;
+    }
+
+    match rule.canonical {
+        FieldSource::TopLevel(_) | FieldSource::TopLevelFlag { .. } => {
+            Some(FieldPosition::TopLevel)
+        },
+        FieldSource::TargetOverride(_) => Some(FieldPosition::Override),
+        FieldSource::Const { .. } => None,
+    }
+}
+
+/// Discover canonical keys from the whole registry, including unselected hosts.
+fn known_fields(kind: ArtifactKind) -> BTreeSet<&'static str> {
+    capability::all()
+        .iter()
+        .flat_map(|host| host.kinds.get(kind).field_map.0)
+        .filter(|rule| authored_position(rule).is_some())
+        .map(|rule| rule.canonical.key())
+        .collect()
+}
+
+/// Empty values and false flags carry no intent for the field lint rules.
+fn is_set(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(false) => false,
+        Value::Sequence(items) => !items.is_empty(),
+        Value::String(text) => !text.is_empty(),
+        _ => true,
+    }
+}
+
+#[cfg(test)]
+mod field_test_support {
+    use super::{Diagnostic, Project, run};
+    use crate::ir::{Artifact, ProjectInfo};
+    use weaft_hosts::kind::ArtifactKind;
+    use weaft_hosts::rules::{WLC003, WLC004, WLC005};
+
+    /// Keep authored values and positions intact, including an absent tools field.
+    pub(super) fn project(kind: ArtifactKind, fields: &str, hosts: &[&str]) -> Project {
+        let frontmatter =
+            serde_yaml_ng::from_str(&format!("name: example\ndescription: Demo.\n{fields}\n"))
+                .expect("valid fixture frontmatter");
+        let root = std::env::temp_dir().join(format!("weaft-field-lint-{}", std::process::id()));
+        Project {
+            info: ProjectInfo {
+                targets: crate::ir::Targets {
+                    supported: hosts.iter().map(ToString::to_string).collect(),
+                    ..Default::default()
+                },
+                ..serde_yaml_ng::from_str("name: demo\nversion: '0.1.0'\n")
+                    .expect("valid fixture manifest")
+            },
+            artifacts: vec![Artifact {
+                kind,
+                frontmatter,
+                body: "Demo body.".to_owned(),
+                source_path: root.join("example.md"),
+            }],
+            root,
+        }
+    }
+
+    /// Keep unrelated pass results out of the field-rule assertions.
+    pub(super) fn findings(project: &Project, strict: bool) -> Vec<Diagnostic> {
+        run(project, strict)
+            .into_iter()
+            .filter(|finding| [&WLC003, &WLC004, &WLC005].contains(&finding.rule()))
+            .collect()
+    }
 }
 
 /// ADR-0007: `run` aggregates `layout::check`, so `duplicate_skill` / `missing_skill_md` surface

@@ -299,18 +299,6 @@ fn lint_quickstart_exits_zero() {
 
 #[test]
 fn lint_quickstart_warns_only() {
-    // `weaft lint` on the quickstart must exit 0 with a bounded, enumerated set of drop-warnings
-    // and zero errors. The manifest declares settings + one mcp_servers
-    // entry and an `overview` instruction, with targets [claude-code, cursor, agents-md]. The
-    // mcp_servers entries aggregate into ONE McpServer artifact named `mcp`, so the disposition
-    // matrix yields exactly six drops:
-    //   - cursor:    instruction `overview`, mcp_servers `mcp`, settings `settings` (cursor has no
-    //                instruction/config cells)
-    //   - agents-md: subagent `code-reviewer` (pre-existing v1 drop), mcp_servers `mcp`,
-    //                settings `settings`
-    // claude-code drops nothing (skills/subagent/instruction/settings/mcp all Native). Pinning the
-    // exact count + each (artifact, host) pair catches a regression that turns a drop into an error
-    // or floods warnings for undeclared kinds (plugin/hook/ignore/command are not declared).
     let output = weaft()
         .args(["lint", "--manifest-path"])
         .arg(quickstart())
@@ -320,42 +308,43 @@ fn lint_quickstart_warns_only() {
         .clone();
     let stderr = String::from_utf8(output.stderr).expect("lint stderr is utf-8");
 
-    // Every drop is a warning under the one generic disposition code — and there are no errors.
-    assert_eq!(
-        stderr.matches("WLC001 dropped").count(),
-        6,
-        "exactly six drop-warnings expected (cursor: overview/mcp/settings; agents-md: \
-         code-reviewer/mcp/settings); got stderr:\n{stderr}",
-    );
     assert!(
         !stderr.contains("error["),
         "lint on the quickstart must produce no error-level diagnostics; got stderr:\n{stderr}",
     );
+    assert_quickstart_drops(&stderr);
 
-    // Each enumerated (artifact, host) drop pair must be named. A drop line names both the artifact
-    // and the host it targets, so asserting both substrings appear on some line pins the pair.
-    for (artifact, host) in [
-        ("overview", "cursor"),
-        ("mcp", "cursor"),
-        ("settings", "cursor"),
-        ("code-reviewer", "agents-md"),
-        ("mcp", "agents-md"),
-        ("settings", "agents-md"),
+    for (id, terms) in [
+        (
+            "WLC003 field-not-represented",
+            ["tools", "cursor", "code-reviewer"],
+        ),
+        (
+            "WLC004 field-partly-represented",
+            ["Bash", "claude-code", "code-reviewer"],
+        ),
     ] {
-        let named = stderr.lines().any(|line| {
-            line.contains("WLC001 dropped") && line.contains(artifact) && line.contains(host)
-        });
+        let prefix = format!("warning[{id}]:");
+        let mut matching = stderr.lines().filter(|line| line.starts_with(&prefix));
+        let line = matching
+            .next()
+            .unwrap_or_else(|| panic!("missing {id} warning:\n{stderr}"));
+        assert!(terms.iter().all(|term| line.contains(term)), "{line}");
         assert!(
-            named,
-            "expected a drop-warning naming `{artifact}` -> `{host}`; got stderr:\n{stderr}",
+            matching.next().is_none(),
+            "duplicate {id} warnings:\n{stderr}"
         );
     }
-
-    assert!(stderr.lines().any(|line| {
-        line.starts_with("warning[WLC003 field-not-represented]:")
-            && line.contains("code-reviewer")
-            && line.contains("cursor")
-    }));
+    assert_eq!(
+        stderr
+            .lines()
+            .filter(|line| line.starts_with("warning["))
+            .count(),
+        8,
+        "{stderr}"
+    );
+    assert!(!stderr.contains("WLC005"), "{stderr}");
+    assert!(!stderr.contains("is_background"), "{stderr}");
     assert!(!stderr.contains(concat!("weaft::", "lint::")));
 
     // Undeclared config kinds must not appear: no synthetic artifact, no warning.
@@ -365,6 +354,68 @@ fn lint_quickstart_warns_only() {
             "no warning may mention the undeclared `{kind}` kind; got stderr:\n{stderr}",
         );
     }
+}
+
+/// The quickstart's MCP entries aggregate into one artifact, and Claude Code drops none.
+fn assert_quickstart_drops(stderr: &str) {
+    let dropped: Vec<_> = stderr
+        .lines()
+        .filter(|line| line.starts_with("warning[WLC001 dropped]:"))
+        .collect();
+    assert_eq!(
+        dropped.len(),
+        6,
+        "expected exactly six drop warnings:\n{stderr}"
+    );
+    for (artifact, host) in [
+        ("overview", "cursor"),
+        ("mcp", "cursor"),
+        ("settings", "cursor"),
+        ("code-reviewer", "agents-md"),
+        ("mcp", "agents-md"),
+        ("settings", "agents-md"),
+    ] {
+        assert!(
+            dropped
+                .iter()
+                .any(|line| line.contains(artifact) && line.contains(host)),
+            "expected a drop warning naming `{artifact}` and `{host}`:\n{stderr}",
+        );
+    }
+}
+
+#[test]
+fn lint_init_starter_warns_only_for_cursor_tools() {
+    let parent = tmp_dir("init-starter-lint");
+    std::fs::create_dir_all(&parent).unwrap();
+    weaft()
+        .args(["init", "demo", "--path"])
+        .arg(&parent)
+        .assert()
+        .success();
+
+    let output = weaft()
+        .args(["lint", "--strict", "--manifest-path"])
+        .arg(parent.join("demo"))
+        .output()
+        .expect("run strict lint on starter");
+    std::fs::remove_dir_all(&parent).expect("clean up starter");
+
+    assert!(output.status.success(), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).expect("lint stderr is utf-8");
+    let diagnostics: Vec<_> = stderr
+        .lines()
+        .filter(|line| line.starts_with("warning[WLC") || line.starts_with("error[WLC"))
+        .collect();
+    assert_eq!(diagnostics.len(), 1, "{stderr}");
+    let line = diagnostics[0];
+    assert!(
+        line.starts_with("warning[WLC003 field-not-represented]:")
+            && line.contains("tools")
+            && line.contains("cursor")
+            && line.contains("reviewer"),
+        "{line}",
+    );
 }
 
 // --- A build targeting only antigravity emits nothing but drop-warnings ---

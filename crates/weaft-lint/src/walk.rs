@@ -7,7 +7,7 @@ use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
 use crate::context::CheckedFile;
-use crate::discovery::{Entry, FileKind, classify};
+use crate::discovery::{Entry, FileKind, TABLE, classify};
 use crate::run::ToolError;
 
 const HOST_DIRS: &[&str] = &[".claude", ".cursor", ".opencode", ".agents"];
@@ -87,7 +87,7 @@ pub fn collect(root: &Path, cwd: &Path, inputs: &[PathBuf]) -> Result<Vec<Checke
     };
 
     if inputs.is_empty() {
-        scan.walk(root.to_owned())?;
+        scan.walk(root)?;
     }
     let mut physical_root = None;
     for input in inputs {
@@ -97,10 +97,14 @@ pub fn collect(root: &Path, cwd: &Path, inputs: &[PathBuf]) -> Result<Vec<Checke
             fs::metadata(&input).map_err(|error| ToolError::io("inspect input", &input, &error))?;
         let path = normalize_input(&input)?;
         if metadata.is_dir() {
-            scan.walk(root_spelling(root, &path, None, &mut physical_root)?)?;
+            scan.walk(&root_spelling(root, &path, None, &mut physical_root)?)?;
         } else if metadata.is_file() {
             let installed = root_spelling(root, &path, path.file_name(), &mut physical_root)?;
-            scan.add_file(installed, InputFile::Explicit)?;
+            let directory = installed.parent().unwrap_or(&installed);
+            let classification_root = checkout_boundary(root, directory)?
+                .or_else(|| markerless_host_root(directory))
+                .unwrap_or(directory);
+            scan.add_file(installed.clone(), InputFile::Explicit, classification_root)?;
         } else {
             return Err(ToolError::new(format!(
                 "input {} is not a regular file or directory",
@@ -212,13 +216,19 @@ struct Scan<'a> {
     files: BTreeMap<String, Candidate>,
 }
 
+/// Where a walk interprets installed paths and whether its start is inside a host layout.
+struct WalkScope<'a> {
+    classification_root: &'a Path,
+    inside_host: bool,
+}
+
 impl Scan<'_> {
     /// Walk down without opening excluded or nested Git directories.
-    fn walk(&mut self, start: PathBuf) -> Result<(), ToolError> {
-        let Some(inside_host) = start_scope(self.root, &start)? else {
+    fn walk(&mut self, start: &Path) -> Result<(), ToolError> {
+        let Some(scope) = start_scope(self.root, start)? else {
             return Ok(());
         };
-        let mut pending = vec![(start, inside_host)];
+        let mut pending = vec![(start.to_owned(), scope.inside_host)];
 
         while let Some((directory, inside_host)) = pending.pop() {
             for entry in read_children(&directory)? {
@@ -231,7 +241,7 @@ impl Scan<'_> {
                         pending.push((path, inside_host));
                     }
                 } else if let Some(input) = walked_file(file_type) {
-                    self.add_file(path, input)?;
+                    self.add_file(path, input, scope.classification_root)?;
                 }
             }
         }
@@ -239,10 +249,16 @@ impl Scan<'_> {
     }
 
     /// Keep the installed name when inspecting a file symlink.
-    fn add_file(&mut self, abs: PathBuf, input: InputFile) -> Result<(), ToolError> {
+    fn add_file(
+        &mut self,
+        abs: PathBuf,
+        input: InputFile,
+        classification_root: &Path,
+    ) -> Result<(), ToolError> {
         let relative = relative_path(self.root, &abs)?;
         let rel = slash_path(&relative);
-        let entry = classify(&rel);
+        let entry =
+            relative_suffix(&abs, classification_root).and_then(|path| classify(&slash_path(path)));
         if entry.is_none() && !matches!(input, InputFile::Explicit) {
             return Ok(());
         }
@@ -271,27 +287,51 @@ fn read_children(directory: &Path) -> Result<Vec<DirEntry>, ToolError> {
     Ok(entries)
 }
 
-/// Resolve the scope of an explicitly named directory without inheriting above its checkout.
-fn start_scope(root: &Path, start: &Path) -> Result<Option<bool>, ToolError> {
-    let mut bounded = false;
-    let mut ancestors = Vec::new();
+/// Stop at the invocation root or the closest nested or external checkout.
+fn checkout_boundary<'a>(root: &Path, start: &'a Path) -> Result<Option<&'a Path>, ToolError> {
     for directory in start.ancestors() {
         if relative_suffix(directory, root).is_some_and(|suffix| suffix.as_os_str().is_empty())
             || has_git_marker(directory)?
         {
-            bounded = true;
-            break;
+            return Ok(Some(directory));
         }
-        ancestors.push(directory);
     }
-    if !bounded {
-        return Ok(Some(
-            ancestors
-                .iter()
-                .any(|directory| directory.file_name().is_some_and(is_host_dir)),
-        ));
-    }
+    Ok(None)
+}
 
+/// Recognize an external markerless host tree only when its path names a discovery layout.
+fn markerless_host_root(start: &Path) -> Option<&Path> {
+    if start.file_name().is_some_and(is_host_dir) {
+        return start.parent();
+    }
+    for (child, parent) in start.ancestors().zip(start.ancestors().skip(1)) {
+        let host_dir = parent.file_name()?.to_str()?;
+        let layout_dir = child.file_name()?.to_str()?;
+        if TABLE.iter().any(|entry| {
+            let mut parts = entry.pattern.split('/');
+            parts.next() == Some(host_dir)
+                && parts.next() == Some(layout_dir)
+                && parts.next().is_some()
+        }) {
+            return parent.parent();
+        }
+    }
+    None
+}
+
+/// Preserve checkout boundaries for pruning and classification, independent of report paths.
+fn start_scope<'a>(root: &Path, start: &'a Path) -> Result<Option<WalkScope<'a>>, ToolError> {
+    let Some(boundary) = checkout_boundary(root, start)? else {
+        let host_root = markerless_host_root(start);
+        return Ok(Some(WalkScope {
+            classification_root: host_root.unwrap_or(start),
+            inside_host: host_root.is_some(),
+        }));
+    };
+    let ancestors: Vec<_> = start
+        .ancestors()
+        .take_while(|path| *path != boundary)
+        .collect();
     let mut inside_host = false;
     for directory in ancestors.into_iter().rev() {
         let Some(scope) = descend_scope(directory, inside_host)? else {
@@ -299,7 +339,10 @@ fn start_scope(root: &Path, start: &Path) -> Result<Option<bool>, ToolError> {
         };
         inside_host = scope;
     }
-    Ok(Some(inside_host))
+    Ok(Some(WalkScope {
+        classification_root: boundary,
+        inside_host,
+    }))
 }
 
 /// A host directory exempts its descendants from ordinary skip names.
@@ -519,6 +562,39 @@ mod tests {
         };
         assert_eq!(file.kind, FileKind::Prompt);
         assert!(ctx.hosts.is_empty());
+    }
+
+    #[test]
+    fn explicit_nested_checkout_classifies_against_its_own_root() {
+        let tree = Tree::new();
+        tree.git_dir(".");
+        let checkout = ".claude/agents/checkout";
+        tree.git_file(checkout);
+        tree.file(&format!("{checkout}/CLAUDE.md"), BODY);
+        tree.file(&format!("{checkout}/prompts/x.md"), BODY);
+
+        let ctx = build_context(&options(&[checkout]), tree.path()).unwrap();
+        let [memory] = ctx.files.as_slice() else {
+            panic!("expected only the checkout's memory file");
+        };
+        assert_eq!(memory.rel, format!("{checkout}/CLAUDE.md"));
+        assert_eq!(memory.kind, FileKind::ClaudeMemory);
+        assert!(
+            memory
+                .entry
+                .unwrap()
+                .readers
+                .iter()
+                .any(|reader| reader.host == "opencode")
+        );
+
+        let ctx = build_context(
+            &options(&[&format!("{checkout}/prompts/x.md"), checkout]),
+            tree.path(),
+        )
+        .unwrap();
+        assert_eq!(ctx.files.len(), 2);
+        assert_eq!(ctx.files[1].kind, FileKind::Prompt);
     }
 
     #[test]

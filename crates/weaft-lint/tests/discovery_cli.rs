@@ -105,17 +105,43 @@ fn explicit_external_directories_walk_from_the_named_path() {
 fn explicit_external_host_directories_keep_host_exemptions() {
     let tree = Tree::new();
     tree.git_dir("caller");
-    tree.git_dir("other");
     tree.file("other/.claude/skills/dist/SKILL.md", "# Skill\n");
 
-    for path in ["../other/.claude", "../other/.claude/skills"] {
-        tree.cmd()
-            .current_dir(tree.path().join("caller"))
-            .arg(path)
-            .assert()
-            .success()
-            .stdout("1 file checked, no issues\n");
+    for repository in [false, true] {
+        if repository {
+            tree.git_dir("other");
+        }
+        for path in [
+            "../other/.claude",
+            "../other/.claude/skills",
+            "../other/.claude/skills/dist",
+        ] {
+            tree.cmd()
+                .current_dir(tree.path().join("caller"))
+                .arg(path)
+                .assert()
+                .success()
+                .stdout("1 file checked, no issues\n");
+        }
     }
+}
+
+#[test]
+fn explicit_markerless_tree_ignores_unrelated_host_ancestors() {
+    let tree = Tree::new();
+    tree.git_dir("caller");
+    tree.file(
+        "other/.claude/worktrees/scratch/AGENTS.md",
+        "# Scratch instructions\n",
+    );
+    tree.file("other/.claude/worktrees/scratch/dist/AGENTS.md", [0xff]);
+
+    tree.cmd()
+        .current_dir(tree.path().join("caller"))
+        .arg("../other/.claude/worktrees/scratch")
+        .assert()
+        .success()
+        .stdout("1 file checked, no issues\n");
 }
 
 #[test]

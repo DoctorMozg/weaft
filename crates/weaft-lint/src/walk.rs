@@ -271,20 +271,29 @@ fn read_children(directory: &Path) -> Result<Vec<DirEntry>, ToolError> {
     Ok(entries)
 }
 
-/// Apply ancestor exclusions within the root unless a named directory starts its own walk.
+/// Resolve the scope of an explicitly named directory without inheriting above its checkout.
 fn start_scope(root: &Path, start: &Path) -> Result<Option<bool>, ToolError> {
-    let Some(relative) = relative_suffix(start, root) else {
-        return Ok(Some(false));
-    };
-    if !relative.as_os_str().is_empty() && has_git_marker(start)? {
-        return Ok(Some(false));
+    let within_root = relative_suffix(start, root).is_some();
+    let mut ancestors = Vec::new();
+    for directory in start.ancestors() {
+        if relative_suffix(directory, root).is_some_and(|suffix| suffix.as_os_str().is_empty())
+            || has_git_marker(directory)?
+        {
+            break;
+        }
+        ancestors.push(directory);
+    }
+    if !within_root {
+        return Ok(Some(
+            ancestors
+                .iter()
+                .any(|directory| directory.file_name().is_some_and(is_host_dir)),
+        ));
     }
 
     let mut inside_host = false;
-    let mut directory = root.to_owned();
-    for component in relative.components() {
-        directory.push(component);
-        let Some(scope) = descend_scope(&directory, inside_host)? else {
+    for directory in ancestors.into_iter().rev() {
+        let Some(scope) = descend_scope(directory, inside_host)? else {
             return Ok(None);
         };
         inside_host = scope;

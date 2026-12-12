@@ -1,11 +1,4 @@
 //! Plugin collections built as per-host packages (ADR-0012 as amended by ADR-0013).
-//!
-//! Everything here sits behind the `unstable-plugin-packages` cargo feature. Logic branches on
-//! [`PLUGIN_PACKAGES`] (or on a collection existing, which only the parse gate can create) rather
-//! than on `#[cfg]`, so a default build still compiles and lints every branch.
-
-/// Whether this build accepts `plugins_dir:`. A default build rejects it at parse time.
-pub const PLUGIN_PACKAGES: bool = cfg!(feature = "unstable-plugin-packages");
 
 /// The relative root directory of a plugin's package under `dist/<host>/` (ADR-0013 item 1).
 #[must_use]
@@ -117,13 +110,13 @@ pub struct Owner {
     pub email: Option<String>,
 }
 
-/// Builders for hand-assembled collections in unit tests, below the parse gate.
+/// Builders for hand-assembled collections in unit tests.
 #[cfg(test)]
 pub(crate) mod test_support {
     use super::{Collection, Plugin, PluginManifest};
     use crate::diag::WeftError;
     use crate::ir::{Artifact, Project, ProjectInfo};
-    use crate::parse::load_project_gated;
+    use crate::parse::load_project;
     use std::fs;
     use std::path::{Path, PathBuf};
 
@@ -185,7 +178,7 @@ pub(crate) mod test_support {
         }
 
         pub(crate) fn load(&self) -> Result<Project, WeftError> {
-            load_project_gated(&self.0, true)
+            load_project(&self.0)
         }
     }
 

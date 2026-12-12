@@ -17,10 +17,10 @@ claude-code/plugins/reviewer-kit/skills/review-checklist/SKILL.md
 codex/.agents/plugins/marketplace.json
 codex/.codex/agents/code-reviewer.toml
 codex/AGENTS.md
-codex/plugins/greeter/plugin.json
+codex/plugins/greeter/.codex-plugin/plugin.json
 codex/plugins/greeter/skills/greet/SKILL.md
 codex/plugins/greeter/skills/greet/greeting.txt
-codex/plugins/reviewer-kit/plugin.json
+codex/plugins/reviewer-kit/.codex-plugin/plugin.json
 codex/plugins/reviewer-kit/skills/review-checklist/SKILL.md
 cursor/.cursor-plugin/marketplace.json
 cursor/plugins/greeter/.cursor-plugin/plugin.json
@@ -226,7 +226,7 @@ name = "code-reviewer"
 Never approve your own change.
 <!-- weaft:end plugin -->
 
-=== codex/plugins/greeter/plugin.json ===
+=== codex/plugins/greeter/.codex-plugin/plugin.json ===
 {
   "author": {
     "name": "weaft"
@@ -257,7 +257,7 @@ _Built by weaft for OpenAI Codex._
 === codex/plugins/greeter/skills/greet/greeting.txt ===
 <asset: 31 bytes>
 
-=== codex/plugins/reviewer-kit/plugin.json ===
+=== codex/plugins/reviewer-kit/.codex-plugin/plugin.json ===
 {
   "author": {
     "email": "weaft@example.com",

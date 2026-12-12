@@ -107,13 +107,6 @@ pub enum WeftError {
         got: String,
     },
 
-    #[error("plugin packages are not yet available (`plugins_dir:` in {})", manifest.display())]
-    #[diagnostic(
-        code(weaft::plugin::unavailable),
-        help("this weaft build compiles flat projects only; see ADR-0013 item 13")
-    )]
-    PluginPackagesUnavailable { manifest: PathBuf },
-
     #[error("invalid plugins_dir `{value}`: {reason}")]
     #[diagnostic(code(weaft::plugin::plugins_dir))]
     PluginsDir { value: String, reason: &'static str },

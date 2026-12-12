@@ -6,20 +6,21 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use crate::config::{CodexConfig, path_prefix_matches};
-use crate::context::Context;
+use crate::context::{CODEX_DOC_NAMES, Context};
 use crate::finding::{Finding, Severity};
-use crate::hosts::rules::{WLB004, WLS005};
+use crate::hosts::rules::{WLB004, WLS005, WLX005};
 use crate::spec::{Basis, Example, RuleSpec};
 use crate::walk;
 
 const HOST: &str = "codex";
 const CONFIG: &str = ".codex/config.toml";
-const BUILTIN_NAMES: [&str; 2] = ["AGENTS.override.md", "AGENTS.md"];
 const DEFAULT_CAP: usize = 32 * 1024;
 const CODEX_SCAN: &str = "version = 1\nhosts = [\"codex\"]\n";
 const CHAIN_HELP: &str = "Assumes a trusted project with project_root_markers = [\".git\"]. \
     The budget excludes global ~/.codex instructions and separators. \
     weaft build uses a fixed 32 KiB cap and may disagree.";
+
+const LOADER_SOURCE: &str = "https://github.com/openai/codex/blob/ec29bc224d01685e84c0886f2aa2b204bfa5db63/codex-rs/core/src/agents_md.rs";
 
 const CHAIN_SIZE: RuleSpec = RuleSpec {
     rule: &WLB004,
@@ -27,7 +28,7 @@ const CHAIN_SIZE: RuleSpec = RuleSpec {
     default: Severity::Error,
     trigger: "The selected repo instruction chain loses bytes to Codex's cumulative project document cap.",
     hosts: &[HOST],
-    source: "https://github.com/openai/codex/blob/ec29bc224d01685e84c0886f2aa2b204bfa5db63/codex-rs/core/src/agents_md.rs",
+    source: LOADER_SOURCE,
     checked_on: "2026-12-10",
     counterparts: &["WLB003"],
     pass: Example {
@@ -65,7 +66,34 @@ const INVALID_CONFIG: RuleSpec = RuleSpec {
     },
 };
 
-pub const SPECS: &[RuleSpec] = &[CHAIN_SIZE, INVALID_CONFIG];
+const UNREADABLE_DOC: RuleSpec = RuleSpec {
+    rule: &WLX005,
+    basis: Basis::Recommendation,
+    default: Severity::Warning,
+    trigger: "A Codex project document probe fails, or a selected document cannot be read while budget remains.",
+    hosts: &[HOST],
+    source: LOADER_SOURCE,
+    checked_on: "2026-12-10",
+    counterparts: &[],
+    pass: Example {
+        files: &[("AGENTS.md", "keep")],
+        config: CODEX_SCAN,
+    },
+    fail: Example {
+        files: &[],
+        // The text-only harness can induce a metadata error with an overlong component.
+        config: concat!(
+            "version = 1\nhosts = [\"codex\"]\n[codex]\nproject_doc_fallback_filenames = [\"",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            ".md\"]\n",
+        ),
+    },
+};
+
+pub const SPECS: &[RuleSpec] = &[CHAIN_SIZE, INVALID_CONFIG, UNREADABLE_DOC];
 
 /// Report each selected endpoint's chain and return any additional checked files.
 pub fn check(
@@ -102,7 +130,12 @@ impl<'a> Scope<'a> {
     /// Reuse the installed spelling of checked files and find directories for fallback discovery.
     fn new(ctx: &'a Context, cwd: &Path, inputs: &[PathBuf]) -> Self {
         let mut directories = BTreeMap::new();
-        let files: BTreeSet<_> = ctx.files.iter().map(|file| file.abs.as_path()).collect();
+        let files = ctx
+            .files
+            .iter()
+            .map(|file| file.abs.as_path())
+            .chain(ctx.unreadable_candidates.paths.iter().map(PathBuf::as_path))
+            .collect();
         if inputs.is_empty() {
             collect_directories(ctx, &ctx.root, &mut directories);
         } else {
@@ -153,12 +186,13 @@ impl<'a> Scope<'a> {
                 .is_some_and(|parent| self.directories.contains_key(parent))
     }
 
-    /// A config or one of the standard instruction names explicitly selects its directory.
-    fn selects(&self, directory: &Path) -> bool {
+    /// An explicitly named instruction selects its directory regardless of the winning name.
+    fn selects(&self, directory: &Path, fallback_names: &[String]) -> bool {
         self.directories.contains_key(directory)
             || self.files.contains(directory.join(CONFIG).as_path())
-            || BUILTIN_NAMES
-                .iter()
+            || CODEX_DOC_NAMES
+                .into_iter()
+                .chain(valid_fallbacks(fallback_names))
                 .any(|name| self.files.contains(directory.join(name).as_path()))
     }
 
@@ -327,7 +361,8 @@ impl Scan<'_> {
                 .or_insert_with(|| Layer::read(&ancestor.join(CONFIG)));
         }
         let settings = Effective::for_chain(&directories, &self.layers, &self.ctx.config.codex);
-        let selected_directory = self.scope.selects(directory);
+        self.claim_configured_fallbacks(&[directory], settings.fallback_names);
+        let selected_directory = self.scope.selects(directory, settings.fallback_names);
         if settings.cap == 0 {
             if selected_directory || has_checked_file {
                 self.used_layers
@@ -335,44 +370,97 @@ impl Scan<'_> {
             }
             return;
         }
-        let local = Candidate::pick(directory, settings.fallback_names)
-            .filter(|file| selected_directory || self.scope.includes(&file.path));
+        let local = Candidate::pick(directory, settings.fallback_names);
+        let local = match local {
+            Ok(Some(file)) if !selected_directory && !self.scope.includes(&file.path) => Ok(None),
+            Err(error) if !selected_directory && !self.scope.includes(&error.path) => Ok(None),
+            other => other,
+        };
         let config = self.config_anchor(directory);
-        if local.is_none() && config.is_none() {
+        if matches!(local, Ok(None)) && config.is_none() {
             if selected_directory && !self.layers[directory].problems.is_empty() {
                 self.used_layers.insert(directory.to_owned());
             }
             return;
         }
-        let mut anchor = self.local_anchor(local.as_ref()).or(config);
+        self.claim_configured_fallbacks(&directories[1..], settings.fallback_names);
         self.used_layers
             .extend(directories.iter().map(|path| (*path).to_owned()));
-        let excluded_local = local.as_ref().is_some_and(|file| {
-            report_path(&self.ctx.root, &file.path)
-                .is_some_and(|rel| !self.scope.reports(self.ctx, &file.path, &rel))
-        });
-        let candidates = directories[1..]
+
+        let local_file = local.as_ref().ok().and_then(Option::as_ref);
+        let local_path = local.as_ref().map_or_else(
+            |error| Some(error.path.as_path()),
+            |candidate| candidate.as_ref().map(|file| file.path.as_path()),
+        );
+        let anchor = self.local_anchor(local_file).or(config);
+        let warning_anchor = local_path
+            .and_then(|path| self.visible_path(path))
+            .or_else(|| anchor.clone());
+        let cap = settings.cap;
+        let candidates = select_chain(&directories[1..], settings.fallback_names, local);
+        match candidates
+            .and_then(|candidates| self.check_budget(directory, &candidates, cap, anchor))
+        {
+            Ok(finding) => out.extend(finding),
+            Err(error) => out.extend(error.finding(self.ctx, warning_anchor)),
+        }
+    }
+
+    /// A configured fallback can belong to Codex even when its probe is skipped.
+    fn claim_configured_fallbacks(&self, directories: &[&Path], names: &[String]) {
+        let pending = &self.ctx.unreadable_candidates.pending_fallbacks;
+        if pending.is_empty() || names.is_empty() {
+            return;
+        }
+        for directory in directories {
+            for name in valid_fallbacks(names) {
+                let path = directory.join(name);
+                if self.scope.includes(&path) {
+                    if let Some(failure) =
+                        self.visible_path(&path).and_then(|rel| pending.get(&rel))
+                    {
+                        failure.claimed_by_codex.set(true);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Record selected fallbacks even when the read phase cannot reach them.
+    fn check_budget(
+        &mut self,
+        directory: &Path,
+        candidates: &[Candidate],
+        cap: usize,
+        mut anchor: Option<String>,
+    ) -> Result<Option<Finding>, DocumentError> {
+        for candidate in candidates
             .iter()
-            .rev()
-            .filter_map(|path| Candidate::pick(path, settings.fallback_names))
-            .map(|candidate| (candidate, false))
-            .chain(local.map(|candidate| (candidate, true)));
-        let mut budget = Budget::new(settings.cap);
-        for (candidate, is_local) in candidates {
-            if is_local && excluded_local && budget.lost.is_empty() {
+            .filter(|file| file.fallback && self.scope.includes(&file.path))
+        {
+            if let Some(path) = self.visible_path(&candidate.path) {
+                self.fallbacks.insert(path);
+            }
+        }
+        let mut budget = Budget::new(cap);
+        for candidate in candidates {
+            let relative = display_path(&self.ctx.root, &candidate.path);
+            if candidate.path.parent() == Some(directory)
+                && budget.lost.is_empty()
+                && report_path(&self.ctx.root, &candidate.path)
+                    .is_some_and(|path| !self.scope.reports(self.ctx, &candidate.path, &path))
+            {
                 anchor = None;
             }
-            charge_candidate(
-                self.ctx,
-                &self.scope,
-                &mut self.fallbacks,
-                &mut budget,
-                candidate,
-            );
+            budget
+                .charge(candidate, &relative)
+                .map_err(|error| DocumentError {
+                    path: candidate.path.clone(),
+                    action: "read",
+                    error,
+                })?;
         }
-        if let Some(finding) = anchor.and_then(|path| budget.finding(path)) {
-            out.push(finding);
-        }
+        Ok(anchor.and_then(|path| budget.finding(path)))
     }
 
     /// Report each invalid config key once even when several chains use that layer.
@@ -392,29 +480,53 @@ impl Scan<'_> {
     }
 }
 
-/// Chain accounting cannot depend on whether the candidate has a reportable path.
-fn charge_candidate(
-    ctx: &Context,
-    scope: &Scope<'_>,
-    fallbacks: &mut BTreeSet<String>,
-    budget: &mut Budget,
-    candidate: Candidate,
-) {
-    let relative = walk::relative_path(&ctx.root, &candidate.path).ok();
-    let label = relative.as_deref().map_or_else(
-        || candidate.path.to_string_lossy().into_owned(),
-        walk::slash_path,
-    );
-    if candidate.fallback
-        && relative
-            .as_ref()
-            .is_some_and(|path| path.to_str().is_some())
-        && scope.includes(&candidate.path)
-        && scope.reports(ctx, &candidate.path, &label)
-    {
-        fallbacks.insert(label.clone());
+/// Resolve every applicable probe before attempting even the first read.
+fn select_chain(
+    ancestors: &[&Path],
+    fallback_names: &[String],
+    local: Result<Option<Candidate>, DocumentError>,
+) -> Result<Vec<Candidate>, DocumentError> {
+    ancestors
+        .iter()
+        .rev()
+        .map(|path| Candidate::pick(path, fallback_names))
+        .chain(std::iter::once(local))
+        .filter_map(Result::transpose)
+        .collect()
+}
+
+/// Unreportable paths still need a name in chain-level diagnostics.
+fn display_path(root: &Path, path: &Path) -> String {
+    walk::relative_path(root, path)
+        .as_deref()
+        .map_or_else(|_| path.to_string_lossy().into_owned(), walk::slash_path)
+}
+
+/// A failed filesystem operation invalidates the environment's entire chain.
+struct DocumentError {
+    path: PathBuf,
+    action: &'static str,
+    error: io::Error,
+}
+
+impl DocumentError {
+    fn finding(self, ctx: &Context, anchor: Option<String>) -> Option<Finding> {
+        let path = anchor?;
+        let candidate = display_path(&ctx.root, &self.path);
+        Some(
+            Finding::new(
+                UNREADABLE_DOC.rule,
+                UNREADABLE_DOC.default,
+                path,
+                format!(
+                    "Cannot {} Codex project document `{candidate}`: {}. Codex drops every project doc for this environment.",
+                    self.action, self.error,
+                ),
+            )
+            .for_host(HOST)
+            .with_help("Recommendation. Assumes a trusted project. Check the link target and its permissions."),
+        )
     }
-    budget.charge(candidate, &label);
 }
 
 /// Independent of the lint root, use the nearest checkout or just the endpoint.
@@ -498,27 +610,42 @@ struct Candidate {
 
 impl Candidate {
     /// Probe in priority order because even an empty regular file shadows the rest.
-    fn pick(directory: &Path, fallbacks: &[String]) -> Option<Self> {
-        BUILTIN_NAMES
+    fn pick(directory: &Path, fallbacks: &[String]) -> Result<Option<Self>, DocumentError> {
+        let names = CODEX_DOC_NAMES
             .into_iter()
             .map(|name| (name, false))
-            .chain(
-                fallbacks
-                    .iter()
-                    .map(|name| name.trim())
-                    .filter(|name| valid_fallback(name))
-                    .map(|name| (name, true)),
-            )
-            .find_map(|(name, fallback)| {
-                let path = directory.join(name);
-                let metadata = fs::metadata(&path).ok()?;
-                metadata.is_file().then(|| Self {
-                    path,
-                    bytes: usize::try_from(metadata.len()).unwrap_or(usize::MAX),
-                    fallback,
-                })
-            })
+            .chain(valid_fallbacks(fallbacks).map(|name| (name, true)));
+        for (name, fallback) in names {
+            let path = directory.join(name);
+            match fs::metadata(&path) {
+                Ok(metadata) if metadata.is_file() => {
+                    return Ok(Some(Self {
+                        path,
+                        bytes: usize::try_from(metadata.len()).unwrap_or(usize::MAX),
+                        fallback,
+                    }));
+                },
+                Ok(_) => {},
+                Err(error) if error.kind() == ErrorKind::NotFound => {},
+                Err(error) => {
+                    return Err(DocumentError {
+                        path,
+                        action: "inspect",
+                        error,
+                    });
+                },
+            }
+        }
+        Ok(None)
     }
+}
+
+/// Keep fallback recognition and candidate probing on the same name rules.
+fn valid_fallbacks(names: &[String]) -> impl Iterator<Item = &str> {
+    names
+        .iter()
+        .map(|name| name.trim())
+        .filter(|name| valid_fallback(name))
 }
 
 /// Use the same name restrictions as the loader on this executor's platform.
@@ -548,18 +675,16 @@ impl Budget {
     }
 
     /// A truncated whitespace prefix consumes no budget, even when its suffix is lost.
-    fn charge(&mut self, file: Candidate, rel: &str) {
+    fn charge(&mut self, file: &Candidate, rel: &str) -> io::Result<()> {
         if self.remaining == 0 {
             if file.bytes != 0 {
                 self.total = self.total.saturating_add(file.bytes);
                 self.lost.push(format!("skipped `{rel}`"));
             }
-            return;
+            return Ok(());
         }
 
-        let Ok(data) = fs::read(file.path) else {
-            return;
-        };
+        let data = fs::read(&file.path)?;
         let read_bytes = self.remaining.min(data.len());
         let loaded = !String::from_utf8_lossy(&data[..read_bytes])
             .trim()
@@ -575,6 +700,7 @@ impl Budget {
             }
             self.lost.push(format!("truncated `{rel}`"));
         }
+        Ok(())
     }
 
     /// Report one finding on the endpoint, with all affected project documents.

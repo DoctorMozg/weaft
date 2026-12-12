@@ -1,12 +1,35 @@
 //! Files and host selections shared by lint rules.
 
-use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 use crate::config::Config;
 use crate::discovery::{Entry, FileKind};
 use crate::finding::Finding;
 use crate::frontmatter::Frontmatter;
+use crate::run::ToolError;
+
+pub(crate) const CODEX_DOC_NAMES: [&str; 2] = ["AGENTS.override.md", "AGENTS.md"];
+
+/// Match installed names without changing other hosts' discovery classifications.
+pub(crate) fn is_codex_doc(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| CODEX_DOC_NAMES.iter().any(|candidate| name == *candidate))
+}
+
+/// Keep genuinely unreadable regular files in Codex scope without supplying placeholder text.
+#[derive(Default)]
+pub(crate) struct UnreadableCandidates {
+    pub paths: Vec<PathBuf>,
+    pub pending_fallbacks: BTreeMap<String, PendingFallback>,
+}
+
+/// An ordinary discovery error which may belong to a configured Codex fallback.
+pub(crate) struct PendingFallback {
+    pub error: ToolError,
+    pub claimed_by_codex: Cell<bool>,
+}
 
 /// One installed file selected for checking.
 pub struct CheckedFile {
@@ -37,6 +60,8 @@ pub struct Context {
     pub profiles: BTreeSet<&'static str>,
     /// Checked files in report order.
     pub files: Vec<CheckedFile>,
+    /// I/O failures that need the Codex chain's candidate and budget decisions.
+    pub unreadable_candidates: UnreadableCandidates,
     /// Configuration resolved from the invocation root.
     pub config: Config,
     /// Warnings emitted while resolving configuration.
@@ -46,10 +71,11 @@ pub struct Context {
 impl Context {
     /// Whether the selected host reads this installed file.
     pub fn host_reads(&self, host: &str, file: &CheckedFile) -> bool {
-        self.hosts.contains(host)
-            && file.entry.is_some_and(|entry| {
-                entry.primary == Some(host)
-                    || entry.readers.iter().any(|reader| reader.host == host)
-            })
+        self.hosts.contains(host) && file.entry.is_some_and(|entry| entry_reads(host, entry))
     }
+}
+
+/// A primary and an additional documented reader both need independent read errors.
+pub(crate) fn entry_reads(host: &str, entry: &Entry) -> bool {
+    entry.primary == Some(host) || entry.readers.iter().any(|reader| reader.host == host)
 }

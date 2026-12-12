@@ -1,6 +1,7 @@
 //! The per-target compile driver shared by `build`, `preview` and `lint`.
 
 use super::build::{MergedFile, merge_and_check, normalize_separators};
+use super::gate::GateEntry;
 use super::plugin_filter::PluginFilter;
 use miette::{IntoDiagnostic, WrapErr};
 use std::collections::BTreeMap;
@@ -16,6 +17,7 @@ use weaft_core::pipeline::map::map_fields;
 use weaft_core::pipeline::resolve::{Placement, Resolved, Scope, resolve};
 use weaft_core::plugin::diags;
 use weaft_hosts::budget::Budget;
+use weaft_hosts::capability::HostCapabilities;
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::{self, Rule};
 use weaft_hosts::sourcemap::SourceEntry;
@@ -57,14 +59,18 @@ pub(crate) struct AssetCopy {
     pub dest: PathBuf,
 }
 
-/// One target's compile result: the emitted specs, planned asset copies, package metadata inputs
-/// and diagnostics.
+/// One target's compile result: the emitted specs, planned asset copies, package metadata inputs,
+/// gate inventory and diagnostics.
 pub(crate) struct CompileOutput {
+    pub is_collection: bool,
+    pub host: &'static HostCapabilities,
     pub specs: Vec<TaggedSpec>,
     pub diags: Vec<Diagnostic>,
     pub assets: Vec<AssetCopy>,
     pub inline: BTreeMap<String, Vec<InlineArtifact>>,
     pub package_paths: BTreeMap<String, Vec<PathBuf>>,
+    pub unrendered: Vec<(Option<String>, PathBuf)>,
+    pub entries: Vec<GateEntry>,
 }
 
 /// The generic v2 pipeline driver: drive resolve → render → map → serialize → emit over every
@@ -88,6 +94,8 @@ struct TargetAcc {
     assets: Vec<AssetCopy>,
     inline: BTreeMap<String, Vec<InlineArtifact>>,
     package_paths: BTreeMap<String, Vec<PathBuf>>,
+    unrendered: Vec<(Option<String>, PathBuf)>,
+    entries: Vec<GateEntry>,
     // Budget + host id keyed by normalized emit path: path-scoped metadata that survives any
     // reordering `post_emit` might do, mirroring how `merge_and_check` keys budgets by path.
     path_meta: BTreeMap<String, (Option<Budget>, &'static str)>,
@@ -131,11 +139,15 @@ pub(crate) fn compile_target(
         .collect();
 
     let mut out = CompileOutput {
+        is_collection: input.project.is_collection(),
+        host: target.capabilities(),
         specs,
         diags: acc.diags,
         assets: acc.assets,
         inline: acc.inline,
         package_paths: acc.package_paths,
+        unrendered: acc.unrendered,
+        entries: acc.entries,
     };
     if input.project.is_collection() {
         super::package::package_stage(input, target, &mut out);
@@ -175,6 +187,12 @@ fn compile_unit(
             continue;
         }
         let resolved = resolve(artifact, host, scope);
+        acc.entries.push(GateEntry {
+            plugin: unit.plugin_name().map(str::to_owned),
+            kind: artifact.kind,
+            name: artifact.frontmatter.name.clone(),
+            placement: resolved.placement,
+        });
         if artifact.kind == ArtifactKind::Skill && resolved.writes_file() && !unit_assets.is_empty()
         {
             plan_skill_assets(&resolved, &artifact.frontmatter.name, &unit_assets, acc);
@@ -188,6 +206,14 @@ fn compile_unit(
             Placement::Drop | Placement::Pending => false,
         };
         if !should_render {
+            // Every `post_emit` is a no-op today; a host that overrides it must render excluded
+            // units too so the gate sees its post-emit paths.
+            if !included && resolved.writes_file() {
+                acc.unrendered.push((
+                    resolved.plugin.map(str::to_owned),
+                    output_path(&resolved, &artifact.frontmatter.name),
+                ));
+            }
             continue;
         }
         let resolved_params = match &params {
@@ -251,7 +277,7 @@ impl TargetAcc {
 fn placement_warning(
     unit: Unit<'_>,
     artifact: &Artifact,
-    host: &weaft_hosts::capability::HostCapabilities,
+    host: &HostCapabilities,
     resolved: &Resolved<'_>,
 ) -> miette::Result<Option<Diagnostic>> {
     let diag = match resolved.placement {
@@ -307,16 +333,22 @@ pub(super) fn skill_asset_dir(resolved: &Resolved<'_>, name: &str) -> PathBuf {
         .unwrap_or_default()
 }
 
-/// The one post-compile boundary shared by `build`, `preview` and `lint`: merge specs (keeping
-/// merged files full) and filter diagnostics to the active [`PluginFilter`].
+/// The one post-compile boundary shared by `build`, `preview` and `lint`: run the collision gate
+/// in package mode on the full inventory, merge specs (keeping merged files full), and filter
+/// diagnostics to the active [`PluginFilter`].
 pub(crate) fn finish_target(
     out: CompileOutput,
     filter: &PluginFilter,
 ) -> (BTreeMap<PathBuf, MergedFile>, Vec<Diagnostic>) {
+    let gate_diags = if out.is_collection {
+        super::gate::check(&out)
+    } else {
+        Vec::new()
+    };
     let (merged, merge_diags) = merge_and_check(out.specs);
-    let diags = out
-        .diags
+    let diags = gate_diags
         .into_iter()
+        .chain(out.diags)
         .chain(merge_diags)
         .filter(|d| filter.keeps(d))
         .collect();
@@ -462,6 +494,8 @@ mod tests {
     #[test]
     fn finish_target_filters_plugin_diags_and_keeps_untagged() {
         let out = CompileOutput {
+            is_collection: false,
+            host: weaft_hosts::capability::by_id("claude-code").unwrap(),
             specs: Vec::new(),
             diags: vec![
                 Diagnostic::warning(&rules::WLC001, "alpha drop").with_plugin(Some("alpha")),
@@ -471,6 +505,8 @@ mod tests {
             assets: Vec::new(),
             inline: BTreeMap::new(),
             package_paths: BTreeMap::new(),
+            unrendered: Vec::new(),
+            entries: Vec::new(),
         };
         let filter = PluginFilter::Only(BTreeSet::from(["alpha".to_owned()]));
         let (_, diags) = finish_target(out, &filter);

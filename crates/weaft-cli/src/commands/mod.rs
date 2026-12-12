@@ -2,6 +2,7 @@
 
 pub mod build;
 mod fence;
+mod gate;
 pub mod init;
 pub mod lint;
 mod package;

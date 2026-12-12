@@ -348,7 +348,7 @@ fn check_hard_bytes(
 
 /// Normalize a path to a forward-slash string (C-DETERMINISM): emitted keys are `/`-separated
 /// regardless of host OS, so the merged map is byte-identical across platforms.
-pub(super) fn normalize_separators(path: &Path) -> String {
+pub(crate) fn normalize_separators(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 

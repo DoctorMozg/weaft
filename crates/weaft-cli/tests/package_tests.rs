@@ -1426,3 +1426,230 @@ fn same_name_distinct_files_fail_collection_build() {
     );
     assert!(!fx.out().exists(), "build must not create out dir");
 }
+
+fn clash_fixture(tag: &str) -> Fixture {
+    Fixture::new(tag, &["claude-code", "cursor", "codex"])
+        .skill("alpha", "shared", "S.\n")
+        .agent("alpha", "reviewer", "R.\n")
+        .skill("beta", "shared", "S.\n")
+        .agent("beta", "reviewer", "R.\n")
+}
+
+#[test]
+fn clash_on_cursor() {
+    let fx = clash_fixture("clash-cursor");
+
+    let build = fx
+        .cmd("build")
+        .args(["--target", "cursor"])
+        .output()
+        .unwrap();
+    let build_stderr = String::from_utf8(build.stderr).unwrap();
+    assert_eq!(build.status.code(), Some(1), "build:\n{build_stderr}");
+    let clash_lines: Vec<&str> = build_stderr
+        .lines()
+        .filter(|l| l.starts_with("error[WLP002 clash]:"))
+        .collect();
+    assert!(
+        clash_lines.iter().any(|l| {
+            l.contains("skill `shared`")
+                && l.contains("alpha")
+                && l.contains("beta")
+                && l.contains("cursor")
+        }),
+        "missing cursor skill clash:\n{build_stderr}"
+    );
+    assert!(
+        clash_lines.iter().any(|l| {
+            l.contains("subagent `reviewer`")
+                && l.contains("alpha")
+                && l.contains("beta")
+                && l.contains("cursor")
+        }),
+        "missing cursor subagent clash:\n{build_stderr}"
+    );
+    assert!(
+        !fx.out().join("cursor").exists(),
+        "withheld cursor dir must not exist"
+    );
+
+    let lint = fx.cmd("lint").output().unwrap();
+    let lint_stderr = String::from_utf8(lint.stderr).unwrap();
+    assert_eq!(lint.status.code(), Some(1), "lint:\n{lint_stderr}");
+    assert!(
+        lint_stderr
+            .lines()
+            .any(|l| l.starts_with("error[WLP002 clash]:") && l.contains("cursor")),
+        "lint missing cursor clash:\n{lint_stderr}"
+    );
+
+    let preview = fx
+        .cmd("preview")
+        .args(["--target", "cursor"])
+        .output()
+        .unwrap();
+    let preview_stderr = String::from_utf8(preview.stderr).unwrap();
+    assert_eq!(preview.status.code(), Some(1), "preview:\n{preview_stderr}");
+    assert!(
+        preview.stdout.is_empty(),
+        "preview stdout must be empty on withheld host"
+    );
+}
+
+#[test]
+fn clash_on_codex_skills_and_subagents() {
+    let fx = clash_fixture("clash-codex");
+
+    let build = fx
+        .cmd("build")
+        .args(["--target", "codex"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(build.stderr).unwrap();
+    assert_eq!(build.status.code(), Some(1), "build:\n{stderr}");
+    let clash_lines: Vec<&str> = stderr
+        .lines()
+        .filter(|l| l.starts_with("error[WLP002 clash]:"))
+        .collect();
+    assert!(
+        clash_lines.iter().any(|l| {
+            l.contains("skill `shared`")
+                && l.contains("alpha")
+                && l.contains("beta")
+                && l.contains("codex")
+        }),
+        "missing codex skill clash (rule a):\n{stderr}"
+    );
+    assert!(
+        clash_lines
+            .iter()
+            .any(|l| l.contains(".codex/agents/reviewer.toml") && l.contains("codex")),
+        "missing codex subagent path clash (rule b):\n{stderr}"
+    );
+    assert!(
+        !fx.out().join("codex").exists(),
+        "withheld codex dir must not exist"
+    );
+}
+
+#[test]
+fn same_names_clean_on_claude() {
+    let fx = clash_fixture("clash-claude");
+
+    let build = fx
+        .cmd("build")
+        .args(["--target", "claude-code"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(build.stderr).unwrap();
+    assert!(build.status.success(), "claude build failed:\n{stderr}");
+    assert!(
+        fx.out()
+            .join("claude-code/plugins/alpha/skills/shared/SKILL.md")
+            .is_file()
+    );
+    assert!(
+        fx.out()
+            .join("claude-code/plugins/beta/skills/shared/SKILL.md")
+            .is_file()
+    );
+}
+
+#[test]
+fn full_build_writes_only_clean_hosts() {
+    let fx = clash_fixture("clash-full");
+
+    let build = fx.cmd("build").output().unwrap();
+    let stderr = String::from_utf8(build.stderr).unwrap();
+    assert_eq!(build.status.code(), Some(1), "build:\n{stderr}");
+    assert!(fx.out().join("claude-code").is_dir());
+    assert!(!fx.out().join("cursor").exists());
+    assert!(!fx.out().join("codex").exists());
+}
+
+#[test]
+fn filtered_commands_keep_full_clash_inventory() {
+    let fx = clash_fixture("clash-filtered");
+
+    let build = fx
+        .cmd("build")
+        .args(["--plugin", "alpha", "--target", "codex"])
+        .output()
+        .unwrap();
+    let build_stderr = String::from_utf8(build.stderr).unwrap();
+    assert_eq!(build.status.code(), Some(1), "build:\n{build_stderr}");
+    assert!(
+        build_stderr.lines().any(|l| {
+            l.starts_with("error[WLP002 clash]:") && l.contains(".codex/agents/reviewer.toml")
+        }),
+        "filtered build missing codex clash:\n{build_stderr}"
+    );
+    assert!(!fx.out().join("codex").exists());
+
+    let preview = fx
+        .cmd("preview")
+        .args(["--plugin", "alpha", "--target", "codex"])
+        .output()
+        .unwrap();
+    let preview_stderr = String::from_utf8(preview.stderr).unwrap();
+    assert_eq!(preview.status.code(), Some(1), "preview:\n{preview_stderr}");
+    assert!(
+        preview_stderr.lines().any(|l| {
+            l.starts_with("error[WLP002 clash]:") && l.contains(".codex/agents/reviewer.toml")
+        }),
+        "filtered preview missing codex clash:\n{preview_stderr}"
+    );
+    assert!(preview.stdout.is_empty());
+
+    let lint = fx.cmd("lint").args(["--plugin", "alpha"]).output().unwrap();
+    let lint_stderr = String::from_utf8(lint.stderr).unwrap();
+    assert_eq!(lint.status.code(), Some(1), "lint:\n{lint_stderr}");
+    assert!(
+        lint_stderr.lines().any(|l| {
+            l.starts_with("error[WLP002 clash]:") && l.contains(".codex/agents/reviewer.toml")
+        }),
+        "filtered lint missing codex clash:\n{lint_stderr}"
+    );
+}
+
+#[test]
+fn asset_shadowing_emitted_file_blocks_host() {
+    let fx = Fixture::new("asset-shadow", &["claude-code", "agents-md"])
+        .skill("alpha", "s", "S.\n")
+        .asset("alpha", "SKILL.md", "shadow\n");
+
+    let build = fx.cmd("build").output().unwrap();
+    let stderr = String::from_utf8(build.stderr).unwrap();
+    assert_eq!(build.status.code(), Some(1), "build:\n{stderr}");
+    assert!(
+        stderr.lines().any(|l| {
+            l.starts_with("error[WLP015 duplicate]:")
+                && l.contains("plugins/alpha/skills/s/SKILL.md")
+                && l.contains("claude-code")
+        }),
+        "missing asset shadowing duplicate:\n{stderr}"
+    );
+    assert!(!fx.out().join("claude-code").exists());
+    assert!(fx.out().join("agents-md/AGENTS.md").is_file());
+}
+
+#[test]
+fn asset_under_emitted_file_blocks_host() {
+    let fx = Fixture::new("asset-under", &["claude-code", "agents-md"])
+        .skill("alpha", "s", "S.\n")
+        .asset("alpha", "SKILL.md/note.txt", "nested\n");
+
+    let build = fx.cmd("build").output().unwrap();
+    let stderr = String::from_utf8(build.stderr).unwrap();
+    assert_eq!(build.status.code(), Some(1), "build:\n{stderr}");
+    assert!(
+        stderr.lines().any(|l| {
+            l.starts_with("error[WLP015 duplicate]:")
+                && l.contains("plugins/alpha/skills/s/SKILL.md")
+                && l.contains("claude-code")
+        }),
+        "missing file/dir duplicate:\n{stderr}"
+    );
+    assert!(!fx.out().join("claude-code").exists());
+    assert!(fx.out().join("agents-md/AGENTS.md").is_file());
+}

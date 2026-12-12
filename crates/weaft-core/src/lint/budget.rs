@@ -176,6 +176,8 @@ mod soft_token_tests {
             },
             artifacts: skills.into_iter().map(Artifact::from_skill).collect(),
             root: PathBuf::from("/weaft-nonexistent-root"),
+            collection: None,
+            warnings: Vec::new(),
         }
     }
 

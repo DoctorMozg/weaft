@@ -58,6 +58,8 @@ pub(crate) fn load_project_gated(
         info,
         artifacts,
         root,
+        collection: None,
+        warnings: Vec::new(),
     })
 }
 

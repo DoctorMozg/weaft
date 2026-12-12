@@ -181,6 +181,8 @@ mod disposition_drop_tests {
             },
             artifacts,
             root: PathBuf::from("/weaft-nonexistent-root"),
+            collection: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -407,6 +409,8 @@ mod override_key_tests {
             },
             artifacts,
             root: PathBuf::from("/weaft-nonexistent-root"),
+            collection: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -526,6 +530,8 @@ mod empty_intersection_tests {
             },
             artifacts,
             root: PathBuf::from("/weaft-nonexistent-root"),
+            collection: None,
+            warnings: Vec::new(),
         }
     }
 

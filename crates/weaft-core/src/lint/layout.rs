@@ -172,6 +172,8 @@ mod tests {
             },
             artifacts: Vec::new(),
             root,
+            collection: None,
+            warnings: Vec::new(),
         }
     }
 

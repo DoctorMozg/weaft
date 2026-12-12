@@ -24,6 +24,10 @@ pub struct Project {
     pub artifacts: Vec<Artifact>,
     /// Absolute path to the project root (directory containing `weaft.yaml`).
     pub root: PathBuf,
+    /// The plugin collection when `weaft.yaml` sets `plugins_dir:`; `None` for flat projects.
+    pub collection: Option<crate::plugin::Collection>,
+    /// Parse-time warnings, reported by every command.
+    pub warnings: Vec<crate::diag::Diagnostic>,
 }
 
 impl Project {
@@ -585,6 +589,8 @@ is_background: false
                 artifact(ArtifactKind::Instruction, "house-rules"),
             ],
             root: PathBuf::from("/tmp/proj"),
+            collection: None,
+            warnings: Vec::new(),
         };
 
         let skill_names: Vec<&str> = project

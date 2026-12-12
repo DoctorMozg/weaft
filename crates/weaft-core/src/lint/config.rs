@@ -345,6 +345,8 @@ mod tests {
             .expect("valid manifest YAML"),
             artifacts,
             root: PathBuf::new(),
+            collection: None,
+            warnings: Vec::new(),
         }
     }
 

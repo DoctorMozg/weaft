@@ -172,6 +172,8 @@ mod kind_aware_required_tests {
             },
             artifacts,
             root: PathBuf::from("/weaft-nonexistent-root"),
+            collection: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -278,6 +280,8 @@ mod duplicate_name_tests {
             },
             artifacts,
             root: PathBuf::from("/weaft-nonexistent-root"),
+            collection: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -369,6 +373,8 @@ mod name_format_tests {
             },
             artifacts,
             root: PathBuf::from("/weaft-nonexistent-root"),
+            collection: None,
+            warnings: Vec::new(),
         }
     }
 

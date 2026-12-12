@@ -137,6 +137,8 @@ mod tests {
             },
             artifacts,
             root: PathBuf::from("."),
+            collection: None,
+            warnings: Vec::new(),
         }
     }
 

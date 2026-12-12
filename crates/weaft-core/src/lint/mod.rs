@@ -139,6 +139,8 @@ mod field_test_support {
                 source_path: root.join("example.md"),
             }],
             root,
+            collection: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -197,6 +199,8 @@ mod layout_registration_tests {
             },
             artifacts: Vec::new(),
             root,
+            collection: None,
+            warnings: Vec::new(),
         }
     }
 

@@ -214,3 +214,37 @@ mod default_build {
         drop(std::fs::remove_dir_all(&root));
     }
 }
+
+#[cfg(feature = "unstable-plugin-packages")]
+mod feature_build {
+    use assert_cmd::Command;
+    use predicates::prelude::*;
+
+    /// Parse-time warnings (`skipped_dir`) reach every command's stderr.
+    #[test]
+    fn parse_warnings_reach_every_command() {
+        let root = std::env::temp_dir().join(format!("weaft-gate-warn-{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&root));
+        std::fs::create_dir_all(root.join("plugins/notes")).unwrap();
+        std::fs::create_dir_all(root.join("plugins/a/skills")).unwrap();
+        std::fs::write(
+            root.join("weaft.yaml"),
+            "name: gate\nversion: 0.1.0\nplugins_dir: plugins\ntargets:\n  supported: [claude-code]\n",
+        )
+        .unwrap();
+        let out = root.with_extension("dist");
+        for sub in ["build", "preview", "tokens", "lint"] {
+            let mut cmd = Command::cargo_bin("weaft").unwrap();
+            cmd.args([sub, "--manifest-path"]).arg(&root);
+            if sub == "build" {
+                cmd.arg("--out").arg(&out);
+            }
+            cmd.assert().success().stderr(predicate::str::contains(
+                "warning[WLP009 skipped-dir]: `plugins/notes` is not a plugin \
+                 (no kind folder or plugin.yaml); skipped",
+            ));
+        }
+        drop(std::fs::remove_dir_all(&root));
+        drop(std::fs::remove_dir_all(&out));
+    }
+}

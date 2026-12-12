@@ -113,6 +113,36 @@ pub enum WeftError {
         help("this weaft build compiles flat projects only; see ADR-0013 item 13")
     )]
     PluginPackagesUnavailable { manifest: PathBuf },
+
+    #[error("invalid plugins_dir `{value}`: {reason}")]
+    #[diagnostic(code(weaft::plugin::plugins_dir))]
+    PluginsDir { value: String, reason: &'static str },
+
+    #[error("invalid plugin name `{name}`: {reason}")]
+    #[diagnostic(code(weaft::plugin::name))]
+    PluginName { name: String, reason: &'static str },
+
+    #[error("invalid plugin.yaml for plugin `{plugin}`")]
+    #[diagnostic(code(weaft::plugin::manifest))]
+    PluginManifest {
+        plugin: String,
+        #[source_code]
+        src: String,
+        #[label("{label}")]
+        span: SourceSpan,
+        label: String,
+    },
+
+    #[error("`{folder}/` at the project root is not allowed when `plugins_dir:` is set")]
+    #[diagnostic(
+        code(weaft::plugin::root_sources),
+        help("move sources into a plugin directory under `plugins_dir`")
+    )]
+    RootSources { folder: String },
+
+    #[error("invalid `marketplace:` in weaft.yaml: {message}")]
+    #[diagnostic(code(weaft::plugin::marketplace))]
+    Marketplace { message: String },
 }
 
 impl WeftError {

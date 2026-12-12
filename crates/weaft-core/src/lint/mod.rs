@@ -19,8 +19,9 @@ use weaft_hosts::capability::{self, FieldRule, FieldSource, HostCapabilities};
 use weaft_hosts::kind::ArtifactKind;
 
 /// Run the lint passes, apply strict escalation, then apply the manifest lint configuration.
+/// Parse-time warnings (`project.warnings`) come first.
 pub fn run(project: &Project, strict: bool) -> Vec<Diagnostic> {
-    let mut out = Vec::new();
+    let mut out = project.warnings.clone();
     out.extend(required::check(project));
     out.extend(targets::check(project));
     out.extend(layout::check(project));
@@ -252,5 +253,27 @@ mod layout_registration_tests {
         );
 
         drop(fs::remove_dir_all(&root));
+    }
+}
+
+/// Parse-time warnings lead the lint output, ahead of every pass.
+#[cfg(test)]
+mod project_warnings_tests {
+    use super::run;
+    use crate::diag::Diagnostic;
+    use crate::plugin::test_support::collection_project;
+    use weaft_hosts::rules::WLP009;
+
+    #[test]
+    fn run_prepends_project_warnings() {
+        let root = std::env::temp_dir().join(format!("weaft-lint-warn-{}", std::process::id()));
+        let mut project = collection_project(&root, &[("alpha", Vec::new())]);
+        project
+            .warnings
+            .push(Diagnostic::warning(&WLP009, "`plugins/x` is not a plugin"));
+        let out = run(&project, true);
+        assert_eq!(out[0].rule(), &WLP009);
+        assert!(!out[0].is_error(), "strict must not escalate WLP009");
+        assert_eq!(out.iter().filter(|d| d.rule() == &WLP009).count(), 1);
     }
 }

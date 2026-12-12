@@ -26,8 +26,10 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
         .ok_or_else(|| WeftError::unknown_target("<none supported>"))?;
 
     // Same merge + hard-byte path as `build`, so preview shows exactly the files build writes.
-    let (tagged, mut diags) = compile_target(&project, target, &resolved)?;
+    let (tagged, compile_diags) = compile_target(&project, target, &resolved)?;
     let (merged, merge_diags) = merge_and_check(tagged);
+    let mut diags = project.warnings.clone();
+    diags.extend(compile_diags);
     diags.extend(merge_diags);
     let tally = report(&diags);
 

@@ -7,6 +7,10 @@
 /// Whether this build accepts `plugins_dir:`. A default build rejects it at parse time.
 pub const PLUGIN_PACKAGES: bool = cfg!(feature = "unstable-plugin-packages");
 
+pub mod discover;
+
+pub use discover::{is_kebab_name, validate_plugin_name};
+
 use crate::ir::{Artifact, Parameter, ProjectInfo};
 use serde::Deserialize;
 use std::collections::BTreeMap;

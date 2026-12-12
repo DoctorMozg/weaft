@@ -43,7 +43,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     let resolved = resolve_params(&project, &args.params)?;
     let targets = select_targets(&project, args.target.as_deref())?;
 
-    let mut all_diags: Vec<Diagnostic> = Vec::new();
+    let mut all_diags: Vec<Diagnostic> = project.warnings.clone();
     let mut total_files = 0usize;
 
     for target in &targets {

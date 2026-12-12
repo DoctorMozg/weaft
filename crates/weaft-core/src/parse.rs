@@ -44,8 +44,24 @@ pub(crate) fn load_project_gated(
         span: yaml_span(&e, &src),
         src,
     })?;
-    if info.plugins_dir.is_some() && !enabled {
-        return Err(WeftError::PluginPackagesUnavailable { manifest });
+    if info.plugins_dir.is_some() {
+        if !enabled {
+            return Err(WeftError::PluginPackagesUnavailable { manifest });
+        }
+        let (collection, warnings) = crate::plugin::discover::load_collection(&root, &info)?;
+        // Collection mode: the project level holds only its singletons, and the `Plugin`
+        // singleton is never synthesized (ADR-0010).
+        let artifacts = singleton_artifacts(&info)
+            .into_iter()
+            .filter(|a| a.kind != ArtifactKind::Plugin)
+            .collect();
+        return Ok(Project {
+            info,
+            artifacts,
+            root,
+            collection: Some(collection),
+            warnings,
+        });
     }
 
     let mut artifacts = load_artifacts(&root)?;
@@ -219,7 +235,7 @@ fn singleton_artifacts(info: &ProjectInfo) -> Vec<Artifact> {
 /// The containing folder sets each artifact's kind via [`ArtifactKind::from_folder`];
 /// a `kind:` frontmatter override then wins over the folder. Unknown top-level folders are not
 /// folder-backed kinds, so they are simply skipped — never an error (C-SOURCE-LAYOUT).
-fn load_artifacts(root: &Path) -> Result<Vec<Artifact>, WeftError> {
+pub(crate) fn load_artifacts(root: &Path) -> Result<Vec<Artifact>, WeftError> {
     let mut artifacts: Vec<Artifact> = Vec::new();
     for kind in ArtifactKind::all() {
         // Only the prose kinds are folder-backed; `as_str` is exactly the folder name for
@@ -315,7 +331,7 @@ fn load_skill_dir(skills_dir: &Path) -> Result<Vec<Artifact>, WeftError> {
 /// Collect every immediate subdirectory of `dir` as an absolute, sorted path list. A missing
 /// directory yields an empty vec (mirrors [`load_kind_dir`] / [`markdown_paths`] for an absent
 /// folder); an unreadable existing directory is a [`WeftError::Read`].
-fn subdirectories(dir: &Path) -> Result<Vec<PathBuf>, WeftError> {
+pub(crate) fn subdirectories(dir: &Path) -> Result<Vec<PathBuf>, WeftError> {
     if !dir.is_dir() {
         return Ok(Vec::new());
     }
@@ -476,11 +492,11 @@ fn find_closing_fence(s: &str) -> Option<Fence> {
     None
 }
 
-fn parse_yaml<T: DeserializeOwned>(src: &str) -> Result<T, serde_yaml_ng::Error> {
+pub(crate) fn parse_yaml<T: DeserializeOwned>(src: &str) -> Result<T, serde_yaml_ng::Error> {
     serde_yaml_ng::from_str(src)
 }
 
-fn read(path: &Path) -> Result<String, WeftError> {
+pub(crate) fn read(path: &Path) -> Result<String, WeftError> {
     std::fs::read_to_string(path).map_err(|source| WeftError::Read {
         path: path.to_path_buf(),
         source,
@@ -488,7 +504,7 @@ fn read(path: &Path) -> Result<String, WeftError> {
 }
 
 /// Build a `miette` source span from a `serde_yaml_ng` error location.
-fn yaml_span(err: &serde_yaml_ng::Error, src: &str) -> miette::SourceSpan {
+pub(crate) fn yaml_span(err: &serde_yaml_ng::Error, src: &str) -> miette::SourceSpan {
     match err.location() {
         Some(loc) => {
             let start = loc.index().min(src.len().saturating_sub(1));
@@ -498,7 +514,7 @@ fn yaml_span(err: &serde_yaml_ng::Error, src: &str) -> miette::SourceSpan {
     }
 }
 
-fn yaml_label(err: &serde_yaml_ng::Error) -> String {
+pub(crate) fn yaml_label(err: &serde_yaml_ng::Error) -> String {
     err.to_string()
 }
 

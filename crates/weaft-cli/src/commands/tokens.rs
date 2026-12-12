@@ -11,6 +11,7 @@
 //! taken from the resolved cell, so byte budgets are labeled distinctly from token budgets.
 
 use super::build::{resolve_params, select_targets};
+use super::report;
 use std::path::Path;
 use std::process::ExitCode;
 use weaft_core::compile;
@@ -37,6 +38,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     let project = super::load(manifest)?;
     let resolved_params = resolve_params(&project, &args.params)?;
     let targets = select_targets(&project, args.target.as_deref())?;
+    report(&project.warnings);
 
     for target in targets {
         let host = target.capabilities();

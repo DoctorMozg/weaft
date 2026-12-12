@@ -4,7 +4,7 @@ use super::build::normalize_separators;
 use miette::{IntoDiagnostic, WrapErr};
 use std::collections::BTreeMap;
 use std::path::Path;
-use weaft_core::compile;
+use weaft_core::compile::{self, RenderCtx};
 use weaft_core::diag::Diagnostic;
 use weaft_core::ir::{Artifact, Project};
 use weaft_core::params::ParamValues;
@@ -59,7 +59,15 @@ pub fn compile_target(
             continue;
         }
 
-        let body = compile::render(artifact, &project.info, host, params, &project.root)?;
+        let ctx = RenderCtx {
+            project: &project.info,
+            host,
+            params,
+            project_root: &project.root,
+            source_dir: &project.root,
+            plugin: None,
+        };
+        let body = compile::render(artifact, &ctx)?;
         let mapped = map_fields(&resolved, artifact, target.field_transforms());
         let framed = serialize::frame(resolved.cell.format, &mapped, &body);
         let file = target.emit_artifact(&resolved, &artifact.frontmatter.name, framed);

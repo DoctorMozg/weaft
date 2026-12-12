@@ -41,13 +41,13 @@ const ASK_IMPORT: &str = "{%- from \"weaft/ask.j2\" import ask -%}";
 
 /// The loader root for a skill source. A directory skill (`skills/name/SKILL.md`) resolves its
 /// relative includes against its own directory; any other source (a flat skill, or a kind that
-/// is flat-file-only) resolves against `project_root`. This is the single, per-skill point of
+/// is flat-file-only) resolves against `source_dir`. This is the single, per-skill point of
 /// skill-type detection (ADR-0007 §2).
-fn skill_loader_root<'a>(source_path: &'a Path, project_root: &'a Path) -> &'a Path {
+fn skill_loader_root<'a>(source_path: &'a Path, source_dir: &'a Path) -> &'a Path {
     if source_path.file_name() == Some(OsStr::new("SKILL.md")) {
-        source_path.parent().unwrap_or(project_root)
+        source_path.parent().unwrap_or(source_dir)
     } else {
-        project_root
+        source_dir
     }
 }
 
@@ -196,65 +196,69 @@ fn project_view(project: &ProjectInfo) -> minijinja::Value {
     }
 }
 
+/// Plugin facts visible to templates as `{{ plugin.* }}` inside a plugin unit of a collection.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct PluginView<'a> {
+    pub name: &'a str,
+    pub description: &'a str,
+    pub version: Option<&'a str>,
+}
+
+/// Everything one render needs besides the artifact itself.
+#[derive(Debug, Clone, Copy)]
+pub struct RenderCtx<'a> {
+    /// The whole project's metadata: `{{ project.* }}`.
+    pub project: &'a ProjectInfo,
+    pub host: &'a HostCapabilities,
+    pub params: &'a ParamValues,
+    /// Root of the shared `fragments/` table.
+    pub project_root: &'a Path,
+    /// Loader root for flat sources (directory skills keep their own directory).
+    pub source_dir: &'a Path,
+    pub plugin: Option<PluginView<'a>>,
+}
+
 /// Render a skill body. Templates see `skill`, `project`, `host`, and `params`. The `host`
 /// context is the [`HostView`] projection scoped to the `Skill` kind cell.
-pub(crate) fn render_skill(
-    skill: &Skill,
-    project: &ProjectInfo,
-    host: &HostCapabilities,
-    params: &ParamValues,
-    project_root: &Path,
-) -> Result<String, WeftError> {
-    let loader_root = skill_loader_root(&skill.source_path, project_root);
-    let env = environment(loader_root, project_root)?;
-    let ctx = context! {
+pub(crate) fn render_skill(skill: &Skill, ctx: &RenderCtx<'_>) -> Result<String, WeftError> {
+    let loader_root = skill_loader_root(&skill.source_path, ctx.source_dir);
+    let env = environment(loader_root, ctx.project_root)?;
+    let context = context! {
         skill => &skill.frontmatter,
-        project => project_view(project),
-        host => host_view(host, ArtifactKind::Skill),
-        params => params,
+        project => project_view(ctx.project),
+        host => host_view(ctx.host, ArtifactKind::Skill),
+        params => ctx.params,
     };
     let body = format!("{ASK_IMPORT}\n{}", skill.body);
-    render_body(&env, &skill.frontmatter.name, &body, ctx)
+    render_body(&env, &skill.frontmatter.name, &body, context)
 }
 
 /// Render a subagent body. Templates see `agent`, `project`, `host`, and `params`. The `host`
 /// context is the [`HostView`] projection scoped to the `Subagent` kind cell.
-pub(crate) fn render_agent(
-    agent: &Agent,
-    project: &ProjectInfo,
-    host: &HostCapabilities,
-    params: &ParamValues,
-    project_root: &Path,
-) -> Result<String, WeftError> {
-    let env = environment(project_root, project_root)?;
-    let ctx = context! {
+pub(crate) fn render_agent(agent: &Agent, ctx: &RenderCtx<'_>) -> Result<String, WeftError> {
+    let env = environment(ctx.source_dir, ctx.project_root)?;
+    let context = context! {
         agent => &agent.frontmatter,
-        project => project_view(project),
-        host => host_view(host, ArtifactKind::Subagent),
-        params => params,
+        project => project_view(ctx.project),
+        host => host_view(ctx.host, ArtifactKind::Subagent),
+        params => ctx.params,
     };
     let body = format!("{ASK_IMPORT}\n{}", agent.body);
-    render_body(&env, &agent.frontmatter.name, &body, ctx)
+    render_body(&env, &agent.frontmatter.name, &body, context)
 }
 
 /// Render an instruction body. Unlike skills/subagents an instruction carries no kind-specific
 /// frontmatter object, so templates see only `project`, `host`, and `params`. The body is real
 /// prose (parsed from `instructions/*.md`) that the matrix merges into a shared file
 /// (`AGENTS.md` / `CLAUDE.md`), so it must be rendered, not discarded.
-fn render_instruction(
-    artifact: &Artifact,
-    project: &ProjectInfo,
-    host: &HostCapabilities,
-    params: &ParamValues,
-    project_root: &Path,
-) -> Result<String, WeftError> {
-    let env = environment(project_root, project_root)?;
-    let ctx = context! {
-        project => project_view(project),
-        host => host_view(host, ArtifactKind::Instruction),
-        params => params,
+fn render_instruction(artifact: &Artifact, ctx: &RenderCtx<'_>) -> Result<String, WeftError> {
+    let env = environment(ctx.source_dir, ctx.project_root)?;
+    let context = context! {
+        project => project_view(ctx.project),
+        host => host_view(ctx.host, ArtifactKind::Instruction),
+        params => ctx.params,
     };
-    render_body(&env, &artifact.frontmatter.name, &artifact.body, ctx)
+    render_body(&env, &artifact.frontmatter.name, &artifact.body, context)
 }
 
 /// Render any artifact's body, dispatching on its kind to the kind-scoped context.
@@ -268,13 +272,7 @@ fn render_instruction(
 /// (`AGENTS.md` / `CLAUDE.md`). The remaining kinds are singleton config whose payload lives
 /// entirely in frontmatter (an empty Jinja body), so rendering yields the empty string without
 /// invoking the template engine.
-pub fn render(
-    artifact: &Artifact,
-    project: &ProjectInfo,
-    host: &HostCapabilities,
-    params: &ParamValues,
-    project_root: &Path,
-) -> Result<String, WeftError> {
+pub fn render(artifact: &Artifact, ctx: &RenderCtx<'_>) -> Result<String, WeftError> {
     match artifact.kind {
         ArtifactKind::Skill => {
             let skill = Skill {
@@ -282,7 +280,7 @@ pub fn render(
                 body: artifact.body.clone(),
                 source_path: artifact.source_path.clone(),
             };
-            render_skill(&skill, project, host, params, project_root)
+            render_skill(&skill, ctx)
         },
         ArtifactKind::Subagent => {
             let agent = Agent {
@@ -290,17 +288,33 @@ pub fn render(
                 body: artifact.body.clone(),
                 source_path: artifact.source_path.clone(),
             };
-            render_agent(&agent, project, host, params, project_root)
+            render_agent(&agent, ctx)
         },
-        ArtifactKind::Instruction => {
-            render_instruction(artifact, project, host, params, project_root)
-        },
+        ArtifactKind::Instruction => render_instruction(artifact, ctx),
         ArtifactKind::Command
         | ArtifactKind::McpServer
         | ArtifactKind::Settings
         | ArtifactKind::Plugin
         | ArtifactKind::Hook
         | ArtifactKind::Ignore => Ok(String::new()),
+    }
+}
+
+/// A flat-project render context rooted at `root`, for the unit tests below.
+#[cfg(test)]
+fn flat_ctx<'a>(
+    project: &'a ProjectInfo,
+    host: &'a HostCapabilities,
+    params: &'a ParamValues,
+    root: &'a Path,
+) -> RenderCtx<'a> {
+    RenderCtx {
+        project,
+        host,
+        params,
+        project_root: root,
+        source_dir: root,
+        plugin: None,
     }
 }
 
@@ -346,10 +360,7 @@ mod tests {
         let body = "{{ project }}";
         let plain = render_skill(
             &skill(body),
-            &project(),
-            &CLAUDE_CODE,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
         )
         .unwrap();
         let with_keys = ProjectInfo {
@@ -359,10 +370,7 @@ mod tests {
         };
         let keyed = render_skill(
             &skill(body),
-            &with_keys,
-            &CLAUDE_CODE,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&with_keys, &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
         )
         .unwrap();
         assert_eq!(plain, keyed);
@@ -373,10 +381,7 @@ mod tests {
         let s = skill("# {{ skill.name }} on {{ host.display_name }}");
         let out = render_skill(
             &s,
-            &project(),
-            &CLAUDE_CODE,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
         )
         .unwrap();
         assert_eq!(out, "# demo on Claude Code");
@@ -387,18 +392,12 @@ mod tests {
         let body = "{% if host.permission_model == \"explicit\" %}ASK{% else %}GATE{% endif %}";
         let claude = render_skill(
             &skill(body),
-            &project(),
-            &CLAUDE_CODE,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
         )
         .unwrap();
         let cursor = render_skill(
             &skill(body),
-            &project(),
-            &CURSOR,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&project(), &CURSOR, &BTreeMap::new(), Path::new(".")),
         )
         .unwrap();
         assert_eq!(claude, "ASK");
@@ -411,10 +410,7 @@ mod tests {
         assert!(
             render_skill(
                 &s,
-                &project(),
-                &CLAUDE_CODE,
-                &BTreeMap::new(),
-                Path::new(".")
+                &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new("."))
             )
             .is_err()
         );
@@ -442,10 +438,7 @@ mod tests {
     fn ask_macro_emits_structured_tool_for_claude_skill() {
         let out = render_skill(
             &skill(ASK_BODY),
-            &project(),
-            &CLAUDE_CODE,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
         )
         .unwrap();
         assert!(out.contains("AskUserQuestion"), "got: {out}");
@@ -457,10 +450,7 @@ mod tests {
     fn ask_macro_uses_non_blocking_phrasing_for_cursor() {
         let out = render_skill(
             &skill(ASK_BODY),
-            &project(),
-            &CURSOR,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&project(), &CURSOR, &BTreeMap::new(), Path::new(".")),
         )
         .unwrap();
         assert!(!out.contains("AskUserQuestion"));
@@ -472,10 +462,7 @@ mod tests {
     fn ask_macro_falls_back_to_prose_for_agents_md() {
         let out = render_skill(
             &skill(ASK_BODY),
-            &project(),
-            &AGENTS_MD,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&project(), &AGENTS_MD, &BTreeMap::new(), Path::new(".")),
         )
         .unwrap();
         assert!(!out.contains("AskUserQuestion"));
@@ -493,10 +480,7 @@ mod tests {
         let body = "{{ ask(\"Pick one\", subagent=true) }}";
         let out = render_agent(
             &agent(body),
-            &project(),
-            &CLAUDE_CODE,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
         )
         .unwrap();
         assert!(
@@ -516,10 +500,7 @@ mod tests {
         let body = "{{ ask(\"Pick one\") }}";
         let out = render_agent(
             &agent(body),
-            &project(),
-            &CLAUDE_CODE,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
         )
         .unwrap();
         assert!(
@@ -533,10 +514,7 @@ mod tests {
     fn render_agent_on(body: &str, host: &HostCapabilities) -> Result<String, WeftError> {
         render_agent(
             &agent(body),
-            &project(),
-            host,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&project(), host, &BTreeMap::new(), Path::new(".")),
         )
     }
 
@@ -570,10 +548,7 @@ mod tests {
     fn ask_macro_importless_emits_structured_tool() {
         let out = render_skill(
             &skill(ASK_BODY),
-            &project(),
-            &CLAUDE_CODE,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
         )
         .unwrap();
         assert!(out.contains("AskUserQuestion"), "got: {out}");
@@ -585,10 +560,7 @@ mod tests {
     fn ask_macro_importless_uses_non_blocking_phrasing() {
         let out = render_skill(
             &skill(ASK_BODY),
-            &project(),
-            &CURSOR,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&project(), &CURSOR, &BTreeMap::new(), Path::new(".")),
         )
         .unwrap();
         assert!(!out.contains("AskUserQuestion"));
@@ -600,10 +572,7 @@ mod tests {
     fn ask_macro_importless_falls_back_to_prose() {
         let out = render_skill(
             &skill(ASK_BODY),
-            &project(),
-            &AGENTS_MD,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&project(), &AGENTS_MD, &BTreeMap::new(), Path::new(".")),
         )
         .unwrap();
         assert!(!out.contains("AskUserQuestion"));
@@ -620,10 +589,7 @@ mod tests {
         let body = "{% from \"weaft/ask.j2\" import ask %}\n{{ ask(\"Pick one\") }}";
         let out = render_skill(
             &skill(body),
-            &project(),
-            &CLAUDE_CODE,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
         )
         .unwrap();
         assert!(out.contains("AskUserQuestion"), "got: {out}");
@@ -681,10 +647,7 @@ mod v2_kind_scoped_context_tests {
     fn render(body: &str, host: &HostCapabilities) -> String {
         render_skill(
             &skill(body),
-            &project(),
-            host,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&project(), host, &BTreeMap::new(), Path::new(".")),
         )
         .expect("render must succeed")
     }
@@ -756,10 +719,7 @@ mod v2_kind_scoped_context_tests {
         // meaningful: it can't pass trivially because `host.kind` is wholly undefined.
         let ok = render_skill(
             &skill("{{ host.kind.disposition }}"),
-            &project(),
-            &CLAUDE_CODE,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
         );
         assert!(
             ok.is_ok(),
@@ -768,10 +728,7 @@ mod v2_kind_scoped_context_tests {
 
         let typo = render_skill(
             &skill("{{ host.kind.nonexistent }}"),
-            &project(),
-            &CLAUDE_CODE,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
         );
         assert!(
             typo.is_err(),
@@ -895,8 +852,11 @@ mod skill_dir_loader_tests {
             "{% include \"fragments/note.md\" %}",
             root.join("skills/greeter/SKILL.md"),
         );
-        let out = render_skill(&skill, &project(), &CLAUDE_CODE, &BTreeMap::new(), &root)
-            .expect("a directory skill including a project-root fragment must render");
+        let out = render_skill(
+            &skill,
+            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), &root),
+        )
+        .expect("a directory skill including a project-root fragment must render");
         assert!(
             out.contains("FRAGMENT"),
             "the project-root fragment must resolve for a directory skill; got: {out:?}",
@@ -922,8 +882,11 @@ mod skill_dir_loader_tests {
             "{% include \"phases/intro.md\" %}",
             root.join("skills/greeter/SKILL.md"),
         );
-        let out = render_skill(&skill, &project(), &CLAUDE_CODE, &BTreeMap::new(), &root)
-            .expect("a directory skill's relative phase include must render");
+        let out = render_skill(
+            &skill,
+            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), &root),
+        )
+        .expect("a directory skill's relative phase include must render");
         assert!(
             out.contains("PHASE_CONTENT"),
             "the relative phase include must resolve from the skill dir; got: {out:?}",
@@ -949,8 +912,11 @@ mod skill_dir_loader_tests {
             "{% include \"fragments/footer.md.j2\" %}",
             root.join("skills/safe.md"),
         );
-        let out = render_skill(&skill, &project(), &CLAUDE_CODE, &BTreeMap::new(), &root)
-            .expect("a flat skill including a project-root fragment must render");
+        let out = render_skill(
+            &skill,
+            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), &root),
+        )
+        .expect("a flat skill including a project-root fragment must render");
         assert_eq!(
             out, fragment,
             "a flat skill's fragment render must be byte-identical to the fragment content",
@@ -976,7 +942,10 @@ mod skill_dir_loader_tests {
             "{% include \"phases/nonexistent.md\" %}",
             root.join("skills/greeter/SKILL.md"),
         );
-        let result = render_skill(&skill, &project(), &CLAUDE_CODE, &BTreeMap::new(), &root);
+        let result = render_skill(
+            &skill,
+            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), &root),
+        );
         assert!(
             matches!(result, Err(WeftError::Render { .. })),
             "a missing include must be a hard WeftError::Render, not silent fallback; got: {result:?}",
@@ -1001,8 +970,11 @@ mod skill_dir_loader_tests {
             "just plain body text",
             root.join("skills/greeter/SKILL.md"),
         );
-        let out = render_skill(&skill, &project(), &CLAUDE_CODE, &BTreeMap::new(), &root)
-            .expect("a project with no fragments/ dir must still render a no-include body");
+        let out = render_skill(
+            &skill,
+            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), &root),
+        )
+        .expect("a project with no fragments/ dir must still render a no-include body");
         assert_eq!(out, "just plain body text");
 
         drop(fs::remove_dir_all(&root));

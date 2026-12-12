@@ -14,7 +14,7 @@ use super::build::{resolve_params, select_targets};
 use super::report;
 use std::path::Path;
 use std::process::ExitCode;
-use weaft_core::compile;
+use weaft_core::compile::{self, RenderCtx};
 use weaft_core::pipeline::resolve::resolve;
 use weaft_hosts::budget::{Budget, BudgetUnit};
 use weaft_hosts::capability::{Disposition, HostCapabilities};
@@ -54,13 +54,15 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
             if resolved.disposition == Disposition::Drop {
                 continue;
             }
-            let body = compile::render(
-                artifact,
-                &project.info,
+            let ctx = RenderCtx {
+                project: &project.info,
                 host,
-                &resolved_params,
-                &project.root,
-            )?;
+                params: &resolved_params,
+                project_root: &project.root,
+                source_dir: &project.root,
+                plugin: None,
+            };
+            let body = compile::render(artifact, &ctx)?;
             print_line(&artifact_label(artifact), &body, resolved.cell.budget, host);
         }
         println!();

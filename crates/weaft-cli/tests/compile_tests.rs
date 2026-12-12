@@ -7,11 +7,12 @@
 //! the v1 bytes they pin.
 
 use std::path::PathBuf;
+use weaft_core::compile::{self, RenderCtx};
 use weaft_core::ir::Artifact;
 use weaft_core::params::{self, ParamValues};
+use weaft_core::parse;
 use weaft_core::pipeline::map::map_fields;
 use weaft_core::pipeline::resolve::resolve;
-use weaft_core::{compile, parse};
 use weaft_hosts::kind::ArtifactKind;
 use weaft_targets::{serialize, target_by_id};
 
@@ -52,7 +53,15 @@ fn compile_artifact(target_id: &str, kind: ArtifactKind, name: &str) -> String {
 
     let artifact = find_artifact(&project, kind, name);
     let resolved = resolve(artifact, host);
-    let body = compile::render(artifact, &project.info, host, &params, &project.root).unwrap();
+    let ctx = RenderCtx {
+        project: &project.info,
+        host,
+        params: &params,
+        project_root: &project.root,
+        source_dir: &project.root,
+        plugin: None,
+    };
+    let body = compile::render(artifact, &ctx).unwrap();
     let mapped = map_fields(&resolved, artifact, target.field_transforms());
     let framed = serialize::frame(resolved.cell.format, &mapped, &body);
     let file = target.emit_artifact(&resolved, &artifact.frontmatter.name, framed);
@@ -195,7 +204,15 @@ fn template_context_flat_project() {
             body: body.into(),
             source_path: project.root.join("ctx.md"),
         };
-        compile::render(&artifact, &project.info, host, &params, &project.root).unwrap()
+        let ctx = RenderCtx {
+            project: &project.info,
+            host,
+            params: &params,
+            project_root: &project.root,
+            source_dir: &project.root,
+            plugin: None,
+        };
+        compile::render(&artifact, &ctx).unwrap()
     };
     for host in weaft_hosts::capability::all() {
         for kind in [

@@ -89,3 +89,59 @@ fn both_slices_are_the_same_length() {
         "capability::all() has {core_len} host(s) but all_targets() has {target_len} backend(s).\n{RULE}",
     );
 }
+
+#[test]
+fn package_hosts_override_package_files() {
+    use std::path::PathBuf;
+    use weaft_core::plugin::{Author, PluginManifest};
+    use weaft_targets::PluginPackage;
+
+    let manifest = PluginManifest {
+        description: Some("Example plugin.".to_owned()),
+        version: Some("1.0.0".to_owned()),
+        author: Some(Author {
+            name: "weaft".to_owned(),
+            email: None,
+            url: None,
+        }),
+        ..PluginManifest::default()
+    };
+    let pkg = PluginPackage {
+        name: "p",
+        manifest: &manifest,
+        files: vec![PathBuf::from("plugins/p/skills/s/SKILL.md")],
+        inline: Vec::new(),
+    };
+
+    for backend in all_targets() {
+        let host = backend.capabilities();
+        let files = backend
+            .package_files(std::slice::from_ref(&pkg), None)
+            .unwrap_or_else(|diags| panic!("host `{}` rejected valid package: {diags:?}", host.id));
+        if let Some(manifest_path) = host.package.and_then(|spec| spec.manifest_path) {
+            let expected = PathBuf::from("plugins/p").join(manifest_path);
+            assert_eq!(
+                files.len(),
+                1,
+                "host `{}` must emit one manifest when marketplace is None",
+                host.id
+            );
+            assert_eq!(files[0].relative_path, expected);
+            assert_eq!(files[0].plugin.as_deref(), Some("p"));
+        } else {
+            assert!(
+                files.is_empty(),
+                "host `{}` without manifest_path must return Ok([])",
+                host.id
+            );
+        }
+    }
+
+    for id in ["agents-md", "antigravity"] {
+        let backend = target_by_id(id).unwrap();
+        let files = backend
+            .package_files(std::slice::from_ref(&pkg), None)
+            .unwrap();
+        assert!(files.is_empty(), "host `{id}` must return Ok([])");
+    }
+}

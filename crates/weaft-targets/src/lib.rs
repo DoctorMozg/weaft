@@ -19,11 +19,16 @@ pub mod claude_code;
 pub mod codex;
 pub mod cursor;
 pub mod opencode;
+pub mod package;
 pub mod serialize;
 
+pub use package::{InlineArtifact, PluginPackage};
+
+use weaft_core::diag::Diagnostic;
 use weaft_core::pipeline::emit::emit;
 use weaft_core::pipeline::map::{FieldTransformSet, NoTransforms};
 use weaft_core::pipeline::resolve::Resolved;
+use weaft_core::plugin::Marketplace;
 use weaft_hosts::capability::HostCapabilities;
 use weaft_hosts::sourcemap::SourceEntry;
 
@@ -110,6 +115,16 @@ pub trait Target {
     /// default is a no-op; a host that needs to rewrite or inject files after the per-artifact
     /// emit (none today) overrides it.
     fn post_emit(&self, _files: &mut Vec<ArtifactEmission>) {}
+
+    /// Emit host-specific plugin package manifests and marketplace index files (ADR-0013).
+    /// Hosts without packages keep this default, which emits nothing.
+    fn package_files(
+        &self,
+        _packages: &[PluginPackage<'_>],
+        _marketplace: Option<&Marketplace>,
+    ) -> Result<Vec<EmittedFile>, Vec<Diagnostic>> {
+        Ok(vec![])
+    }
 }
 
 static CLAUDE_CODE: claude_code::ClaudeCode = claude_code::ClaudeCode;

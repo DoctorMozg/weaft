@@ -25,10 +25,13 @@
 //! double-injection: if the field were present `frame` would skip injection, and if it is absent
 //! (the case the transform guarantees) `frame` injects exactly once.
 
-use crate::Target;
+use crate::package::{ManifestRules, SourceStyle, manifest_and_index};
+use crate::{EmittedFile, PluginPackage, Target};
 use serde_yaml_ng::Value;
+use weaft_core::diag::Diagnostic;
 use weaft_core::ir::Artifact;
 use weaft_core::pipeline::map::FieldTransformSet;
+use weaft_core::plugin::Marketplace;
 use weaft_hosts::capability::{self, HostCapabilities};
 use weaft_hosts::kind::ArtifactKind;
 
@@ -36,6 +39,12 @@ use weaft_hosts::kind::ArtifactKind;
 /// `weaft_targets::serialize::toml_json`'s `TOML_BODY_CARRIER` and the codex subagent field-map:
 /// the transform suppresses this field so the serializer injects the rendered body under it.
 const DEVELOPER_INSTRUCTIONS: &str = "developer_instructions";
+
+const MANIFEST_RULES: ManifestRules = ManifestRules {
+    required: &["version", "description", "author"],
+    author_url: true,
+    source: SourceStyle::CodexLocal,
+};
 
 pub struct Codex;
 
@@ -50,6 +59,14 @@ impl Target for Codex {
 
     fn field_transforms(&self) -> &'static dyn FieldTransformSet {
         &CODEX_TRANSFORMS
+    }
+
+    fn package_files(
+        &self,
+        packages: &[PluginPackage<'_>],
+        marketplace: Option<&Marketplace>,
+    ) -> Result<Vec<EmittedFile>, Vec<Diagnostic>> {
+        manifest_and_index(self.capabilities(), &MANIFEST_RULES, packages, marketplace)
     }
 }
 

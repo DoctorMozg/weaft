@@ -97,7 +97,7 @@ fn yaml_to_toml(value: &Value) -> Option<toml::Value> {
 ///
 /// JSON has a null, so `Null` maps to `serde_json::Value::Null`. Non-finite floats (which JSON
 /// cannot represent) fall back to `Null`. `Tagged` values are unwrapped to their inner value.
-fn yaml_to_json(value: &Value) -> serde_json::Value {
+pub(crate) fn yaml_to_json(value: &Value) -> serde_json::Value {
     match value {
         Value::Null => serde_json::Value::Null,
         Value::Bool(b) => serde_json::Value::Bool(*b),

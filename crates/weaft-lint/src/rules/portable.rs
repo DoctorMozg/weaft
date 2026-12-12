@@ -1,5 +1,7 @@
 //! Agent Skills frontmatter checks for the opt-in portable profile.
 
+use std::path::Path;
+
 use serde_yaml_ng::{Mapping, Value};
 
 use crate::config::PORTABLE;
@@ -99,7 +101,7 @@ const DESCRIPTION: RuleSpec = RuleSpec {
     rule: &WLA005,
     basis: Basis::Hard,
     default: Severity::Error,
-    trigger: "A portable skill description fails the Skills API requirement for non-empty text of at most 1,024 characters.",
+    trigger: "An empty description or one longer than 1,024 characters fails the Skills API requirement. Whitespace-only strings within the limit and non-string values warn because upload behavior is undocumented.",
     hosts: &[],
     source: SKILLS_API,
     checked_on: CHECKED_ON,
@@ -232,20 +234,7 @@ fn check_values(file: &CheckedFile, fm: &Frontmatter, mapping: &Mapping, out: &m
         check_name(file, fm, name, out);
     }
     if let Some(description) = mapping.get("description") {
-        if description
-            .as_str()
-            .is_none_or(|text| text.trim().is_empty() || text.chars().count() > DESCRIPTION_LIMIT)
-        {
-            out.push(
-                Finding::new(
-                    DESCRIPTION.rule,
-                    DESCRIPTION.default,
-                    &file.rel,
-                    format!("`description` must be non-empty text of at most {DESCRIPTION_LIMIT} characters."),
-                )
-                .at(fm.key_line("description"), None),
-            );
-        }
+        check_description(file, fm, description, out);
     }
     if let Some(compatibility) = mapping.get("compatibility") {
         if compatibility
@@ -266,6 +255,33 @@ fn check_values(file: &CheckedFile, fm: &Frontmatter, mapping: &Mapping, out: &m
     }
 }
 
+/// Grade documented length failures separately from value advice.
+fn check_description(file: &CheckedFile, fm: &Frontmatter, value: &Value, out: &mut Vec<Finding>) {
+    let (severity, help) = match value.as_str() {
+        Some(text) if text.is_empty() || text.chars().count() > DESCRIPTION_LIMIT => (
+            DESCRIPTION.default,
+            "Hard requirement. The Skills API requires a non-empty description within the character limit.",
+        ),
+        Some(text) if !text.trim().is_empty() => return,
+        _ => (
+            Severity::Warning,
+            "Recommendation. Use a string with visible text. The Skills API does not document how it handles whitespace-only or non-string descriptions.",
+        ),
+    };
+    out.push(
+        Finding::new(
+            DESCRIPTION.rule,
+            severity,
+            &file.rel,
+            format!(
+                "`description` must be non-empty text of at most {DESCRIPTION_LIMIT} characters."
+            ),
+        )
+        .at(fm.key_line("description"), None)
+        .with_help(help),
+    );
+}
+
 /// Check the ASCII spelling and its correspondence to the authored directory.
 fn check_name(file: &CheckedFile, fm: &Frontmatter, value: &Value, out: &mut Vec<Finding>) {
     let name = value.as_str();
@@ -282,14 +298,17 @@ fn check_name(file: &CheckedFile, fm: &Frontmatter, value: &Value, out: &mut Vec
             .with_help("Recommendation. This profile checks ASCII spelling as authored. The reference skills-ref validator applies NFKC and accepts some Unicode names."),
         );
     }
-    if let Some((name, dir)) = name.zip(file.rel.rsplit('/').nth(1)) {
+    if let Some((name, dir)) = name.zip(file.abs.parent().and_then(Path::file_name)) {
         if name != dir {
             out.push(
                 Finding::new(
                     NAME_DIR.rule,
                     NAME_DIR.default,
                     &file.rel,
-                    format!("Skill name `{name}` differs from its parent directory `{dir}`."),
+                    format!(
+                        "Skill name `{name}` differs from its parent directory `{}`.",
+                        dir.to_string_lossy()
+                    ),
                 )
                 .at(line, None)
                 .with_help("Recommendation. Use matching spellings for portability. The reference skills-ref validator compares names after NFKC normalization."),

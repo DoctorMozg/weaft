@@ -135,6 +135,30 @@ fn directory_mismatch_is_a_portable_warning_and_escalates_in_strict_mode() {
 }
 
 #[test]
+fn directory_matching_uses_the_installed_parent_above_scan_root() {
+    let tree = repo();
+    tree.file(
+        CLAUDE_SKILL,
+        "---\nname: review\ndescription: Reviews files\n---\nReview the files.\n",
+    );
+    tree.dir(".claude/skills/review/scripts");
+
+    for input in ["../SKILL.md", ".."] {
+        let result = tree
+            .cmd()
+            .current_dir(tree.path().join(".claude/skills/review/scripts"))
+            .args(["--root", ".", "--format", "json", "--strict", input])
+            .args(PORTABLE)
+            .assert()
+            .success();
+        let scan: Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
+        assert_eq!(scan["files_checked"][0]["path"], "../SKILL.md");
+        assert_eq!(scan["files_checked"][0]["kind"], "claude-skill");
+        assert!(portable_findings(&scan).is_empty(), "{scan}");
+    }
+}
+
+#[test]
 fn schema_and_portable_rule_selectors_have_independent_scope() {
     let tree = repo();
     tree.file(CLAUDE_SKILL, EXTRA_KEY);
@@ -285,6 +309,27 @@ fn name_format_covers_ascii_length_and_hyphens_with_an_nfkc_caveat() {
         if name == "ｒeview" {
             assert!(format["help"].as_str().unwrap().contains("NFKC"));
         }
+    }
+}
+
+#[test]
+fn portable_description_warns_for_undocumented_value_cases() {
+    let tree = repo();
+    for value in ["'   '", "null", "123", "true", "[review]", "{task: review}"] {
+        tree.file(
+            CLAUDE_SKILL,
+            format!("---\nname: review\ndescription: {value}\n---\nReview the files.\n"),
+        );
+        let scan = lint(&tree, PORTABLE, 0);
+        let description = finding(&scan, "WLA005", CLAUDE_SKILL);
+        assert_location(description, "warning", 3);
+        assert!(
+            description["help"]
+                .as_str()
+                .unwrap()
+                .starts_with("Recommendation.")
+        );
+        assert_eq!(portable_findings(&scan).len(), 1, "{value}: {scan}");
     }
 }
 

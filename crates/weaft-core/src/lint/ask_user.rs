@@ -132,6 +132,8 @@ mod tests {
                 ignore: Vec::new(),
                 plugin: None,
                 lint: None,
+                plugins_dir: None,
+                marketplace: None,
             },
             artifacts,
             root: PathBuf::from("."),

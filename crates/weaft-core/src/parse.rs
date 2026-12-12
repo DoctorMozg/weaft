@@ -491,6 +491,31 @@ mod tests {
     use std::path::Path;
 
     #[test]
+    fn plugin_keys_record_presence_including_null() {
+        use serde_yaml_ng::Value;
+        let base = "name: demo\nversion: 0.1.0\n";
+
+        let absent = parse_project_info(base).unwrap();
+        assert!(absent.plugins_dir.is_none());
+        assert!(absent.marketplace.is_none());
+
+        let null = parse_project_info(&format!("{base}plugins_dir:\nmarketplace:\n")).unwrap();
+        assert_eq!(null.plugins_dir, Some(Value::Null));
+        assert_eq!(null.marketplace, Some(Value::Null));
+
+        let set = parse_project_info(&format!(
+            "{base}plugins_dir: plugins\nmarketplace:\n  name: m\n  owner:\n    name: o\n"
+        ))
+        .unwrap();
+        assert_eq!(set.plugins_dir, Some(Value::String("plugins".into())));
+        assert!(matches!(set.marketplace, Some(Value::Mapping(_))));
+
+        // Raw values: a wrong type parses here and is rejected later, in collection mode only.
+        let raw = parse_project_info(&format!("{base}plugins_dir: 3\n")).unwrap();
+        assert_eq!(raw.plugins_dir, Some(Value::Number(3.into())));
+    }
+
+    #[test]
     fn splits_frontmatter_and_body() {
         let src = "---\nname: x\ndescription: y\n---\n# Body\nhello\n";
         let (fm, body) = split_frontmatter(Path::new("x.md"), src).unwrap();

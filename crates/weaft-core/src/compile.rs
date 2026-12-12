@@ -179,6 +179,8 @@ fn project_view(project: &ProjectInfo) -> minijinja::Value {
         ignore,
         plugin,
         lint: _,
+        plugins_dir: _,
+        marketplace: _,
     } = project;
     context! {
         name => name,
@@ -334,6 +336,8 @@ mod tests {
             ignore: Vec::new(),
             plugin: None,
             lint: None,
+            plugins_dir: None,
+            marketplace: None,
         }
     }
 
@@ -640,6 +644,8 @@ mod v2_kind_scoped_context_tests {
             ignore: Vec::new(),
             plugin: None,
             lint: None,
+            plugins_dir: None,
+            marketplace: None,
         }
     }
 
@@ -782,6 +788,8 @@ mod skill_dir_loader_tests {
             ignore: Vec::new(),
             plugin: None,
             lint: None,
+            plugins_dir: None,
+            marketplace: None,
         }
     }
 

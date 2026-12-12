@@ -81,6 +81,20 @@ pub struct ProjectInfo {
         skip_serializing_if = "Option::is_none"
     )]
     pub lint: Option<serde_yaml_ng::Value>,
+    /// Raw `plugins_dir:` value; `Some` iff the key exists, `plugins_dir:` (null) included.
+    /// Validated only in collection mode (ADR-0012 item 1), so a flat project never reads it.
+    #[serde(default, deserialize_with = "key_present", skip_serializing)]
+    pub plugins_dir: Option<serde_yaml_ng::Value>,
+    /// Raw `marketplace:` value (ADR-0013 item 11), typed only in collection mode.
+    #[serde(default, deserialize_with = "key_present", skip_serializing)]
+    pub marketplace: Option<serde_yaml_ng::Value>,
+}
+
+/// Record that a key exists, keeping its raw value (an explicit null becomes `Some(Null)`).
+fn key_present<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<serde_yaml_ng::Value>, D::Error> {
+    serde_yaml_ng::Value::deserialize(deserializer).map(Some)
 }
 
 /// Preserve explicit YAML null so lint can distinguish it from an absent block.

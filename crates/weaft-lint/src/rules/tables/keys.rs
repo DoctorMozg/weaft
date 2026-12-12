@@ -13,12 +13,13 @@ const CLAUDE_MODELS: &str = "https://code.claude.com/docs/en/model-config";
 pub const CURSOR_RULES: &str = "https://docs.grok.com/build/agents-window/rules#rule-anatomy";
 pub const CHECKED_ON: &str = "2026-12-10";
 pub const MODEL_CHECKED_ON: &str = "2026-12-12";
+const OPENCODE_CHECKED_ON: &str = "2026-12-13";
 const CLAUDE_RULES: &str = "https://code.claude.com/docs/en/memory#rule-frontmatter-reference";
 const CURSOR_AGENTS: &str =
     "https://docs.grok.com/build/agents-window/subagents#configuration-fields";
 const AGENT_SKILLS: &str = "https://agentskills.io/specification#frontmatter";
-const OPENCODE_LAYOUT: &str =
-    "crates/weaft-hosts/src/capability.rs (OpenCode emission; ADR-0011 Assumptions)";
+const OPENCODE_SKILLS: &str = "https://opencode.ai/docs/skills/";
+const OPENCODE_AGENTS: &str = "https://opencode.ai/docs/agents/";
 
 /// Evidence that a key has no effect on the reader.
 #[derive(Clone, Copy)]
@@ -60,18 +61,53 @@ use KeyStatus::{Accepted, Ignored};
 
 /// Expand adjacent keys having the same host, behavior and provenance.
 macro_rules! key_rows {
-    ($(($host:literal, $kind:ident, $status:expr, $restricts:literal, $source:ident) => [$($key:literal),+ $(,)?]),+ $(,)?) => {
-        pub static KEYS: &[KeyRow] = &[
-            $($(KeyRow {
-                host: $host,
-                kind: $kind,
-                key: $key,
-                status: $status,
-                restricts: $restricts,
-                source: $source,
-                checked_on: CHECKED_ON,
-            },)+)+
-        ];
+    (@rows [$($out:expr,)*]) => {
+        pub static KEYS: &[KeyRow] = &[$($out),*];
+    };
+    (
+        @rows [$($out:expr,)*]
+        ($host:literal, $kind:ident, $status:expr, $restricts:literal, $source:ident) => [$($key:literal),+ $(,)?],
+        $($rest:tt)*
+    ) => {
+        key_rows!(
+            @rows [
+                $($out,)*
+                $(KeyRow {
+                    host: $host,
+                    kind: $kind,
+                    key: $key,
+                    status: $status,
+                    restricts: $restricts,
+                    source: $source,
+                    checked_on: CHECKED_ON,
+                },)+
+            ]
+            $($rest)*
+        );
+    };
+    (
+        @rows [$($out:expr,)*]
+        ($host:literal, $kind:ident, $status:expr, $restricts:literal, $source:ident, $checked_on:ident) => [$($key:literal),+ $(,)?],
+        $($rest:tt)*
+    ) => {
+        key_rows!(
+            @rows [
+                $($out,)*
+                $(KeyRow {
+                    host: $host,
+                    kind: $kind,
+                    key: $key,
+                    status: $status,
+                    restricts: $restricts,
+                    source: $source,
+                    checked_on: $checked_on,
+                },)+
+            ]
+            $($rest)*
+        );
+    };
+    ($($input:tt)*) => {
+        key_rows!(@rows [] $($input)*);
     };
 }
 
@@ -109,8 +145,10 @@ key_rows! {
     ("cursor", ClaudeSubagent, Accepted, false, CURSOR_AGENTS) => ["name", "description", "model", "is_background"],
     ("cursor", ClaudeSubagent, Accepted, true, CURSOR_AGENTS) => ["readonly"],
     ("cursor", ClaudeSubagent, Ignored(Undocumented), true, CURSOR_AGENTS) => ["tools"],
-    ("opencode", OpencodeSkill, Accepted, false, OPENCODE_LAYOUT) => ["name", "description", "allowed-tools", "model"],
-    ("opencode", OpencodeAgent, Accepted, false, OPENCODE_LAYOUT) => ["description", "mode", "model"],
+    ("opencode", OpencodeSkill, Accepted, false, OPENCODE_SKILLS, OPENCODE_CHECKED_ON) => [
+        "name", "description", "license", "compatibility", "metadata", "allowed-tools", "model",
+    ],
+    ("opencode", OpencodeAgent, Accepted, false, OPENCODE_AGENTS, OPENCODE_CHECKED_ON) => ["description", "mode", "model"],
     ("agents-md", AgentSkill, Accepted, false, AGENT_SKILLS) => ["name", "description", "license", "compatibility", "metadata", "allowed-tools"],
 }
 

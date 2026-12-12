@@ -537,6 +537,8 @@ mod tests {
         let null = parse_project_info(&format!("{base}plugins_dir:\nmarketplace:\n")).unwrap();
         assert_eq!(null.plugins_dir, Some(Value::Null));
         assert_eq!(null.marketplace, Some(Value::Null));
+        let tilde = parse_project_info(&format!("{base}plugins_dir: ~\n")).unwrap();
+        assert_eq!(tilde.plugins_dir, Some(Value::Null));
 
         let set = parse_project_info(&format!(
             "{base}plugins_dir: plugins\nmarketplace:\n  name: m\n  owner:\n    name: o\n"
@@ -962,6 +964,28 @@ mcp_servers:
         );
 
         drop(fs::remove_dir_all(&root));
+    }
+
+    #[test]
+    fn flat_ignores_malformed_marketplace() {
+        let summary = |p: &Project| -> Vec<(ArtifactKind, String)> {
+            p.artifacts
+                .iter()
+                .map(|a| (a.kind, a.frontmatter.name.clone()))
+                .collect()
+        };
+        let bare = project_with_manifest("mkt-bare", "name: demo\nversion: 0.1.0\n");
+        let expected = summary(&load_project(&bare).unwrap());
+        for (tag, value) in [("mkt-num", "7"), ("mkt-map", "{foo: 1}")] {
+            let root = project_with_manifest(
+                tag,
+                &format!("name: demo\nversion: 0.1.0\nmarketplace: {value}\n"),
+            );
+            let project = load_project(&root).expect("a flat project ignores marketplace:");
+            assert_eq!(summary(&project), expected, "marketplace: {value}");
+            drop(fs::remove_dir_all(&root));
+        }
+        drop(fs::remove_dir_all(&bare));
     }
 
     #[test]

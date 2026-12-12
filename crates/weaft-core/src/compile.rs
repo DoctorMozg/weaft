@@ -342,6 +342,33 @@ mod tests {
     }
 
     #[test]
+    fn project_info_template_context_ignores_new_keys() {
+        let body = "{{ project }}";
+        let plain = render_skill(
+            &skill(body),
+            &project(),
+            &CLAUDE_CODE,
+            &BTreeMap::new(),
+            Path::new("."),
+        )
+        .unwrap();
+        let with_keys = ProjectInfo {
+            plugins_dir: Some(serde_yaml_ng::Value::String("plugins".into())),
+            marketplace: Some(serde_yaml_ng::from_str("{name: m, owner: {name: o}}").unwrap()),
+            ..project()
+        };
+        let keyed = render_skill(
+            &skill(body),
+            &with_keys,
+            &CLAUDE_CODE,
+            &BTreeMap::new(),
+            Path::new("."),
+        )
+        .unwrap();
+        assert_eq!(plain, keyed);
+    }
+
+    #[test]
     fn renders_skill_name_and_host() {
         let s = skill("# {{ skill.name }} on {{ host.display_name }}");
         let out = render_skill(

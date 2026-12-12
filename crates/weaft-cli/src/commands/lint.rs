@@ -7,6 +7,7 @@
 //! and `build` agree on the byte cap because they exercise one code path, not two.
 
 use super::build::project_targets;
+use super::package::logical_duplicates;
 use super::pipeline::{COMPILE_OWNED, CompileInput, compile_target, finish_target, unit_params};
 use super::plugin_filter::{PluginArgs, PluginFilter};
 use super::report;
@@ -30,6 +31,9 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     let filter = PluginFilter::from_names(&project, args.plugins.names())?;
 
     let mut diags = lint::run(&project, args.strict, &|p| filter.includes(p));
+    if project.is_collection() {
+        diags.extend(logical_duplicates(&project));
+    }
     let dry = hard_byte_dry_run(&project, &filter, &diags);
     diags.extend(dry);
 

@@ -1,6 +1,7 @@
 //! `weaft build` — compile skills and subagents to host-specific files under `dist/`.
 
 use super::fence::join_sections;
+use super::package::{has_plugin_error, logical_duplicates};
 use super::pipeline::{
     AssetCopy, CompileInput, TaggedSpec, compile_target, finish_target, parse_overrides,
     unit_params,
@@ -54,6 +55,15 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     let overrides = parse_overrides(&args.params)?;
     validate_flat_params(&project, &overrides)?;
     let targets = select_targets(&project, args.target.as_deref())?;
+    if project.is_collection() {
+        let dup_diags = logical_duplicates(&project);
+        if !dup_diags.is_empty() {
+            let mut diags = project.warnings.clone();
+            diags.extend(dup_diags);
+            report(&diags);
+            return Ok(ExitCode::FAILURE);
+        }
+    }
     let input = CompileInput {
         project: &project,
         overrides: &overrides,
@@ -68,8 +78,11 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
         let compiled = compile_target(&input, *target)?;
         let assets = compiled.assets.clone();
         let (merged, target_diags) = finish_target(compiled, &filter);
+        let withhold = project.is_collection() && has_plugin_error(&target_diags);
         all_diags.extend(target_diags);
-        total_files += write_target(*target, args, &filter, merged, &assets)?;
+        if !withhold {
+            total_files += write_target(*target, args, &filter, merged, &assets)?;
+        }
     }
 
     let tally = report(&all_diags);

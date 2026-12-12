@@ -1,6 +1,7 @@
 //! `weaft preview` — render artifacts for one target and print to stdout (no files).
 
 use super::build::{select_targets, validate_flat_params};
+use super::package::{has_plugin_error, logical_duplicates};
 use super::pipeline::{CompileInput, compile_target, finish_target, parse_overrides};
 use super::plugin_filter::{PluginArgs, PluginFilter};
 use super::report;
@@ -31,6 +32,16 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
         .first()
         .ok_or_else(|| WeftError::unknown_target("<none supported>"))?;
 
+    if project.is_collection() {
+        let dup_diags = logical_duplicates(&project);
+        if !dup_diags.is_empty() {
+            let mut diags = project.warnings.clone();
+            diags.extend(dup_diags);
+            report(&diags);
+            return Ok(ExitCode::FAILURE);
+        }
+    }
+
     // Same merge + hard-byte path as `build`, so preview shows exactly the files build writes.
     let input = CompileInput {
         project: &project,
@@ -40,18 +51,21 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     };
     let compiled = compile_target(&input, target)?;
     let (merged, target_diags) = finish_target(compiled, &filter);
+    let withhold = project.is_collection() && has_plugin_error(&target_diags);
     let mut diags = project.warnings.clone();
     diags.extend(target_diags);
     let tally = report(&diags);
 
-    println!(
-        "# preview: {} ({})\n",
-        target.capabilities().display_name,
-        target.id()
-    );
-    for (relative, file) in merged {
-        println!("# === {} ===", relative.display());
-        println!("{}\n", String::from_utf8_lossy(&file.contents));
+    if !withhold {
+        println!(
+            "# preview: {} ({})\n",
+            target.capabilities().display_name,
+            target.id()
+        );
+        for (relative, file) in merged {
+            println!("# === {} ===", relative.display());
+            println!("{}\n", String::from_utf8_lossy(&file.contents));
+        }
     }
 
     Ok(if tally.has_errors() {

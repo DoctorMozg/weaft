@@ -274,6 +274,28 @@ fn build_lint_and_preview_agree_on_an_over_cap_codex_project() {
 }
 
 #[test]
+fn over_cap_codex_flat_still_writes() {
+    let root = project_with_big_instruction("over-cap-still-writes", "codex", 40_000);
+    let out = root.join("dist");
+
+    weaft()
+        .args(["build", "--manifest-path"])
+        .arg(&root)
+        .arg("--out")
+        .arg(&out)
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("WLB003 hard-bytes"));
+
+    assert!(
+        out.join("codex/AGENTS.md").is_file(),
+        "flat over-cap codex build must keep write-then-exit-1 behavior"
+    );
+
+    drop(std::fs::remove_dir_all(&root));
+}
+
+#[test]
 fn lint_passes_on_a_codex_instruction_under_the_cap() {
     // Guards against an over-eager byte check that fails every codex instruction.
     let root = project_with_big_instruction("lint-codex-under", "codex", 1_024);

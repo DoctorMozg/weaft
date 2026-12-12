@@ -1,0 +1,22 @@
+name: plugin-collection
+version: 0.1.0
+description: Two example plugins built as per-host packages.
+plugins_dir: plugins
+targets:
+  supported: [claude-code, cursor, codex, agents-md, opencode]
+parameters:
+  tone:
+    type: string
+    default: friendly
+    description: Voice used by the greeter.
+settings:
+  permissions:
+    defaultMode: acceptEdits
+mcp_servers:
+  fs:
+    command: npx
+    args: ["-y", "@modelcontextprotocol/server-filesystem", "."]
+marketplace:
+  name: weaft-examples
+  owner:
+    name: weaft

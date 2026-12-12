@@ -241,6 +241,32 @@ mod default_build {
             .success()
             .stdout(predicate::str::contains("plugin-scope").not());
     }
+
+    #[test]
+    fn default_build_rejects_plugin_collection_example() {
+        let example = super::workspace_root().join("examples/plugin-collection");
+        let out =
+            std::env::temp_dir().join(format!("weaft-gate-example-dist-{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&out));
+        for sub in ["build", "lint", "preview"] {
+            let mut cmd = Command::cargo_bin("weaft").unwrap();
+            cmd.args([sub, "--manifest-path"]).arg(&example);
+            if sub == "build" {
+                cmd.arg("--out").arg(&out);
+            }
+            cmd.assert()
+                .code(1)
+                .stderr(predicate::str::contains("weaft::plugin::unavailable"))
+                .stderr(predicate::str::contains(
+                    "plugin packages are not yet available",
+                ));
+        }
+        assert!(
+            !out.exists(),
+            "build must not create {} when rejected",
+            out.display()
+        );
+    }
 }
 
 #[cfg(feature = "unstable-plugin-packages")]

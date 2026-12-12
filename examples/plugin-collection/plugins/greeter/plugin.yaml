@@ -1,0 +1,6 @@
+description: Greets the user in a configurable tone.
+version: 1.0.0
+author:
+  name: weaft
+license: MIT
+keywords: [demo, greeting]

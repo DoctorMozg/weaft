@@ -78,11 +78,47 @@ const CLAUDE_MEMORY: &str = "https://code.claude.com/docs/en/memory";
 const CURSOR_RULES: &str = "https://docs.grok.com/build/agents-window/rules";
 const CURSOR_AGENTS: &str = "https://docs.grok.com/build/agents-window/subagents";
 const OPENCODE_RULES: &str = "https://opencode.ai/docs/rules/";
+const OPENCODE_INSTRUCTIONS: &str = "https://opencode.ai/docs/instructions/#claudemd-fallback";
 const OPENCODE_LAYOUT: &str =
     "crates/weaft-hosts/src/capability.rs (weaft templates; ADR-0011 Assumptions)";
 const CODEX_AGENTS: &str = "https://learn.chatgpt.com/docs/agent-configuration/agents-md";
 const CHECKED_ON: &str = "2026-12-10";
 const SHARED_SKILL_READERS_CHECKED_ON: &str = "2026-12-11";
+
+/// The boundary within which a host chooses between installed layouts.
+pub enum PrecedenceScope {
+    ProjectSubagents,
+    DirectoryInstructions,
+}
+
+/// A documented order over discovered kinds for one host.
+pub struct Precedence {
+    pub host: &'static str,
+    pub scope: PrecedenceScope,
+    pub order: &'static [FileKind],
+    pub source: &'static str,
+    pub checked_on: &'static str,
+}
+
+pub const CURSOR_SUBAGENT_PRECEDENCE: Precedence = Precedence {
+    host: "cursor",
+    scope: PrecedenceScope::ProjectSubagents,
+    order: &[FileKind::CursorAgent, FileKind::ClaudeSubagent],
+    source: CURSOR_AGENTS,
+    checked_on: CHECKED_ON,
+};
+
+pub const OPENCODE_INSTRUCTION_PRECEDENCE: Precedence = Precedence {
+    host: "opencode",
+    scope: PrecedenceScope::DirectoryInstructions,
+    order: &[FileKind::AgentsMd, FileKind::ClaudeMemory],
+    source: OPENCODE_INSTRUCTIONS,
+    checked_on: "2026-12-12",
+};
+
+/// First kind wins within the scope, using the reader layouts in `TABLE`.
+pub static PRECEDENCE: &[Precedence] =
+    &[CURSOR_SUBAGENT_PRECEDENCE, OPENCODE_INSTRUCTION_PRECEDENCE];
 
 const AGENTS_MD_READERS: &[Reader] = &[
     Reader {
@@ -106,6 +142,12 @@ const AGENTS_MD_READERS: &[Reader] = &[
         checked_on: CHECKED_ON,
     },
 ];
+
+const CLAUDE_FALLBACK_READERS: &[Reader] = &[Reader {
+    host: OPENCODE_INSTRUCTION_PRECEDENCE.host,
+    source: OPENCODE_INSTRUCTION_PRECEDENCE.source,
+    checked_on: OPENCODE_INSTRUCTION_PRECEDENCE.checked_on,
+}];
 
 const SHARED_SKILL_READERS: &[Reader] = &[
     Reader {
@@ -176,7 +218,7 @@ pub static TABLE: &[Entry] = &[
         pattern: "*/**/CLAUDE.md",
         kind: FileKind::ClaudeMemory,
         primary: Some("claude-code"),
-        readers: &[],
+        readers: CLAUDE_FALLBACK_READERS,
         source: CLAUDE_MEMORY,
         checked_on: CHECKED_ON,
     },
@@ -184,11 +226,7 @@ pub static TABLE: &[Entry] = &[
         pattern: "CLAUDE.md",
         kind: FileKind::ClaudeMemory,
         primary: Some("claude-code"),
-        readers: &[Reader {
-            host: "opencode",
-            source: OPENCODE_RULES,
-            checked_on: CHECKED_ON,
-        }],
+        readers: CLAUDE_FALLBACK_READERS,
         source: CLAUDE_MEMORY,
         checked_on: CHECKED_ON,
     },
@@ -382,7 +420,12 @@ pub(crate) mod tests {
             "agents-md",
             &["claude-code", "codex", "cursor", "opencode"],
         ),
-        ("pkg/CLAUDE.md", FileKind::ClaudeMemory, "claude-code", &[]),
+        (
+            "pkg/CLAUDE.md",
+            FileKind::ClaudeMemory,
+            "claude-code",
+            &["opencode"],
+        ),
         (
             "some/dir/.cursor/rules/nested/a.mdc",
             FileKind::CursorRule,

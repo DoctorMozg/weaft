@@ -6,6 +6,7 @@
 mod codex;
 mod host_keys;
 mod schema;
+mod shadowing;
 pub mod tables;
 mod yaml_parse;
 
@@ -30,6 +31,7 @@ pub fn catalogue() -> Vec<&'static RuleSpec> {
         codex::SPECS,
         schema::SPECS,
         host_keys::SPECS,
+        shadowing::SPECS,
     ]
     .into_iter()
     .flatten()
@@ -42,6 +44,7 @@ pub fn run(ctx: &Context, cwd: &Path, inputs: &[PathBuf]) -> (Vec<Finding>, BTre
     yaml_parse::check(ctx, &mut findings);
     schema::check(ctx, &mut findings);
     host_keys::check(ctx, &mut findings);
+    shadowing::check(ctx, &mut findings);
     let fallbacks = codex::check(ctx, cwd, inputs, &mut findings);
     (findings, fallbacks)
 }

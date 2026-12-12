@@ -634,7 +634,15 @@ mod tests {
         for cwd in [tree.path().to_path_buf(), tree.path().join("some/dir")] {
             let result = execute(&options(&[]), &cwd).unwrap();
             assert_eq!(result.files_checked, expected);
-            assert!(result.findings.is_empty());
+            let [root, nested] = result.findings.as_slice() else {
+                panic!("expected exactly two OpenCode instruction shadowing findings");
+            };
+            for (finding, path) in [(root, "CLAUDE.md"), (nested, "pkg/CLAUDE.md")] {
+                assert_eq!(finding.rule(), &crate::hosts::rules::WLX004);
+                assert_eq!(finding.severity, crate::finding::Severity::Warning);
+                assert_eq!(finding.host, Some("opencode"));
+                assert_eq!(finding.path, path);
+            }
             assert!(result.skipped.is_empty());
         }
     }
@@ -839,7 +847,7 @@ mod tests {
                 .find(|candidate| candidate.rel == file)
                 .unwrap();
             assert_eq!(memory.kind, FileKind::ClaudeMemory);
-            assert!(!ctx.host_reads("opencode", memory));
+            assert!(ctx.host_reads("opencode", memory));
         }
     }
 

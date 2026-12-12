@@ -55,6 +55,46 @@ pub fn validate_plugin_name(name: &str) -> Result<(), WeftError> {
     })
 }
 
+/// The directories directly under `plugins_dir`, sorted, each flagged when it is a symlink to a
+/// directory. Symlinks are reported and skipped rather than followed, so a plugin's sources
+/// always live inside `plugins_dir`.
+fn candidate_dirs(plugins_dir: &Path) -> Result<Vec<(PathBuf, bool)>, WeftError> {
+    let mut dirs: Vec<(PathBuf, bool)> = subdirectories(plugins_dir)?
+        .into_iter()
+        .map(|dir| (dir, false))
+        .collect();
+    let entries = std::fs::read_dir(plugins_dir).map_err(|source| WeftError::Read {
+        path: plugins_dir.to_path_buf(),
+        source,
+    })?;
+    dirs.extend(
+        entries
+            .filter_map(Result::ok)
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_symlink()))
+            .map(|e| e.path())
+            .filter(|path| path.is_dir())
+            .map(|path| (path, true)),
+    );
+    dirs.sort();
+    Ok(dirs)
+}
+
+/// The `skipped_dir` warning for a directory under `plugins_dir` that is not loaded as a plugin:
+/// a symlink, or a directory with no kind folder and no `plugin.yaml`.
+fn skipped_dir(root: &Path, dir: &Path, symlink: bool) -> Option<Diagnostic> {
+    let reason = if symlink {
+        "is a symlink; symlinked plugin directories are not followed"
+    } else if is_plugin_dir(dir) {
+        return None;
+    } else {
+        "is not a plugin (no kind folder or plugin.yaml)"
+    };
+    Some(Diagnostic::warning(
+        &WLP009,
+        format!("`{}` {reason}; skipped", relative_display(root, dir)),
+    ))
+}
+
 /// Discover the plugins of a collection rooted at `root`. Returns the collection and the
 /// parse-time warnings (`skipped_dir`).
 pub(crate) fn load_collection(
@@ -85,15 +125,9 @@ pub(crate) fn load_collection(
 
     let mut warnings = Vec::new();
     let mut plugins = Vec::new();
-    for dir in subdirectories(&plugins_dir)? {
-        if !is_plugin_dir(&dir) {
-            warnings.push(Diagnostic::warning(
-                &WLP009,
-                format!(
-                    "`{}` is not a plugin (no kind folder or plugin.yaml); skipped",
-                    relative_display(root, &dir)
-                ),
-            ));
+    for (dir, symlink) in candidate_dirs(&plugins_dir)? {
+        if let Some(warning) = skipped_dir(root, &dir, symlink) {
+            warnings.push(warning);
             continue;
         }
         let name = dir
@@ -416,6 +450,36 @@ mod tests {
         assert!(
             matches!(&err, WeftError::PluginName { name, .. } if name == "my_tools"),
             "{err:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_plugin_dir_is_skipped_with_warning() {
+        let tree = Tree::collection("symlinked-plugin", "");
+        tree.prose("plugins/alpha/skills/a.md")
+            .prose("elsewhere/beta/skills/b.md");
+        std::os::unix::fs::symlink(
+            tree.root().join("elsewhere/beta"),
+            tree.root().join("plugins/beta"),
+        )
+        .unwrap();
+        let project = tree.load().unwrap();
+        let names: Vec<_> = project
+            .collection
+            .as_ref()
+            .unwrap()
+            .plugins
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect();
+        assert_eq!(names, ["alpha"]);
+        assert_eq!(project.warnings.len(), 1, "got: {:?}", project.warnings);
+        let warning = &project.warnings[0];
+        assert_eq!(warning.rule(), &WLP009);
+        assert_eq!(
+            warning.message,
+            "`plugins/beta` is a symlink; symlinked plugin directories are not followed; skipped"
         );
     }
 

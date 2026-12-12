@@ -10,10 +10,10 @@
 //! [`Agent`] types are retained as a migration shim — the [`Project::skills`] /
 //! [`Project::agents`] accessors filter by kind.
 
-use crate::kind::ArtifactKind;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use weaft_hosts::kind::ArtifactKind;
 
 /// A fully-loaded weaft project: the `weaft.yaml` info plus every compiled artifact.
 #[derive(Debug, Clone)]
@@ -369,8 +369,8 @@ fn insert_field<T: Serialize>(
 #[cfg(test)]
 mod v2_artifact_ir_tests {
     use super::*;
-    use crate::kind::ArtifactKind;
     use std::path::PathBuf;
+    use weaft_hosts::kind::ArtifactKind;
 
     /// Real Claude/Cursor skill frontmatter, copied verbatim from
     /// `examples/quickstart/skills/safe-deleter.md`: `allowed_tools`/`model` live under the
@@ -684,7 +684,7 @@ plugin:
 #[cfg(test)]
 mod v2_singleton_ir_tests {
     use super::*;
-    use crate::kind::ArtifactKind;
+    use weaft_hosts::kind::ArtifactKind;
 
     /// The documented `frontmatter.fields` key under which `from_singleton` packs the opaque
     /// singleton value. If the key ever changes, this constant is the single place to retune the

@@ -1,7 +1,7 @@
 //! Target-validity lints: unknown target ids (hard errors) and the disposition-driven drop
 //! warning.
 //!
-//! The drop rule is a single generic pass over [`crate::capability::Disposition`]: for
+//! The drop rule is a single generic pass over [`weaft_hosts::capability::Disposition`]: for
 //! every artifact genuinely *present* in `project.artifacts`, each host the artifact targets is
 //! resolved; a host whose capability cell resolves [`Disposition::Drop`] yields one warning naming
 //! both the artifact and the host (C-SUPPORT-DISPOSITION). This replaces the two bespoke v1
@@ -11,10 +11,10 @@
 //! (only declared singletons are materialized), so it never floods the lint. The hard-byte budget
 //! check is *not* here — it needs the merged bytes, so it lives in `weaft-cli/merge_and_check`.
 
-use crate::capability::{self, Disposition};
 use crate::diag::Diagnostic;
 use crate::ir::{Artifact, Project, Targets};
 use crate::pipeline::resolve::resolve;
+use weaft_hosts::capability::{self, Disposition};
 
 const UNKNOWN: &str = "weaft::lint::invalid_target_id";
 const DROPPED: &str = "weaft::lint::dropped";
@@ -130,12 +130,12 @@ fn check_ids(targets: &Targets, artifact: &str, out: &mut Vec<Diagnostic>) {
 ///
 /// One generic disposition rule covers all nine kinds: for every artifact present in
 /// `project.artifacts`, a `(artifact, host)` pair whose capability cell resolves
-/// [`crate::capability::Disposition::Drop`] yields a single drop warning naming both the
+/// [`weaft_hosts::capability::Disposition::Drop`] yields a single drop warning naming both the
 /// artifact and the host (C-SUPPORT-DISPOSITION). The scope is **present artifacts only**: an
 /// undeclared config kind synthesizes no artifact, so it never floods the lint with warnings.
 ///
 /// The "known targets:" help on the [`UNKNOWN`] diagnostic is derived from
-/// [`crate::capability::known_ids`] rather than a hardcoded literal.
+/// [`weaft_hosts::capability::known_ids`] rather than a hardcoded literal.
 ///
 /// A declared config singleton whose cell drops (e.g. `Settings` on cursor/agents-md) yields
 /// exactly one drop warning, and the retired bespoke codes ([`SUBAGENT`], [`ASSET`]) never appear.
@@ -146,13 +146,13 @@ fn check_ids(targets: &Targets, artifact: &str, out: &mut Vec<Diagnostic>) {
 #[cfg(test)]
 mod disposition_drop_tests {
     use super::*;
-    use crate::capability;
     use crate::ir::{
         Agent, AgentMeta, Artifact, Meta, Project, ProjectInfo, Skill, SkillMeta, Targets,
     };
-    use crate::kind::ArtifactKind;
     use std::collections::BTreeMap;
     use std::path::PathBuf;
+    use weaft_hosts::capability;
+    use weaft_hosts::kind::ArtifactKind;
 
     /// The two bespoke v1 target-validity codes retired in favor of one generic
     /// disposition-driven drop code; they must be ABSENT from the output.

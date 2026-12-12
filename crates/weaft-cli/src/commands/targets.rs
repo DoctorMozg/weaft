@@ -10,9 +10,9 @@
 //! verbatim per C-BUDGET-HONESTY — it is a stated repo invariant, extended here to the byte axis.
 
 use std::process::ExitCode;
-use weaft_core::budget::BudgetUnit;
-use weaft_core::capability::{self, AgentLayout, AskUserSupport, Disposition, KindCapabilities};
-use weaft_core::kind::ArtifactKind;
+use weaft_hosts::budget::BudgetUnit;
+use weaft_hosts::capability::{self, AgentLayout, AskUserSupport, Disposition, KindCapabilities};
+use weaft_hosts::kind::ArtifactKind;
 
 pub fn run() -> miette::Result<ExitCode> {
     print_host_features();

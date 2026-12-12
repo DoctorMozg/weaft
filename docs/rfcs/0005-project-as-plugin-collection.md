@@ -69,7 +69,7 @@ code, codex).
 | `parse.rs` | single `load_artifacts` pass | must scope artifact load per plugin or group by plugin annotation |
 | `pipeline/emit.rs` | `emit()` signature: `(resolved, name, framed)` — one `{name}` placeholder | **signature change required**: new `{plugin}` placeholder or plugin param threaded through |
 | `build.rs:360` `skill_asset_dir` | `path_template.replace("{name}", name)` independent of `emit()` | **second `{name}` site** — must widen in lockstep with `emit()` or assets split from `SKILL.md` |
-| `capability.rs` templates | 8 path-template constants (e.g. `"skills/{name}/SKILL.md"`) | 8 constants need `{plugin}` scope added |
+| `crates/weaft-hosts/src/capability.rs` templates | 8 path-template constants (e.g. `"skills/{name}/SKILL.md"`) | 8 constants need `{plugin}` scope added |
 | agents-md / codex `AGENTS.md` | all skills/instructions fold into one file (`merge=true`, `path_template: "AGENTS.md"`) | **path widening cannot apply** — see §Single-file host policy |
 | `dist/` layout (per-artifact-path hosts) | `dist/<host>/skills/<artifact>/` | `dist/<host>/plugins/<plugin>/skills/<artifact>/` or equiv. |
 | CLI `build` | one project → one dist | one project → N per-plugin dist trees merged under same `dist/` |
@@ -85,7 +85,7 @@ code, codex).
 ## Single-file host policy (required determination)
 
 `agents-md` and the `codex` Instruction cell emit all artifacts into a single root file
-(`AGENTS.md` with `merge=true`, `capability.rs:1106`). There is no `{name}` directory in
+(`AGENTS.md` with `merge=true` in `crates/weaft-hosts/src/capability.rs`). There is no `{name}` directory in
 the path and therefore **no path to widen** — the Q4 dist-path solution is structurally
 inapplicable to these hosts.
 
@@ -115,15 +115,15 @@ backends":
 
 1. **Two `{name}`-template sites must be widened in lockstep.** Path construction for
    artifact bodies is in core: `emit(resolved, name, framed)` (`pipeline/emit.rs:48`)
-   substitutes `{name}` into `capability::Layout::path_template`. Every backend delegates
+   substitutes `{name}` into `weaft_hosts::capability::Layout::path_template`. Every backend delegates
    to this (`lib.rs:86-90`, `agents_md.rs:40`). A **second, independent** site constructs
    the asset placement path: `skill_asset_dir` at `build.rs:360` runs the same
    `path_template.replace("{name}", name)` substitution without calling `emit()`. Widening
    one site without the other splits a skill's `SKILL.md` from its bundled `assets/`
    directory silently. Both sites must receive the `{plugin}` scope change together. The
-   implementation cost is: new `{plugin}` token in the 8 `capability.rs` path-template
-   constants, a signature change to `emit()`, and a matching change to `skill_asset_dir` /
-   `copy_assets` — all in core, not the backends.
+   implementation adds a `{plugin}` token to the 8 path-template constants in
+   `crates/weaft-hosts/src/capability.rs`, changes the signature of `emit()` in core,
+   and updates `skill_asset_dir` and `copy_assets` in the CLI.
 
 2. **Host-discovery premise (blocking precondition, not a step).** The current backends
    emit artifacts to a named directory tree with no plugin discovery descriptor. If any
@@ -363,7 +363,7 @@ shared `settings`/`mcp_servers` become wrong (see Q5).
 multi-plugin project, given P4's collision argument. The dual-emit alias (old + new path)
 is a second irreversible commitment (you cannot stop emitting the alias without breaking
 consumers who bound to it). The path is constructed in `pipeline/emit.rs:48` (core, not
-backends); the 8 `path_template` constants in `capability.rs` need a `{plugin}` token; the
+backends); the 8 `path_template` constants in `crates/weaft-hosts/src/capability.rs` need a `{plugin}` token; the
 `emit()` signature needs a plugin parameter. This requires amending ADR-0007.
 
 **Q5 — Shared `parameters:`, `settings:`, `mcp_servers:` (coupled to Q2).** If per-plugin

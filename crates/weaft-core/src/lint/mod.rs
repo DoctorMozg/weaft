@@ -9,9 +9,9 @@ pub mod targets;
 pub mod tools;
 pub mod unused;
 
-use crate::capability::{self, HostCapabilities};
 use crate::diag::Diagnostic;
 use crate::ir::{Project, Targets};
+use weaft_hosts::capability::{self, HostCapabilities};
 
 /// Run every lint pass over a project. `strict` upgrades budget overflows to errors.
 pub fn run(project: &Project, strict: bool) -> Vec<Diagnostic> {

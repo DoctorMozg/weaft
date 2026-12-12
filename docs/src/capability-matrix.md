@@ -1,8 +1,8 @@
 # Capability matrix
 
 The capability matrix is weaft's load-bearing artifact. Every target is described by a
-static `HostCapabilities` value (`weaft-core::capability`), serialized into your templates
-as `{{ host.* }}`.
+static `HostCapabilities` value (`weaft_hosts::capability` in the `weaft-hosts` crate),
+serialized into your templates as `{{ host.* }}`.
 
 | capability | claude-code | cursor | agents-md | opencode | codex |
 | --- | --- | --- | --- | --- | --- |

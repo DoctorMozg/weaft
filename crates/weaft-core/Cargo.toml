@@ -5,16 +5,16 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Core library for weaft: parse, compile, lint, and token-count agent skills/subagents."
+description = "Core library for weaft: parse, compile, and lint agent skills/subagents."
 
 [lints]
 workspace = true
 
 [dependencies]
+weaft-hosts = { workspace = true }
 serde = { workspace = true }
 serde_yaml_ng = { workspace = true }
 minijinja = { workspace = true }
 miette = { workspace = true }
 thiserror = { workspace = true }
-tiktoken-rs = { workspace = true }
 walkdir = { workspace = true }

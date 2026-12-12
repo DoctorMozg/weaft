@@ -1099,6 +1099,7 @@ dependencies = [
  "predicates",
  "tracing-subscriber",
  "weaft-core",
+ "weaft-hosts",
  "weaft-targets",
 ]
 
@@ -1111,8 +1112,17 @@ dependencies = [
  "serde",
  "serde_yaml_ng",
  "thiserror",
- "tiktoken-rs",
  "walkdir",
+ "weaft-hosts",
+]
+
+[[package]]
+name = "weaft-hosts"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_yaml_ng",
+ "tiktoken-rs",
 ]
 
 [[package]]
@@ -1123,6 +1133,7 @@ dependencies = [
  "serde_yaml_ng",
  "toml",
  "weaft-core",
+ "weaft-hosts",
 ]
 
 [[package]]

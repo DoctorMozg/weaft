@@ -9,8 +9,8 @@
 
 use crate::diag::Diagnostic;
 use crate::ir::{Artifact, Project};
-use crate::kind::ArtifactKind;
 use std::collections::HashMap;
+use weaft_hosts::kind::ArtifactKind;
 
 const CODE: &str = "weaft::lint::required";
 const DUPLICATE: &str = "weaft::lint::duplicate_name";
@@ -135,9 +135,9 @@ fn check_prose(artifact: &Artifact, out: &mut Vec<Diagnostic>) {
 mod kind_aware_required_tests {
     use super::{CODE, check};
     use crate::ir::{Artifact, ArtifactMeta, Meta, Project, ProjectInfo, Targets};
-    use crate::kind::ArtifactKind;
     use std::collections::BTreeMap;
     use std::path::PathBuf;
+    use weaft_hosts::kind::ArtifactKind;
 
     /// A file-backed prose artifact of `kind` with the supplied name/description (either may be
     /// empty to exercise the required-field rule).
@@ -236,9 +236,9 @@ mod kind_aware_required_tests {
 mod duplicate_name_tests {
     use super::{DUPLICATE, check};
     use crate::ir::{Artifact, ArtifactMeta, Meta, Project, ProjectInfo, Targets};
-    use crate::kind::ArtifactKind;
     use std::collections::BTreeMap;
     use std::path::PathBuf;
+    use weaft_hosts::kind::ArtifactKind;
 
     fn named(kind: ArtifactKind, name: &str) -> Artifact {
         Artifact {
@@ -324,9 +324,9 @@ mod duplicate_name_tests {
 mod name_format_tests {
     use super::{NAME_FORMAT, check, is_valid_name};
     use crate::ir::{Artifact, ArtifactMeta, Meta, Project, ProjectInfo, Targets};
-    use crate::kind::ArtifactKind;
     use std::collections::BTreeMap;
     use std::path::PathBuf;
+    use weaft_hosts::kind::ArtifactKind;
 
     fn skill_named(name: &str) -> Artifact {
         Artifact {

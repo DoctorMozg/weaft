@@ -516,7 +516,7 @@ fn init_default_targets_are_registry_derived() {
         .expect("init must write demo/weaft.yaml");
 
     // Every init-default host id (from the registry) must appear as a supported target...
-    let defaults = weaft_core::capability::init_default_ids();
+    let defaults = weaft_hosts::capability::init_default_ids();
     assert!(
         !defaults.is_empty(),
         "the registry must declare at least one init-default host",
@@ -531,7 +531,7 @@ fn init_default_targets_are_registry_derived() {
 
     // ...and no NON-default known host id may leak into the scaffolded supported set (proves the
     // default set is exactly the registry init-default set, not an over-broad literal).
-    for host in weaft_core::capability::all() {
+    for host in weaft_hosts::capability::all() {
         if !host.init_default {
             assert!(
                 !manifest.contains(&format!("- {}", host.id)),

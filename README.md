@@ -52,7 +52,7 @@ actually do — different instructions and different frontmatter, not a renamed 
 ## The capability matrix
 
 Every compile branches on this matrix. Each host's traits are exposed to your templates as
-`{{ host.* }}`, so referencing a capability in a template — or adding one in `weaft-core` —
+`{{ host.* }}`, so referencing a capability in a template — or adding one in `weaft-hosts` —
 makes it available everywhere at once.
 
 | Capability | `claude-code` | `cursor` | `agents-md` |

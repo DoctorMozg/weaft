@@ -1,7 +1,7 @@
 //! Cursor backend.
 //!
 //! A thin shell since the v2 migration: the host's layout, frontmatter keys, and
-//! disposition are all matrix data (`weaft_core::capability::CURSOR`), so the generic
+//! disposition are all matrix data (`weaft_hosts::capability::CURSOR`), so the generic
 //! [`crate::Target::emit_artifact`] default produces the files. For reference, the matrix
 //! declares: skills → `rules/<name>.mdc` with `description`/`globs`/`alwaysApply`
 //! (camelCase, no `name`); subagents → `agents/<name>.md` with
@@ -9,7 +9,7 @@
 //! build/lint layer warns when assets are present.
 
 use crate::Target;
-use weaft_core::capability::{self, HostCapabilities};
+use weaft_hosts::capability::{self, HostCapabilities};
 
 pub struct Cursor;
 

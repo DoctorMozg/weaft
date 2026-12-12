@@ -745,7 +745,7 @@ pub const CODEX: HostCapabilities = HostCapabilities {
 
 /// The conservative sixth host. UNRESEARCHED — every host-wide flag is set to its safest value
 /// (all features off, no ask primitive, no budget) to match the all-`Drop` kind table in
-/// [`antigravity_kinds`]. RFD-0001 §C-OPEN-QUESTIONS: weaft must under-claim a host it has not
+/// `antigravity_kinds`. RFD-0001 §C-OPEN-QUESTIONS: weaft must under-claim a host it has not
 /// validated rather than emit something that may be wrong. Each field flips from this default
 /// only when a real Antigravity source is consulted (validation date: pending).
 pub const ANTIGRAVITY: HostCapabilities = HostCapabilities {

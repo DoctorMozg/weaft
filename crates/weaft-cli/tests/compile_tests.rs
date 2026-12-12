@@ -8,11 +8,11 @@
 
 use std::path::PathBuf;
 use weaft_core::ir::Artifact;
-use weaft_core::kind::ArtifactKind;
 use weaft_core::params::{self, ParamValues};
 use weaft_core::pipeline::map::map_fields;
 use weaft_core::pipeline::resolve::resolve;
 use weaft_core::{compile, parse};
+use weaft_hosts::kind::ArtifactKind;
 use weaft_targets::{serialize, target_by_id};
 
 fn example_root() -> PathBuf {

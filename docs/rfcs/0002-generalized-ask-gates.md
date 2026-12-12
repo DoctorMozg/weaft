@@ -144,7 +144,7 @@ requires an explicit API stability decision as a precondition (see Open Question
 existing escape hatch; removal would be a coordinated semver-major break.
 
 **Blast radius of adopting Option B:**
-- All six host consts in `capability.rs` are unaffected (no new field added — existing fields used).
+- All six host consts in `crates/weaft-hosts/src/capability.rs` are unaffected (no new field added — existing fields used).
 - `compile.rs` render pass gains one auto-prepend step before each body template render.
 - **`lint/ask_user::uses_ask()` at `lint/ask_user.rs:71` is a required co-change.** The probe
   currently checks for `"weaft/ask.j2"` and `"ask_user_primitive"` in the raw body. An importless
@@ -178,11 +178,11 @@ lint, backends, and capability matrix cannot be removed without breaking every p
 references it. This is the strongest commitment in the option space.
 
 **Concrete compile-time barriers to adding this kind:**
-- `KindCapabilitiesTable([KindCapabilities; 9])` in `capability.rs` becomes `[...; 10]` — the
+- `KindCapabilitiesTable([KindCapabilities; 9])` in `crates/weaft-hosts/src/capability.rs` becomes `[...; 10]` — the
   array size literal, `index()` bijection, and all six host const `*_kinds()` builders must update.
 - `ArtifactKind::all()` const and every exhaustive `match` arm across the pipeline breaks at
-  compile time (this is the intentional safety net, per `kind.rs`).
-- The pinned test at `kind.rs:191` (`all_contains_every_named_variant`) fails immediately.
+  compile time (this is the intentional safety net, per `crates/weaft-hosts/src/kind.rs`).
+- The pinned test at `crates/weaft-hosts/src/kind.rs:191` (`all_contains_every_named_variant`) fails immediately.
 - Adding this kind is itself a governance act under C-ARTIFACT-KINDS (RFD-0001), requiring its own
   capability matrix column, lint pass, and all-hosts disposition declaration before it can ship.
 

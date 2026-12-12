@@ -1,7 +1,7 @@
 //! opencode backend.
 //!
 //! A thin shell like the other v2 backends: the host's layout, frontmatter keys, and
-//! disposition are all matrix data (`weaft_core::capability::OPENCODE`), so the generic
+//! disposition are all matrix data (`weaft_hosts::capability::OPENCODE`), so the generic
 //! [`crate::Target::emit_artifact`] default produces the files. For reference, the matrix
 //! declares: skills → `.opencode/skills/<name>/SKILL.md` with the Claude YAML-frontmatter
 //! field shape; subagents → `.opencode/agent/<name>.md` (note the singular `agent/`
@@ -10,7 +10,7 @@
 //! default no-op [`crate::Target::field_transforms`].
 
 use crate::Target;
-use weaft_core::capability::{self, HostCapabilities};
+use weaft_hosts::capability::{self, HostCapabilities};
 
 pub struct Opencode;
 

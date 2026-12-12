@@ -5,8 +5,6 @@ use miette::IntoDiagnostic;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use weaft_core::budget::{Budget, BudgetSeverity, BudgetUnit};
-use weaft_core::capability::{self, Disposition};
 use weaft_core::compile;
 use weaft_core::diag::{Diagnostic, WeftError};
 use weaft_core::ir::Project;
@@ -15,6 +13,8 @@ use weaft_core::pipeline::emit::EmittedSpec;
 use weaft_core::pipeline::map::map_fields;
 use weaft_core::pipeline::resolve::{Resolved, resolve};
 use weaft_core::{fs, lint};
+use weaft_hosts::budget::{Budget, BudgetSeverity, BudgetUnit};
+use weaft_hosts::capability::{self, Disposition};
 use weaft_targets::{EmittedFile, Target, serialize, target_by_id};
 
 #[derive(clap::Args)]
@@ -377,9 +377,9 @@ fn skill_asset_dir(resolved: &Resolved, name: &str) -> PathBuf {
 mod tests {
     use super::merge_and_check;
     use std::path::{Path, PathBuf};
-    use weaft_core::budget::{Budget, BudgetSeverity, BudgetUnit};
     use weaft_core::diag::Diagnostic;
     use weaft_core::pipeline::emit::EmittedSpec;
+    use weaft_hosts::budget::{Budget, BudgetSeverity, BudgetUnit};
 
     /// The one concrete hard-byte cell ADR-0005 requires: Codex's merged `AGENTS.md` silently
     /// truncates past ~32 KiB. Attached to a merged item, it drives the `merge_and_check` byte
@@ -617,10 +617,10 @@ mod asset_path_tests {
     use super::skill_asset_dir;
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
-    use weaft_core::capability;
     use weaft_core::ir::{Artifact, ArtifactMeta, Targets};
-    use weaft_core::kind::ArtifactKind;
     use weaft_core::pipeline::resolve::resolve;
+    use weaft_hosts::capability;
+    use weaft_hosts::kind::ArtifactKind;
 
     fn skill(name: &str) -> Artifact {
         Artifact {

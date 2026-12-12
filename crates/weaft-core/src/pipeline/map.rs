@@ -1,13 +1,13 @@
-//! The `map` stage — field-map application by [`crate::capability::FieldSource`] plus
+//! The `map` stage — field-map application by [`weaft_hosts::capability::FieldSource`] plus
 //! the transform-hook seam.
 //!
 //! `map` is the fourth pipeline stage (parse → resolve → render → **map** → serialize → emit →
 //! merge). It turns the canonical artifact fields into the host-keyed, ordered output fields the
-//! serialize stage frames, driven entirely by the resolved cell's [`crate::capability::FieldMap`].
-//! For each [`crate::capability::FieldRule`] it:
+//! serialize stage frames, driven entirely by the resolved cell's [`weaft_hosts::capability::FieldMap`].
+//! For each [`weaft_hosts::capability::FieldRule`] it:
 //!
 //! - skips the rule when `emitted` is `None` (the drop tier of ADR-0002);
-//! - reads the canonical value from the source the rule's [`crate::capability::FieldSource`]
+//! - reads the canonical value from the source the rule's [`weaft_hosts::capability::FieldSource`]
 //!   names — `TargetOverride` from `targets.<host>` (how skill fields are authored), `TopLevel`
 //!   from the structural `name`/`description` or the flattened `fields` map (how subagent fields
 //!   are authored). This source distinction is the keystone of this stage;
@@ -20,11 +20,11 @@
 //! reads only matrix data + the IR + the injected transform set, with no serializer or emission
 //! dependency, which is why it lives in core.
 
-use crate::capability::FieldSource;
 use crate::ir::{Artifact, SINGLETON_KEY};
-use crate::kind::ArtifactKind;
 use crate::pipeline::resolve::Resolved;
 use serde_yaml_ng::Value;
+use weaft_hosts::capability::FieldSource;
+use weaft_hosts::kind::ArtifactKind;
 
 /// The ordered output of the `map` stage: `(emitted_key, value)` pairs in field-map order, ready
 /// for the serialize stage to frame.
@@ -167,12 +167,12 @@ fn get_in_mapping(value: &Value, key: &str) -> Option<Value> {
 
 #[cfg(test)]
 mod tests {
-    use crate::capability::{self, HostCapabilities};
     use crate::ir::{Artifact, ArtifactMeta};
-    use crate::kind::ArtifactKind;
     use crate::pipeline::resolve::resolve;
     use serde_yaml_ng::Value;
     use std::path::PathBuf;
+    use weaft_hosts::capability::{self, HostCapabilities};
+    use weaft_hosts::kind::ArtifactKind;
 
     // The map-stage surface under test. `MappedFields` is the ordered
     // `Vec<(String, serde_yaml_ng::Value)>` the serialize stage consumes; `FieldTransformSet`

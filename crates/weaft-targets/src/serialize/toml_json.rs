@@ -16,7 +16,7 @@ use serde_yaml_ng::Value;
 const TOML_BODY_CARRIER: &str = "developer_instructions";
 
 /// `Toml` framing: serialize the ordered fields to a TOML table, carrying the rendered body in
-/// the [`TOML_BODY_CARRIER`] field.
+/// the `TOML_BODY_CARRIER` field.
 ///
 /// If the field-map already supplied `developer_instructions` (the `map`-stage transform hook
 /// does this for the codex subagent cell), that value wins and the `body` argument is redundant;
@@ -148,7 +148,7 @@ fn yaml_number_to_json(number: &serde_yaml_ng::Number) -> serde_json::Value {
 mod tests {
     use crate::serialize::frame;
     use serde_yaml_ng::Value;
-    use weaft_core::serfmt::SerFormat;
+    use weaft_hosts::serfmt::SerFormat;
 
     fn s(value: &str) -> Value {
         Value::String(value.to_string())

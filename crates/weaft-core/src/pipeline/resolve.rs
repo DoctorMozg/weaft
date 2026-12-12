@@ -14,15 +14,15 @@
 //! resolved cell off the returned [`Resolved`], so both are carried through.
 //!
 //! Primary entry point: [`resolve`] is infallible and assumes a well-formed matrix.
-//! [`resolve_checked`] is a test-only variant that validates matrix invariants — it enforces the
-//! ≤1-hop fold termination invariant (C-SUPPORT-DISPOSITION) and returns a [`WeftError`] if a fold
+//! `resolve_checked` is a test-only variant that validates matrix invariants — it enforces the
+//! ≤1-hop fold termination invariant (C-SUPPORT-DISPOSITION) and returns a [`crate::WeftError`] if a fold
 //! target itself folds.
 
-use crate::capability::{Disposition, HostCapabilities, KindCapabilities};
 #[cfg(test)]
 use crate::diag::WeftError;
 use crate::ir::Artifact;
-use crate::kind::ArtifactKind;
+use weaft_hosts::capability::{Disposition, HostCapabilities, KindCapabilities};
+use weaft_hosts::kind::ArtifactKind;
 
 /// The outcome of resolving one `(artifact, host)` pair, consumed by the render/map/emit
 /// stages.
@@ -51,7 +51,7 @@ pub struct Resolved<'a> {
 /// For `Native`/`Drop` the effective kind is the artifact's own kind and the resolved cell is
 /// that kind's cell. For `Fold { into }` the effective kind becomes `into` and the resolved
 /// cell is the fold *target* cell. This is the infallible happy path; the termination invariant
-/// is checked only by [`resolve_checked`].
+/// is checked only by `resolve_checked`.
 #[must_use]
 pub fn resolve<'a>(artifact: &Artifact, host: &'a HostCapabilities) -> Resolved<'a> {
     let cell = host.kinds.get(artifact.kind);
@@ -97,15 +97,15 @@ pub fn resolve_checked<'a>(
 
 #[cfg(test)]
 mod tests {
-    use crate::capability::{
+    use crate::ir::{Artifact, ArtifactMeta, Targets};
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+    use weaft_hosts::capability::{
         self, Disposition, FieldMap, HostCapabilities, KindCapabilities, KindCapabilitiesTable,
         Layout,
     };
-    use crate::ir::{Artifact, ArtifactMeta, Targets};
-    use crate::kind::ArtifactKind;
-    use crate::serfmt::SerFormat;
-    use std::collections::BTreeMap;
-    use std::path::PathBuf;
+    use weaft_hosts::kind::ArtifactKind;
+    use weaft_hosts::serfmt::SerFormat;
 
     // The pure happy path returns `Resolved` directly; the checked path enforces the ≤1-hop fold
     // termination invariant and returns a `WeftError` when a fold target itself folds.

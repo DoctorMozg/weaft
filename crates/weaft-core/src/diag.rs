@@ -75,7 +75,7 @@ pub enum WeftError {
     UnknownTarget {
         /// The unrecognized target id the caller passed.
         id: String,
-        /// The "known targets: ..." help, built from [`crate::capability::known_ids`] at
+        /// The "known targets: ..." help, built from [`weaft_hosts::capability::known_ids`] at
         /// construction time so the list follows the registry (C-REGISTRY) rather than a frozen
         /// literal that silently omits later hosts like `antigravity`. miette interpolates it via
         /// the `help("{help}")` attribute.
@@ -108,7 +108,7 @@ pub enum WeftError {
 
 impl WeftError {
     /// Build an [`WeftError::UnknownTarget`] whose help lists every registered host id, derived
-    /// from [`crate::capability::known_ids`]. Centralizing construction here keeps the single
+    /// from [`weaft_hosts::capability::known_ids`]. Centralizing construction here keeps the single
     /// source of the id list (C-REGISTRY): callers pass only the offending id.
     #[must_use]
     pub fn unknown_target(id: impl Into<String>) -> Self {
@@ -116,7 +116,7 @@ impl WeftError {
             id: id.into(),
             help: format!(
                 "known targets: {}",
-                crate::capability::known_ids().join(", ")
+                weaft_hosts::capability::known_ids().join(", ")
             ),
         }
     }

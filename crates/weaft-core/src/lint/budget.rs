@@ -11,12 +11,13 @@
 //!
 //! Budgets are weaft heuristics, not host-documented limits (see `capability.rs`).
 
-use crate::budget::{Budget, BudgetUnit};
-use crate::capability::Disposition;
 use crate::diag::Diagnostic;
 use crate::ir::Project;
 use crate::pipeline::resolve::resolve;
-use crate::{compile, params, tokens};
+use crate::{compile, params};
+use weaft_hosts::budget::{Budget, BudgetUnit};
+use weaft_hosts::capability::Disposition;
+use weaft_hosts::tokens;
 
 const BUDGET: &str = "weaft::lint::token_budget";
 const RENDER: &str = "weaft::lint::render";

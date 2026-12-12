@@ -12,10 +12,8 @@
 //!
 //! `UndefinedBehavior::Strict` is set — a `{{ host.* }}` typo is a hard error by design.
 
-use crate::capability::{Disposition, HostCapabilities, KindCapabilities};
 use crate::diag::WeftError;
 use crate::ir::{Agent, Artifact, ProjectInfo, Skill};
-use crate::kind::ArtifactKind;
 use crate::params::ParamValues;
 use minijinja::{Environment, UndefinedBehavior, context, path_loader};
 use serde::Serialize;
@@ -23,6 +21,8 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::Path;
 use walkdir::WalkDir;
+use weaft_hosts::capability::{Disposition, HostCapabilities, KindCapabilities};
+use weaft_hosts::kind::ArtifactKind;
 
 /// The built-in `ask` macro. Skills and subagents get the import auto-prepended by the
 /// compiler, so their bodies call `{{ ask("...", ...) }}` directly with no manual import.
@@ -229,11 +229,11 @@ fn render_instruction(
 /// Render any artifact's body, dispatching on its kind to the kind-scoped context.
 ///
 /// The generic pipeline driver renders every artifact regardless of kind, so this is the
-/// single entry the driver calls. `Skill` and `Subagent` delegate to [`render_skill`] /
-/// [`render_agent`] (reconstructing the v1 [`Skill`] / [`Agent`] view via the lossless
+/// single entry the driver calls. `Skill` and `Subagent` delegate to `render_skill` /
+/// `render_agent` (reconstructing the v1 [`Skill`] / [`Agent`] view via the lossless
 /// `to_skill_meta` / `to_agent_meta` round-trip) so their rendered bodies stay byte-identical
 /// to v1 — the contract that keeps the snapshots valid. `Instruction` is also a file-backed
-/// prose kind: its body is rendered via [`render_instruction`] and merged into a shared file
+/// prose kind: its body is rendered via `render_instruction` and merged into a shared file
 /// (`AGENTS.md` / `CLAUDE.md`). The remaining kinds are singleton config whose payload lives
 /// entirely in frontmatter (an empty Jinja body), so rendering yields the empty string without
 /// invoking the template engine.
@@ -276,9 +276,9 @@ pub fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::capability::{AGENTS_MD, CLAUDE_CODE, CURSOR};
     use crate::ir::{Agent, AgentMeta, SkillMeta, Targets};
     use std::collections::BTreeMap;
+    use weaft_hosts::capability::{AGENTS_MD, CLAUDE_CODE, CURSOR};
 
     fn skill(body: &str) -> Skill {
         Skill {
@@ -544,9 +544,9 @@ mod tests {
 #[cfg(test)]
 mod v2_kind_scoped_context_tests {
     use super::*;
-    use crate::capability::{AGENTS_MD, CLAUDE_CODE, HostCapabilities};
     use crate::ir::{SkillMeta, Targets};
     use std::collections::BTreeMap;
+    use weaft_hosts::capability::{AGENTS_MD, CLAUDE_CODE, HostCapabilities};
 
     fn skill(body: &str) -> Skill {
         Skill {
@@ -695,11 +695,11 @@ mod v2_kind_scoped_context_tests {
 #[cfg(test)]
 mod skill_dir_loader_tests {
     use super::*;
-    use crate::capability::CLAUDE_CODE;
     use crate::ir::{Skill, SkillMeta, Targets};
     use std::collections::BTreeMap;
     use std::fs;
     use std::path::PathBuf;
+    use weaft_hosts::capability::CLAUDE_CODE;
 
     fn project() -> ProjectInfo {
         ProjectInfo {

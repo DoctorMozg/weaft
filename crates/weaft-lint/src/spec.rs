@@ -7,7 +7,6 @@ use crate::hosts::rules::Rule;
 pub enum Basis {
     Hard,
     Recommendation,
-    #[expect(dead_code, reason = "available to rules based on heuristics")]
     Heuristic,
 }
 

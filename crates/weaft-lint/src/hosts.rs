@@ -1,6 +1,10 @@
 //! Adapter for the shared host and rule registries.
 
-use weaft_hosts::capability;
+use weaft_hosts::budget::BudgetUnit;
+use weaft_hosts::capability::{self, Tokenizer};
+use weaft_hosts::kind::ArtifactKind;
+
+use crate::discovery::FileKind;
 
 pub use weaft_hosts::rules;
 
@@ -26,6 +30,60 @@ pub fn resolve_host(id: &str) -> Option<&'static str> {
         .find_map(|(alias, target)| (*alias == id).then_some(*target));
     let host = capability::by_id(canonical.unwrap_or(id))?;
     (!NOT_SELECTABLE.contains(&host.id)).then_some(host.id)
+}
+
+/// A token budget and its counting model from one capability cell.
+pub struct TokenBudget {
+    /// Maximum estimated tokens in the body.
+    pub limit: usize,
+    /// Tokenizer selected by the budget.
+    pub tokenizer: Tokenizer,
+}
+
+impl TokenBudget {
+    /// Tokenizer name to disclose alongside the estimate.
+    pub fn tokenizer_name(&self) -> &'static str {
+        match self.tokenizer {
+            Tokenizer::Cl100kBase | Tokenizer::GeminiApprox => "cl100k_base",
+            Tokenizer::O200kBase => "o200k_base",
+        }
+    }
+}
+
+/// Map installed file kinds to the corresponding budget cells.
+pub fn budget_kind(kind: FileKind) -> Option<ArtifactKind> {
+    Some(match kind {
+        FileKind::ClaudeSkill
+        | FileKind::CursorRule
+        | FileKind::OpencodeSkill
+        | FileKind::AgentSkill => ArtifactKind::Skill,
+        FileKind::ClaudeSubagent | FileKind::CursorAgent | FileKind::OpencodeAgent => {
+            ArtifactKind::Subagent
+        },
+        FileKind::ClaudeRule
+        | FileKind::ClaudeMemory
+        | FileKind::AgentsMd
+        | FileKind::AgentsOverride => ArtifactKind::Instruction,
+        FileKind::ClaudeCommand => ArtifactKind::Command,
+        FileKind::Prompt => return None,
+    })
+}
+
+/// Read token budgets from the registry, leaving byte caps to the Codex chain.
+pub fn token_budget(host: &str, kind: ArtifactKind) -> Option<TokenBudget> {
+    let budget = capability::by_id(host)?.kinds.get(kind).budget?;
+    let BudgetUnit::Tokens(tokenizer) = budget.unit else {
+        return None;
+    };
+    Some(TokenBudget {
+        limit: budget.limit,
+        tokenizer,
+    })
+}
+
+/// Estimate the body size using the tokenizer named in the budget.
+pub fn count_tokens(text: &str, tokenizer: Tokenizer) -> usize {
+    weaft_hosts::tokens::count(text, tokenizer)
 }
 
 #[cfg(test)]

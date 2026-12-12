@@ -29,6 +29,10 @@ cargo run -p weaft-cli -- preview --target cursor --manifest-path examples/quick
 cargo run -p weaft-cli -- lint    --manifest-path examples/quickstart   # --strict to fail on budget
 cargo run -p weaft-cli -- tokens  --manifest-path examples/quickstart
 cargo run -p weaft-cli -- targets                                       # print the capability matrix
+
+# Run the standalone linter and regenerate its rule reference
+cargo run -p weaft-lint -- --root examples --allow-empty  # examples contains compiler sources
+WEAFT_LINT_BLESS=1 cargo test -p weaft-lint rules_reference
 ```
 
 **Snapshot tests** use `insta`. After an intentional output change, regenerate with
@@ -58,7 +62,8 @@ source and rerender; never edit a `.gif` or lockup `.svg` by hand:
 ## Architecture
 
 The compiler spans four crates with the dependency direction **cli → targets → core → hosts**.
-Both CLI and targets also depend directly on hosts. A compile follows the seven-stage
+Both CLI and targets also depend directly on hosts. The standalone linter adds
+**weaft-lint → hosts**. A compile follows the seven-stage
 pipeline from ADR-0001:
 
 ```
@@ -121,6 +126,9 @@ matrix as data.
   survives asset copying. For a merged `AGENTS.md`, the entry lists all contributing
   sources in section order and includes the emitted bytes' FNV-1a hash so a reader can
   check whether the map still matches the file.
+- **`weaft-lint`** is a standalone binary for host-native files on disk. Its sole internal
+  dependency is `weaft-hosts`, pinned to `=0.1.0`. `hosts.rs` is the only module that
+  imports the shared crate directly.
 
 ### Extending
 
@@ -128,6 +136,8 @@ matrix as data.
   `by_id`/`all` arms in `crates/weaft-hosts/src/capability.rs`. Implement `Target` in `weaft-targets` and
   register it at the same position in `target_by_id`/`all_targets`
   (`tests/registry_consistency.rs` fails on order drift).
+  Update the linter's discovery table in `crates/weaft-lint/src/discovery.rs` and its
+  selectable host list in `crates/weaft-lint/src/hosts.rs`.
 - **Host format detail**: prefer data (a `field_map` entry or a layout template). Use a
   per-host `FieldTransformSet` only for value rewrites, and `post_emit` only when files
   must change after emission (ADR-0002 escape-hatch tiers).

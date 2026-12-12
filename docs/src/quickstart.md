@@ -40,6 +40,10 @@ weaft lint    --manifest-path my-project
 weaft targets
 ```
 
+`weaft lint` checks your `weaft.yaml` source project. Use the standalone `weaft-lint`
+preview to check host-native files already on disk, such as `AGENTS.md` or a Claude Code
+skill. It works in repositories without a `weaft.yaml`. See [Lint rules](./lint-rules.md).
+
 ## Try the bundled example
 
 ```bash

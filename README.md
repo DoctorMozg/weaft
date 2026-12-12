@@ -48,6 +48,8 @@ actually do — different instructions and different frontmatter, not a renamed 
   caps, and counts come from an approximate tokenizer — both say so out loud.
 - **Lint before you ship.** `weaft lint` checks required fields, target validity, unused
   parameters, and token budgets; `--strict` turns budget overflow into a CI failure.
+- **Check installed agent files.** The standalone `weaft-lint` preview checks host-native
+  files such as Claude Code skills, Cursor rules, and `AGENTS.md`.
 
 ## The capability matrix
 
@@ -81,6 +83,17 @@ weaft --help
 ```
 
 Prefer not to install? `cargo build --release` leaves the binary at `target/release/weaft`.
+
+Install the `weaft-lint` preview from Git. Replace `<sha>` with the commit SHA you want
+to install.
+
+```bash
+cargo install --git https://github.com/DoctorMozg/weaft --rev <sha> weaft-lint
+```
+
+`weaft-lint --version` identifies the build as a preview. Git is the distribution
+channel until the first crates.io release. The binary carries the same AGPL-3.0-only
+license and commercial option as weaft.
 
 ### Compile the bundled example
 
@@ -196,6 +209,45 @@ Claude Code because it can still write.
 Every command accepts `--manifest-path` (a `weaft.yaml` or its directory). The rendering
 commands — `build`, `preview`, `tokens` — also accept repeatable `--param key=value` to
 override declared parameters.
+
+### Lint installed files
+
+`weaft lint` checks source projects defined by `weaft.yaml`. Run `weaft-lint` from any
+repository to check host-native files already on disk. It works without a `weaft.yaml`.
+
+```text
+weaft-lint [PATHS...] [--root DIR] [--allow-empty] [--strict] [--format text|json|github]
+```
+
+With no paths, the linter scans the nearest directory at or above the working directory
+that contains `.git`. It uses the working directory if there is no Git root. Use `--root`
+to choose a different root. Relative input paths resolve from the working directory.
+The linter infers hosts from the primary host associated with each discovered path unless
+you set `hosts` in the config.
+
+Put `weaft-lint.toml` at the scan root to set rule levels. This example treats YAML
+frontmatter parse warnings as errors.
+
+```toml
+version = 1
+
+[rules]
+WLS004 = "error"
+```
+
+`[rules]` accepts `WL`, a rule category, or a rule ID and sets it to `off`, `warn`, or
+`error`. Use `exclude` to skip root-relative path prefixes and `[ignore]` to suppress
+selected rules under those prefixes. `profiles` accepts an empty list in this preview.
+A lone `.weaft-lint.toml` produces a `WLF003` notice and its contents are ignored.
+
+The exit code is `0` when there are no errors, `1` for error findings, and `2` for tool
+or configuration failures such as unknown host or rule IDs. An empty scan exits `2`
+unless you pass `--allow-empty`. `--strict` promotes applicable warnings to errors.
+`WLF003` stays a warning in strict mode.
+
+JSON v1 findings carry the rule ID in `rule` and the display name in `name`. Both tools
+use the `WL` rule registry. Each rule belongs to one tool. See the
+[generated rule reference](docs/src/lint-rules.md).
 
 ## Honesty notes
 

@@ -21,7 +21,7 @@ use weaft_core::lint;
 use weaft_core::params::ParamValues;
 use weaft_core::pipeline::resolve::{Scope, resolve};
 use weaft_hosts::budget::{Budget, BudgetUnit};
-use weaft_hosts::capability::{Disposition, HostCapabilities};
+use weaft_hosts::capability::HostCapabilities;
 use weaft_hosts::tokens;
 
 /// Report token usage per target.
@@ -61,15 +61,16 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
             {
                 continue;
             }
+            let scope = Scope::for_unit(unit);
             let mut params: Option<ParamValues> = None;
             for artifact in unit.artifacts() {
                 if !artifact.frontmatter.targets.supports(target.id()) {
                     continue;
                 }
-                // Gate on the disposition resolver, not a host-wide bool: only report budgets
-                // for artifacts the host actually emits (a dropped kind produces no file).
-                let resolved = resolve(artifact, host, Scope::Project);
-                if resolved.disposition == Disposition::Drop {
+                // Gate on placement: only report budgets for artifacts that write a file on this
+                // host and scope (Drop, Pending and Inline produce no standalone file).
+                let resolved = resolve(artifact, host, scope);
+                if !resolved.writes_file() {
                     continue;
                 }
                 let resolved_params = match &params {

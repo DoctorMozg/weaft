@@ -2,7 +2,8 @@
 
 use super::fence::join_sections;
 use super::pipeline::{
-    CompileInput, TaggedSpec, compile_target, finish_target, parse_overrides, unit_params,
+    AssetCopy, CompileInput, TaggedSpec, compile_target, finish_target, parse_overrides,
+    unit_params,
 };
 use super::plugin_filter::{PluginArgs, PluginFilter};
 use super::{report, write_file};
@@ -12,11 +13,10 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use weaft_core::diag::{Diagnostic, WeftError};
-use weaft_core::ir::{Project, Unit};
-use weaft_core::pipeline::resolve::{Resolved, Scope, resolve};
+use weaft_core::ir::Project;
 use weaft_core::{fs, lint};
 use weaft_hosts::budget::{Budget, BudgetSeverity, BudgetUnit};
-use weaft_hosts::capability::{self, Disposition, HostCapabilities};
+use weaft_hosts::capability;
 use weaft_hosts::rules;
 use weaft_hosts::sourcemap::{
     SourceEntry, SourceMap, SourceMapFile, VERSION, fnv1a64_hex, sidecar_path,
@@ -66,9 +66,10 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
 
     for target in &targets {
         let compiled = compile_target(&input, *target)?;
+        let assets = compiled.assets.clone();
         let (merged, target_diags) = finish_target(compiled, &filter);
         all_diags.extend(target_diags);
-        total_files += write_target(&project, *target, args, &filter, merged)?;
+        total_files += write_target(*target, args, &filter, merged, &assets)?;
     }
 
     let tally = report(&all_diags);
@@ -87,11 +88,11 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
 
 /// Invalidate the old map before writing, and publish the new one after copying assets.
 fn write_target(
-    project: &Project,
     target: &dyn Target,
     args: &Args,
     filter: &PluginFilter,
     mut merged: BTreeMap<PathBuf, MergedFile>,
+    assets: &[AssetCopy],
 ) -> miette::Result<usize> {
     let relative_sidecar = sidecar_path(Path::new(""), target.id());
     let sidecar = args.out.join(&relative_sidecar);
@@ -103,11 +104,7 @@ fn write_target(
     }
 
     let emitted = merged.len();
-    let copied = if target.capabilities().supports_assets {
-        copy_assets(project, target, &target_dir, filter, &mut merged)?
-    } else {
-        0
-    };
+    let copied = copy_assets(assets, &target_dir, filter, &mut merged)?;
 
     if args.sourcemap && emitted != 0 {
         let map = SourceMap {
@@ -346,79 +343,28 @@ fn normalize_newlines(contents: &str) -> String {
     contents.replace("\r\n", "\n")
 }
 
-/// Copy `assets/` alongside each emitted skill, into the directory the host's matrix layout puts
-/// `SKILL.md` in. Only hosts whose skill cell bundles assets reach here (claude-code, codex); each
-/// host gets the assets in the right place — `skills/<name>/` for claude, `.agents/skills/<name>/`
-/// for codex — instead of a hardcoded `skills/<name>/` that misplaced codex's.
+/// Copy the included asset-plan entries produced by [`compile_target`].
 fn copy_assets(
-    project: &Project,
-    target: &dyn Target,
+    assets: &[AssetCopy],
     target_dir: &Path,
     filter: &PluginFilter,
     merged: &mut BTreeMap<PathBuf, MergedFile>,
 ) -> miette::Result<usize> {
-    let host = target.capabilities();
     let mut count = 0;
-    for unit in project.units() {
-        if !filter.includes(unit.plugin_name()) {
+    for asset in assets {
+        if !filter.includes(asset.plugin.as_deref()) {
             continue;
         }
-        if unit.plugin_name().is_some() && !lint::unit_hosts(unit).iter().any(|h| h.id == host.id) {
-            continue;
+        let bytes = fs::read_bytes(&asset.source)?;
+        let dest = target_dir.join(&asset.dest);
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).into_diagnostic()?;
         }
-        count += copy_unit_assets(unit, target, host, target_dir, merged)?;
+        std::fs::write(&dest, bytes).into_diagnostic()?;
+        merged.remove(&asset.dest);
+        count += 1;
     }
     Ok(count)
-}
-
-/// Copy one unit's `assets/` beside each of its emitted skills.
-fn copy_unit_assets(
-    unit: Unit<'_>,
-    target: &dyn Target,
-    host: &HostCapabilities,
-    target_dir: &Path,
-    merged: &mut BTreeMap<PathBuf, MergedFile>,
-) -> miette::Result<usize> {
-    let assets = fs::list_assets(unit.source_dir())?;
-    if assets.is_empty() {
-        return Ok(0);
-    }
-    let mut count = 0;
-    for skill in unit.skills() {
-        if !skill.frontmatter.targets.supports(target.id()) {
-            continue;
-        }
-        let resolved = resolve(skill, host, Scope::Project);
-        // A host that drops the Skill kind emits no SKILL.md, so there is nowhere to put assets.
-        if resolved.disposition == Disposition::Drop {
-            continue;
-        }
-        let skill_dir = skill_asset_dir(&resolved, &skill.frontmatter.name);
-        for asset in &assets {
-            let bytes = fs::read_bytes(&asset.absolute)?;
-            let relative = skill_dir.join(&asset.relative);
-            let dest = target_dir.join(&relative);
-            if let Some(parent) = dest.parent() {
-                std::fs::create_dir_all(parent).into_diagnostic()?;
-            }
-            std::fs::write(&dest, bytes).into_diagnostic()?;
-            merged.remove(&relative);
-            count += 1;
-        }
-    }
-    Ok(count)
-}
-
-/// The directory a skill's bundled assets land in, relative to the target output root: the parent
-/// of its rendered `SKILL.md` path, taken from the matrix layout (C-CAPABILITY-MATRIX — never a
-/// hardcoded path). This is what lets codex assets follow `.agents/skills/<name>/` and claude
-/// assets `skills/<name>/` from one code path.
-fn skill_asset_dir(resolved: &Resolved, name: &str) -> PathBuf {
-    let skill_rel = PathBuf::from(resolved.cell.layout.path_template.replace("{name}", name));
-    skill_rel
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_default()
 }
 
 /// `merge_and_check`: deterministic merge + hard-byte enforcement.
@@ -735,7 +681,7 @@ mod tests {
 /// at `.agents/skills/<name>/SKILL.md`, so its assets were landing in the wrong directory.
 #[cfg(test)]
 mod asset_path_tests {
-    use super::skill_asset_dir;
+    use super::super::pipeline::skill_asset_dir;
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
     use weaft_core::ir::{Artifact, ArtifactMeta, Targets};

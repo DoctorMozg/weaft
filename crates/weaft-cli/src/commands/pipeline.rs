@@ -7,14 +7,15 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use weaft_core::compile::{self, RenderCtx};
 use weaft_core::diag::Diagnostic;
+use weaft_core::fs;
 use weaft_core::ir::{Artifact, Project, Unit};
 use weaft_core::lint;
 use weaft_core::params::{self, ParamValues};
-use weaft_core::pipeline::emit::EmittedSpec;
+use weaft_core::pipeline::emit::{EmittedSpec, output_path};
 use weaft_core::pipeline::map::map_fields;
-use weaft_core::pipeline::resolve::{Scope, resolve};
+use weaft_core::pipeline::resolve::{Placement, Resolved, Scope, resolve};
 use weaft_hosts::budget::Budget;
-use weaft_hosts::capability::Disposition;
+use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::{self, Rule};
 use weaft_hosts::sourcemap::SourceEntry;
 use weaft_targets::{ArtifactEmission, Target, serialize};
@@ -41,10 +42,19 @@ pub(crate) struct CompileInput<'a> {
     pub filter: &'a PluginFilter,
 }
 
-/// One target's compile result: the emitted specs and the compile-stage diagnostics.
+/// One planned skill-asset copy: `dest` is relative to `dist/<host>/`.
+#[derive(Debug, Clone)]
+pub(crate) struct AssetCopy {
+    pub plugin: Option<String>,
+    pub source: PathBuf,
+    pub dest: PathBuf,
+}
+
+/// One target's compile result: the emitted specs, planned asset copies and diagnostics.
 pub(crate) struct CompileOutput {
     pub specs: Vec<TaggedSpec>,
     pub diags: Vec<Diagnostic>,
+    pub assets: Vec<AssetCopy>,
 }
 
 /// The generic v2 pipeline driver: drive resolve → render → map → serialize → emit over every
@@ -65,6 +75,7 @@ pub(crate) struct CompileOutput {
 struct TargetAcc {
     files: Vec<ArtifactEmission>,
     diags: Vec<Diagnostic>,
+    assets: Vec<AssetCopy>,
     // Budget + host id keyed by normalized emit path: path-scoped metadata that survives any
     // reordering `post_emit` might do, mirroring how `merge_and_check` keys budgets by path.
     path_meta: BTreeMap<String, (Option<Budget>, &'static str)>,
@@ -110,11 +121,13 @@ pub(crate) fn compile_target(
     Ok(CompileOutput {
         specs,
         diags: acc.diags,
+        assets: acc.assets,
     })
 }
 
 /// Compile one unit's artifacts for `target`: skip narrowed plugin hosts (warning `WLP012` on
-/// `--target`), skip non-merged artifacts of excluded plugins without rendering, and resolve
+/// `--target`), plan asset copies for every `writes_file()` skill (including excluded plugins for
+/// the gate), skip non-merged artifacts of excluded plugins without rendering, and resolve
 /// parameters lazily only when the unit renders at least one artifact on this host.
 fn compile_unit(
     input: &CompileInput<'_>,
@@ -131,19 +144,33 @@ fn compile_unit(
             return Ok(());
         }
     }
+    let unit_assets = if host.supports_assets {
+        fs::list_assets(unit.source_dir())?
+    } else {
+        Vec::new()
+    };
+    let scope = Scope::for_unit(unit);
     let included = input.filter.includes(unit.plugin_name());
     let mut params: Option<ParamValues> = None;
     for artifact in unit.artifacts() {
         if !artifact.frontmatter.targets.supports(target.id()) {
             continue;
         }
-        let resolved = resolve(artifact, host, Scope::Project);
-        if resolved.disposition == Disposition::Drop {
-            acc.diags
-                .push(drop_warning(artifact, host.id).with_plugin(unit.plugin_name()));
-            continue;
+        let resolved = resolve(artifact, host, scope);
+        if artifact.kind == ArtifactKind::Skill && resolved.writes_file() && !unit_assets.is_empty()
+        {
+            plan_skill_assets(&resolved, &artifact.frontmatter.name, &unit_assets, acc);
         }
-        if !included && !resolved.cell.layout.merge {
+        match resolved.placement {
+            Placement::Drop => {
+                acc.diags
+                    .push(drop_warning(artifact, host.id).with_plugin(unit.plugin_name()));
+                continue;
+            },
+            Placement::Pending | Placement::Inline => continue,
+            Placement::Project | Placement::Package => {},
+        }
+        if !included && !resolved.layout.merge {
             continue;
         }
 
@@ -155,10 +182,7 @@ fn compile_unit(
         let body = compile::render(artifact, &ctx)?;
         let mapped = map_fields(&resolved, artifact, target.field_transforms());
         let framed = serialize::frame(resolved.cell.format, &mapped, &body);
-        let mut file = target.emit_artifact(&resolved, &artifact.frontmatter.name, framed);
-        // Until package-scope resolution tags specs itself (plan M16a), the unit names the
-        // owning plugin.
-        file.plugin = unit.plugin_name().map(str::to_owned);
+        let file = target.emit_artifact(&resolved, &artifact.frontmatter.name, framed);
 
         let key = normalize_separators(&file.relative_path);
         acc.path_meta
@@ -170,6 +194,31 @@ fn compile_unit(
         });
     }
     Ok(())
+}
+
+fn plan_skill_assets(
+    resolved: &Resolved<'_>,
+    name: &str,
+    unit_assets: &[fs::Asset],
+    acc: &mut TargetAcc,
+) {
+    let skill_dir = skill_asset_dir(resolved, name);
+    for asset in unit_assets {
+        acc.assets.push(AssetCopy {
+            plugin: resolved.plugin.map(str::to_owned),
+            source: asset.absolute.clone(),
+            dest: skill_dir.join(&asset.relative),
+        });
+    }
+}
+
+/// The directory a skill's bundled assets land in, relative to `dist/<host>/`: the parent of its
+/// emitted `SKILL.md` path from [`output_path`].
+pub(super) fn skill_asset_dir(resolved: &Resolved<'_>, name: &str) -> PathBuf {
+    output_path(resolved, name)
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default()
 }
 
 /// The one post-compile boundary shared by `build`, `preview` and `lint`: merge specs (keeping
@@ -333,10 +382,56 @@ mod tests {
                 Diagnostic::warning(&rules::WLC001, "beta drop").with_plugin(Some("beta")),
                 Diagnostic::warning(&rules::WLC001, "root drop"),
             ],
+            assets: Vec::new(),
         };
         let filter = PluginFilter::Only(BTreeSet::from(["alpha".to_owned()]));
         let (_, diags) = finish_target(out, &filter);
         let messages: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
         assert_eq!(messages, vec!["alpha drop", "root drop"]);
+    }
+
+    #[test]
+    fn asset_plan_flat_matches_today() {
+        let root = std::env::temp_dir().join(format!("weaft-asset-plan-{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&root));
+        std::fs::create_dir_all(root.join("skills")).unwrap();
+        std::fs::create_dir_all(root.join("assets")).unwrap();
+        std::fs::write(
+            root.join("weaft.yaml"),
+            "name: flat\nversion: 0.1.0\ntargets:\n  supported: [claude-code, codex]\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("skills/s.md"),
+            "---\nname: s\ndescription: Skill s.\n---\nBody.\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("assets/a.txt"), "hello\n").unwrap();
+
+        let project = weaft_core::parse::load_project(&root).unwrap();
+        let filter = PluginFilter::All;
+        let input = super::CompileInput {
+            project: &project,
+            overrides: &[],
+            explicit_target: false,
+            filter: &filter,
+        };
+
+        let claude = weaft_targets::target_by_id("claude-code").unwrap();
+        let out_claude = super::compile_target(&input, claude).unwrap();
+        assert_eq!(out_claude.assets.len(), 1);
+        assert_eq!(out_claude.assets[0].plugin, None);
+        assert_eq!(out_claude.assets[0].dest, PathBuf::from("skills/s/a.txt"));
+
+        let codex = weaft_targets::target_by_id("codex").unwrap();
+        let out_codex = super::compile_target(&input, codex).unwrap();
+        assert_eq!(out_codex.assets.len(), 1);
+        assert_eq!(out_codex.assets[0].plugin, None);
+        assert_eq!(
+            out_codex.assets[0].dest,
+            PathBuf::from(".agents/skills/s/a.txt")
+        );
+
+        drop(std::fs::remove_dir_all(&root));
     }
 }

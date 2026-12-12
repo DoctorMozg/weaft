@@ -73,6 +73,11 @@ impl Fixture {
         self.prose(p, &format!("skills/{name}/SKILL.md"), name, body)
     }
 
+    /// `plugins/<p>/agents/<name>.md`.
+    fn agent(self, p: &str, name: &str, body: &str) -> Self {
+        self.prose(p, &format!("agents/{name}.md"), name, body)
+    }
+
     /// `plugins/<p>/instructions/<name>.md`.
     fn instruction(self, p: &str, name: &str, body: &str) -> Self {
         self.prose(p, &format!("instructions/{name}.md"), name, body)
@@ -547,4 +552,68 @@ fn plugin_param_default_applies_in_every_command() {
         .assert()
         .success()
         .stdout(predicate::str::contains("Tone dry."));
+}
+
+#[test]
+fn package_tree_paths() {
+    let fx = Fixture::new("pkg-tree", &["claude-code", "codex", "cursor", "opencode"])
+        .skill("alpha", "s", "Skill body.\n")
+        .asset("alpha", "a.txt", "asset body\n")
+        .agent("alpha", "r", "Agent body.\n");
+
+    fx.cmd("build").assert().success();
+    let files = tree(&fx.out());
+    let paths: Vec<&str> = files.keys().map(String::as_str).collect();
+
+    for expected in [
+        "claude-code/plugins/alpha/skills/s/SKILL.md",
+        "claude-code/plugins/alpha/skills/s/a.txt",
+        "claude-code/plugins/alpha/agents/r.md",
+        "codex/plugins/alpha/skills/s/SKILL.md",
+        "codex/plugins/alpha/skills/s/a.txt",
+        "codex/.codex/agents/r.toml",
+        "cursor/plugins/alpha/rules/s.mdc",
+    ] {
+        assert!(
+            files.contains_key(expected),
+            "expected `{expected}` in dist tree; got: {paths:?}"
+        );
+    }
+
+    assert!(
+        !paths
+            .iter()
+            .any(|p| p.starts_with("cursor/plugins/alpha/skills")),
+        "cursor must not write under skills/; got: {paths:?}"
+    );
+    assert!(
+        !paths.iter().any(|p| p.starts_with("opencode/")),
+        "pending opencode must write no files; got: {paths:?}"
+    );
+}
+
+#[test]
+fn tokens_skips_unwritten() {
+    let fx = Fixture::new("tokens-unwritten", &["claude-code", "opencode"])
+        .skill("alpha", "s", "Skill body.\n")
+        .agent("alpha", "r", "Agent body.\n");
+
+    let out = fx.cmd("tokens").output().unwrap();
+    assert!(out.status.success());
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        stdout.contains("  [alpha] s:"),
+        "claude-code skill must appear in tokens; got:\n{stdout}"
+    );
+    let opencode_section = stdout
+        .split("opencode (opencode):")
+        .nth(1)
+        .expect("opencode section")
+        .split("\n\n")
+        .next()
+        .unwrap();
+    assert!(
+        !opencode_section.contains("[alpha]"),
+        "pending opencode artifacts must not appear in tokens; got:\n{opencode_section}"
+    );
 }

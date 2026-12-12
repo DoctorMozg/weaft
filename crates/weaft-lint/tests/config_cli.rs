@@ -350,38 +350,64 @@ fn path_ignore_wins_over_a_level_for_only_its_prefix() {
         ("legacy/.claude/skills/x/SKILL.md", INVALID_FRONTMATTER),
         ("legacy-new/.claude/skills/x/SKILL.md", INVALID_FRONTMATTER),
     ]);
-    tree.file(
-        "weaft-lint.toml",
-        "version = 1\n[rules]\nWLS004 = \"error\"\n[ignore]\n\"legacy/\" = [\"WLS\"]\n",
-    );
+    for prefix in ["legacy/", "legacy", "legacy/.claude/skills/x/SKILL.md"] {
+        tree.file(
+            "weaft-lint.toml",
+            format!(
+                "version = 1\n[rules]\nWLS004 = \"error\"\n[ignore]\n\"{prefix}\" = [\"WLS\"]\n"
+            ),
+        );
 
-    tree.cmd()
-        .assert()
-        .code(1)
-        .stdout(predicate::str::contains(YAML_ERROR).count(1))
-        .stdout(predicate::str::contains(
-            "  --> legacy-new/.claude/skills/x/SKILL.md:",
-        ))
-        .stdout(predicate::str::contains("  --> legacy/.claude/skills/x/SKILL.md:").not())
-        .stdout(predicate::str::ends_with(
-            "1 error, 0 warnings in 2 files\n",
-        ));
+        tree.cmd()
+            .assert()
+            .code(1)
+            .stdout(predicate::str::contains(YAML_ERROR).count(1))
+            .stdout(predicate::str::contains(
+                "  --> legacy-new/.claude/skills/x/SKILL.md:",
+            ))
+            .stdout(predicate::str::contains("  --> legacy/.claude/skills/x/SKILL.md:").not())
+            .stdout(predicate::str::ends_with(
+                "1 error, 0 warnings in 2 files\n",
+            ));
+    }
 }
 
 #[test]
 fn exclude_prunes_the_walk_even_inside_host_directories() {
-    let tree = checkout(&[("legacy-new/AGENTS.md", "# Instructions\n")]);
+    let tree = checkout(&[
+        ("legacy-new/AGENTS.md", "# Instructions\n"),
+        (".claude/agents/dev.md", "# Agent\n"),
+        (".claude/agents/dev-ops/agent.md", "# Agent\n"),
+    ]);
     tree.file("legacy/AGENTS.md", [0xff]);
     tree.file(".claude/skills/legacy/SKILL.md", [0xff]);
+    tree.file(".claude/agents/dev/agent.md", [0xff]);
     tree.file(
         "weaft-lint.toml",
-        "version = 1\nexclude = [\"legacy/\", \".claude/skills/legacy/\"]\n",
+        "version = 1\nexclude = [\"legacy\", \".claude/skills/legacy/\", \".claude/agents/dev\"]\n",
     );
 
     tree.cmd()
         .assert()
         .success()
-        .stdout("1 file checked, no issues\n");
+        .stdout("3 files checked, no issues\n");
+}
+
+#[test]
+fn empty_path_prefixes_fail_configuration() {
+    let tree = checkout(&[(AGENT, INVALID_FRONTMATTER)]);
+    for (section, config) in [
+        ("exclude", "version = 1\nexclude = [\"\"]\n"),
+        ("ignore", "version = 1\n[ignore]\n\"\" = [\"WLS\"]\n"),
+    ] {
+        tree.file("weaft-lint.toml", config);
+        tree.cmd()
+            .assert()
+            .code(2)
+            .stderr(predicate::str::contains(format!(
+                "weaft-lint.toml: {section} contains an empty path prefix"
+            )));
+    }
 }
 
 #[test]

@@ -114,6 +114,9 @@ impl ConfigFile {
         if let Some(profile) = self.profiles.first() {
             return Err(invalid_config(&format!("unknown profile `{profile}`")));
         }
+        if config.exclude.iter().any(String::is_empty) {
+            return Err(invalid_config("exclude contains an empty path prefix"));
+        }
 
         let mut notices = Vec::new();
         config.hosts = self
@@ -123,12 +126,22 @@ impl ConfigFile {
         config.levels = resolve_levels(self.rules)?;
         record_issues(config.levels.issues(), &mut notices)?;
         for (prefix, selectors) in self.ignore {
+            if prefix.is_empty() {
+                return Err(invalid_config("ignore contains an empty path prefix"));
+            }
             let set = rules::resolve_set(rules::all(), Owner::WeaftLint, &[], &selectors);
             record_issues(set.issues(), &mut notices)?;
             config.ignores.push((prefix, set));
         }
         Ok((config, notices))
     }
+}
+
+/// Keep configured paths from matching sibling names that share the same initial letters.
+pub(crate) fn path_prefix_matches(path: &str, prefix: &str) -> bool {
+    path.strip_prefix(prefix).is_some_and(|rest| {
+        !prefix.is_empty() && (rest.is_empty() || prefix.ends_with('/') || rest.starts_with('/'))
+    })
 }
 
 /// Resolve hosts through the adapter and report a deprecated spelling when one was used.

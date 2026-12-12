@@ -169,11 +169,9 @@ fn apply_config(context: &Context, findings: &mut Vec<Finding>) {
             Some(Level::Error) => finding.severity = Severity::Error,
             None => {},
         }
-        !context
-            .config
-            .ignores
-            .iter()
-            .any(|(prefix, set)| finding.path.starts_with(prefix) && set.contains(rule))
+        !context.config.ignores.iter().any(|(prefix, set)| {
+            config::path_prefix_matches(&finding.path, prefix) && set.contains(rule)
+        })
     });
 }
 

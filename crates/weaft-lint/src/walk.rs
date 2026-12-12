@@ -6,6 +6,7 @@ use std::fs::{self, DirEntry, FileType};
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
+use crate::config::path_prefix_matches;
 use crate::context::CheckedFile;
 use crate::discovery::{Entry, FileKind, TABLE, classify};
 use crate::run::ToolError;
@@ -278,7 +279,9 @@ impl Scan<'_> {
             if !rel.is_empty() {
                 rel.push('/');
             }
-            self.exclude.iter().any(|prefix| rel.starts_with(prefix))
+            self.exclude
+                .iter()
+                .any(|prefix| path_prefix_matches(&rel, prefix))
         })
     }
 
@@ -292,7 +295,10 @@ impl Scan<'_> {
         let relative = relative_path(self.root, &abs)?;
         let rel = slash_path(&relative);
         if !matches!(input, InputFile::Explicit)
-            && self.exclude.iter().any(|prefix| rel.starts_with(prefix))
+            && self
+                .exclude
+                .iter()
+                .any(|prefix| path_prefix_matches(&rel, prefix))
         {
             return Ok(());
         }

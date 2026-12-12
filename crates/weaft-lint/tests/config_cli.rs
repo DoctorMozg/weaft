@@ -150,7 +150,7 @@ fn invalid_config_values_exit_two_and_name_the_problem() {
         ("hosts = [\"nope\"]", "nope"),
         ("hosts = [\"antigravity\"]", "antigravity"),
         ("profiles = [\"nope\"]", "nope"),
-        ("profiles = [\"portable\"]", "portable"),
+        ("profiles = [\"PORTABLE\"]", "PORTABLE"),
         ("unexpected_key = true", "unexpected_key"),
         ("[rules]\nWLS004 = \"fatal\"", "fatal"),
     ] {
@@ -376,8 +376,14 @@ fn path_ignore_wins_over_a_level_for_only_its_prefix() {
 fn exclude_prunes_the_walk_even_inside_host_directories() {
     let tree = checkout(&[
         ("legacy-new/AGENTS.md", "# Instructions\n"),
-        (".claude/agents/dev.md", "# Agent\n"),
-        (".claude/agents/dev-ops/agent.md", "# Agent\n"),
+        (
+            ".claude/agents/dev.md",
+            "---\nname: dev\ndescription: Development agent\n---\n# Agent\n",
+        ),
+        (
+            ".claude/agents/dev-ops/agent.md",
+            "---\nname: dev-ops\ndescription: Operations agent\n---\n# Agent\n",
+        ),
     ]);
     tree.file("legacy/AGENTS.md", [0xff]);
     tree.file(".claude/skills/legacy/SKILL.md", [0xff]);

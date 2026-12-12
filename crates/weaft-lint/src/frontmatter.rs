@@ -26,10 +26,6 @@ pub struct ParseError {
 
 impl Frontmatter {
     /// Find a plain or quoted top-level key on a single line.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "schema rules report locations by key")
-    )]
     pub fn key_line(&self, key: &str) -> Option<usize> {
         let mapping = self.mapping.as_ref()?;
         if !mapping.contains_key(key) {

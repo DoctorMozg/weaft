@@ -601,6 +601,7 @@ mod tests {
         Options {
             paths: paths.iter().map(PathBuf::from).collect(),
             root: None,
+            profiles: Vec::new(),
             allow_empty: false,
             strict: false,
         }
@@ -611,8 +612,16 @@ mod tests {
         let tree = Tree::new();
         tree.git_dir(".");
         tree.file(".gitignore", ".claude/\n");
-        for (path, _, _, _) in FIXTURES.iter().rev() {
-            tree.file(path, BODY);
+        for (path, kind, _, _) in FIXTURES.iter().rev() {
+            let contents = if *kind == FileKind::ClaudeSubagent {
+                concat!(
+                    "---\nname: inventory\ndescription: Inventory fixture\n---\n",
+                    "Fixture contents\n"
+                )
+            } else {
+                BODY
+            };
+            tree.file(path, contents);
             for excluded in [".git", "node_modules", "target", "vendor", ".venv", "dist"] {
                 tree.file(&format!("{excluded}/{path}"), BODY);
             }
@@ -626,7 +635,15 @@ mod tests {
         for cwd in [tree.path().to_path_buf(), tree.path().join("some/dir")] {
             let result = execute(&options(&[]), &cwd).unwrap();
             assert_eq!(result.files_checked, expected);
-            assert!(result.findings.is_empty());
+            let [root, nested] = result.findings.as_slice() else {
+                panic!("expected exactly two OpenCode instruction shadowing findings");
+            };
+            for (finding, path) in [(root, "CLAUDE.md"), (nested, "pkg/CLAUDE.md")] {
+                assert_eq!(finding.rule(), &crate::hosts::rules::WLX004);
+                assert_eq!(finding.severity, crate::finding::Severity::Warning);
+                assert_eq!(finding.host, Some("opencode"));
+                assert_eq!(finding.path, path);
+            }
             assert!(result.skipped.is_empty());
         }
     }
@@ -831,7 +848,7 @@ mod tests {
                 .find(|candidate| candidate.rel == file)
                 .unwrap();
             assert_eq!(memory.kind, FileKind::ClaudeMemory);
-            assert!(!ctx.host_reads("opencode", memory));
+            assert!(ctx.host_reads("opencode", memory));
         }
     }
 

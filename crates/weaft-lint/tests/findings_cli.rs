@@ -139,7 +139,7 @@ fn malformed_instruction_files_and_agent_skill_report_yaml_findings() {
 }
 
 #[test]
-fn explicit_prompt_with_malformed_yaml_is_checked_without_yaml_findings() {
+fn malformed_prompt_uses_its_own_yaml_finding() {
     let tree = Tree::new();
     tree.git_dir(".");
     tree.file("prompt.md", INVALID_FRONTMATTER);
@@ -147,8 +147,10 @@ fn explicit_prompt_with_malformed_yaml_is_checked_without_yaml_findings() {
     tree.cmd()
         .args(["--strict", "prompt.md"])
         .assert()
-        .success()
-        .stdout("1 file checked, no issues\n");
+        .code(1)
+        .stdout(predicate::str::contains("error[WLM001 prompt-frontmatter-parse]: ").count(1))
+        .stdout(predicate::str::contains("  --> prompt.md:4:6\n"))
+        .stdout(predicate::str::contains("WLS004").not());
 }
 
 #[test]

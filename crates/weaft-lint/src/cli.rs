@@ -29,6 +29,10 @@ pub struct Args {
     #[arg(long, value_name = "DIR")]
     pub root: Option<PathBuf>,
 
+    /// Enable a lint profile (portable). May be repeated.
+    #[arg(long = "profile", value_name = "ID")]
+    pub profiles: Vec<String>,
+
     /// Succeed when the scan finds no files.
     #[arg(long)]
     pub allow_empty: bool,

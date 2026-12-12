@@ -211,6 +211,10 @@ declare_rules! {
     WLS003, "missing-skill-md", Schema, Weaft, Status::Live, false, false;
     WLS004, "yaml-parse", Schema, WeaftLint, Status::Live, true, true;
     WLS005, "codex-config-invalid", Schema, WeaftLint, Status::Live, true, true;
+    WLS006, "required-frontmatter", Schema, WeaftLint, Status::Live, true, true;
+    WLS007, "agent-name-format", Schema, WeaftLint, Status::Live, true, true;
+    WLS008, "invalid-enum-value", Schema, WeaftLint, Status::Live, true, true;
+    WLS009, "description-listing-cap", Schema, WeaftLint, Status::Live, true, true;
     WLX001, "duplicate-name", Conflict, Weaft, Status::Live, false, false;
     WLX002, "duplicate-skill", Conflict, Weaft, Status::Live, false, true;
     WLX003, "same-name-subagent", Conflict, WeaftLint, Status::Live, true, true;
@@ -230,6 +234,15 @@ declare_rules! {
     WLP006, "manifest-value", Plugin, Weaft, Status::Live, false, false;
     WLP007, "marketplace", Plugin, Weaft, Status::Live, false, false;
     WLP008, "shape-changed", Plugin, Weaft, Status::Live, true, false;
+    WLA001, "portable-unknown-key", AgentSkills, WeaftLint, Status::Live, true, true;
+    WLA002, "portable-required", AgentSkills, WeaftLint, Status::Live, true, true;
+    WLA003, "portable-name-format", AgentSkills, WeaftLint, Status::Live, true, true;
+    WLA004, "portable-name-dir-mismatch", AgentSkills, WeaftLint, Status::Live, true, true;
+    WLA005, "portable-description-length", AgentSkills, WeaftLint, Status::Live, true, true;
+    WLA006, "portable-compatibility-length", AgentSkills, WeaftLint, Status::Live, true, true;
+    WLA007, "portable-yaml-parse", AgentSkills, WeaftLint, Status::Live, true, true;
+    WLM001, "prompt-frontmatter-parse", Prompt, WeaftLint, Status::Live, true, true;
+    WLM002, "prompt-size", Prompt, WeaftLint, Status::Live, true, true;
 }
 
 /// Looks up an exact ID, including retired IDs and redirects.
@@ -605,7 +618,7 @@ mod tests {
             assert_eq!(by_code(rule.code()), Some(*rule));
             assert!(rule.is_live());
         }
-        assert_eq!(all().len(), 38);
+        assert_eq!(all().len(), 51);
         assert_eq!(WLC003.to_string(), "WLC003 field-not-represented");
         assert!(!names.contains("asset-unsupported-by-target"));
         assert!(!names.contains("subagent-unsupported-by-target"));

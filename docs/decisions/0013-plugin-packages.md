@@ -692,3 +692,69 @@ sites); `Cargo.toml` `[features]` in the three crates (item 13).
   (10, 4, 5, 3, 1 Critical); iteration 6 PASS (0 Critical). Four iteration-6 Nits applied
   after the pass without re-review. Cross-family critic not run.
 - **Human sign-off**: drmozg, 2026-12-10 (all [proposed] items approved).
+
+---
+
+## Amendment (2026-12-12)
+
+<!-- mz-gov:agdr-amendment start -->
+agdr_id: agdr-adr-0013-amendment-2026-12-12
+timestamp: 2026-12-12T23:57:18Z
+agent: orch-unit-U1c_Plugin_Gate_Docs
+model: gemini-4-neon
+trigger: orchestrate-unit (2026_12_13_orchestrate_finalize_adr_gates / U1c_Plugin_Gate_Docs)
+status: proposed
+human_signoff: PENDING — requires drmozg approval at PR review
+<!-- mz-gov:agdr-amendment end -->
+
+> **Human sign-off:** `PENDING — requires drmozg approval at PR review`
+
+### 1. Flat `{{ plugin.* }}` disposition (amends ADR-0012 item 8)
+
+`{{ plugin.* }}` (`plugin.name`, `plugin.description`, `plugin.version`) remains collection-only
+(available inside plugin units when `plugins_dir:` is set). Flat projects without `plugins_dir:`
+do not expose `plugin` in template context, keeping flat template context and snapshots
+byte-identical under ADR-0009.
+
+### 2. Live host verification (`claude 2.1.345`, `codex 0.173.0`)
+
+End-to-end verification of `examples/plugin-collection` in isolated environments (`2026-12-12T23:39:46Z`)
+passed on both locally available CLIs:
+
+- **Claude Code (`claude 2.1.345`):** `claude plugin validate` passed on `greeter`,
+  `reviewer-kit`, and the `dist/claude-code` marketplace root. `claude plugin marketplace add`
+  and `claude plugin install` installed both plugins, registering skills and agents under
+  `<plugin>:` prefixes (`greeter:greet`, `reviewer-kit:review-checklist`,
+  `reviewer-kit:code-reviewer`) and the MCP server as `plugin:greeter:fs` (live MCP connection
+  requires an interactive trusted session).
+- **Codex CLI (`codex 0.173.0`):**
+  - **Marketplace index:** `.agents/plugins/marketplace.json` is accepted without `policy` or
+    `category` fields (Codex defaults `installPolicy: "AVAILABLE"` and
+    `authPolicy: "ON_INSTALL"`).
+  - **Manifest path amended (items 3 & 10):** Codex `0.173.0` ignores root `plugin.json` (failing
+    install with `missing plugin.json` when `version` is omitted from `marketplace.json`, or
+    synthesizing a minimal manifest that drops `author`, `license`, `keywords`, `homepage`, and
+    `repository`). Codex's package manifest path is updated from root `plugin.json` to
+    **`.codex-plugin/plugin.json`**, where all 8 weaft manifest fields are read and cached
+    verbatim.
+  - **Local-path version bump:** Bumping `greeter` from `1.0.0` to `1.0.1` and re-running
+    `codex plugin add greeter@weaft-examples` replaced the version-keyed cache directory
+    (`$CODEX_HOME/plugins/cache/weaft-examples/greeter/1.0.1`) and loaded the updated skill body.
+  - **Namespace probe (item 2):** Two hand-written Codex plugins (`alpha` and `beta`), each
+    defining a skill named `ping`, proved **`codex_skills_namespaced: true`** with observed
+    runtime invocation form **`$<plugin>:<skill>`** (`$alpha:ping` and `$beta:ping` each
+    injected only their own plugin's `SKILL.md` body while bare `$ping` injected neither).
+    Codex's skill plugin-scope cell is updated from `namespaced: false` to `namespaced: true`.
+- **Cursor:** No local `cursor` CLI is installed on the verification host; Cursor
+  team-marketplace import (`dist/cursor/.cursor-plugin/marketplace.json`) remains a manual
+  per-release checklist step.
+
+### 3. Gate lift (item 13)
+
+The plugin-package release gate is lifted:
+
+- Removed the `unstable-plugin-packages` Cargo feature across the workspace.
+- Removed the `PLUGIN_PACKAGES` gate constant and `weaft::plugin::unavailable` parse error.
+- Removed `#[non_exhaustive]` from `PluginDisposition`, `PluginCell`, and `PackageSpec`.
+- `opencode` plugin-scope cells remain `Drop` (`weaft::plugin::opencode_pending`) until their
+  separate cell turn-on amendment.

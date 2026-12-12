@@ -20,8 +20,6 @@ cargo build                                   # build the workspace
 cargo test                                    # unit + snapshot + CLI integration tests
 cargo test -p weaft-cli safe_deleter_cursor   # run a single test by name
 cargo clippy --all-targets -- -D warnings     # lint (CI-equivalent; must be clean)
-cargo clippy --all-targets --features weaft-cli/unstable-plugin-packages -- -D warnings
-cargo test --features weaft-cli/unstable-plugin-packages
 cargo fmt --check                             # formatting gate (run `cargo fmt` to fix)
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps  # docs gate
 
@@ -104,9 +102,8 @@ matrix as data.
   - `pipeline/`: `resolve` (disposition per artifact × host, switched by `Scope::Project` vs
     `Scope::Package`), `map` (canonical fields → host-keyed fields via `field_map` +
     `FieldTransformSet`), and `emit` (path from the layout template).
-  - `plugin/`: collection discovery, `plugin.yaml` merge and plugin diagnostics behind
-    `unstable-plugin-packages`; `Unit` borrows project-level or per-plugin state for lint and
-    compilation.
+  - `plugin/`: collection discovery, `plugin.yaml` merge and plugin diagnostics; `Unit` borrows
+    project-level or per-plugin state for lint and compilation.
   - `lint/`: passes aggregated by `run()`: `required`, `targets`, `unused`, `budget`,
     `layout`, `ask_user`, `tools`. Findings carry `WL` rule IDs through typed `&'static Rule`
     handles from `crates/weaft-hosts/src/rules.rs`. `--strict` upgrades warnings according to

@@ -1,6 +1,7 @@
 //! `weaft preview` — render artifacts for one target and print to stdout (no files).
 
-use super::build::{compile_target, merge_and_check, resolve_params, select_targets};
+use super::build::{merge_and_check, resolve_params, select_targets};
+use super::pipeline::compile_target;
 use super::report;
 use std::path::Path;
 use std::process::ExitCode;

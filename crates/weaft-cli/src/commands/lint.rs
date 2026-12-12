@@ -6,7 +6,8 @@
 //! enforced here by driving the real merge stage without writing any files. This guarantees `lint`
 //! and `build` agree on the byte cap because they exercise one code path, not two.
 
-use super::build::{compile_target, merge_and_check, project_targets};
+use super::build::{merge_and_check, project_targets};
+use super::pipeline::compile_target;
 use super::report;
 use std::path::Path;
 use std::process::ExitCode;

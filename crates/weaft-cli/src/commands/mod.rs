@@ -3,6 +3,7 @@
 pub mod build;
 pub mod init;
 pub mod lint;
+pub mod pipeline;
 pub mod preview;
 pub mod targets;
 pub mod tokens;

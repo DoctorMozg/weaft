@@ -7,3 +7,4 @@
 - [Plugin packages](./plugin-packages.md)
 - [Lint configuration](./lint-config.md)
 - [Lint rules](./lint-rules.md)
+- [Linter comparison (agnix)](./lint-agnix-comparison.md)

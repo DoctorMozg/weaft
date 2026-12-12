@@ -79,7 +79,7 @@ fn check_host_fields(
                 host.id
             ),
         )
-        .with_artifact(artifact.frontmatter.name.clone());
+        .with_artifact(artifact.kind, &artifact.frontmatter.name);
 
         if artifact.kind == ArtifactKind::Subagent && matches!(key, "readonly" | "tools") {
             finding = finding.with_help(restriction_help(artifact, cell, key));
@@ -147,7 +147,8 @@ fn check_claude_readonly(artifact: &Artifact, findings: &mut Vec<Diagnostic>) {
     }
 
     let finding = |detail| {
-        Diagnostic::warning(&WLC004, detail).with_artifact(artifact.frontmatter.name.clone())
+        Diagnostic::warning(&WLC004, detail)
+            .with_artifact(artifact.kind, &artifact.frontmatter.name)
     };
     let Some(tools) = fields.get("tools").filter(|value| !value.is_null()) else {
         findings.push(finding(

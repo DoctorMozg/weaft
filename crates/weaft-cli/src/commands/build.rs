@@ -207,7 +207,7 @@ fn drop_warning(artifact: &weaft_core::ir::Artifact, host_id: &str) -> Diagnosti
             artifact.frontmatter.name,
         ),
     )
-    .with_artifact(artifact.frontmatter.name.clone())
+    .with_artifact(artifact.kind, &artifact.frontmatter.name)
 }
 
 /// The merge stage — deterministic concatenation + hard-byte enforcement.
@@ -303,7 +303,7 @@ fn check_hard_bytes(
             "trim the merged output: `{host_id}` silently truncates this file past {} bytes ({})",
             violation.limit, violation.source
         ))
-        .with_artifact(path.to_string()),
+        .with_location(path),
     );
 }
 

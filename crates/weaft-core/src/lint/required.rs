@@ -48,7 +48,7 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
                         artifact.frontmatter.name,
                     ),
                 )
-                .with_artifact(artifact.frontmatter.name.clone())
+                .with_artifact(artifact.kind, &artifact.frontmatter.name)
                 .with_help(format!("first declaration at {first_path}")),
             );
         } else {
@@ -97,7 +97,7 @@ fn check_name_format(artifact: &Artifact, out: &mut Vec<Diagnostic>) {
                     artifact.kind.serde_name(),
                 ),
             )
-            .with_artifact(artifact.source_path.display().to_string())
+            .with_location(artifact.source_path.display().to_string())
             .with_help(
                 "names must match [a-z0-9][a-z0-9._-]* (lowercase, no spaces or path separators)",
             ),
@@ -112,13 +112,13 @@ fn check_prose(artifact: &Artifact, out: &mut Vec<Diagnostic>) {
     if artifact.frontmatter.name.trim().is_empty() {
         out.push(
             Diagnostic::error(&rules::WLS001, format!("{kind} `name` is empty"))
-                .with_artifact(artifact.source_path.display().to_string()),
+                .with_location(artifact.source_path.display().to_string()),
         );
     }
     if artifact.frontmatter.description.trim().is_empty() {
         out.push(
             Diagnostic::error(&rules::WLS001, format!("{kind} `description` is empty"))
-                .with_artifact(artifact.frontmatter.name.clone())
+                .with_artifact(artifact.kind, &artifact.frontmatter.name)
                 .with_help("a description is required so hosts can route to the artifact"),
         );
     }
@@ -166,6 +166,7 @@ mod kind_aware_required_tests {
                 mcp_servers: BTreeMap::new(),
                 ignore: Vec::new(),
                 plugin: None,
+                lint: None,
             },
             artifacts,
             root: PathBuf::from("/weaft-nonexistent-root"),
@@ -178,7 +179,11 @@ mod kind_aware_required_tests {
             .iter()
             .filter(|d| d.rule() == &rules::WLS001 && d.is_error())
             .filter(|d| {
-                d.artifact.as_deref().is_some_and(|a| a.contains(name)) || d.message.contains(name)
+                d.artifact.as_ref().is_some_and(|a| a.name == name)
+                    || d.location
+                        .as_deref()
+                        .is_some_and(|path| path.contains(name))
+                    || d.message.contains(name)
             })
             .map(|d| d.message.as_str())
             .collect()
@@ -265,6 +270,7 @@ mod duplicate_name_tests {
                 mcp_servers: BTreeMap::new(),
                 ignore: Vec::new(),
                 plugin: None,
+                lint: None,
             },
             artifacts,
             root: PathBuf::from("/weaft-nonexistent-root"),
@@ -353,6 +359,7 @@ mod name_format_tests {
                 mcp_servers: BTreeMap::new(),
                 ignore: Vec::new(),
                 plugin: None,
+                lint: None,
             },
             artifacts,
             root: PathBuf::from("/weaft-nonexistent-root"),

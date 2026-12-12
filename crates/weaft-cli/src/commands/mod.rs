@@ -39,13 +39,9 @@ pub fn report(diags: &[Diagnostic]) -> DiagTally {
             Severity::Error => tally.errors += 1,
             Severity::Warning => tally.warnings += 1,
         }
-        let artifact = d
-            .artifact
-            .as_deref()
-            .map(|a| format!(" ({a})"))
-            .unwrap_or_default();
+        let context = d.display_context();
         eprintln!(
-            "{}[{}]: {}{artifact}",
+            "{}[{}]: {}{context}",
             d.severity.label(),
             d.rule(),
             d.message

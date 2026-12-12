@@ -20,6 +20,8 @@ cargo build                                   # build the workspace
 cargo test                                    # unit + snapshot + CLI integration tests
 cargo test -p weaft-cli safe_deleter_cursor   # run a single test by name
 cargo clippy --all-targets -- -D warnings     # lint (CI-equivalent; must be clean)
+cargo clippy --all-targets --features weaft-cli/unstable-plugin-packages -- -D warnings
+cargo test --features weaft-cli/unstable-plugin-packages
 cargo fmt --check                             # formatting gate (run `cargo fmt` to fix)
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps  # docs gate
 
@@ -99,9 +101,12 @@ matrix as data.
     directory skill's loader root is its own directory (`phases/…` includes); `fragments/`
     resolves from the project root. The `ask` macro (`templates/ask.j2`) is auto-imported
     into skills and subagents.
-  - `pipeline/`: `resolve` (disposition per artifact × host), `map` (canonical fields →
-    host-keyed fields via `field_map` + `FieldTransformSet`), and `emit` (path from the
-    layout template).
+  - `pipeline/`: `resolve` (disposition per artifact × host, switched by `Scope::Project` vs
+    `Scope::Package`), `map` (canonical fields → host-keyed fields via `field_map` +
+    `FieldTransformSet`), and `emit` (path from the layout template).
+  - `plugin/`: collection discovery, `plugin.yaml` merge and plugin diagnostics behind
+    `unstable-plugin-packages`; `Unit` borrows project-level or per-plugin state for lint and
+    compilation.
   - `lint/`: passes aggregated by `run()`: `required`, `targets`, `unused`, `budget`,
     `layout`, `ask_user`, `tools`. Findings carry `WL` rule IDs through typed `&'static Rule`
     handles from `crates/weaft-hosts/src/rules.rs`. `--strict` upgrades warnings according to
@@ -133,10 +138,11 @@ matrix as data.
 
 ### Extending
 
-- **New host**: add a `HostCapabilities` const with all nine `kinds` cells and its
-  `by_id`/`all` arms in `crates/weaft-hosts/src/capability.rs`. Implement `Target` in `weaft-targets` and
-  register it at the same position in `target_by_id`/`all_targets`
-  (`tests/registry_consistency.rs` fails on order drift).
+- **New host**: add a `HostCapabilities` const with all nine `kinds` cells (including each
+  kind's plugin-scope cell and `HostCapabilities.package`) and its `by_id`/`all` arms in
+  `crates/weaft-hosts/src/capability.rs`. Implement `Target` (and override `package_files` if the
+  host emits manifests or marketplace indexes) in `weaft-targets` and register it at the same
+  position in `target_by_id`/`all_targets` (`tests/registry_consistency.rs` fails on order drift).
   Update the linter's discovery table in `crates/weaft-lint/src/discovery.rs` and its
   selectable host list in `crates/weaft-lint/src/hosts.rs`.
 - **Host format detail**: prefer data (a `field_map` entry or a layout template). Use a

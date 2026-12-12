@@ -1,0 +1,154 @@
+# Plugin packages (unstable)
+
+A weaft project becomes a **plugin collection** when `weaft.yaml` sets `plugins_dir:`. Each
+subdirectory under `plugins_dir` compiles to a per-host plugin package under
+`dist/<host>/plugins/<plugin>/`, alongside a host-specific manifest and one marketplace index per
+host.
+
+This feature is behind the `unstable-plugin-packages` Cargo feature
+([ADR-0012](../decisions/0012-plugin-collections.md),
+[ADR-0013](../decisions/0013-plugin-packages.md)). Default builds reject any `weaft.yaml` that
+declares `plugins_dir:` with `weaft::plugin::unavailable`, leaving flat projects unchanged.
+
+Build a collection from source with:
+
+```bash
+cargo run -p weaft-cli --features unstable-plugin-packages -- \
+  build --manifest-path examples/plugin-collection
+```
+
+## Directory layout
+
+```text
+my-collection/
+├── weaft.yaml            # project metadata, plugins_dir:, marketplace:, shared params/settings/mcp_servers
+├── fragments/            # shared Jinja partials ({% include "fragments/..." %})
+└── plugins/
+    ├── greeter/
+    │   ├── plugin.yaml   # optional per-plugin metadata and config overrides
+    │   ├── skills/
+    │   └── assets/
+    └── reviewer-kit/
+        ├── plugin.yaml
+        ├── agents/
+        ├── skills/
+        └── instructions/
+```
+
+Rules for the collection tree:
+
+- **`plugins_dir`** must be a relative path inside the project root (no absolute paths, no `.` or
+  `..`, not `fragments`, `assets`, or a kind folder, and not resolving to or outside the root).
+- **No root source folders.** Once `plugins_dir:` is set, root `skills/`, `agents/`,
+  `instructions/`, `commands/`, `hooks/`, and `assets/` are rejected (`weaft::plugin::root_sources`).
+  Shared `fragments/` stay at the project root.
+- **Plugin discovery.** Direct subdirectories of `plugins_dir` that contain `plugin.yaml` or at
+  least one kind folder (`skills/`, `agents/`, `instructions/`, `commands/`, `hooks/`) load as
+  plugins. Other subdirectories (including `assets/`-only directories and symlinks) warn
+  `WLP009` (`skipped-dir`) and are skipped. Direct files under `plugins_dir` are ignored.
+- **Plugin names.** Every plugin directory name must be kebab-case (`^[a-z0-9]+(-[a-z0-9]+)*$`)
+  and must not start with `claude-` or `anthropic-`.
+- **Singletons.** `settings` and `ignore` stay project-level in `weaft.yaml`. Plugin Markdown
+  files cannot declare manifest-only kinds (`settings`, `mcp_server`, `plugin`, `ignore`).
+- **Template context.** Inside plugin units, templates see `{{ plugin.name }}`,
+  `{{ plugin.description }}`, and `{{ plugin.version }}`. Flat projects keep their existing
+  context and do not expose `plugin`.
+
+## `plugin.yaml`
+
+All keys are optional; unknown keys (including `name` and `settings`) are rejected.
+
+| Key | Type | Notes |
+| --- | --- | --- |
+| `description` | string | Package description (required by Codex) |
+| `version` | string | Semver `MAJOR.MINOR.PATCH` with optional `-pre`/`+build` (required by Codex) |
+| `author` | `{ name, email?, url? }` | Author metadata (required by Codex; Cursor omits `author.url`) |
+| `homepage` | string | URL with scheme (`https://...`) |
+| `repository` | string | URL with scheme |
+| `license` | string | License identifier |
+| `keywords` | list of strings | Omitted from emitted manifests when empty |
+| `targets` | `{ supported: [...] }` | Narrows the project's effective hosts |
+| `parameters` | map | Extends or narrows project parameters |
+| `mcp_servers` | map | Replaces project `mcp_servers` wholesale when present |
+
+Merge semantics against `weaft.yaml`:
+
+- **`targets`:** `targets` absent, `targets: {}`, or `targets: { supported: [] }` inherit the
+  project's effective host list. A non-empty list narrows that list, preserving project order. Any
+  host ID outside the project's effective hosts (including unknown IDs) is a parse error.
+- **`parameters`:** New parameter names are added. Existing names must keep the same `type`
+  (changing type is a parse error). Omitting `default` or `description` — or setting either to
+  `null` — inherits the project value; a non-null value overrides it.
+- **`mcp_servers`:** Absent inherits the project's `mcp_servers`. Present replaces them wholesale
+  (`mcp_servers: {}` clears them so the plugin emits no `.mcp.json`).
+
+## Marketplace index and `--plugin`
+
+Hosts that publish a marketplace index require a top-level `marketplace:` block in `weaft.yaml`
+whenever at least one package for that host is non-empty:
+
+```yaml
+marketplace:
+  name: my-marketplace    # kebab-case
+  owner:
+    name: my-org
+    email: ops@example.com  # optional
+```
+
+`build`, `preview`, `tokens`, and `lint` accept repeatable `--plugin <name>` flags in feature
+builds:
+
+- Merged project-level files (`CLAUDE.md`, `AGENTS.md`) stay complete and fence each plugin's
+  sections with `<!-- weaft:plugin <name> -->` / `<!-- weaft:end plugin -->`.
+- Non-merged artifacts of excluded plugins are skipped without rendering, and excluded plugins'
+  parameter types are not coerced.
+- Marketplace indexes are omitted under `--plugin` with a `WLP013` (`index-skipped`) warning per
+  index host, because a filtered build does not contain the other packages.
+- Cross-plugin collision checks still see the full collection inventory so `--plugin` cannot hide
+  a clash.
+- `--sourcemap` cannot be combined with `--plugin`.
+
+## Per-host package output
+
+| Host | Manifest | Marketplace index | Package kinds | Project-scope kinds | Namespaced |
+| --- | --- | --- | --- | --- | --- |
+| `claude-code` | `.claude-plugin/plugin.json` | `.claude-plugin/marketplace.json` | `skill`, `subagent`, `mcp_server` | `instruction`, `settings` | yes |
+| `cursor` | `.cursor-plugin/plugin.json` | `.cursor-plugin/marketplace.json` | `skill`, `subagent` | — | no |
+| `codex` | `plugin.json` | `.agents/plugins/marketplace.json` | `skill` | `instruction`, `subagent` | no |
+| `agents-md` | — | — | — | `instruction`, `skill` | — |
+| `opencode` | *(pending)* | — | `skill`, `subagent` *(pending)* | — | — |
+| `antigravity` | — | — | — | — | — |
+
+A package is non-empty only when it contains at least one package-scoped or inlined artifact. A
+plugin that emits only project-scope files on a host (for example a Codex subagent-only plugin)
+gets no manifest, no index entry, and no manifest metadata validation on that host.
+
+## Warnings and errors
+
+Plugin diagnostics use `WLP` rule IDs (see [Lint rules](./lint-rules.md)):
+
+- **Write-blocking errors** (`WLP002 clash`, `WLP005 manifest-field`, `WLP006 manifest-value`,
+  `WLP007 marketplace`, `WLP015 duplicate`): any `WLP` error withholds the affected host's files
+  and assets in `build` (and prints nothing for that host in `preview`), while clean hosts still
+  write and the command exits 1. Within-plugin logical duplicates fail before any host writes.
+- **Placement warnings:** `WLP001` (`outside-package`) flags project-scope files emitted outside
+  packages on package hosts; `WLP004` (`opencode-pending`) flags opencode artifacts held until
+  opencode tags its plugin API; `WLP014` (`inline-assets`) flags assets on an inlined skill.
+- **Lint advisories:** `WLP010` (`unused-identity`) warns when `weaft.yaml` keeps a root `plugin:`
+  block alongside `plugins_dir:`; `WLP011` (`missing-plugins-dir`) hints when a flat project has
+  no root kind folders but contains a `<dir>/<plugin>/` layout; `WLP003` (`bare-reference`) flags
+  unqualified sibling `/name`, `@name`, and `subagent_type: name` references inside a plugin.
+
+## Migrating a flat project to a collection
+
+1. Create a directory for your plugins (for example `plugins/<name>/`) and set `plugins_dir: plugins`
+   in `weaft.yaml`.
+2. Move root `skills/`, `agents/`, `instructions/`, `commands/`, `hooks/`, and `assets/` into the
+   corresponding plugin subdirectories. Keep `fragments/`, `settings`, `ignore`, and shared
+   `parameters` / `mcp_servers` at the root.
+3. Move per-plugin metadata (`description`, `version`, `author`, `license`, `repository`,
+   `homepage`, `keywords`) into each plugin's `plugin.yaml`, and remove the root `plugin:` block
+   from `weaft.yaml` (otherwise `weaft lint` warns `WLP010`).
+4. Add a `marketplace:` block to `weaft.yaml` if you target `claude-code`, `cursor`, or `codex`.
+5. Run `weaft lint` and qualify any sibling references flagged by `WLP003` (for example
+   `/<plugin>:<skill>` on Claude Code).

@@ -268,6 +268,22 @@ JSON v1 findings carry the rule ID in `rule` and the display name in `name`. Bot
 use the `WL` rule registry. Each rule belongs to one tool. See the
 [generated rule reference](docs/src/lint-rules.md).
 
+## Plugin collections (unstable)
+
+Setting `plugins_dir:` in `weaft.yaml` compiles each subdirectory under it into a per-host plugin
+package (`dist/<host>/plugins/<plugin>/`) with manifests and a marketplace index. The feature is
+gated behind `--features unstable-plugin-packages`; default builds reject `plugins_dir:` so flat
+projects remain unchanged.
+
+```bash
+cargo run -p weaft-cli --features unstable-plugin-packages -- \
+  build --manifest-path examples/plugin-collection
+```
+
+Feature builds also accept `--plugin <name>` on `build`, `preview`, `tokens`, and `lint`. See
+[Plugin packages](docs/src/plugin-packages.md) for the layout, `plugin.yaml` merge rules, and
+per-host package table.
+
 ## Honesty notes
 
 - **Token budgets** (8000 Claude / 6000 Cursor) are weaft's own soft **heuristics**, not
@@ -293,6 +309,8 @@ The full guide is an [mdBook](https://rust-lang.github.io/mdBook/) under
 - [The capability matrix](docs/src/capability-matrix.md) — every `{{ host.* }}` field and how
   targets differ.
 - [Subagents](docs/src/subagents.md) — the tool-allowlist vs. read-only dialects.
+- [Plugin packages](docs/src/plugin-packages.md) — multi-plugin collections behind
+  `unstable-plugin-packages`.
 
 Render it locally with `mdbook serve docs`.
 

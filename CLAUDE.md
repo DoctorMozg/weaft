@@ -43,6 +43,7 @@ Snapshots live in `crates/weaft-cli/tests/snapshots/`.
 
 ```bash
 cargo run -p weaft-cli -- build --manifest-path examples/quickstart
+cargo run -p weaft-lint -- --emitted claude-code dist/claude-code
 diff dist/claude-code/skills/safe-deleter/SKILL.md dist/cursor/rules/safe-deleter.mdc
 diff dist/claude-code/agents/code-reviewer.md      dist/cursor/agents/code-reviewer.md
 ```

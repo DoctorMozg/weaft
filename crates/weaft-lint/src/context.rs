@@ -6,16 +6,22 @@ use std::path::{Path, PathBuf};
 
 use crate::config::Config;
 use crate::discovery::{Entry, FileKind};
+use crate::emitted;
 use crate::finding::Finding;
 use crate::frontmatter::Frontmatter;
 use crate::run::ToolError;
 
-pub(crate) const CODEX_DOC_NAMES: [&str; 2] = ["AGENTS.override.md", "AGENTS.md"];
+pub(crate) const CODEX_DOCS: [(&str, FileKind); 2] = [
+    ("AGENTS.override.md", FileKind::AgentsOverride),
+    ("AGENTS.md", FileKind::AgentsMd),
+];
 
 /// Match installed names without changing other hosts' discovery classifications.
-pub(crate) fn is_codex_doc(path: &Path) -> bool {
-    path.file_name()
-        .is_some_and(|name| CODEX_DOC_NAMES.iter().any(|candidate| name == *candidate))
+pub(crate) fn codex_doc_kind(path: &Path) -> Option<FileKind> {
+    let name = path.file_name()?;
+    CODEX_DOCS
+        .iter()
+        .find_map(|(candidate, kind)| (name == *candidate).then_some(*kind))
 }
 
 /// Keep genuinely unreadable regular files in Codex scope without supplying placeholder text.
@@ -51,7 +57,7 @@ pub struct CheckedFile {
 pub struct Context {
     /// Normalized working directory used to resolve input paths.
     pub cwd: PathBuf,
-    /// Scan and configuration root.
+    /// Scan root, also the bound for emitted Codex chains.
     pub root: PathBuf,
     /// Selected host IDs.
     pub hosts: BTreeSet<&'static str>,
@@ -61,6 +67,8 @@ pub struct Context {
     pub files: Vec<CheckedFile>,
     /// I/O failures that need the Codex chain's candidate and budget decisions.
     pub unreadable_candidates: UnreadableCandidates,
+    /// Extra inventory for scans using the compiler's output layout.
+    pub emitted: Option<emitted::Scope>,
     /// Configuration resolved from the invocation root.
     pub config: Config,
     /// Warnings emitted while resolving configuration.

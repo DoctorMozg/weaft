@@ -2,17 +2,20 @@
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::cli::Args;
-use crate::context::{Context, PendingFallback, UnreadableCandidates, entry_reads, is_codex_doc};
+use crate::context::{
+    CheckedFile, Context, PendingFallback, UnreadableCandidates, codex_doc_kind, entry_reads,
+};
 use crate::discovery::{FileKind, infer_hosts};
 use crate::finding::{Finding, Severity};
 use crate::hosts::resolve_host;
 use crate::hosts::rules::{Level, WLB004, WLX005};
-use crate::{config, frontmatter, rules, walk};
+use crate::{config, emitted, frontmatter, rules, sourcemap, walk};
 
 /// Settings for one invocation.
 pub struct Options {
@@ -48,6 +51,8 @@ pub struct Outcome {
     pub files_checked: Vec<(String, FileKind)>,
     /// Unsupported inputs reported by modes that track skipped paths.
     pub skipped: Vec<(String, &'static str)>,
+    /// Sidecar status and stale count for a completed emitted scan.
+    pub sourcemap: Option<sourcemap::Summary>,
 }
 
 /// Failure that makes a run invalid and exits with code 2.
@@ -93,31 +98,35 @@ impl std::error::Error for ToolError {}
 
 /// Load configuration, discover files and determine the effective host selection.
 pub(crate) fn build_context(opts: &Options, cwd: &Path) -> Result<Context, ToolError> {
+    build_context_for(opts, cwd, None)
+}
+
+/// Prepare the same rule context for native and emitted inventory.
+fn build_context_for(
+    opts: &Options,
+    cwd: &Path,
+    selection: Option<(&'static str, &Path)>,
+) -> Result<Context, ToolError> {
     let cli_profiles = config::resolve_profiles(&opts.profiles, "--profile")?;
     let cwd = std::path::absolute(cwd)
         .map_err(|error| ToolError::io("resolve working directory", cwd, &error))?;
     let cwd = walk::normalize_input(&cwd)?;
-    let root = walk::resolve_root(&cwd, opts.root.as_deref())?;
-    let (config, config_notices) = config::load(&root)?;
-    let walk::Collection {
-        mut files,
-        failures,
-    } = match walk::collect(&root, &cwd, &opts.paths, &config.exclude) {
-        Ok(collection) => collection,
+    let config_root = walk::resolve_root(&cwd, opts.root.as_deref())?;
+    let (config, config_notices) = config::load(&config_root)?;
+    let Inventory {
+        root,
+        collection: walk::Collection {
+            mut files,
+            failures,
+        },
+        emitted,
+    } = match discover(selection, config_root, &cwd, &opts.paths, &config.exclude) {
+        Ok(inventory) => inventory,
         Err(error) => return Err(with_notices(error, config_notices)),
     };
-    let hosts = config.hosts.as_ref().map_or_else(
-        || {
-            let mut inferred = infer_hosts(&files);
-            inferred.extend(
-                failures
-                    .iter()
-                    .filter(|failure| failure.regular)
-                    .filter_map(|failure| resolve_host(failure.entry?.primary?)),
-            );
-            inferred
-        },
-        |ids| ids.iter().copied().collect(),
+    let hosts = selection.map_or_else(
+        || native_hosts(&config, &files, &failures),
+        |(host, _)| BTreeSet::from([host]),
     );
     let unreadable_candidates = match resolve_file_failures(failures, &hosts) {
         Ok(candidates) => candidates,
@@ -140,9 +149,63 @@ pub(crate) fn build_context(opts: &Options, cwd: &Path) -> Result<Context, ToolE
         profiles,
         files,
         unreadable_candidates,
+        emitted,
         config,
         config_notices,
     })
+}
+
+/// Keep report paths relative to the walk root in either mode.
+struct Inventory {
+    root: PathBuf,
+    collection: walk::Collection,
+    emitted: Option<emitted::Scope>,
+}
+
+/// Use the selected host's compiler layout only for an explicit emitted scan.
+fn discover(
+    selection: Option<(&str, &Path)>,
+    config_root: PathBuf,
+    cwd: &Path,
+    inputs: &[PathBuf],
+    exclude: &[String],
+) -> Result<Inventory, ToolError> {
+    if let Some((host, dir)) = selection {
+        let root = walk::resolve_root(cwd, Some(dir))?;
+        let root = root
+            .canonicalize()
+            .map_err(|error| ToolError::io("resolve emitted root", &root, &error))?;
+        let collected = emitted::collect(&root, host, exclude)?;
+        return Ok(Inventory {
+            root,
+            collection: collected.inventory,
+            emitted: Some(collected.scope),
+        });
+    }
+    Ok(Inventory {
+        collection: walk::collect(&config_root, cwd, inputs, exclude)?,
+        root: config_root,
+        emitted: None,
+    })
+}
+
+/// Installed primary readers select hosts unless the linter configuration supplies them.
+fn native_hosts(
+    config: &config::Config,
+    files: &[CheckedFile],
+    failures: &[walk::FileFailure],
+) -> BTreeSet<&'static str> {
+    if let Some(ids) = &config.hosts {
+        return ids.iter().copied().collect();
+    }
+    let mut inferred = infer_hosts(files);
+    inferred.extend(
+        failures
+            .iter()
+            .filter(|failure| failure.regular)
+            .filter_map(|failure| resolve_host(failure.entry?.primary?)),
+    );
+    inferred
 }
 
 /// Give the ordered Codex loader responsibility only when no other selected host reads the file.
@@ -161,7 +224,7 @@ fn resolve_file_failures(
         {
             return Err(failure.error);
         }
-        if !is_codex_doc(&failure.abs) {
+        if codex_doc_kind(&failure.abs).is_none() {
             unreadable.pending_fallbacks.insert(
                 failure.rel,
                 PendingFallback {
@@ -186,8 +249,36 @@ fn with_notices(mut error: ToolError, notices: Vec<Finding>) -> ToolError {
 
 /// Discover files and run lint rules.
 pub fn execute(opts: &Options, cwd: &Path) -> Result<Outcome, ToolError> {
-    let mut context = build_context(opts, cwd)?;
-    let (mut findings, fallbacks) = rules::run(&context, &context.cwd, &opts.paths);
+    execute_context(opts, build_context(opts, cwd)?, None)
+}
+
+/// Check one host's compiled output using the configuration of the invoking repository.
+pub fn execute_emitted(
+    opts: &Options,
+    cwd: &Path,
+    host: &OsStr,
+    directory: &Path,
+    sidecar: Option<&Path>,
+) -> Result<Outcome, ToolError> {
+    let host_id = host
+        .to_str()
+        .and_then(resolve_host)
+        .ok_or_else(|| ToolError::new(format!("unknown or unavailable emitted host {host:?}")))?;
+    let sidecar = sidecar.map(|path| cwd.join(path));
+    execute_context(
+        opts,
+        build_context_for(opts, cwd, Some((host_id, directory)))?,
+        sidecar.as_deref(),
+    )
+}
+
+/// Apply the same rule, sorting and severity pipeline to either inventory.
+fn execute_context(
+    opts: &Options,
+    mut context: Context,
+    sidecar: Option<&Path>,
+) -> Result<Outcome, ToolError> {
+    let (mut findings, chain_files) = rules::run(&context, &context.cwd, &opts.paths);
     for pending in
         std::mem::take(&mut context.unreadable_candidates.pending_fallbacks).into_values()
     {
@@ -200,14 +291,17 @@ pub fn execute(opts: &Options, cwd: &Path) -> Result<Outcome, ToolError> {
         .iter()
         .any(|finding| finding.rule() == &WLB004 || finding.rule() == &WLX005);
     apply_config(&context, &mut findings);
-    findings.extend(context.config_notices);
 
+    let emitted = context.emitted.is_some();
+    let skipped = context.emitted.map_or_else(Vec::new, |scope| scope.skipped);
     if context.files.is_empty()
+        && skipped.is_empty()
         && context.unreadable_candidates.paths.is_empty()
-        && fallbacks.is_empty()
+        && chain_files.is_empty()
         && !checked_chain
         && !opts.allow_empty
     {
+        findings.extend(context.config_notices);
         sort_findings(&mut findings);
         return Err(ToolError {
             message: format!(
@@ -217,6 +311,8 @@ pub fn execute(opts: &Options, cwd: &Path) -> Result<Outcome, ToolError> {
             notices: findings,
         });
     }
+    let sourcemap = emitted.then(|| sourcemap::attach(&context.root, sidecar, &mut findings));
+    findings.extend(context.config_notices);
     if opts.strict {
         escalate_warnings(&mut findings);
     }
@@ -227,13 +323,19 @@ pub fn execute(opts: &Options, cwd: &Path) -> Result<Outcome, ToolError> {
         .into_iter()
         .map(|file| (file.rel, file.kind))
         .collect();
-    for path in fallbacks {
-        files_checked.entry(path).or_insert(FileKind::Prompt);
+    for path in chain_files {
+        let kind = if emitted {
+            codex_doc_kind(Path::new(&path)).unwrap_or(FileKind::Prompt)
+        } else {
+            FileKind::Prompt
+        };
+        files_checked.entry(path).or_insert(kind);
     }
     Ok(Outcome {
         findings,
         files_checked: files_checked.into_iter().collect(),
-        skipped: Vec::new(),
+        skipped,
+        sourcemap,
     })
 }
 

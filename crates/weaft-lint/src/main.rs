@@ -10,6 +10,7 @@ mod cli;
 mod config;
 mod context;
 mod discovery;
+mod emitted;
 mod finding;
 mod frontmatter;
 mod hosts;
@@ -18,6 +19,7 @@ mod output;
 mod reference;
 mod rules;
 mod run;
+mod sourcemap;
 mod spec;
 #[cfg(test)]
 mod spec_tests;
@@ -32,6 +34,7 @@ mod walk;
 mod test_tree;
 
 use std::io::{self, Write};
+use std::path::Path;
 use std::process::ExitCode;
 
 use clap::Parser;
@@ -39,18 +42,31 @@ use clap::Parser;
 use cli::Format;
 
 fn main() -> ExitCode {
-    let args = cli::Args::parse();
+    let mut args = cli::Args::parse();
     let format = args.format;
+    let emitted = args.emitted.take();
+    let sourcemap = args.sourcemap.take();
     let options = run::Options::from(args);
     let result = std::env::current_dir()
         .map_err(|error| {
             run::ToolError::new(format!("cannot determine the working directory: {error}"))
         })
-        .and_then(|cwd| run::execute(&options, &cwd));
+        .and_then(|cwd| match emitted.as_deref() {
+            None => run::execute(&options, &cwd),
+            Some([host, directory]) => run::execute_emitted(
+                &options,
+                &cwd,
+                host,
+                Path::new(directory),
+                sourcemap.as_deref(),
+            ),
+            Some(_) => unreachable!("clap enforces two values for --emitted"),
+        });
 
     match result {
         Ok(outcome) => {
             print!("{}", output::render(format, &outcome));
+            print_skipped(format, &outcome.skipped);
             ExitCode::from(u8::from(
                 outcome
                     .findings
@@ -62,6 +78,21 @@ fn main() -> ExitCode {
             report_error(format, error);
             ExitCode::from(2)
         },
+    }
+}
+
+/// JSON already includes skipped entries in the structured inventory.
+fn print_skipped(format: Format, skipped: &[(String, &'static str)]) {
+    if matches!(format, Format::Json) {
+        return;
+    }
+    for (path, reason) in skipped {
+        let message = format!("skipped {path:?}: {reason}");
+        if matches!(format, Format::Github) {
+            println!("{}", output::github::neutralize_commands(&message));
+        } else {
+            println!("{message}");
+        }
     }
 }
 
@@ -82,6 +113,7 @@ fn report_error(format: Format, error: run::ToolError) {
             findings: error.notices,
             files_checked: Vec::new(),
             skipped: Vec::new(),
+            sourcemap: None,
         };
         let notices = output::render(format, &outcome);
         if let Err(error) = io::stdout().lock().write_all(notices.as_bytes()) {

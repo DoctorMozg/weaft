@@ -245,6 +245,25 @@ or configuration failures such as unknown host or rule IDs. An empty scan exits 
 unless you pass `--allow-empty`. `--strict` promotes applicable warnings to errors.
 `WLF003` stays a warning in strict mode.
 
+Use `--emitted <host> <dir>` to check weaft build output with the selected host's
+output layout. Generate and pass the optional source map to trace findings back to the
+project that produced them.
+
+```bash
+weaft build --sourcemap --manifest-path examples/quickstart
+weaft-lint --emitted claude-code dist/claude-code --sourcemap dist/.weaft/claude-code.sourcemap.json
+```
+
+`--sourcemap <file>` requires `--emitted`. Relative paths resolve from the working
+directory. Supply the map explicitly to enable attribution. A finding in a file whose
+bytes match the map lists every contributing artifact. Source paths are relative to the
+weaft project root. Stale entries supply no attribution.
+
+For completed emitted scans, the JSON v1 summary includes `sourcemap` (`none`, `used`,
+`unreadable`, or `unsupported`) and `sourcemap_stale`, the number of readable emitted
+files whose bytes differ from the map. These fields appear only in emitted scans.
+Sidecar status has no effect on the exit code.
+
 JSON v1 findings carry the rule ID in `rule` and the display name in `name`. Both tools
 use the `WL` rule registry. Each rule belongs to one tool. See the
 [generated rule reference](docs/src/lint-rules.md).

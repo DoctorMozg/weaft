@@ -1,5 +1,7 @@
 //! Typed rule findings shared by lint passes and output formats.
 
+use serde::Serialize;
+
 use crate::hosts::rules::{Owner, Rule};
 
 /// Severity after applying the rule default and run options.
@@ -19,6 +21,13 @@ impl Severity {
     }
 }
 
+/// A weaft project artifact that contributed to the emitted file.
+#[derive(Clone, Serialize)]
+pub struct Source {
+    pub artifact: String,
+    pub source_path: String,
+}
+
 /// One problem reported by a live linter rule.
 pub struct Finding {
     rule: &'static Rule,
@@ -33,6 +42,8 @@ pub struct Finding {
     pub help: Option<String>,
     /// Host whose behavior the finding describes, if applicable.
     pub host: Option<&'static str>,
+    /// Whole-file provenance in the compiler's section order.
+    pub sources: Vec<Source>,
 }
 
 impl Finding {
@@ -56,6 +67,7 @@ impl Finding {
             message: message.into(),
             help: None,
             host: None,
+            sources: Vec::new(),
         }
     }
 
@@ -75,6 +87,12 @@ impl Finding {
     /// Associate the finding with the relevant host.
     pub const fn for_host(mut self, host: &'static str) -> Self {
         self.host = Some(host);
+        self
+    }
+
+    /// Attach the contributing artifacts of the emitted file.
+    pub fn with_sources(mut self, sources: Vec<Source>) -> Self {
+        self.sources = sources;
         self
     }
 

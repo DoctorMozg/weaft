@@ -2,8 +2,9 @@
 
 use serde::Serialize;
 
-use crate::finding::{Finding, Severity};
+use crate::finding::{Finding, Severity, Source};
 use crate::run::Outcome;
+use crate::sourcemap;
 
 /// Version shared by successful and fatal JSON documents.
 const VERSION: u8 = 1;
@@ -15,7 +16,7 @@ struct Scan<'a> {
     findings: Vec<JsonFinding<'a>>,
     files_checked: Vec<CheckedFile<'a>>,
     skipped: Vec<SkippedFile<'a>>,
-    summary: Summary,
+    summary: Summary<'a>,
 }
 
 /// Findings carry the final effective severity and only known metadata.
@@ -34,6 +35,8 @@ struct JsonFinding<'a> {
     help: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     host: Option<&'static str>,
+    #[serde(skip_serializing_if = "<[Source]>::is_empty")]
+    sources: &'a [Source],
 }
 
 impl<'a> From<&'a Finding> for JsonFinding<'a> {
@@ -48,6 +51,7 @@ impl<'a> From<&'a Finding> for JsonFinding<'a> {
             message: &finding.message,
             help: finding.help.as_deref(),
             host: finding.host,
+            sources: &finding.sources,
         }
     }
 }
@@ -68,9 +72,11 @@ struct SkippedFile<'a> {
 
 /// Finding counts after severity overrides and strict escalation.
 #[derive(Serialize)]
-struct Summary {
+struct Summary<'a> {
     errors: usize,
     warnings: usize,
+    #[serde(flatten)]
+    sourcemap: Option<&'a sourcemap::Summary>,
 }
 
 /// A tool failure has its own v1 document shape.
@@ -112,6 +118,7 @@ pub fn render(outcome: &Outcome) -> String {
         summary: Summary {
             errors,
             warnings: outcome.findings.len() - errors,
+            sourcemap: outcome.sourcemap.as_ref(),
         },
     };
     document(&scan)

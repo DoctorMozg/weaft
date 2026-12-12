@@ -2,12 +2,14 @@
 
 use weaft_hosts::budget::BudgetUnit;
 use weaft_hosts::capability::{self, Tokenizer};
-use weaft_hosts::kind::ArtifactKind;
 
 use crate::discovery::FileKind;
 
-pub use weaft_hosts::capability::Tokenizer::Cl100kBase;
+pub use weaft_hosts::capability::{Disposition, Tokenizer::Cl100kBase};
+pub use weaft_hosts::kind::ArtifactKind;
 pub use weaft_hosts::rules;
+pub use weaft_hosts::serfmt::SerFormat;
+pub use weaft_hosts::sourcemap::{SourceMap, SourceMapError, fnv1a64_hex};
 
 /// Registered hosts whose input formats are outside this linter's scope.
 pub const NOT_SELECTABLE: &[&str] = &["antigravity"];
@@ -31,6 +33,32 @@ pub fn resolve_host(id: &str) -> Option<&'static str> {
         .find_map(|(alias, target)| (*alias == id).then_some(*target));
     let host = capability::by_id(canonical.unwrap_or(id))?;
     (!NOT_SELECTABLE.contains(&host.id)).then_some(host.id)
+}
+
+/// Read-side view of one compiler output layout.
+pub struct EmittedLayout {
+    pub kind: ArtifactKind,
+    pub path_template: &'static str,
+    pub disposition: Disposition,
+    pub format: SerFormat,
+}
+
+/// Read the emitted layouts in matrix order, including cells folded into another output.
+pub fn emitted_layouts(host: &str) -> impl Iterator<Item = EmittedLayout> {
+    capability::by_id(host).into_iter().flat_map(|host| {
+        ArtifactKind::all()
+            .iter()
+            .map(|kind| {
+                let cell = host.kinds.get(*kind);
+                EmittedLayout {
+                    kind: cell.kind,
+                    path_template: cell.layout.path_template,
+                    disposition: cell.disposition,
+                    format: cell.format,
+                }
+            })
+            .filter(|layout| layout.disposition != Disposition::Drop)
+    })
 }
 
 /// A token budget and its counting model from one capability cell.

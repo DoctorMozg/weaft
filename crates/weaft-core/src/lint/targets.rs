@@ -3,7 +3,7 @@
 //!
 //! The drop rule is a single generic pass over [`weaft_hosts::capability::Disposition`]: for
 //! every artifact genuinely *present* in `project.artifacts`, each host the artifact targets is
-//! resolved; a host whose capability cell resolves [`Disposition::Drop`] yields one warning naming
+//! resolved; a host whose capability cell resolves [`weaft_hosts::capability::Disposition::Drop`] yields one warning naming
 //! both the artifact and the host (C-SUPPORT-DISPOSITION). This replaces the two bespoke v1
 //! warnings that hardcoded `supports_assets` / `supports_subagents` bools.
 //!

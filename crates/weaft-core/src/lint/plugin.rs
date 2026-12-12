@@ -172,13 +172,16 @@ fn find_bare_forms<'a>(body: &'a str, name: &str) -> Vec<&'a str> {
             continue;
         }
         cursor += name.len();
-        if !is_right_boundary(&body[cursor..]) {
-            continue;
-        }
         if let Some(q) = quote {
-            if bytes.get(cursor).copied() == Some(q) {
-                cursor += 1;
+            if bytes.get(cursor).copied() != Some(q) {
+                continue;
             }
+            cursor += 1;
+            if !is_right_boundary(&body[cursor..]) {
+                continue;
+            }
+        } else if !is_right_boundary(&body[cursor..]) {
+            continue;
         }
         hits.push((idx, &body[idx..cursor]));
     }
@@ -191,13 +194,13 @@ fn is_sigil_left_boundary(c: char) -> bool {
     c.is_whitespace() || matches!(c, '(' | '`' | '"' | '\'')
 }
 
-/// The character after `n` must not be in `[a-z0-9_-]`, and `.` counts as a boundary only when
-/// not followed by `[a-z0-9]`.
+/// The character after `n` must not be in `[A-Za-z0-9_:/-]`, and `.` counts as a boundary only
+/// when not followed by `[A-Za-z0-9]`.
 fn is_right_boundary(after: &str) -> bool {
     let mut chars = after.chars();
     match chars.next() {
-        Some('a'..='z' | '0'..='9' | '_' | '-') => false,
-        Some('.') => !matches!(chars.next(), Some('a'..='z' | '0'..='9')),
+        Some('a'..='z' | 'A'..='Z' | '0'..='9' | '_' | '-' | ':' | '/') => false,
+        Some('.') => !matches!(chars.next(), Some('a'..='z' | 'A'..='Z' | '0'..='9')),
         None | Some(_) => true,
     }
 }
@@ -361,9 +364,11 @@ mod tests {
         let root = PathBuf::from("/tmp/weaft-bare-neg");
         let body = "\
             Qualified /alpha:rev is fine.\n\
+            Path `/docs/guide.md` is fine.\n\
             URL https://x/rev is fine.\n\
-            Prefix @revs is fine.\n\
-            Filename rev.md and @rev.md are fine.\n\
+            Prefix @revs and /revFoo are fine.\n\
+            Filename rev.md, @rev.md and @rev.MD are fine.\n\
+            Mismatched subagent_type: \"rev and subagent_type: \"rev' are fine.\n\
             Bare rev in prose is fine.\n\
             Other plugin /other and @other are fine.\n";
         let project = collection_project(
@@ -373,6 +378,8 @@ mod tests {
                     "alpha",
                     vec![
                         prose(ArtifactKind::Skill, "ask", "", body),
+                        prose(ArtifactKind::Skill, "alpha", "", "Self-named skill.\n"),
+                        prose(ArtifactKind::Skill, "docs", "", "Docs skill.\n"),
                         prose(ArtifactKind::Subagent, "rev", "", "Review.\n"),
                     ],
                 ),

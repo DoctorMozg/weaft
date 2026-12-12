@@ -8,10 +8,21 @@
 use super::build::normalize_separators;
 use super::pipeline::CompileOutput;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use weaft_core::diag::Diagnostic;
 use weaft_core::pipeline::resolve::Placement;
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules;
+
+/// Normalize a relative path for gate comparisons: `/` separators, collapsing `.` and empty
+/// segments (so `a//b` and `./a/b` normalize to `a/b`).
+fn gate_path(path: &Path) -> String {
+    normalize_separators(path)
+        .split('/')
+        .filter(|seg| !seg.is_empty() && *seg != ".")
+        .collect::<Vec<_>>()
+        .join("/")
+}
 
 /// One resolved artifact entry recorded for the collision gate (every unit, every artifact that
 /// targets the host).
@@ -79,14 +90,21 @@ fn check_unnamespaced_packages(out: &CompileOutput, host_id: &str, diags: &mut V
 }
 
 /// Rules (b) and (c): exact path collisions among non-merged specs, `unrendered` paths of excluded
-/// plugins, and planned asset destinations. Same owner → `WLP015 duplicate`; different owners →
+/// plugins, planned asset destinations, and any of those hitting a merged path (merged specs do
+/// not collide with one another). Same owner → `WLP015 duplicate`; different owners →
 /// `WLP002 clash`.
 fn check_path_collisions(out: &CompileOutput, host_id: &str, diags: &mut Vec<Diagnostic>) {
     let mut by_path: BTreeMap<String, Vec<Option<&str>>> = BTreeMap::new();
+    let mut merged_owners: BTreeMap<String, BTreeSet<Option<&str>>> = BTreeMap::new();
 
     for tagged in &out.specs {
-        if !tagged.spec.merge {
-            let path = normalize_separators(&tagged.spec.relative_path);
+        let path = gate_path(&tagged.spec.relative_path);
+        if tagged.spec.merge {
+            merged_owners
+                .entry(path)
+                .or_default()
+                .insert(tagged.spec.plugin.as_deref());
+        } else {
             by_path
                 .entry(path)
                 .or_default()
@@ -94,11 +112,11 @@ fn check_path_collisions(out: &CompileOutput, host_id: &str, diags: &mut Vec<Dia
         }
     }
     for (plugin, path) in &out.unrendered {
-        let norm = normalize_separators(path);
+        let norm = gate_path(path);
         by_path.entry(norm).or_default().push(plugin.as_deref());
     }
     for asset in &out.assets {
-        let norm = normalize_separators(&asset.dest);
+        let norm = gate_path(&asset.dest);
         by_path
             .entry(norm)
             .or_default()
@@ -107,40 +125,55 @@ fn check_path_collisions(out: &CompileOutput, host_id: &str, diags: &mut Vec<Dia
 
     let mut pairs: BTreeSet<PathPair<'_>> = BTreeSet::new();
     for (path, owners) in &by_path {
-        if owners.len() < 2 {
-            continue;
+        if owners.len() >= 2 {
+            for i in 0..owners.len() {
+                for j in (i + 1)..owners.len() {
+                    let (a, b) = if owners[i] <= owners[j] {
+                        (owners[i], owners[j])
+                    } else {
+                        (owners[j], owners[i])
+                    };
+                    pairs.insert((path.as_str(), a, b));
+                }
+            }
         }
-        for i in 0..owners.len() {
-            for j in (i + 1)..owners.len() {
-                let (a, b) = if owners[i] <= owners[j] {
-                    (owners[i], owners[j])
-                } else {
-                    (owners[j], owners[i])
-                };
-                pairs.insert((path.as_str(), a, b));
+        if let Some(m_owners) = merged_owners.get(path) {
+            for &owner in owners {
+                for &m_owner in m_owners {
+                    let (a, b) = if owner <= m_owner {
+                        (owner, m_owner)
+                    } else {
+                        (m_owner, owner)
+                    };
+                    pairs.insert((path.as_str(), a, b));
+                }
             }
         }
     }
 
     for (path, a, b) in pairs {
-        if a == b {
-            let msg = match a {
-                Some(p) => format!("plugin `{p}` writes `{path}` twice on `{host_id}`"),
-                None => format!("weaft.yaml writes `{path}` twice on `{host_id}`"),
-            };
-            diags.push(Diagnostic::error(&rules::WLP015, msg));
-        } else {
-            let msg = match (a, b) {
-                (Some(p1), Some(p2)) => {
-                    format!("plugins `{p1}` and `{p2}` both write `{path}` on `{host_id}`")
-                },
-                (None, Some(p)) | (Some(p), None) => {
-                    format!("weaft.yaml and plugin `{p}` both write `{path}` on `{host_id}`")
-                },
-                (None, None) => unreachable!("a != b"),
-            };
-            diags.push(Diagnostic::error(&rules::WLP002, msg));
-        }
+        diags.push(path_collision_diag(path, a, b, host_id));
+    }
+}
+
+fn path_collision_diag(path: &str, a: Option<&str>, b: Option<&str>, host_id: &str) -> Diagnostic {
+    if a == b {
+        let msg = match a {
+            Some(p) => format!("plugin `{p}` writes `{path}` twice on `{host_id}`"),
+            None => format!("weaft.yaml writes `{path}` twice on `{host_id}`"),
+        };
+        Diagnostic::error(&rules::WLP015, msg)
+    } else {
+        let msg = match (a, b) {
+            (Some(p1), Some(p2)) => {
+                format!("plugins `{p1}` and `{p2}` both write `{path}` on `{host_id}`")
+            },
+            (None, Some(p)) | (Some(p), None) => {
+                format!("weaft.yaml and plugin `{p}` both write `{path}` on `{host_id}`")
+            },
+            (None, None) => unreachable!("a != b"),
+        };
+        Diagnostic::error(&rules::WLP002, msg)
     }
 }
 
@@ -150,21 +183,21 @@ fn check_path_collisions(out: &CompileOutput, host_id: &str, diags: &mut Vec<Dia
 fn check_ancestor_conflicts(out: &CompileOutput, host_id: &str, diags: &mut Vec<Diagnostic>) {
     let mut dest_owners: BTreeMap<String, BTreeSet<Option<&str>>> = BTreeMap::new();
     for tagged in &out.specs {
-        let path = normalize_separators(&tagged.spec.relative_path);
+        let path = gate_path(&tagged.spec.relative_path);
         dest_owners
             .entry(path)
             .or_default()
             .insert(tagged.spec.plugin.as_deref());
     }
     for (plugin, path) in &out.unrendered {
-        let norm = normalize_separators(path);
+        let norm = gate_path(path);
         dest_owners
             .entry(norm)
             .or_default()
             .insert(plugin.as_deref());
     }
     for asset in &out.assets {
-        let norm = normalize_separators(&asset.dest);
+        let norm = gate_path(&asset.dest);
         dest_owners
             .entry(norm)
             .or_default()
@@ -324,14 +357,35 @@ mod tests {
         assert_eq!(diags[1].rule(), &rules::WLP015);
         assert!(diags[1].message.contains("`dup/file.md`"));
 
-        // (c) asset dest equal to a spec path -> duplicate.
+        // (c) asset dest equal to a spec path -> duplicate; asset hitting a merged path -> clash;
+        // duplicate `/` and leading `./` segments normalize before matching.
         let mut out = empty_out(claude);
-        out.specs = vec![spec("p/s/SKILL.md", Some("alpha"), false)];
-        out.assets = vec![asset("p/s/SKILL.md", Some("alpha"))];
+        out.specs = vec![
+            spec("./p//s/SKILL.md", Some("alpha"), false),
+            spec("CLAUDE.md", Some("alpha"), true),
+            spec("CLAUDE.md", Some("beta"), true),
+        ];
+        out.assets = vec![
+            asset("p/s/SKILL.md", Some("alpha")),
+            asset("CLAUDE.md", Some("beta")),
+        ];
         let diags = check(&out);
-        assert_eq!(diags.len(), 1, "got: {diags:#?}");
-        assert_eq!(diags[0].rule(), &rules::WLP015);
-        assert!(diags[0].message.contains("`p/s/SKILL.md`"));
+        assert_eq!(diags.len(), 3, "got: {diags:#?}");
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.rule() == &rules::WLP015 && d.message.contains("`p/s/SKILL.md`"))
+        );
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.rule() == &rules::WLP002 && d.message.contains("`CLAUDE.md`"))
+        );
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.rule() == &rules::WLP015 && d.message.contains("`CLAUDE.md`"))
+        );
     }
 
     fn check_rule_d_and_unrendered_cases() {

@@ -371,12 +371,8 @@ fn copy_assets(
             continue;
         }
         let bytes = fs::read_bytes(&asset.source)?;
-        let dest = target_dir.join(&asset.dest);
-        if let Some(parent) = dest.parent() {
-            std::fs::create_dir_all(parent).into_diagnostic()?;
-        }
-        std::fs::write(&dest, bytes).into_diagnostic()?;
-        merged.remove(&asset.dest);
+        write_file(target_dir, &asset.dest, &bytes)?;
+        merged.remove(&PathBuf::from(normalize_separators(&asset.dest)));
         count += 1;
     }
     Ok(count)

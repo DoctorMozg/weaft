@@ -156,7 +156,11 @@ fn validate_required_fields(
     }
 }
 
-fn validate_manifest_values(pkg: &PluginPackage<'_>, host_id: &str, errors: &mut Vec<Diagnostic>) {
+pub(crate) fn validate_manifest_values(
+    pkg: &PluginPackage<'_>,
+    host_id: &str,
+    errors: &mut Vec<Diagnostic>,
+) {
     let m = pkg.manifest;
     if let Some(version) = &m.version {
         if !is_valid_semver(version) {

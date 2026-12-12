@@ -7,8 +7,8 @@
 //! ## v2 generic artifact model
 //! [`Project`] now carries a single `Vec<Artifact>` rather than separate `skills`/`agents`
 //! vectors: every compiled thing is a kind-tagged [`Artifact`]. The pre-v2 [`Skill`] /
-//! [`Agent`] types are retained as a migration shim — the [`Project::skills`] /
-//! [`Project::agents`] accessors filter by kind.
+//! [`Agent`] types are retained as a migration shim — the [`Unit::skills`] /
+//! [`Unit::agents`] accessors filter by kind.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

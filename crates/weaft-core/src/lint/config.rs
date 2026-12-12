@@ -90,23 +90,38 @@ type Selected<'a> = (Option<&'a str>, &'a Artifact);
 
 /// Apply levels after strict mode and give artifact allowances the final say.
 pub(super) fn apply(project: &Project, findings: &mut Vec<Diagnostic>) {
+    apply_inner(project, findings, true);
+}
+
+/// Apply configured rule levels and artifact allowances to extra findings (such as CLI dry-run
+/// diagnostics) without re-emitting lint-config validation findings.
+pub(super) fn apply_rules_only(project: &Project, findings: &mut Vec<Diagnostic>) {
+    apply_inner(project, findings, false);
+}
+
+fn apply_inner(project: &Project, findings: &mut Vec<Diagnostic>, emit_config_findings: bool) {
     let Some(raw) = &project.info.lint else {
         return;
     };
     if let Value::Tagged(invalid) = raw {
         if invalid.tag == INVALID_LINT_TAG {
-            let message = invalid
-                .value
-                .as_str()
-                .unwrap_or("cannot decode lint config");
-            findings.push(Diagnostic::error(&rules::WLF001, message));
+            if emit_config_findings {
+                let message = invalid
+                    .value
+                    .as_str()
+                    .unwrap_or("cannot decode lint config");
+                findings.push(Diagnostic::error(&rules::WLF001, message));
+            }
             return;
         }
     }
-    let Some(block) = as_mapping(raw, "lint", findings) else {
+    let mut config_findings = Vec::new();
+    let Some(block) = as_mapping(raw, "lint", &mut config_findings) else {
+        if emit_config_findings {
+            findings.extend(config_findings);
+        }
         return;
     };
-    let mut config_findings = Vec::new();
     for key in block.keys() {
         if !matches!(key.as_str(), Some("rules" | "allow")) {
             config_findings.push(Diagnostic::error(
@@ -142,7 +157,9 @@ pub(super) fn apply(project: &Project, findings: &mut Vec<Diagnostic>) {
             })
         })
     });
-    findings.extend(config_findings);
+    if emit_config_findings {
+        findings.extend(config_findings);
+    }
 }
 
 impl Allowance<'_> {

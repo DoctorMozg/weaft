@@ -123,6 +123,10 @@ pub(crate) fn load_collection(
         })
         .transpose()?;
 
+    let canonical_root = std::fs::canonicalize(root).map_err(|source| WeftError::Read {
+        path: root.to_path_buf(),
+        source,
+    })?;
     let mut warnings = Vec::new();
     let mut plugins = Vec::new();
     for (dir, symlink) in candidate_dirs(&plugins_dir)? {
@@ -135,7 +139,7 @@ pub(crate) fn load_collection(
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
         validate_plugin_name(&name)?;
-        plugins.push(load_plugin(name, dir, info)?);
+        plugins.push(load_plugin(name, dir, info, &canonical_root)?);
     }
     if plugins.is_empty() {
         return Err(WeftError::PluginsDir {
@@ -210,7 +214,13 @@ pub(crate) fn is_plugin_dir(dir: &Path) -> bool {
 
 /// Load one plugin: its `plugin.yaml`, its effective info, its file-backed artifacts and its
 /// `McpServer` singleton.
-fn load_plugin(name: String, dir: PathBuf, project: &ProjectInfo) -> Result<Plugin, WeftError> {
+fn load_plugin(
+    name: String,
+    dir: PathBuf,
+    project: &ProjectInfo,
+    canonical_root: &Path,
+) -> Result<Plugin, WeftError> {
+    check_plugin_symlinks(&name, &dir, canonical_root)?;
     let manifest = read_manifest(&name, &dir)?;
     let info = effective_info(project, &name, &manifest)?;
     let (mut artifacts, shadowed) = load_artifacts_with_shadowed(&dir)?;
@@ -261,6 +271,36 @@ fn read_manifest(plugin: &str, dir: &Path) -> Result<PluginManifest, WeftError> 
         span: yaml_span(&e, text),
         src: text.to_owned(),
     })
+}
+
+/// Refuse symlinks inside a plugin directory that resolve outside the project root.
+fn check_plugin_symlinks(plugin: &str, dir: &Path, canonical_root: &Path) -> Result<(), WeftError> {
+    let mut entries = vec!["plugin.yaml", "assets"];
+    for kind in ArtifactKind::all() {
+        if ArtifactKind::from_folder(kind.as_str()) == Some(*kind) {
+            entries.push(kind.as_str());
+        }
+    }
+    for rel in entries {
+        let candidate = dir.join(rel);
+        let Ok(meta) = std::fs::symlink_metadata(&candidate) else {
+            continue;
+        };
+        if !meta.file_type().is_symlink() {
+            continue;
+        }
+        let target = std::fs::canonicalize(&candidate).map_err(|_| WeftError::PluginConfig {
+            plugin: plugin.to_owned(),
+            message: format!("`{rel}` is a symlink that cannot be resolved inside the project"),
+        })?;
+        if !target.starts_with(canonical_root) {
+            return Err(WeftError::PluginConfig {
+                plugin: plugin.to_owned(),
+                message: format!("`{rel}` resolves outside the project"),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// `path` relative to `root`, with `/` separators.
@@ -702,5 +742,27 @@ mod tests {
             })
             .collect();
         assert_eq!(skills, [PathBuf::from("skills/x/SKILL.md")]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn plugin_internal_symlink_escaping_root_is_rejected() {
+        use std::os::unix::fs::symlink;
+        let outside =
+            std::env::temp_dir().join(format!("weaft-discover-ext-{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&outside));
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("leak.txt"), "secret").unwrap();
+
+        let tree = Tree::collection("inner-symlink", "");
+        tree.prose("plugins/alpha/skills/a.md");
+        symlink(&outside, tree.root().join("plugins/alpha/assets")).unwrap();
+        let err = tree.load().unwrap_err();
+        assert!(
+            matches!(err, WeftError::PluginConfig { ref plugin, ref message }
+                if plugin == "alpha" && message.contains("resolves outside the project")),
+            "expected PluginConfig error; got: {err:?}"
+        );
+        drop(std::fs::remove_dir_all(&outside));
     }
 }

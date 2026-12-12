@@ -49,6 +49,12 @@ pub fn run(
     out
 }
 
+/// Apply manifest `lint.rules` / `lint.allow` overrides to findings emitted outside [`run`]
+/// (such as the CLI's build dry-run) without re-emitting lint-config validation findings.
+pub fn apply_config_rules(project: &Project, findings: &mut Vec<Diagnostic>) {
+    config::apply_rules_only(project, findings);
+}
+
 /// The hosts a project targets: its declared `supported` list, or all known hosts if
 /// the list is empty. Unknown ids are skipped here (reported by [`targets::check`]).
 pub fn project_hosts(project: &Project) -> Vec<&'static HostCapabilities> {

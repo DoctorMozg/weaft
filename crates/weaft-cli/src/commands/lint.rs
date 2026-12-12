@@ -34,7 +34,8 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     if project.is_collection() {
         diags.extend(logical_duplicates(&project));
     }
-    let dry = hard_byte_dry_run(&project, &filter, &diags);
+    let mut dry = hard_byte_dry_run(&project, &filter, &diags);
+    lint::apply_config_rules(&project, &mut dry);
     diags.extend(dry);
 
     let tally = report(&diags);

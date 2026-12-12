@@ -248,7 +248,7 @@ mod default_build {
         let out =
             std::env::temp_dir().join(format!("weaft-gate-example-dist-{}", std::process::id()));
         drop(std::fs::remove_dir_all(&out));
-        for sub in ["build", "lint", "preview"] {
+        for sub in ["build", "lint", "preview", "tokens"] {
             let mut cmd = Command::cargo_bin("weaft").unwrap();
             cmd.args([sub, "--manifest-path"]).arg(&example);
             if sub == "build" {

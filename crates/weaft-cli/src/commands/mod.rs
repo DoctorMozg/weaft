@@ -70,18 +70,27 @@ pub(crate) fn render_line(d: &Diagnostic) -> String {
 
 /// Write `contents` to `base/relative`, creating parent directories as needed.
 ///
-/// Refuses any `relative` path containing a `..` component — backends should never produce
-/// such paths, but this guards against a capability-matrix or backend bug that would
-/// otherwise silently write files outside the dist directory.
+/// Refuses any `relative` path that is absolute or contains a `..` component — backends should
+/// never produce such paths, but this guards against a capability-matrix or backend bug that
+/// would otherwise silently write files outside the dist directory.
 pub fn write_file(base: &Path, relative: &Path, contents: &[u8]) -> miette::Result<()> {
-    if relative
-        .components()
-        .any(|c| c == std::path::Component::ParentDir)
-    {
-        return Err(miette::miette!(
-            "refusing to write `{}`: path contains a `..` component",
-            relative.display()
-        ));
+    use std::path::Component;
+    for c in relative.components() {
+        match c {
+            Component::ParentDir => {
+                return Err(miette::miette!(
+                    "refusing to write `{}`: path contains a `..` component",
+                    relative.display()
+                ));
+            },
+            Component::RootDir | Component::Prefix(_) => {
+                return Err(miette::miette!(
+                    "refusing to write `{}`: path must be relative",
+                    relative.display()
+                ));
+            },
+            Component::CurDir | Component::Normal(_) => {},
+        }
     }
     let path = base.join(relative);
     if let Some(parent) = path.parent() {
@@ -106,6 +115,18 @@ mod tests {
         assert!(
             msg.contains(".."),
             "the error message must mention the `..` component; got: {msg}",
+        );
+    }
+
+    #[test]
+    fn write_file_rejects_absolute_path() {
+        let tmp = std::env::temp_dir();
+        let result = write_file(tmp.as_path(), Path::new("/etc/passwd"), b"x");
+        assert!(result.is_err(), "write_file must refuse an absolute path");
+        let msg = format!("{result:?}");
+        assert!(
+            msg.contains("relative"),
+            "the error message must state the path must be relative; got: {msg}",
         );
     }
 }

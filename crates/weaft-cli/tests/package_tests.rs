@@ -1425,6 +1425,34 @@ fn same_name_distinct_files_fail_collection_build() {
         "build missing WLP015 duplicate:\n{build_stderr}"
     );
     assert!(!fx.out().exists(), "build must not create out dir");
+
+    for sub in ["preview", "lint"] {
+        let res = fx.cmd(sub).output().unwrap();
+        let stderr = String::from_utf8(res.stderr).unwrap();
+        assert_eq!(res.status.code(), Some(1), "{sub}:\n{stderr}");
+        assert!(
+            stderr.lines().any(|l| {
+                l.starts_with("error[WLP015 duplicate]:") && l.contains("declares skill `x` twice")
+            }),
+            "{sub} missing WLP015 duplicate:\n{stderr}"
+        );
+    }
+}
+
+#[test]
+fn lint_config_applies_to_dry_run_index_skipped() {
+    let fx = Fixture::new("lint-cfg-wlp013", &["claude-code"])
+        .manifest_extra("lint:\n  rules:\n    WLP013: off\n")
+        .skill("alpha", "a", "A.\n")
+        .skill("beta", "b", "B.\n");
+
+    let out = fx.cmd("lint").args(["--plugin", "alpha"]).output().unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(out.status.success(), "lint failed:\n{stderr}");
+    assert!(
+        !stderr.contains("WLP013"),
+        "lint.rules WLP013: off must silence index-skipped:\n{stderr}"
+    );
 }
 
 fn clash_fixture(tag: &str) -> Fixture {

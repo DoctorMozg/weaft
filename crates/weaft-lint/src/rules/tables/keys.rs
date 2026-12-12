@@ -145,6 +145,10 @@ key_rows! {
     ("cursor", ClaudeSubagent, Accepted, false, CURSOR_AGENTS) => ["name", "description", "model", "is_background"],
     ("cursor", ClaudeSubagent, Accepted, true, CURSOR_AGENTS) => ["readonly"],
     ("cursor", ClaudeSubagent, Ignored(Undocumented), true, CURSOR_AGENTS) => ["tools"],
+    // opencode v2.4.4 probe (U2a_Probe_Opencode_V2): all 7 keys load cleanly; only `name` and
+    // `description` take effect while the other 5 (including `allowed-tools` and `model`, omitted
+    // from opencode.ai/docs/skills/#frontmatter) are silently ignored. Retained as Accepted for
+    // compiler compatibility.
     ("opencode", OpencodeSkill, Accepted, false, OPENCODE_SKILLS, OPENCODE_CHECKED_ON) => [
         "name", "description", "license", "compatibility", "metadata", "allowed-tools", "model",
     ],

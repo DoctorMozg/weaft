@@ -165,6 +165,8 @@ pub struct Diagnostic {
     pub host: Option<String>,
     /// File path for a finding whose displayed context is a location.
     pub location: Option<String>,
+    /// The plugin whose unit raised the finding; `None` for flat and project-level findings.
+    pub plugin: Option<String>,
 }
 
 impl Diagnostic {
@@ -187,6 +189,7 @@ impl Diagnostic {
             artifact: None,
             host: None,
             location: None,
+            plugin: None,
         }
     }
 
@@ -213,6 +216,13 @@ impl Diagnostic {
     #[must_use]
     pub fn with_host(mut self, host: impl Into<String>) -> Self {
         self.host = Some(host.into());
+        self
+    }
+
+    /// Tag the finding with its plugin; `None` leaves it untagged.
+    #[must_use]
+    pub fn with_plugin(mut self, plugin: Option<&str>) -> Self {
+        self.plugin = plugin.map(str::to_owned);
         self
     }
 

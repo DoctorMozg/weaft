@@ -12,7 +12,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use weaft_hosts::kind::ArtifactKind;
 
 /// A fully-loaded weaft project: the `weaft.yaml` info plus every compiled artifact.
@@ -30,7 +30,83 @@ pub struct Project {
     pub warnings: Vec<crate::diag::Diagnostic>,
 }
 
+/// One compilation unit: the flat project, a collection's project level, or one plugin.
+///
+/// A borrowed, `Copy` view, so passes keep taking `&Project` and loop [`Project::units`].
+#[derive(Debug, Clone, Copy)]
+pub struct Unit<'a> {
+    pub project: &'a Project,
+    pub plugin: Option<&'a crate::plugin::Plugin>,
+}
+
+impl<'a> Unit<'a> {
+    /// The plugin's effective info, else the project's.
+    pub fn info(self) -> &'a ProjectInfo {
+        self.plugin.map_or(&self.project.info, |p| &p.info)
+    }
+
+    /// The unit's own artifacts (a collection's project level holds only its singletons).
+    pub fn artifacts(self) -> &'a [Artifact] {
+        self.plugin.map_or(self.project.artifacts.as_slice(), |p| {
+            p.artifacts.as_slice()
+        })
+    }
+
+    /// The directory the unit's sources live in: the plugin directory, else the project root.
+    pub fn source_dir(self) -> &'a Path {
+        self.plugin
+            .map_or(self.project.root.as_path(), |p| p.dir.as_path())
+    }
+
+    /// The plugin name, `None` for the project-level unit.
+    pub fn plugin_name(self) -> Option<&'a str> {
+        self.plugin.map(|p| p.name.as_str())
+    }
+
+    /// The unit's `Skill`-kind artifacts, in declaration order.
+    pub fn skills(self) -> impl Iterator<Item = &'a Artifact> {
+        self.artifacts()
+            .iter()
+            .filter(|a| a.kind == ArtifactKind::Skill)
+    }
+
+    /// The unit's `Subagent`-kind artifacts, in declaration order.
+    pub fn agents(self) -> impl Iterator<Item = &'a Artifact> {
+        self.artifacts()
+            .iter()
+            .filter(|a| a.kind == ArtifactKind::Subagent)
+    }
+}
+
 impl Project {
+    /// Whether `weaft.yaml` set `plugins_dir:` (only the parse gate can create a collection).
+    pub fn is_collection(&self) -> bool {
+        self.collection.is_some()
+    }
+
+    /// The project-level unit, then one unit per plugin, sorted by name. A flat project has one.
+    pub fn units(&self) -> Vec<Unit<'_>> {
+        let mut units = vec![Unit {
+            project: self,
+            plugin: None,
+        }];
+        if let Some(collection) = &self.collection {
+            units.extend(collection.plugins.iter().map(|plugin| Unit {
+                project: self,
+                plugin: Some(plugin),
+            }));
+        }
+        units
+    }
+
+    /// The name a flat project uses as its implicit plugin: `plugin.name`, else the project name.
+    pub fn implicit_plugin_name(&self) -> &str {
+        self.info
+            .plugin
+            .as_ref()
+            .map_or(self.info.name.as_str(), |p| p.name.as_str())
+    }
+
     /// Every `Skill`-kind artifact, in declaration order. Migration accessor: callers that
     /// only need the structural `name`/`description`/`targets`/`body` read these directly.
     pub fn skills(&self) -> impl Iterator<Item = &Artifact> {
@@ -796,5 +872,77 @@ mod v2_singleton_ir_tests {
             [SINGLETON_KEY],
             "the only top-level field on a singleton artifact must be the packed `__singleton`",
         );
+    }
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+    use crate::plugin::test_support::collection_project;
+    use std::path::Path;
+    use weaft_hosts::kind::ArtifactKind;
+
+    fn artifact(kind: ArtifactKind, name: &str) -> Artifact {
+        Artifact {
+            kind,
+            frontmatter: serde_yaml_ng::from_str(&format!("name: {name}\ndescription: d\n"))
+                .unwrap(),
+            body: String::new(),
+            source_path: PathBuf::from(format!("{name}.md")),
+        }
+    }
+
+    #[test]
+    fn units_flat_is_one_unit() {
+        let project = Project {
+            info: serde_yaml_ng::from_str("name: flat\nversion: 0.1.0\n").unwrap(),
+            artifacts: vec![
+                artifact(ArtifactKind::Skill, "s"),
+                artifact(ArtifactKind::Subagent, "a"),
+            ],
+            root: PathBuf::from("/tmp/flat"),
+            collection: None,
+            warnings: Vec::new(),
+        };
+        assert!(!project.is_collection());
+        let units = project.units();
+        assert_eq!(units.len(), 1);
+        let unit = units[0];
+        assert!(unit.plugin.is_none() && unit.plugin_name().is_none());
+        assert_eq!(unit.source_dir(), Path::new("/tmp/flat"));
+        assert_eq!(unit.info().name, "flat");
+        assert_eq!(unit.artifacts().len(), 2);
+        assert_eq!(unit.skills().count(), 1);
+        assert_eq!(unit.agents().count(), 1);
+    }
+
+    #[test]
+    fn units_collection_is_project_plus_plugins_sorted() {
+        let root = Path::new("/tmp/coll");
+        let project = collection_project(
+            root,
+            &[
+                ("beta", vec![artifact(ArtifactKind::Subagent, "b")]),
+                ("alpha", vec![artifact(ArtifactKind::Skill, "a")]),
+            ],
+        );
+        assert!(project.is_collection());
+        let units = project.units();
+        let names: Vec<Option<&str>> = units.iter().map(|u| u.plugin_name()).collect();
+        assert_eq!(names, [None, Some("alpha"), Some("beta")]);
+        assert_eq!(units[0].source_dir(), root);
+        assert_eq!(units[1].source_dir(), root.join("plugins/alpha"));
+        assert_eq!(units[1].skills().count(), 1);
+        assert_eq!(units[1].agents().count(), 0);
+        assert_eq!(units[2].agents().count(), 1);
+        assert!(units[0].artifacts().is_empty());
+    }
+
+    #[test]
+    fn implicit_plugin_name_prefers_plugin_block() {
+        let mut project = collection_project(Path::new("/tmp/n"), &[]);
+        assert_eq!(project.implicit_plugin_name(), "fx");
+        project.info.plugin = Some(serde_yaml_ng::from_str("name: x\n").unwrap());
+        assert_eq!(project.implicit_plugin_name(), "x");
     }
 }

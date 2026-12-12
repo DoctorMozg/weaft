@@ -105,6 +105,50 @@ pub struct Owner {
     pub email: Option<String>,
 }
 
+/// Builders for hand-assembled collections in unit tests, below the parse gate.
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::{Collection, Plugin, PluginManifest};
+    use crate::ir::{Artifact, Project, ProjectInfo};
+    use std::path::Path;
+
+    /// A collection rooted at `root` with `plugins_dir: plugins` and the given plugins, each with a
+    /// default `plugin.yaml` and the project's info minus the project-only singletons.
+    pub(crate) fn collection_project(root: &Path, plugins: &[(&str, Vec<Artifact>)]) -> Project {
+        let info: ProjectInfo =
+            serde_yaml_ng::from_str("name: fx\nversion: 0.1.0\nplugins_dir: plugins\n")
+                .expect("valid fixture manifest");
+        let mut plugins: Vec<Plugin> = plugins
+            .iter()
+            .map(|(name, artifacts)| Plugin {
+                name: (*name).to_owned(),
+                dir: root.join("plugins").join(name),
+                manifest: PluginManifest::default(),
+                info: ProjectInfo {
+                    settings: None,
+                    ignore: Vec::new(),
+                    plugin: None,
+                    ..info.clone()
+                },
+                artifacts: artifacts.clone(),
+                shadowed_skills: Vec::new(),
+            })
+            .collect();
+        plugins.sort_by(|a, b| a.name.cmp(&b.name));
+        Project {
+            info,
+            artifacts: Vec::new(),
+            root: root.to_path_buf(),
+            collection: Some(Collection {
+                plugins_dir: root.join("plugins"),
+                marketplace: None,
+                plugins,
+            }),
+            warnings: Vec::new(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

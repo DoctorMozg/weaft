@@ -39,18 +39,28 @@ pub fn report(diags: &[Diagnostic]) -> DiagTally {
             Severity::Error => tally.errors += 1,
             Severity::Warning => tally.warnings += 1,
         }
-        let context = d.display_context();
-        eprintln!(
-            "{}[{}]: {}{context}",
-            d.severity.label(),
-            d.rule(),
-            d.message
-        );
+        eprintln!("{}", render_line(d));
         if let Some(help) = &d.help {
             eprintln!("  help: {help}");
         }
     }
     tally
+}
+
+/// One diagnostic as printed: `severity[rule]: [plugin] message (context)`. The `[plugin] `
+/// prefix appears only on plugin-tagged findings, so flat output is unchanged.
+pub(crate) fn render_line(d: &Diagnostic) -> String {
+    let plugin = d
+        .plugin
+        .as_deref()
+        .map_or_else(String::new, |p| format!("[{p}] "));
+    format!(
+        "{}[{}]: {plugin}{}{}",
+        d.severity.label(),
+        d.rule(),
+        d.message,
+        d.display_context()
+    )
 }
 
 /// Write `contents` to `base/relative`, creating parent directories as needed.
@@ -91,6 +101,36 @@ mod tests {
         assert!(
             msg.contains(".."),
             "the error message must mention the `..` component; got: {msg}",
+        );
+    }
+}
+
+#[cfg(test)]
+mod render_tests {
+    use super::render_line;
+    use weaft_core::diag::Diagnostic;
+    use weaft_hosts::kind::ArtifactKind;
+    use weaft_hosts::rules::WLC001;
+
+    fn diag() -> Diagnostic {
+        Diagnostic::warning(&WLC001, "msg").with_artifact(ArtifactKind::Skill, "art")
+    }
+
+    #[test]
+    fn render_line_prefixes_plugin() {
+        let d = diag().with_plugin(Some("alpha"));
+        assert_eq!(
+            render_line(&d),
+            "warning[WLC001 dropped]: [alpha] msg (art)"
+        );
+    }
+
+    #[test]
+    fn render_line_flat_unchanged() {
+        assert_eq!(render_line(&diag()), "warning[WLC001 dropped]: msg (art)");
+        assert_eq!(
+            render_line(&diag().with_plugin(None)),
+            "warning[WLC001 dropped]: msg (art)"
         );
     }
 }

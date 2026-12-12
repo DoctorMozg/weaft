@@ -560,11 +560,11 @@ const STAGE_DATA = {
   map: {
     num: '⑤', name: 'Map', file: 'crates/weaft-core/src/pipeline/map.rs',
     color: '#3fb950',
-    io: `// Input: (Resolved, Artifact, &dyn FieldTransformSet)\n// Output:\ntype MappedFields = Vec<(String, Value)>;\n// ordered (emitted_key, value) pairs — deterministic C-DETERMINISM\n\n// FieldRule anatomy:\nFieldRule {\n  canonical: FieldSource,  // WHERE to read the value:\n    TargetOverride("key"), //   → targets.<host_id>["key"]\n    TopLevel("key"),       //   → frontmatter.name/description\n                           //     or frontmatter.fields["key"]\n  emitted: Option<&str>,   // WHAT key to emit (None = drop)\n  transform: bool,         // true → delegate to FieldTransformSet hook\n}\n\n// Recasing examples:\n// allowed_tools  →  "allowed-tools"   (hyphen, Claude)\n// always_apply   →  "alwaysApply"     (camelCase, Cursor)\n// Cursor Skill omits "name" entirely  (emitted: None on that rule)`,
+    io: `// Input: (Resolved, Artifact, &dyn FieldTransformSet)\n// Output:\ntype MappedFields = Vec<(String, Value)>;\n// ordered (emitted_key, value) pairs — deterministic C-DETERMINISM\n\n// FieldRule anatomy:\nFieldRule {\n  canonical: FieldSource,  // WHERE to read the value:\n    TargetOverride("key"), //   → targets.<host_id>["key"]\n    TopLevel("key"),       //   → frontmatter.name/description\n                           //     or frontmatter.fields["key"]\n    TopLevelFlag { key, emit }, // fixed value when the top-level field is YAML true\n  emitted: Option<&str>,   // WHAT key to emit (None = drop)\n  transform: bool,         // true → delegate to FieldTransformSet hook\n}\n\n// Recasing examples:\n// allowed_tools  →  "allowed-tools"   (hyphen, Claude)\n// always_apply   →  "alwaysApply"     (camelCase, Cursor)\n// Cursor Skill omits "name" entirely  (emitted: None on that rule)`,
     algo: [
       ['Singleton fast-path', 'If cell.field_map is empty (Settings/McpServer cells) → expand_singleton(): reads artifact.frontmatter.fields["__singleton"] mapping pairs verbatim.'],
       ['FieldRule iteration', 'Walk field_map in declaration order (= emission order, C-DETERMINISM). Skip rules with emitted: None (drop tier of ADR-0002).'],
-      ['read_canonical()', 'TargetOverride → artifact.frontmatter.targets.override_for(host_id)? then get key. TopLevel("name"/"description") → structural fields. TopLevel(other) → fields map.'],
+      ['read_canonical()', 'TargetOverride → artifact.frontmatter.targets.override_for(host_id)? then get key. TopLevel("name"/"description") → structural fields. TopLevel(other) → fields map. TopLevelFlag emits a fixed value only for YAML true.'],
       ['Transform hook', 'If rule.transform == true: pass current value to FieldTransformSet::transform(). The hook may override, pass through, or drop. Default NoTransforms passes through.'],
       ['Absent values omitted', 'None values are silently dropped (matching v1 frontmatter() behavior). Present values emitted under the recased emitted key.'],
     ],
@@ -1133,6 +1133,13 @@ setTimeout(() => selectStage('source'), 100);
             <div style="color:var(--green); font-weight:700; margin-bottom:4px;">TopLevel("key")</div>
             <div style="color:var(--muted);">Reads from a top-level frontmatter field. Used for structural fields (<code>name</code>, <code>description</code>) and subagent fields (<code>tools</code>, <code>readonly</code>, <code>is_background</code>).</div>
           </div>
+          <div style="padding:8px; background:var(--bg3); border-radius:6px; margin-bottom:8px;">
+            <div style="color:var(--green); font-weight:700; margin-bottom:4px;">TopLevelFlag { key, emit }</div>
+            <div style="color:var(--muted);">Emits a fixed value only when a top-level field is YAML <code>true</code>. Claude Code uses it to map <code>readonly</code> to <code>disallowedTools</code> and <code>is_background</code> to <code>background</code>.</div>
+          </div>
+          <div style="padding:8px; background:var(--bg3); border-radius:6px; margin-bottom:8px;">
+            <div style="color:var(--muted);">Capability lint reads the cell's <code>omitted_on_purpose</code> list and skips dropped-field warnings for those keys.</div>
+          </div>
           <div style="padding:8px; background:var(--bg3); border-radius:6px;">
             <div style="color:var(--yellow); font-weight:700; margin-bottom:4px;">Notable key casing rules</div>
             <div style="color:var(--muted);"><code>allowed_tools</code> → emitted as <code>allowed-tools</code> (hyphen, Claude)<br><code>always_apply</code> → emitted as <code>alwaysApply</code> (camelCase, Cursor)<br>Cursor Skill omits <code>name</code> key entirely</div>
@@ -1295,11 +1302,23 @@ setTimeout(() => selectStage('source'), 100);
     </div>
     <div class="lint-item">
       <div>
-        <div class="lint-code">tools</div>
-        <div style="font-size:11px; color:var(--muted);">lint/tools.rs</div>
+        <div class="lint-code">represented</div>
+        <div style="font-size:11px; color:var(--muted);">lint/represented.rs</div>
       </div>
       <div>
-        <div class="lint-desc"><code>WLC003 field-not-represented</code> warns when a subagent lists tools on a host with no tool allowlist field.</div>
+        <div class="lint-desc">
+          <code>WLC003 field-not-represented</code> warns when the target does not emit a known field as authored.
+          <code>WLC004 field-partly-represented</code> describes limits of Claude Code's read-only tool restrictions.
+        </div>
+      </div>
+    </div>
+    <div class="lint-item">
+      <div>
+        <div class="lint-code">unknown_field</div>
+        <div style="font-size:11px; color:var(--muted);">lint/unknown_field.rs</div>
+      </div>
+      <div>
+        <div class="lint-desc"><code>WLC005 field-unknown</code> warns about unrecognized top-level skill and subagent fields and suggests a known key when one is close.</div>
       </div>
     </div>
     <div class="lint-item">

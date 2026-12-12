@@ -278,7 +278,7 @@ mod tests {
     use super::*;
     use crate::ir::{Agent, AgentMeta, SkillMeta, Targets};
     use std::collections::BTreeMap;
-    use weaft_hosts::capability::{AGENTS_MD, CLAUDE_CODE, CURSOR};
+    use weaft_hosts::capability::{AGENTS_MD, CLAUDE_CODE, CURSOR, OPENCODE};
 
     fn skill(body: &str) -> Skill {
         Skill {
@@ -466,6 +466,43 @@ mod tests {
             "agent body should auto-degrade, got: {out}"
         );
         assert!(out.contains("Pick one"));
+    }
+
+    /// Render a subagent body on `host` with the shared fixtures.
+    fn render_agent_on(body: &str, host: &HostCapabilities) -> Result<String, WeftError> {
+        render_agent(
+            &agent(body),
+            &project(),
+            host,
+            &BTreeMap::new(),
+            Path::new("."),
+        )
+    }
+
+    #[test]
+    fn top_level_flag_rules_serialize_their_key_and_emitted_name_into_field_map() {
+        // ADR-0015 M-a keeps the flag rule as data a template can read; pin the serde shape
+        // `canonical.top_level_flag.key` rather than only the emitted names.
+        let body = "{% for rule in host.kind.field_map %}\
+            {% if rule.canonical.top_level_flag is defined %}\
+            {{ rule.canonical.top_level_flag.key }}={{ rule.emitted }};\
+            {% endif %}{% endfor %}";
+        let out = render_agent_on(body, &CLAUDE_CODE).unwrap();
+        assert_eq!(out, "readonly=disallowedTools;is_background=background;");
+    }
+
+    #[test]
+    fn omitted_on_purpose_is_invisible_to_templates() {
+        // The opencode subagent cell is the one with a non-empty list, so a leak would show
+        // here; the sibling `disposition` render proves `host.kind` itself resolves.
+        assert_eq!(
+            render_agent_on("{{ host.kind.disposition }}", &OPENCODE).unwrap(),
+            "native",
+        );
+        assert!(
+            render_agent_on("{{ host.kind.omitted_on_purpose }}", &OPENCODE).is_err(),
+            "omitted_on_purpose is serde-skipped, so strict undefined must reject it",
+        );
     }
 
     #[test]

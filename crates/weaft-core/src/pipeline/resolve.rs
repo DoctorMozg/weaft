@@ -143,6 +143,7 @@ mod tests {
             frontmatter_dialect: None,
             field_map: FieldMap(&[]),
             budget: None,
+            omitted_on_purpose: &[],
         }
     }
 
@@ -159,6 +160,7 @@ mod tests {
             frontmatter_dialect: None,
             field_map: FieldMap(&[]),
             budget: None,
+            omitted_on_purpose: &[],
         }
     }
 

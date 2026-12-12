@@ -12,7 +12,9 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
     // Concatenate every artifact body once; parameter references are project-wide. Singleton
     // config artifacts carry an empty body, so they contribute nothing (generic iteration).
     // In a collection the bodies and declarations of every unit count, so a parameter used only
-    // by one plugin is not flagged, and one declared in several places is reported once.
+    // by one plugin is not flagged, and one declared in several places is reported once. A
+    // plugin-local parameter referenced only by another plugin's body counts as used; per-plugin
+    // scoping arrives with the plugin.yaml merge (plan M7).
     let units = project.units();
     let mut all_bodies = String::new();
     for artifact in units.iter().flat_map(|unit| unit.artifacts()) {

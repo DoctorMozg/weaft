@@ -919,7 +919,13 @@ mod unit_tests {
 
     #[test]
     fn implicit_plugin_name_prefers_plugin_block() {
-        let mut project = collection_project(Path::new("/tmp/n"), &[]);
+        let mut project = Project {
+            info: serde_yaml_ng::from_str("name: fx\nversion: 0.1.0\n").unwrap(),
+            artifacts: Vec::new(),
+            root: PathBuf::from("/tmp/n"),
+            collection: None,
+            warnings: Vec::new(),
+        };
         assert_eq!(project.implicit_plugin_name(), "fx");
         project.info.plugin = Some(serde_yaml_ng::from_str("name: x\n").unwrap());
         assert_eq!(project.implicit_plugin_name(), "x");

@@ -34,7 +34,12 @@ fn check_feature_mentions(text: &str, pinned: Option<&str>) -> Result<(), String
     let mut section = "";
     let mut mentions = Vec::new();
     for line in text.lines() {
-        let trimmed = line.trim();
+        if has_escape(line) {
+            return Err(format!(
+                "escaped characters are not allowed in manifests: {line}"
+            ));
+        }
+        let trimmed = line.split('#').next().unwrap_or_default().trim();
         if trimmed.starts_with('[') {
             section = trimmed;
             if pinned.is_none() && trimmed == "[features]" {
@@ -55,9 +60,17 @@ fn check_feature_mentions(text: &str, pinned: Option<&str>) -> Result<(), String
     }
 }
 
+/// A TOML `\u`/`\U` escape could spell the feature name without matching the substring scan.
+fn has_escape(line: &str) -> bool {
+    line.contains("\\u") || line.contains("\\U")
+}
+
 /// Every crate manifest outside [`PINNED`] must not mention the feature at all.
 fn check_no_mentions(text: &str) -> Result<(), String> {
-    let lines: Vec<&str> = text.lines().filter(|l| l.contains(FEATURE)).collect();
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|l| l.contains(FEATURE) || has_escape(l))
+        .collect();
     if lines.is_empty() {
         Ok(())
     } else {
@@ -120,6 +133,15 @@ fn guard_rejects_indirect_enablement() {
         );
     }
     assert!(check_feature_mentions("[features]\n", None).is_err());
+    assert!(check_feature_mentions("[features] # note\n", None).is_err());
+    assert!(
+        check_feature_mentions(
+            "[features]\n\"unstable\\u002dplugin-packages\" = []\n",
+            None
+        )
+        .is_err()
+    );
+    assert!(check_no_mentions("[features]\nx = [\"unstable\\u002dplugin-packages\"]\n").is_err());
     assert!(check_feature_mentions("[workspace]\n# unstable-plugin-packages\n", None).is_err());
     assert!(check_no_mentions("[features]\nx = [\"unstable-plugin-packages\"]\n").is_err());
 }

@@ -82,8 +82,11 @@ const ALIASES: &[Alias] = &[
 /// The rule set and artifact identities covered by one allow entry.
 struct Allowance<'a> {
     rules: SetResolution,
-    artifacts: Vec<&'a Artifact>,
+    artifacts: Vec<Selected<'a>>,
 }
+
+/// An artifact picked by a selector, with the plugin it belongs to (`None` outside plugins).
+type Selected<'a> = (Option<&'a str>, &'a Artifact);
 
 /// Apply levels after strict mode and give artifact allowances the final say.
 pub(super) fn apply(project: &Project, findings: &mut Vec<Diagnostic>) {
@@ -133,19 +136,23 @@ pub(super) fn apply(project: &Project, findings: &mut Vec<Diagnostic>) {
             None => {},
         }
         !finding.artifact.as_ref().is_some_and(|artifact| {
-            allowances
-                .iter()
-                .any(|allowance| allowance.rules.contains(rule) && allowance.matches(artifact))
+            allowances.iter().any(|allowance| {
+                allowance.rules.contains(rule)
+                    && allowance.matches(artifact, finding.plugin.as_deref())
+            })
         })
     });
     findings.extend(config_findings);
 }
 
 impl Allowance<'_> {
-    /// Match the compiler's canonical identity, including the authored name of a plugin.
-    fn matches(&self, reference: &ArtifactRef) -> bool {
-        self.artifacts.iter().any(|artifact| {
-            artifact.kind == reference.kind && artifact.frontmatter.name == reference.name
+    /// Match the compiler's canonical identity, including the authored name of a plugin, within
+    /// the plugin that raised the finding.
+    fn matches(&self, reference: &ArtifactRef, plugin: Option<&str>) -> bool {
+        self.artifacts.iter().any(|(owner, artifact)| {
+            *owner == plugin
+                && artifact.kind == reference.kind
+                && artifact.frontmatter.name == reference.name
         })
     }
 }
@@ -255,7 +262,7 @@ fn allow_artifacts<'a>(
     key: &str,
     value: &Value,
     diagnostics: &mut Vec<Diagnostic>,
-) -> Vec<&'a Artifact> {
+) -> Vec<Selected<'a>> {
     let Some(items) = value.as_sequence() else {
         diagnostics.push(Diagnostic::error(
             &rules::WLF001,
@@ -279,17 +286,24 @@ fn allow_artifacts<'a>(
 }
 
 /// Resolve bare names and qualified selectors against artifacts that are actually declared.
+///
+/// In a collection a selector spans every unit. One that matches the same artifact in two plugins
+/// is ambiguous: there is no plugin-qualified selector yet (follow-up to alignment.md A3).
 fn select_artifact<'a>(
     project: &'a Project,
     selector: &str,
     diagnostics: &mut Vec<Diagnostic>,
-) -> Option<&'a Artifact> {
+) -> Option<Selected<'a>> {
     let qualified = selector.split_once(':');
-    let units = project.units();
-    let mut selected = units
-        .iter()
-        .flat_map(|unit| unit.artifacts())
-        .filter(|artifact| match qualified {
+    let mut selected = project
+        .units()
+        .into_iter()
+        .flat_map(|unit| {
+            unit.artifacts()
+                .iter()
+                .map(move |a| (unit.plugin_name(), a))
+        })
+        .filter(|(_, artifact)| match qualified {
             Some(parts) => qualified_parts(artifact) == parts,
             None => artifact.frontmatter.name == selector,
         });
@@ -300,26 +314,35 @@ fn select_artifact<'a>(
         ));
         return None;
     };
-    if qualified.is_none() {
-        let mut candidates: Vec<_> = std::iter::once(first)
-            .chain(selected)
-            .map(|artifact| {
-                let (kind, name) = qualified_parts(artifact);
-                format!("{kind}:{name}")
-            })
-            .collect();
-        if candidates.len() > 1 {
-            candidates.sort_unstable();
-            candidates.dedup();
-            diagnostics.push(Diagnostic::error(
-                &rules::WLF001,
-                format!(
-                    "ambiguous lint.allow artifact selector `{selector}` matches multiple declarations ({})",
-                    candidates.join(", ")
-                ),
-            ));
-            return None;
-        }
+    let mut candidates: Vec<_> = std::iter::once(first)
+        .chain(selected)
+        .map(|(plugin, artifact)| {
+            let (kind, name) = qualified_parts(artifact);
+            plugin.map_or_else(
+                || format!("{kind}:{name}"),
+                |plugin| format!("{plugin}/{kind}:{name}"),
+            )
+        })
+        .collect();
+    // A bare name must match one declaration; a qualified selector may match repeated
+    // declarations of one artifact (reported by WLX001) but not the same artifact in two plugins.
+    let declarations = candidates.len();
+    candidates.sort_unstable();
+    candidates.dedup();
+    let ambiguous = if qualified.is_none() {
+        declarations > 1
+    } else {
+        candidates.len() > 1
+    };
+    if ambiguous {
+        diagnostics.push(Diagnostic::error(
+            &rules::WLF001,
+            format!(
+                "ambiguous lint.allow artifact selector `{selector}` matches multiple declarations ({})",
+                candidates.join(", ")
+            ),
+        ));
+        return None;
     }
     Some(first)
 }
@@ -406,5 +429,67 @@ mod tests {
             .map(|finding| finding.rule().code())
             .collect();
         assert_eq!(codes, ["WLF001", "WLF001", "WLF004"]);
+    }
+
+    #[test]
+    fn allow_selector_shared_by_two_plugins_is_ambiguous_and_suppresses_nothing() {
+        use crate::plugin::test_support::{collection_project, prose};
+        let skill = || prose(ArtifactKind::Skill, "dup", "", "Body.");
+        let mut project = collection_project(
+            std::path::Path::new("/tmp/allow-two"),
+            &[("alpha", vec![skill()]), ("beta", vec![skill()])],
+        );
+        project.info.lint =
+            Some(serde_yaml_ng::from_str("{allow: {WLC001: [skill:dup]}}").unwrap());
+        let drop = |plugin| {
+            Diagnostic::warning(&rules::WLC001, "drop")
+                .with_artifact(ArtifactKind::Skill, "dup")
+                .with_plugin(Some(plugin))
+        };
+        let mut findings = vec![drop("alpha"), drop("beta")];
+
+        apply(&project, &mut findings);
+
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|d| d.rule() == &rules::WLC001)
+                .count(),
+            2
+        );
+        let ambiguous: Vec<_> = findings
+            .iter()
+            .filter(|d| d.rule() == &rules::WLF001)
+            .collect();
+        assert_eq!(ambiguous.len(), 1, "{findings:?}");
+        assert!(
+            ambiguous[0]
+                .message
+                .contains("(alpha/skill:dup, beta/skill:dup)")
+        );
+    }
+
+    #[test]
+    fn allow_selector_matches_only_the_owning_plugin() {
+        use crate::plugin::test_support::{collection_project, prose};
+        let mut project = collection_project(
+            std::path::Path::new("/tmp/allow-one"),
+            &[(
+                "alpha",
+                vec![prose(ArtifactKind::Skill, "only", "", "Body.")],
+            )],
+        );
+        project.info.lint = Some(serde_yaml_ng::from_str("{allow: {WLC001: [only]}}").unwrap());
+        let drop = |plugin: Option<&str>| {
+            Diagnostic::warning(&rules::WLC001, "drop")
+                .with_artifact(ArtifactKind::Skill, "only")
+                .with_plugin(plugin)
+        };
+        let mut findings = vec![drop(Some("alpha")), drop(None)];
+
+        apply(&project, &mut findings);
+
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(findings[0].plugin.is_none());
     }
 }

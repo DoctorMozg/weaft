@@ -434,7 +434,13 @@ fn copy_assets(
 ) -> miette::Result<usize> {
     let host = target.capabilities();
     let mut count = 0;
-    for unit in project.units() {
+    // Plugin skills are not compiled per unit yet, so their assets have no emitted SKILL.md to
+    // sit beside. Package placement (plan M16a) adds them under `plugins/<plugin>/`.
+    for unit in project
+        .units()
+        .into_iter()
+        .filter(|unit| unit.plugin.is_none())
+    {
         count += copy_unit_assets(unit, target, host, target_dir, merged)?;
     }
     Ok(count)

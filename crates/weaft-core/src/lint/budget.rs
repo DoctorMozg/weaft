@@ -24,6 +24,11 @@ use weaft_hosts::tokens;
 const WARN_AT: f64 = 0.80;
 
 pub fn check(project: &Project) -> Vec<Diagnostic> {
+    // A bad project-level default is reported once, untagged, rather than again by every plugin
+    // that inherits it; a plugin unit then reports only its own parameter errors.
+    if let Err(e) = params::resolve(&project.info.parameters, &[]) {
+        return vec![Diagnostic::error(&rules::WLT001, e.to_string())];
+    }
     super::per_unit(project, check_unit)
 }
 

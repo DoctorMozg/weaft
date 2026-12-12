@@ -169,7 +169,9 @@ fn portable_checks_all_discovered_skill_kinds_without_a_selected_host() {
     for path in skills {
         assert_location(finding(&scan, "WLA001", path), "error", 4);
     }
-    assert_eq!(portable_findings(&scan).len(), skills.len(), "{scan}");
+    let parse = finding(&scan, "WLA007", malformed);
+    assert_eq!(parse["line"], 2);
+    assert_eq!(portable_findings(&scan).len(), skills.len() + 1, "{scan}");
     let files = scan["files_checked"].as_array().unwrap();
     assert!(files.iter().any(|file| file["path"] == command));
     assert!(files.iter().any(|file| file["path"] == malformed));
@@ -177,6 +179,35 @@ fn portable_checks_all_discovered_skill_kinds_without_a_selected_host() {
     tree.file(CONFIG, "version = 1\nhosts = [\"claude-code\"]\n");
     let with_claude = lint(&tree, PORTABLE, 1);
     assert_eq!(portable_findings(&with_claude), portable_findings(&scan));
+}
+
+#[test]
+fn malformed_yaml_fails_portable_even_when_native_schema_is_disabled() {
+    let tree = repo();
+    tree.file(
+        CLAUDE_SKILL,
+        "---\nname: review\ndescription: @broken\n---\nReview the files.\n",
+    );
+    tree.file(CONFIG, "version = 1\nhosts = [\"claude-code\"]\n");
+    let native = lint(&tree, &[], 0);
+    let native_parse = finding(&native, "WLS004", CLAUDE_SKILL);
+    assert_eq!(native_parse["severity"], "warning");
+    assert!(portable_findings(&native).is_empty());
+
+    tree.file(CONFIG, "version = 1\nhosts = []\n[rules]\nWLS = \"off\"\n");
+    let portable = lint(&tree, PORTABLE, 1);
+    let parse = finding(&portable, "WLA007", CLAUDE_SKILL);
+    assert_eq!(portable["findings"].as_array().unwrap().len(), 1);
+    assert_eq!(parse["severity"], "error");
+    assert_eq!(parse["line"], 3);
+    assert_eq!(parse["column"], 14);
+    assert!(parse.get("host").is_none());
+
+    tree.file(
+        CONFIG,
+        "version = 1\nhosts = [\"claude-code\"]\n[rules]\nWLA = \"off\"\n",
+    );
+    assert_eq!(lint(&tree, PORTABLE, 0), native);
 }
 
 #[test]

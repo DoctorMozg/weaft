@@ -7,7 +7,7 @@ use crate::context::{CheckedFile, Context};
 use crate::discovery::FileKind;
 use crate::finding::{Finding, Severity};
 use crate::frontmatter::Frontmatter;
-use crate::hosts::rules::{WLA001, WLA002, WLA003, WLA004, WLA005, WLA006};
+use crate::hosts::rules::{WLA001, WLA002, WLA003, WLA004, WLA005, WLA006, WLA007};
 use crate::spec::{Basis, Example, RuleSpec};
 
 /// Run examples with the profile enabled independently of native host checks.
@@ -134,6 +134,22 @@ const COMPATIBILITY: RuleSpec = RuleSpec {
     )]),
 };
 
+const YAML_PARSE: RuleSpec = RuleSpec {
+    rule: &WLA007,
+    basis: Basis::Hard,
+    default: Severity::Error,
+    trigger: "A discovered skill's YAML frontmatter fails to parse under the portable profile. Claude skill uploads reject malformed YAML.",
+    hosts: &[],
+    source: "https://resources.anthropic.com/hubfs/The-Complete-Guide-to-Building-Skill-for-Claude.pdf#page=25",
+    checked_on: CHECKED_ON,
+    counterparts: &[],
+    pass: VALID,
+    fail: example(&[(
+        SKILL,
+        "---\nname: review\ndescription: @broken\n---\nReview the files.\n",
+    )]),
+};
+
 pub const SPECS: &[RuleSpec] = &[
     UNKNOWN_KEY,
     REQUIRED,
@@ -141,6 +157,7 @@ pub const SPECS: &[RuleSpec] = &[
     NAME_DIR,
     DESCRIPTION,
     COMPATIBILITY,
+    YAML_PARSE,
 ];
 
 /// Check all discovered skill kinds independently of the selected hosts.
@@ -156,7 +173,17 @@ pub fn check(ctx: &Context, out: &mut Vec<Finding>) {
             continue;
         }
         let frontmatter = file.frontmatter.as_ref();
-        if frontmatter.is_some_and(|fm| fm.error.is_some()) {
+        if let Some(error) = frontmatter.and_then(|fm| fm.error.as_ref()) {
+            out.push(
+                Finding::new(
+                    YAML_PARSE.rule,
+                    YAML_PARSE.default,
+                    &file.rel,
+                    format!("Invalid portable skill YAML frontmatter: {}", error.message),
+                )
+                .at(error.line, error.column)
+                .with_help("Hard requirement. Fix the YAML before uploading the skill to Claude."),
+            );
             continue;
         }
         let mapping = frontmatter.and_then(|fm| fm.mapping.as_ref());

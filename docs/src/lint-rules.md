@@ -56,6 +56,7 @@ Regenerate this page with `WEAFT_LINT_BLESS=1 cargo test -p weaft-lint rules_ref
 | `WLA004` | portable-name-dir-mismatch | `weaft-lint` | `WLA` | true | true | live |
 | `WLA005` | portable-description-length | `weaft-lint` | `WLA` | true | true | live |
 | `WLA006` | portable-compatibility-length | `weaft-lint` | `WLA` | true | true | live |
+| `WLA007` | portable-yaml-parse | `weaft-lint` | `WLA` | true | true | live |
 
 ## weaft-lint rule specs
 
@@ -79,3 +80,4 @@ Regenerate this page with `WEAFT_LINT_BLESS=1 cargo test -p weaft-lint rules_ref
 | `WLA004` | recommendation | warning |  | A portable skill name differs from its parent directory. This check compares the authored strings directly. | https://agentskills.io/specification#name-field | 2026-12-12 |  |
 | `WLA005` | hard | error |  | A portable skill description fails the Skills API requirement for non-empty text of at most 1,024 characters. | https://platform.claude.com/docs/en/build-with-claude/skills-guide#creating-a-skill | 2026-12-12 |  |
 | `WLA006` | recommendation | warning |  | A portable skill's optional compatibility value is not text or exceeds 500 characters. | https://agentskills.io/specification#compatibility-field | 2026-12-12 |  |
+| `WLA007` | hard | error |  | A discovered skill's YAML frontmatter fails to parse under the portable profile. Claude skill uploads reject malformed YAML. | https://resources.anthropic.com/hubfs/The-Complete-Guide-to-Building-Skill-for-Claude.pdf#page=25 | 2026-12-12 |  |

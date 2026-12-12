@@ -2,7 +2,15 @@
 
 use std::path::PathBuf;
 
-use clap::Parser;
+use clap::{Parser, ValueEnum};
+
+/// Output formats available through the command line.
+#[derive(Clone, Copy, ValueEnum)]
+pub enum Format {
+    Text,
+    Json,
+    Github,
+}
 
 /// Discover and check host-native coding-agent files.
 #[derive(Parser)]
@@ -28,4 +36,8 @@ pub struct Args {
     /// Treat applicable warnings as errors.
     #[arg(long)]
     pub strict: bool,
+
+    /// Format for findings and the scan summary.
+    #[arg(long, value_enum, default_value = "text")]
+    pub format: Format,
 }

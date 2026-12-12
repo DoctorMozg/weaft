@@ -26,10 +26,6 @@ pub enum FileKind {
 
 impl FileKind {
     /// Stable kebab-case name used in reports.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "structured output lands in U18")
-    )]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::ClaudeSkill => "claude-skill",

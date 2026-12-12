@@ -6,6 +6,7 @@ use weaft_hosts::kind::ArtifactKind;
 
 use crate::discovery::FileKind;
 
+pub use weaft_hosts::capability::Tokenizer::Cl100kBase;
 pub use weaft_hosts::rules;
 
 /// Registered hosts whose input formats are outside this linter's scope.
@@ -44,7 +45,7 @@ impl TokenBudget {
     /// Tokenizer name to disclose alongside the estimate.
     pub fn tokenizer_name(&self) -> &'static str {
         match self.tokenizer {
-            Tokenizer::Cl100kBase | Tokenizer::GeminiApprox => "cl100k_base",
+            Cl100kBase | Tokenizer::GeminiApprox => "cl100k_base",
             Tokenizer::O200kBase => "o200k_base",
         }
     }

@@ -79,7 +79,7 @@ pub fn check(ctx: &Context, out: &mut Vec<Finding>) {
 }
 
 /// Use the parsed YAML length to skip both fences without normalizing body line endings.
-fn body(file: &CheckedFile) -> &str {
+pub(super) fn body(file: &CheckedFile) -> &str {
     let Some(frontmatter) = &file.frontmatter else {
         return &file.contents;
     };

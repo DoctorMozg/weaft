@@ -241,6 +241,8 @@ declare_rules! {
     WLA005, "portable-description-length", AgentSkills, WeaftLint, Status::Live, true, true;
     WLA006, "portable-compatibility-length", AgentSkills, WeaftLint, Status::Live, true, true;
     WLA007, "portable-yaml-parse", AgentSkills, WeaftLint, Status::Live, true, true;
+    WLM001, "prompt-frontmatter-parse", Prompt, WeaftLint, Status::Live, true, true;
+    WLM002, "prompt-size", Prompt, WeaftLint, Status::Live, true, true;
 }
 
 /// Looks up an exact ID, including retired IDs and redirects.
@@ -616,7 +618,7 @@ mod tests {
             assert_eq!(by_code(rule.code()), Some(*rule));
             assert!(rule.is_live());
         }
-        assert_eq!(all().len(), 49);
+        assert_eq!(all().len(), 51);
         assert_eq!(WLC003.to_string(), "WLC003 field-not-represented");
         assert!(!names.contains("asset-unsupported-by-target"));
         assert!(!names.contains("subagent-unsupported-by-target"));

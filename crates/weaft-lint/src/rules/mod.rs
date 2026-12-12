@@ -7,6 +7,7 @@ mod budget;
 mod codex;
 mod host_keys;
 mod portable;
+mod prompt;
 mod schema;
 mod shadowing;
 pub mod tables;
@@ -36,6 +37,7 @@ pub fn catalogue() -> Vec<&'static RuleSpec> {
         shadowing::SPECS,
         budget::SPECS,
         portable::SPECS,
+        prompt::SPECS,
     ]
     .into_iter()
     .flatten()
@@ -51,6 +53,7 @@ pub fn run(ctx: &Context, cwd: &Path, inputs: &[PathBuf]) -> (Vec<Finding>, BTre
     shadowing::check(ctx, &mut findings);
     budget::check(ctx, &mut findings);
     portable::check(ctx, &mut findings);
+    prompt::check(ctx, &mut findings);
     let fallbacks = codex::check(ctx, cwd, inputs, &mut findings);
     (findings, fallbacks)
 }

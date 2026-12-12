@@ -124,9 +124,7 @@ pub(crate) fn build_context(opts: &Options, cwd: &Path) -> Result<Context, ToolE
         Err(error) => return Err(with_notices(error, config_notices)),
     };
     for file in &mut files {
-        if file.kind != FileKind::Prompt {
-            file.frontmatter = frontmatter::parse(&file.contents);
-        }
+        file.frontmatter = frontmatter::parse(&file.contents);
     }
     let profiles = config
         .profiles

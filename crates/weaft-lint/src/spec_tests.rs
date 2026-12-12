@@ -1,14 +1,14 @@
 //! Check rule contracts against the actual lint pipeline.
 
 use crate::finding::{Finding, Severity};
-use crate::hosts::rules::WLS004;
+use crate::hosts::rules::{Category, WLS004};
 use crate::rules::catalogue;
 use crate::run::{Options, execute};
 use crate::spec::{Basis, Example};
 use crate::test_tree::Tree;
 
 /// Run one spec example independently from the other fixtures.
-fn run_example(example: &Example) -> Vec<Finding> {
+fn run_example(example: &Example, explicit_paths: bool) -> Vec<Finding> {
     let tree = Tree::new();
     tree.git_dir(".");
     for (path, contents) in example.files {
@@ -18,7 +18,15 @@ fn run_example(example: &Example) -> Vec<Finding> {
         tree.file("weaft-lint.toml", example.config);
     }
     let options = Options {
-        paths: Vec::new(),
+        paths: if explicit_paths {
+            example
+                .files
+                .iter()
+                .map(|(path, _)| (*path).into())
+                .collect()
+        } else {
+            Vec::new()
+        },
         root: None,
         profiles: Vec::new(),
         allow_empty: false,
@@ -43,15 +51,16 @@ fn yaml_parse_spec_has_hard_basis_and_error_default() {
 #[test]
 fn rule_examples_match_their_documented_outcomes() {
     for spec in catalogue() {
+        let explicit_paths = spec.rule.category() == Category::Prompt;
         assert!(
-            run_example(&spec.pass)
+            run_example(&spec.pass, explicit_paths)
                 .iter()
                 .all(|finding| finding.rule() != spec.rule),
             "{} emitted a finding for its passing example",
             spec.rule,
         );
         assert!(
-            run_example(&spec.fail)
+            run_example(&spec.fail, explicit_paths)
                 .iter()
                 .any(|finding| finding.rule() == spec.rule),
             "{} emitted no finding for its failing example",

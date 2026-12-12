@@ -1129,6 +1129,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "weaft-lint"
+version = "0.1.0"
+dependencies = [
+ "assert_cmd",
+ "clap",
+ "insta",
+ "predicates",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "toml",
+ "weaft-hosts",
+]
+
+[[package]]
 name = "weaft-targets"
 version = "0.1.0"
 dependencies = [

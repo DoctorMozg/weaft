@@ -1,0 +1,97 @@
+//! Typed rule findings shared by lint passes and output formats.
+
+use crate::hosts::rules::{Owner, Rule};
+
+/// Severity after applying the rule default and run options.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Severity {
+    Warning,
+    Error,
+}
+
+impl Severity {
+    /// Severity label used in text output.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Warning => "warning",
+            Self::Error => "error",
+        }
+    }
+}
+
+/// One problem reported by a live linter rule.
+pub struct Finding {
+    rule: &'static Rule,
+    pub severity: Severity,
+    /// Root-relative file path with slash separators.
+    pub path: String,
+    /// File-relative, one-based line, if available.
+    pub line: Option<usize>,
+    /// One-based column, if exact.
+    pub column: Option<usize>,
+    pub message: String,
+    pub help: Option<String>,
+    /// Host whose behavior the finding describes, if applicable.
+    pub host: Option<&'static str>,
+}
+
+impl Finding {
+    /// Build a finding with the rule's selected severity and file path.
+    pub fn new(
+        rule: &'static Rule,
+        severity: Severity,
+        path: impl Into<String>,
+        message: impl Into<String>,
+    ) -> Self {
+        debug_assert!(
+            rule.owner() == Owner::WeaftLint && rule.is_live(),
+            "expected a live weaft-lint finding rule, got {rule}",
+        );
+        Self {
+            rule,
+            severity,
+            path: path.into(),
+            line: None,
+            column: None,
+            message: message.into(),
+            help: None,
+            host: None,
+        }
+    }
+
+    /// Add the known source coordinates.
+    pub const fn at(mut self, line: Option<usize>, column: Option<usize>) -> Self {
+        self.line = line;
+        self.column = column;
+        self
+    }
+
+    /// Add guidance for fixing the finding.
+    pub fn with_help(mut self, help: impl Into<String>) -> Self {
+        self.help = Some(help.into());
+        self
+    }
+
+    /// Associate the finding with the relevant host.
+    pub const fn for_host(mut self, host: &'static str) -> Self {
+        self.host = Some(host);
+        self
+    }
+
+    /// Return the registered rule for this finding.
+    pub const fn rule(&self) -> &'static Rule {
+        self.rule
+    }
+}
+
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    use super::{Finding, Severity};
+    use crate::hosts::rules::WLB001;
+
+    #[test]
+    #[should_panic(expected = "weaft-lint finding rule")]
+    fn finding_rejects_a_weaft_owned_rule() {
+        let _finding = Finding::new(&WLB001, Severity::Warning, "example.md", "warning");
+    }
+}

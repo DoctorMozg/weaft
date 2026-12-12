@@ -1,0 +1,54 @@
+# Lint rules
+
+The registry lists permanent rule IDs for `weaft` and `weaft-lint`. `Escalates` indicates whether `--strict` promotes a warning to an error.
+
+`WLS` covers schema checks. Portable Agent Skills checks use the `WLA` category.
+
+Regenerate this page with `WEAFT_LINT_BLESS=1 cargo test -p weaft-lint rules_reference`.
+
+| ID | Name | Owner | Category | Configurable | Escalates | Status |
+| --- | --- | --- | --- | --- | --- | --- |
+| `WLB001` | token-budget | `weaft` | `WLB` | true | true | live |
+| `WLB002` | token-budget-near | `weaft` | `WLB` | true | false | live |
+| `WLB003` | hard-bytes | `weaft` | `WLB` | false | false | live |
+| `WLB004` | codex-chain-size | `weaft-lint` | `WLB` | true | true | live |
+| `WLB005` | host-token-budget | `weaft-lint` | `WLB` | true | true | live |
+| `WLC001` | dropped | `weaft` | `WLC` | true | false | live |
+| `WLC002` | empty-intersection | `weaft` | `WLC` | true | false | live |
+| `WLC003` | field-not-represented | `weaft` | `WLC` | true | false | live |
+| `WLC004` | field-partly-represented | `weaft` | `WLC` | true | false | live |
+| `WLC005` | field-unknown | `weaft` | `WLC` | true | false | live |
+| `WLC006` | ask-user-unsupported | `weaft` | `WLC` | true | false | live |
+| `WLC007` | ask-user-in-subagent | `weaft` | `WLC` | true | false | live |
+| `WLC008` | key-ignored-by-host | `weaft-lint` | `WLC` | true | true | live |
+| `WLC009` | key-rejected-by-host | `weaft-lint` | `WLC` | true | true | live |
+| `WLS001` | required-field | `weaft` | `WLS` | false | false | live |
+| `WLS002` | invalid-name | `weaft` | `WLS` | false | false | live |
+| `WLS003` | missing-skill-md | `weaft` | `WLS` | false | false | live |
+| `WLS004` | yaml-parse | `weaft-lint` | `WLS` | true | true | live |
+| `WLS005` | codex-config-invalid | `weaft-lint` | `WLS` | true | true | live |
+| `WLX001` | duplicate-name | `weaft` | `WLX` | false | false | live |
+| `WLX002` | duplicate-skill | `weaft` | `WLX` | false | true | live |
+| `WLX003` | same-name-subagent | `weaft-lint` | `WLX` | true | true | live |
+| `WLX004` | instruction-shadowed | `weaft-lint` | `WLX` | true | true | live |
+| `WLX005` | codex-doc-unreadable | `weaft-lint` | `WLX` | true | true | live |
+| `WLT001` | render | `weaft` | `WLT` | false | false | live |
+| `WLT002` | unused-parameter | `weaft` | `WLT` | true | false | live |
+| `WLF001` | lint-config | `weaft` | `WLF` | false | false | live |
+| `WLF002` | invalid-target-id | `weaft` | `WLF` | false | false | live |
+| `WLF003` | config-notice | `weaft-lint` | `WLF` | false | false | live |
+| `WLF004` | lint-config-notice | `weaft` | `WLF` | false | false | live |
+| `WLP001` | outside-package | `weaft` | `WLP` | true | false | live |
+| `WLP002` | clash | `weaft` | `WLP` | false | false | live |
+| `WLP003` | bare-reference | `weaft` | `WLP` | true | false | live |
+| `WLP004` | opencode-pending | `weaft` | `WLP` | true | false | live |
+| `WLP005` | manifest-field | `weaft` | `WLP` | false | false | live |
+| `WLP006` | manifest-value | `weaft` | `WLP` | false | false | live |
+| `WLP007` | marketplace | `weaft` | `WLP` | false | false | live |
+| `WLP008` | shape-changed | `weaft` | `WLP` | true | false | live |
+
+## weaft-lint rule specs
+
+| ID | Basis | Default | Hosts | Trigger | Source | Checked on | Counterparts |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `WLS004` | hard | error | agents-md, claude-code, codex, cursor, opencode | A leading YAML frontmatter block in a discovered host file fails to parse. Hard/error for installed Claude Code subagents, which Claude Code skips. Recommendation/warning for Claude Code skills, commands and rules, which load degraded, and for Cursor, OpenCode and other discovered host files. Explicit prompt files are outside this rule's scope. | https://code.claude.com/docs/en/sub-agents#subagent-files-claude-code-skips | 2026-12-12 |  |

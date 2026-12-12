@@ -4,6 +4,69 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### weaft (weaft-cli, weaft-core)
+
+#### Features
+
+- Add `WLC003` for fields a target cannot represent, `WLC004` for partial representation, and `WLC005` for unknown fields. All three stay warnings under `--strict` by default ([#9](https://github.com/DoctorMozg/weaft/pull/9))
+- Add a `lint:` block in `weaft.yaml` to set rule levels or suppress findings for specific artifacts in `weaft lint` ([#10](https://github.com/DoctorMozg/weaft/pull/10))
+- Add unstable `weaft build --sourcemap` to write per-host sidecars at `<out>/.weaft/<host>.sourcemap.json` ([#11](https://github.com/DoctorMozg/weaft/pull/11))
+
+#### Breaking changes
+
+- Replace finding codes in stderr with `WL` IDs. Scripts that match the old codes must use the IDs below ([#8](https://github.com/DoctorMozg/weaft/pull/8))
+- Emit `disallowedTools: [Write, Edit, NotebookEdit]` for Claude Code subagents with `readonly: true`, restricting those tools at runtime ([#9](https://github.com/DoctorMozg/weaft/pull/9))
+- Emit `background: true` for Claude Code subagents with `is_background: true`, running those subagents in the background ([#9](https://github.com/DoctorMozg/weaft/pull/9))
+- Move the `capability`, `kind`, `budget`, `tokens`, and `serfmt` imports from `weaft_core` to `weaft_hosts` ([#7](https://github.com/DoctorMozg/weaft/pull/7))
+
+| Old diagnostic code | New rule ID | PR |
+| --- | --- | --- |
+| `weaft::lint::required` | `WLS001` | ([#8](https://github.com/DoctorMozg/weaft/pull/8)) |
+| `weaft::lint::duplicate_name` | `WLX001` | ([#8](https://github.com/DoctorMozg/weaft/pull/8)) |
+| `weaft::lint::invalid_name` | `WLS002` | ([#8](https://github.com/DoctorMozg/weaft/pull/8)) |
+| `weaft::lint::invalid_target_id` | `WLF002` | ([#8](https://github.com/DoctorMozg/weaft/pull/8)) |
+| `weaft::lint::dropped` | `WLC001` | ([#8](https://github.com/DoctorMozg/weaft/pull/8)) |
+| `weaft::emit::dropped` | `WLC001` | ([#8](https://github.com/DoctorMozg/weaft/pull/8)) |
+| `weaft::lint::empty_intersection` | `WLC002` | ([#8](https://github.com/DoctorMozg/weaft/pull/8)) |
+| `weaft::lint::tools_not_enforced` | `WLC003` | ([#8](https://github.com/DoctorMozg/weaft/pull/8)) |
+| `weaft::lint::ask_user_unsupported` | `WLC006` | ([#8](https://github.com/DoctorMozg/weaft/pull/8)) |
+| `weaft::lint::ask_user_in_subagent` | `WLC007` | ([#8](https://github.com/DoctorMozg/weaft/pull/8)) |
+| `weaft::lint::token_budget` | `WLB001` (over budget), `WLB002` (approaching budget) | ([#8](https://github.com/DoctorMozg/weaft/pull/8)) |
+| `weaft::budget::hard_bytes` | `WLB003` | ([#8](https://github.com/DoctorMozg/weaft/pull/8)) |
+| `weaft::lint::render` | `WLT001` | ([#8](https://github.com/DoctorMozg/weaft/pull/8)) |
+| `weaft::lint::duplicate_skill` | `WLX002` | ([#8](https://github.com/DoctorMozg/weaft/pull/8)) |
+| `weaft::lint::missing_skill_md` | `WLS003` | ([#8](https://github.com/DoctorMozg/weaft/pull/8)) |
+| `weaft::lint::unused_parameter` | `WLT002` | ([#8](https://github.com/DoctorMozg/weaft/pull/8)) |
+| `weaft::lint::asset_unsupported_by_target` (v1) | `WLC001` | ([#8](https://github.com/DoctorMozg/weaft/pull/8)) |
+| `weaft::lint::subagent_unsupported_by_target` (v1) | `WLC001` | ([#8](https://github.com/DoctorMozg/weaft/pull/8)) |
+
+### weaft-hosts
+
+#### Features
+
+- Add `weaft-hosts` 0.1.0 (AGPL-3.0-only) with the shared host registry ([#7](https://github.com/DoctorMozg/weaft/pull/7))
+- Add the shared `WL` rule registry, including `WLP001`–`WLP008` reserved for future compiler plugin findings ([#8](https://github.com/DoctorMozg/weaft/pull/8))
+- Add the shared version 1 source-map type ([#11](https://github.com/DoctorMozg/weaft/pull/11))
+
+### weaft-lint
+
+#### Features
+
+- Add the standalone preview binary for host-native files with `weaft-lint.toml` configuration and text, JSON, and GitHub output. New rule findings can fail `--strict` runs ([#12](https://github.com/DoctorMozg/weaft/pull/12))
+- Report invalid frontmatter YAML with `WLS004` ([#12](https://github.com/DoctorMozg/weaft/pull/12))
+- Report configuration notices with `WLF003`, which stays a warning under `--strict` ([#12](https://github.com/DoctorMozg/weaft/pull/12))
+- Check Codex instruction chain size (`WLB004`), invalid config (`WLS005`), and unreadable instruction files (`WLX005`) ([#13](https://github.com/DoctorMozg/weaft/pull/13))
+- Check required frontmatter (`WLS006`), agent name format (`WLS007`), enum values (`WLS008`), and description listing caps (`WLS009`) ([#14](https://github.com/DoctorMozg/weaft/pull/14))
+- Report ignored host keys with `WLC008`. The rejection rule `WLC009` is registered and implemented, with zero matching entries in the current host key tables ([#14](https://github.com/DoctorMozg/weaft/pull/14))
+- Check same-name subagents (`WLX003`) and shadowed instructions (`WLX004`) ([#14](https://github.com/DoctorMozg/weaft/pull/14))
+- Check estimated token budgets with `WLB005` ([#14](https://github.com/DoctorMozg/weaft/pull/14))
+- Add `--profile portable` for Agent Skills keys, required fields, name format, directory names, description length, compatibility length, and YAML parsing (`WLA001`, `WLA002`, `WLA003`, `WLA004`, `WLA005`, `WLA006`, `WLA007`) ([#14](https://github.com/DoctorMozg/weaft/pull/14))
+- Check explicitly selected prompt files for malformed frontmatter (`WLM001`) and estimated body size (`WLM002`) ([#14](https://github.com/DoctorMozg/weaft/pull/14))
+- Add `--emitted HOST DIR` to check compiled files for a selected host. Compiled TOML agents and JSON configuration are reported as skipped. `antigravity` is unavailable for host selection in the preview ([#15](https://github.com/DoctorMozg/weaft/pull/15))
+- Add unstable `--sourcemap FILE` to attribute emitted findings to source artifacts when the file hash matches the map ([#15](https://github.com/DoctorMozg/weaft/pull/15))
+
 ## [0.1.0] - 2026-05-29
 
 ### Features

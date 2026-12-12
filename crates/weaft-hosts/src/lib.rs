@@ -8,4 +8,5 @@ pub mod capability;
 pub mod kind;
 pub mod rules;
 pub mod serfmt;
+pub mod sourcemap;
 pub mod tokens;

@@ -19,6 +19,65 @@ const FILE_NAME: &str = "weaft-lint.toml";
 const DOTFILE_NAME: &str = ".weaft-lint.toml";
 const VERSION: u32 = 1;
 
+/// Codex settings supplied by the linter or by one project config layer.
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CodexConfig {
+    /// Byte budget shared by the instructions in one chain.
+    pub project_doc_max_bytes: Option<usize>,
+    /// Ordered document names after the two built-in candidates.
+    pub project_doc_fallback_filenames: Option<Vec<String>>,
+}
+
+impl CodexConfig {
+    /// Keep valid Codex project settings when another recognized key is invalid.
+    pub(crate) fn project_layer(bytes: &[u8]) -> (Self, Vec<String>) {
+        const CAP: &str = "project_doc_max_bytes";
+        const FALLBACKS: &str = "project_doc_fallback_filenames";
+
+        let table = std::str::from_utf8(bytes)
+            .map_err(|error| error.to_string())
+            .and_then(|contents| {
+                toml::from_str::<toml::Table>(contents).map_err(|error| error.to_string())
+            });
+        let table = match table {
+            Ok(table) => table,
+            Err(error) => {
+                return (
+                    Self::default(),
+                    vec![format!("Invalid Codex config TOML: {error}")],
+                );
+            },
+        };
+
+        let mut settings = Self::default();
+        let mut problems = Vec::new();
+        if let Some(value) = table.get(CAP) {
+            settings.project_doc_max_bytes =
+                value.as_integer().and_then(|cap| usize::try_from(cap).ok());
+            if settings.project_doc_max_bytes.is_none() {
+                problems.push(format!(
+                    "{CAP} must be a nonnegative byte count, got {value}"
+                ));
+            }
+        }
+        if let Some(value) = table.get(FALLBACKS) {
+            settings.project_doc_fallback_filenames = value.as_array().and_then(|names| {
+                names
+                    .iter()
+                    .map(|name| name.as_str().map(str::to_owned))
+                    .collect()
+            });
+            if settings.project_doc_fallback_filenames.is_none() {
+                problems.push(format!(
+                    "{FALLBACKS} must be a list of filenames, got {value}"
+                ));
+            }
+        }
+        (settings, problems)
+    }
+}
+
 /// Lint configuration after resolving host IDs and rule selectors.
 pub struct Config {
     /// Supported version of the configuration schema.
@@ -29,6 +88,8 @@ pub struct Config {
     pub profiles: Vec<&'static str>,
     /// Root-relative prefixes skipped during walks.
     pub exclude: Vec<String>,
+    /// Codex settings below project config in the precedence order.
+    pub codex: CodexConfig,
     /// Resolved rule severity overrides.
     pub levels: LevelResolution,
     /// Rule suppressions by root-relative prefix.
@@ -42,6 +103,7 @@ impl Default for Config {
             hosts: None,
             profiles: Vec::new(),
             exclude: Vec::new(),
+            codex: CodexConfig::default(),
             levels: rules::resolve_levels(rules::all(), Owner::WeaftLint, &[], &[]),
             ignores: Vec::new(),
         }
@@ -62,6 +124,8 @@ struct ConfigFile {
     rules: BTreeMap<String, String>,
     #[serde(default)]
     ignore: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    codex: CodexConfig,
 }
 
 /// Read the canonical file or return the defaults with any config notices.
@@ -103,6 +167,7 @@ impl ConfigFile {
         let mut config = Config {
             version: self.version,
             exclude: self.exclude,
+            codex: self.codex,
             ..Config::default()
         };
         if config.version != VERSION {

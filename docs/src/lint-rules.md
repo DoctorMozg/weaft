@@ -51,4 +51,7 @@ Regenerate this page with `WEAFT_LINT_BLESS=1 cargo test -p weaft-lint rules_ref
 
 | ID | Basis | Default | Hosts | Trigger | Source | Checked on | Counterparts |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| `WLB004` | hard | error | codex | The selected repo instruction chain loses bytes to Codex's cumulative project document cap. | https://github.com/openai/codex/blob/ec29bc224d01685e84c0886f2aa2b204bfa5db63/codex-rs/core/src/agents_md.rs | 2026-12-10 | WLB003 |
 | `WLS004` | hard | error | agents-md, claude-code, codex, cursor, opencode | A leading YAML frontmatter block in a discovered host file fails to parse. Hard/error for installed Claude Code subagents, which Claude Code skips. Recommendation/warning for Claude Code skills, commands and rules, which load degraded, and for Cursor, OpenCode and other discovered host files. Explicit prompt files are outside this rule's scope. | https://code.claude.com/docs/en/sub-agents#subagent-files-claude-code-skips | 2026-12-12 |  |
+| `WLS005` | recommendation | warning | codex | A repo .codex/config.toml cannot be read, is invalid TOML, or has an invalid project document cap or fallback list. | https://github.com/openai/codex/pull/8359 (project config layers, ADR-0014 section 2) | 2026-12-10 |  |
+| `WLX005` | recommendation | warning | codex | A Codex project document probe fails, or a selected document cannot be read while budget remains. | https://github.com/openai/codex/blob/ec29bc224d01685e84c0886f2aa2b204bfa5db63/codex-rs/core/src/agents_md.rs | 2026-12-10 |  |

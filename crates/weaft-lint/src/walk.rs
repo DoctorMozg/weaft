@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs::{self, DirEntry, FileType};
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 
 use crate::config::path_prefix_matches;
@@ -80,17 +80,33 @@ fn has_git_marker(directory: &Path) -> Result<bool, ToolError> {
     }
 }
 
+/// Native inventory and I/O errors whose handling depends on the selected hosts.
+pub struct Collection {
+    pub files: Vec<CheckedFile>,
+    pub failures: Vec<FileFailure>,
+}
+
+/// Keep the installed spelling and discovery entry until the host selection is known.
+pub struct FileFailure {
+    pub abs: PathBuf,
+    pub rel: String,
+    pub entry: Option<&'static Entry>,
+    pub regular: bool,
+    pub error: ToolError,
+}
+
 /// Discover, deduplicate and read the requested files in report order.
 pub fn collect(
     root: &Path,
     cwd: &Path,
     inputs: &[PathBuf],
     exclude: &[String],
-) -> Result<Vec<CheckedFile>, ToolError> {
+) -> Result<Collection, ToolError> {
     let mut scan = Scan {
         root,
         exclude,
         files: BTreeMap::new(),
+        probe_failures: BTreeMap::new(),
     };
 
     if inputs.is_empty() {
@@ -118,14 +134,11 @@ pub fn collect(
         }
     }
 
-    scan.files
-        .into_iter()
-        .map(|(rel, candidate)| candidate.read(rel))
-        .collect()
+    scan.read_files()
 }
 
 /// Resolve directory identity while keeping the installed name of an explicit file.
-fn root_spelling(
+pub(crate) fn root_spelling(
     root: &Path,
     path: &Path,
     file_name: Option<&OsStr>,
@@ -194,17 +207,25 @@ struct Candidate {
 }
 
 impl Candidate {
-    fn read(self, rel: String) -> Result<CheckedFile, ToolError> {
-        let contents = fs::read_to_string(&self.abs)
-            .map_err(|error| ToolError::io("read file", &self.abs, &error))?;
-        Ok(CheckedFile {
+    fn checked(self, rel: String, contents: String) -> CheckedFile {
+        CheckedFile {
             rel,
             abs: self.abs,
             kind: self.entry.map_or(FileKind::Prompt, |entry| entry.kind),
             entry: self.entry,
             contents,
             frontmatter: None,
-        })
+        }
+    }
+
+    fn failure(self, rel: String, regular: bool, error: ToolError) -> FileFailure {
+        FileFailure {
+            abs: self.abs,
+            rel,
+            entry: self.entry,
+            regular,
+            error,
+        }
     }
 }
 
@@ -221,6 +242,7 @@ struct Scan<'a> {
     root: &'a Path,
     exclude: &'a [String],
     files: BTreeMap<String, Candidate>,
+    probe_failures: BTreeMap<String, FileFailure>,
 }
 
 /// Where a walk interprets installed paths and whether its start is inside a host layout.
@@ -230,6 +252,25 @@ struct WalkScope<'a> {
 }
 
 impl Scan<'_> {
+    /// Report invalid UTF-8 independently of Codex's filesystem failure handling.
+    fn read_files(self) -> Result<Collection, ToolError> {
+        let mut files = Vec::new();
+        let mut failures: Vec<_> = self.probe_failures.into_values().collect();
+        for (rel, candidate) in self.files {
+            match fs::read_to_string(&candidate.abs) {
+                Ok(contents) => files.push(candidate.checked(rel, contents)),
+                Err(error) => {
+                    let diagnostic = ToolError::io("read file", &candidate.abs, &error);
+                    if error.kind() == ErrorKind::InvalidData {
+                        return Err(diagnostic);
+                    }
+                    failures.push(candidate.failure(rel, true, diagnostic));
+                },
+            }
+        }
+        Ok(Collection { files, failures })
+    }
+
     /// Walk down without opening excluded or nested Git directories.
     fn walk(&mut self, start: &Path) -> Result<(), ToolError> {
         if self.excluded_directory(start) {
@@ -306,17 +347,31 @@ impl Scan<'_> {
         if entry.is_none() && !matches!(input, InputFile::Explicit) {
             return Ok(());
         }
-        if matches!(input, InputFile::WalkedLink) && !link_to_regular_file(&abs)? {
-            return Ok(());
+        let candidate = Candidate { abs, entry };
+        if matches!(input, InputFile::WalkedLink) {
+            match link_to_regular_file(&candidate.abs) {
+                Ok(true) => {},
+                Ok(false) => return Ok(()),
+                Err(error) => {
+                    let diagnostic = ToolError::io("inspect file link", &candidate.abs, &error);
+                    if relative.to_str().is_none() {
+                        return Err(diagnostic);
+                    }
+                    self.probe_failures
+                        .entry(rel.clone())
+                        .or_insert_with(|| candidate.failure(rel, false, diagnostic));
+                    return Ok(());
+                },
+            }
         }
         if relative.to_str().is_none() {
             return Err(ToolError::new(format!(
                 "file path {} is not valid UTF-8",
-                abs.display()
+                candidate.abs.display()
             )));
         }
 
-        self.files.entry(rel).or_insert(Candidate { abs, entry });
+        self.files.entry(rel).or_insert(candidate);
         Ok(())
     }
 
@@ -372,7 +427,7 @@ fn checkout_boundary<'a>(root: &Path, start: &'a Path) -> Result<Option<&'a Path
 }
 
 /// Recognize an external markerless host tree only when its path names a discovery layout.
-fn markerless_host_root(start: &Path) -> Option<&Path> {
+pub(crate) fn markerless_host_root(start: &Path) -> Option<&Path> {
     if start.file_name().is_some_and(is_host_dir) {
         return start.parent();
     }
@@ -450,11 +505,11 @@ fn walked_file(file_type: FileType) -> Option<InputFile> {
 }
 
 /// Dangling links and directory links are not regular installed files.
-fn link_to_regular_file(path: &Path) -> Result<bool, ToolError> {
+fn link_to_regular_file(path: &Path) -> io::Result<bool> {
     match fs::metadata(path) {
         Ok(metadata) => Ok(metadata.is_file()),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(ToolError::io("inspect file link", path, &error)),
+        Err(error) => Err(error),
     }
 }
 
@@ -507,7 +562,7 @@ fn strip_verbatim_prefix<'a>(path: &'a Path, base: &Path) -> Option<&'a Path> {
 }
 
 /// Keep explicit paths outside the root representable with parent components.
-fn relative_path(root: &Path, path: &Path) -> Result<PathBuf, ToolError> {
+pub(crate) fn relative_path(root: &Path, path: &Path) -> Result<PathBuf, ToolError> {
     let (base, suffix) = shared_prefix(root, path)?;
     let mut relative = PathBuf::new();
     for _ in root.ancestors().take_while(|parent| *parent != base) {
@@ -518,7 +573,7 @@ fn relative_path(root: &Path, path: &Path) -> Result<PathBuf, ToolError> {
 }
 
 /// Use slash separators without treating Unix backslashes as separators.
-fn slash_path(path: &Path) -> String {
+pub(crate) fn slash_path(path: &Path) -> String {
     path.components()
         .filter_map(|component| match component {
             Component::ParentDir | Component::Normal(_) => {

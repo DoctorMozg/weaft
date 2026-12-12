@@ -1,14 +1,17 @@
 //! Lint pipeline independent of CLI parsing and output.
 
+use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::cli::Args;
-use crate::context::Context;
+use crate::context::{Context, PendingFallback, UnreadableCandidates, entry_reads, is_codex_doc};
 use crate::discovery::{FileKind, infer_hosts};
 use crate::finding::{Finding, Severity};
-use crate::hosts::rules::Level;
+use crate::hosts::resolve_host;
+use crate::hosts::rules::{Level, WLB004, WLX005};
 use crate::{config, frontmatter, rules, walk};
 
 /// Settings for one invocation.
@@ -92,65 +95,137 @@ pub(crate) fn build_context(opts: &Options, cwd: &Path) -> Result<Context, ToolE
     let cwd = walk::normalize_input(&cwd)?;
     let root = walk::resolve_root(&cwd, opts.root.as_deref())?;
     let (config, config_notices) = config::load(&root)?;
-    let mut files = match walk::collect(&root, &cwd, &opts.paths, &config.exclude) {
-        Ok(files) => files,
-        Err(mut error) => {
-            error.notices.extend(config_notices);
-            sort_findings(&mut error.notices);
-            return Err(error);
+    let walk::Collection {
+        mut files,
+        failures,
+    } = match walk::collect(&root, &cwd, &opts.paths, &config.exclude) {
+        Ok(collection) => collection,
+        Err(error) => return Err(with_notices(error, config_notices)),
+    };
+    let hosts = config.hosts.as_ref().map_or_else(
+        || {
+            let mut inferred = infer_hosts(&files);
+            inferred.extend(
+                failures
+                    .iter()
+                    .filter(|failure| failure.regular)
+                    .filter_map(|failure| resolve_host(failure.entry?.primary?)),
+            );
+            inferred
         },
+        |ids| ids.iter().copied().collect(),
+    );
+    let unreadable_candidates = match resolve_file_failures(failures, &hosts) {
+        Ok(candidates) => candidates,
+        Err(error) => return Err(with_notices(error, config_notices)),
     };
     for file in &mut files {
         if file.kind != FileKind::Prompt {
             file.frontmatter = frontmatter::parse(&file.contents);
         }
     }
-    let hosts = config
-        .hosts
-        .as_ref()
-        .map_or_else(|| infer_hosts(&files), |ids| ids.iter().copied().collect());
     let profiles = config.profiles.iter().copied().collect();
 
     Ok(Context {
+        cwd,
         root,
         hosts,
         profiles,
         files,
+        unreadable_candidates,
         config,
         config_notices,
     })
 }
 
+/// Give the ordered Codex loader responsibility only when no other selected host reads the file.
+fn resolve_file_failures(
+    failures: Vec<walk::FileFailure>,
+    hosts: &BTreeSet<&str>,
+) -> Result<UnreadableCandidates, ToolError> {
+    let mut unreadable = UnreadableCandidates::default();
+    for failure in failures {
+        if !hosts.contains("codex")
+            || failure.entry.is_some_and(|entry| {
+                hosts
+                    .iter()
+                    .any(|host| *host != "codex" && entry_reads(host, entry))
+            })
+        {
+            return Err(failure.error);
+        }
+        if !is_codex_doc(&failure.abs) {
+            unreadable.pending_fallbacks.insert(
+                failure.rel,
+                PendingFallback {
+                    error: failure.error,
+                    claimed_by_codex: Cell::new(false),
+                },
+            );
+        }
+        if failure.regular {
+            unreadable.paths.push(failure.abs);
+        }
+    }
+    Ok(unreadable)
+}
+
+/// Add the configuration notices that precede an invocation failure.
+fn with_notices(mut error: ToolError, notices: Vec<Finding>) -> ToolError {
+    error.notices.extend(notices);
+    sort_findings(&mut error.notices);
+    error
+}
+
 /// Discover files and run lint rules.
 pub fn execute(opts: &Options, cwd: &Path) -> Result<Outcome, ToolError> {
-    let context = build_context(opts, cwd)?;
-    if context.files.is_empty() && !opts.allow_empty {
-        let mut notices = context.config_notices;
-        sort_findings(&mut notices);
+    let mut context = build_context(opts, cwd)?;
+    let (mut findings, fallbacks) = rules::run(&context, &context.cwd, &opts.paths);
+    for pending in
+        std::mem::take(&mut context.unreadable_candidates.pending_fallbacks).into_values()
+    {
+        if !pending.claimed_by_codex.get() {
+            return Err(with_notices(pending.error, context.config_notices));
+        }
+    }
+    // An endpoint can be checked even when no native file made it into inventory.
+    let checked_chain = findings
+        .iter()
+        .any(|finding| finding.rule() == &WLB004 || finding.rule() == &WLX005);
+    apply_config(&context, &mut findings);
+    findings.extend(context.config_notices);
+
+    if context.files.is_empty()
+        && context.unreadable_candidates.paths.is_empty()
+        && fallbacks.is_empty()
+        && !checked_chain
+        && !opts.allow_empty
+    {
+        sort_findings(&mut findings);
         return Err(ToolError {
             message: format!(
                 "no files found under {} (use --allow-empty to allow an empty scan)",
                 context.root.display()
             ),
-            notices,
+            notices: findings,
         });
     }
-
-    let mut findings = rules::run(&context);
-    apply_config(&context, &mut findings);
-    findings.extend(context.config_notices);
     if opts.strict {
         escalate_warnings(&mut findings);
     }
     sort_findings(&mut findings);
 
+    let mut files_checked: BTreeMap<_, _> = context
+        .files
+        .into_iter()
+        .map(|file| (file.rel, file.kind))
+        .collect();
+    for path in fallbacks {
+        files_checked.entry(path).or_insert(FileKind::Prompt);
+    }
     Ok(Outcome {
         findings,
-        files_checked: context
-            .files
-            .into_iter()
-            .map(|file| (file.rel, file.kind))
-            .collect(),
+        files_checked: files_checked.into_iter().collect(),
         skipped: Vec::new(),
     })
 }

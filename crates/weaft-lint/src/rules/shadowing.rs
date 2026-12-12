@@ -128,19 +128,16 @@ fn project_root(directory: &Path) -> Option<&Path> {
     markerless_host_root(directory)
 }
 
-/// Use the filename only when a declared name is absent and the YAML is readable.
+/// Use the filename only when frontmatter is absent or its mapping omits the name.
 fn subagent_name(file: &CheckedFile) -> Option<&str> {
-    let frontmatter = file.frontmatter.as_ref();
-    if frontmatter.is_some_and(|block| block.error.is_some()) {
-        return None;
+    let name = match file.frontmatter.as_ref() {
+        Some(frontmatter) => frontmatter.mapping.as_ref()?.get("name"),
+        None => None,
+    };
+    match name {
+        Some(value) => value.as_str().filter(|name| !name.trim().is_empty()),
+        None => file.abs.file_stem()?.to_str(),
     }
-    if let Some(value) = frontmatter
-        .and_then(|block| block.mapping.as_ref())
-        .and_then(|mapping| mapping.get("name"))
-    {
-        return value.as_str();
-    }
-    file.abs.file_stem()?.to_str()
 }
 
 /// Anchor the finding on the superseded file and identify the file the host loads.

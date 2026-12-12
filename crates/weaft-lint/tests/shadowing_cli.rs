@@ -95,6 +95,40 @@ fn cursor_uses_the_file_stem_when_the_name_is_omitted() {
 }
 
 #[test]
+fn unusable_declared_names_do_not_collide_or_fall_back_to_the_stem() {
+    let tree = Tree::new();
+    tree.git_dir(".");
+    select_host(&tree, "cursor");
+    let claude = ".claude/agents/reviewer.md";
+    let cursor = ".cursor/agents/reviewer.md";
+
+    for value in ["\"\"", "\"   \"", "null", "123"] {
+        let contents = format!("---\nname: {value}\ndescription: Reviews changes\n---\n");
+        tree.file(claude, &contents);
+        tree.file(cursor, &contents);
+
+        let scan = lint(&tree, &[]);
+        assert_checked(&scan, &[claude, cursor]);
+        assert!(findings(&scan, "WLX003").is_empty(), "{value}: {scan}");
+    }
+}
+
+#[test]
+fn non_mapping_agent_frontmatter_does_not_fall_back_to_the_stem() {
+    let tree = Tree::new();
+    tree.git_dir(".");
+    select_host(&tree, "cursor");
+    let claude = ".claude/agents/reviewer.md";
+    let cursor = ".cursor/agents/primary.md";
+    tree.file(claude, "---\n- reviewer\n---\nReview each change.\n");
+    tree.file(cursor, REVIEWER);
+
+    let scan = lint(&tree, &[]);
+    assert_checked(&scan, &[claude, cursor]);
+    assert!(findings(&scan, "WLX003").is_empty(), "{scan}");
+}
+
+#[test]
 fn malformed_agent_frontmatter_does_not_fall_back_to_the_file_stem() {
     let tree = Tree::new();
     tree.git_dir(".");

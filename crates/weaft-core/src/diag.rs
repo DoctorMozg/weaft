@@ -122,6 +122,10 @@ pub enum WeftError {
     #[diagnostic(code(weaft::plugin::name))]
     PluginName { name: String, reason: &'static str },
 
+    #[error("unknown plugin `{name}`")]
+    #[diagnostic(code(weaft::plugin::unknown), help("known plugins: {known}"))]
+    UnknownPlugin { name: String, known: String },
+
     #[error("invalid plugin.yaml for plugin `{plugin}`")]
     #[diagnostic(code(weaft::plugin::manifest))]
     PluginManifest {

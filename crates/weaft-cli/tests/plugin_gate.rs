@@ -208,6 +208,24 @@ mod default_build {
     }
 
     #[test]
+    fn help_hides_plugin_flag() {
+        for sub in ["build", "preview", "tokens", "lint"] {
+            Command::cargo_bin("weaft")
+                .unwrap()
+                .args([sub, "--help"])
+                .assert()
+                .success()
+                .stdout(predicate::str::contains("--plugin").not());
+        }
+        Command::cargo_bin("weaft")
+            .unwrap()
+            .args(["build", "--plugin", "x"])
+            .assert()
+            .code(2)
+            .stderr(predicate::str::contains("unexpected argument '--plugin'"));
+    }
+
+    #[test]
     fn default_build_rejects_null_plugins_dir() {
         let root = collection("null", "plugins_dir:");
         assert_rejected("build", &root);
@@ -219,6 +237,18 @@ mod default_build {
 mod feature_build {
     use assert_cmd::Command;
     use predicates::prelude::*;
+
+    #[test]
+    fn help_shows_plugin_flag() {
+        for sub in ["build", "preview", "tokens", "lint"] {
+            Command::cargo_bin("weaft")
+                .unwrap()
+                .args([sub, "--help"])
+                .assert()
+                .success()
+                .stdout(predicate::str::contains("--plugin <NAME>"));
+        }
+    }
 
     /// Parse-time warnings (`skipped_dir`) reach every command's stderr.
     #[test]

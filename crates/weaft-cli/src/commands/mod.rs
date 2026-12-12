@@ -5,6 +5,7 @@ mod fence;
 pub mod init;
 pub mod lint;
 pub mod pipeline;
+pub mod plugin_filter;
 pub mod preview;
 pub mod targets;
 pub mod tokens;

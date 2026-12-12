@@ -4,6 +4,7 @@ use super::fence::join_sections;
 use super::pipeline::{
     CompileInput, CompileOutput, TaggedSpec, compile_target, parse_overrides, unit_params,
 };
+use super::plugin_filter::{PluginArgs, PluginFilter};
 use super::{report, write_file};
 use miette::{IntoDiagnostic, WrapErr};
 use std::collections::BTreeMap;
@@ -36,10 +37,20 @@ pub struct Args {
     /// Write source maps alongside host directories (unstable).
     #[arg(long)]
     pub sourcemap: bool,
+    #[command(flatten)]
+    pub plugins: PluginArgs,
 }
 
 pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
+    if args.sourcemap && !args.plugins.names().is_empty() {
+        // ADR-0014 §4: a filtered build would overwrite the map with a partial one.
+        return Err(miette::miette!(
+            "`--sourcemap` cannot be combined with `--plugin`: a filtered build would replace \
+             the source map with a partial one"
+        ));
+    }
     let project = super::load(manifest)?;
+    PluginFilter::from_names(&project, args.plugins.names())?;
     let overrides = parse_overrides(&args.params)?;
     validate_flat_params(&project, &overrides)?;
     let targets = select_targets(&project, args.target.as_deref())?;

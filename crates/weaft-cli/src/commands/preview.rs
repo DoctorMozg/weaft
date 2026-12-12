@@ -2,6 +2,7 @@
 
 use super::build::{merge_and_check, select_targets, validate_flat_params};
 use super::pipeline::{CompileInput, CompileOutput, compile_target, parse_overrides};
+use super::plugin_filter::{PluginArgs, PluginFilter};
 use super::report;
 use std::path::Path;
 use std::process::ExitCode;
@@ -15,10 +16,13 @@ pub struct Args {
     /// Override a declared parameter, repeatable: `--param key=value`.
     #[arg(long = "param", value_name = "KEY=VALUE")]
     pub params: Vec<String>,
+    #[command(flatten)]
+    pub plugins: PluginArgs,
 }
 
 pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     let project = super::load(manifest)?;
+    PluginFilter::from_names(&project, args.plugins.names())?;
     let overrides = parse_overrides(&args.params)?;
     validate_flat_params(&project, &overrides)?;
 

@@ -8,6 +8,7 @@
 
 use super::build::{merge_and_check, project_targets};
 use super::pipeline::{CompileInput, compile_target, unit_params};
+use super::plugin_filter::{PluginArgs, PluginFilter};
 use super::report;
 use std::path::Path;
 use std::process::ExitCode;
@@ -20,10 +21,13 @@ pub struct Args {
     /// Treat token-budget overflows and skill-layout warnings as errors (otherwise warnings).
     #[arg(long)]
     pub strict: bool,
+    #[command(flatten)]
+    pub plugins: PluginArgs,
 }
 
 pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     let project = super::load(manifest)?;
+    PluginFilter::from_names(&project, args.plugins.names())?;
 
     let mut diags = lint::run(&project, args.strict);
     let dry = hard_byte_dry_run(&project, &diags);

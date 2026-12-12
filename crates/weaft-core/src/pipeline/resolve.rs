@@ -202,7 +202,7 @@ fn resolve_package<'a>(
             plugin,
         },
         PluginDisposition::Project => resolve_project(artifact, host, plugin),
-        PluginDisposition::Drop | _ => Resolved {
+        PluginDisposition::Drop => Resolved {
             effective_kind: artifact.kind,
             disposition: cell.disposition,
             cell,

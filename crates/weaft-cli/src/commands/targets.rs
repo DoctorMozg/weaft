@@ -20,10 +20,8 @@ pub fn run() -> miette::Result<ExitCode> {
     print_host_features();
     println!();
     print_kind_dispositions();
-    if weaft_core::plugin::PLUGIN_PACKAGES {
-        println!();
-        print_plugin_dispositions();
-    }
+    println!();
+    print_plugin_dispositions();
     println!(
         "\nbudgets are weaft heuristics; token counts use approximate tokenizers (·tok = token \
          budget, ·byte = hard byte limit)."
@@ -133,7 +131,6 @@ fn plugin_disposition_cell(cell: &KindCapabilities) -> String {
         PluginDisposition::Inline => "inline".to_string(),
         PluginDisposition::Project => "project".to_string(),
         PluginDisposition::Drop => "drop".to_string(),
-        _ => "other".to_string(),
     }
 }
 

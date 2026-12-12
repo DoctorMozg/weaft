@@ -153,7 +153,7 @@ fn select_marketplace<'a>(
     }
 }
 
-#[cfg(all(test, feature = "unstable-plugin-packages"))]
+#[cfg(test)]
 mod tests {
     use crate::commands::pipeline::{CompileInput, compile_target, finish_target};
     use crate::commands::plugin_filter::PluginFilter;

@@ -1,5 +1,4 @@
-//! Feature-on CLI tests for plugin collections (ADR-0012 as amended by ADR-0013).
-#![cfg(feature = "unstable-plugin-packages")]
+//! CLI tests for plugin collections (ADR-0012 as amended by ADR-0013).
 
 use assert_cmd::Command;
 use predicates::prelude::*;
@@ -718,7 +717,7 @@ fn one_plugin_package_and_index() {
         "cursor/plugins/solo/.cursor-plugin/plugin.json",
         "cursor/plugins/solo/rules/s.mdc",
         "cursor/plugins/solo/agents/r.md",
-        "codex/plugins/solo/plugin.json",
+        "codex/plugins/solo/.codex-plugin/plugin.json",
         "codex/plugins/solo/skills/s/SKILL.md",
     ] {
         assert!(
@@ -824,14 +823,14 @@ fn plugin_filter_writes_no_index_and_warns() {
     for expected in [
         "claude-code/plugins/greeter/.claude-plugin/plugin.json",
         "cursor/plugins/greeter/.cursor-plugin/plugin.json",
-        "codex/plugins/greeter/plugin.json",
+        "codex/plugins/greeter/.codex-plugin/plugin.json",
     ] {
         assert!(files.contains_key(expected), "missing `{expected}`");
     }
     for absent in [
         "claude-code/plugins/reviewer-kit/.claude-plugin/plugin.json",
         "cursor/plugins/reviewer-kit/.cursor-plugin/plugin.json",
-        "codex/plugins/reviewer-kit/plugin.json",
+        "codex/plugins/reviewer-kit/.codex-plugin/plugin.json",
     ] {
         assert!(!files.contains_key(absent), "unexpected `{absent}`");
     }
@@ -880,10 +879,10 @@ const INSTALL_FIXTURE_PATHS: &[&str] = &[
     "codex/.agents/plugins/marketplace.json",
     "codex/.codex/agents/code-reviewer.toml",
     "codex/AGENTS.md",
-    "codex/plugins/greeter/plugin.json",
+    "codex/plugins/greeter/.codex-plugin/plugin.json",
     "codex/plugins/greeter/skills/greet/SKILL.md",
     "codex/plugins/greeter/skills/greet/greeting.txt",
-    "codex/plugins/reviewer-kit/plugin.json",
+    "codex/plugins/reviewer-kit/.codex-plugin/plugin.json",
     "codex/plugins/reviewer-kit/skills/review-checklist/SKILL.md",
     "cursor/.cursor-plugin/marketplace.json",
     "cursor/plugins/greeter/.cursor-plugin/plugin.json",
@@ -1525,7 +1524,7 @@ fn clash_on_cursor() {
 }
 
 #[test]
-fn clash_on_codex_skills_and_subagents() {
+fn clash_on_codex_subagents_only_skills_namespaced() {
     let fx = clash_fixture("clash-codex");
 
     let build = fx
@@ -1540,13 +1539,8 @@ fn clash_on_codex_skills_and_subagents() {
         .filter(|l| l.starts_with("error[WLP002 clash]:"))
         .collect();
     assert!(
-        clash_lines.iter().any(|l| {
-            l.contains("skill `shared`")
-                && l.contains("alpha")
-                && l.contains("beta")
-                && l.contains("codex")
-        }),
-        "missing codex skill clash (rule a):\n{stderr}"
+        !clash_lines.iter().any(|l| l.contains("skill `shared`")),
+        "codex skills are namespaced and must not clash:\n{stderr}"
     );
     assert!(
         clash_lines
@@ -1680,4 +1674,54 @@ fn asset_under_emitted_file_blocks_host() {
     );
     assert!(!fx.out().join("claude-code").exists());
     assert!(fx.out().join("agents-md/AGENTS.md").is_file());
+}
+
+#[test]
+fn help_shows_plugin_flag() {
+    for sub in ["build", "preview", "tokens", "lint"] {
+        Command::cargo_bin("weaft")
+            .unwrap()
+            .args([sub, "--help"])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("--plugin <NAME>"));
+    }
+}
+
+/// Parse-time warnings (`skipped_dir`) reach every command's stderr.
+#[test]
+fn parse_warnings_reach_every_command() {
+    let root = std::env::temp_dir().join(format!("weaft-gate-warn-{}", std::process::id()));
+    drop(fs::remove_dir_all(&root));
+    fs::create_dir_all(root.join("plugins/notes")).unwrap();
+    fs::create_dir_all(root.join("plugins/a/skills")).unwrap();
+    fs::write(
+        root.join("weaft.yaml"),
+        "name: gate\nversion: 0.1.0\nplugins_dir: plugins\ntargets:\n  supported: [claude-code]\n",
+    )
+    .unwrap();
+    let out = root.with_extension("dist");
+    for sub in ["build", "preview", "tokens", "lint"] {
+        let mut cmd = Command::cargo_bin("weaft").unwrap();
+        cmd.args([sub, "--manifest-path"]).arg(&root);
+        if sub == "build" {
+            cmd.arg("--out").arg(&out);
+        }
+        cmd.assert().success().stderr(predicate::str::contains(
+            "warning[WLP009 skipped-dir]: `plugins/notes` is not a plugin \
+             (no kind folder or plugin.yaml); skipped",
+        ));
+    }
+    drop(fs::remove_dir_all(&root));
+    drop(fs::remove_dir_all(&out));
+}
+
+#[test]
+fn targets_prints_plugin_scope_column() {
+    Command::cargo_bin("weaft")
+        .unwrap()
+        .arg("targets")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("plugin-scope"));
 }

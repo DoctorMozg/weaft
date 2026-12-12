@@ -1,5 +1,6 @@
 //! `weaft build` — compile skills and subagents to host-specific files under `dist/`.
 
+use super::fence::join_sections;
 use super::pipeline::{
     CompileInput, CompileOutput, TaggedSpec, compile_target, parse_overrides, unit_params,
 };
@@ -193,7 +194,9 @@ pub(crate) struct MergedFile {
 ///
 /// Behavior:
 /// 1. Specs with `merge == true` sharing a path concatenate with a single `\n` (byte-identical to
-///    the v1 `merge()` join); `merge == false` specs are last-wins on their path.
+///    the v1 `merge()` join); plugin-tagged sections are grouped into per-plugin fences after the
+///    untagged ones ([`join_sections`]). `merge == false` specs are last-wins on their path and
+///    are never fenced.
 /// 2. Output is normalized for determinism (C-DETERMINISM): `\r\n` → `\n` in contents, and `\`
 ///    → `/` in path keys, so the merged map is byte-identical regardless of authoring platform.
 /// 3. *After* merging, each final path's hard-byte budget (`Bytes` + `Hard`) is checked against
@@ -203,7 +206,7 @@ pub fn merge_and_check(items: Vec<TaggedSpec>) -> (BTreeMap<PathBuf, MergedFile>
     // Group on the normalized forward-slash path string so two specs that differ only in
     // separator style still merge into one entry. Insertion order is preserved within a path so
     // sections concatenate in emit order; the final BTreeMap re-sorts paths deterministically.
-    let mut merged: BTreeMap<String, (String, Vec<SourceEntry>)> = BTreeMap::new();
+    let mut merged: BTreeMap<String, PendingFile> = BTreeMap::new();
     let mut path_meta: BTreeMap<String, (Option<Budget>, &'static str)> = BTreeMap::new();
 
     for TaggedSpec {
@@ -227,13 +230,17 @@ pub fn merge_and_check(items: Vec<TaggedSpec>) -> (BTreeMap<PathBuf, MergedFile>
             .or_insert((budget, host_id));
 
         match merged.get_mut(&key) {
-            Some((contents, sources)) if spec.merge => {
-                contents.push('\n');
-                contents.push_str(&spec.contents);
-                sources.push(source);
+            Some(file) if spec.merge => {
+                file.sections.push((spec.plugin, spec.contents));
+                file.sources.push(source);
             },
             _ => {
-                merged.insert(key, (spec.contents, vec![source]));
+                let file = PendingFile {
+                    sections: vec![(spec.plugin, spec.contents)],
+                    sources: vec![source],
+                    merge: spec.merge,
+                };
+                merged.insert(key, file);
             },
         }
     }
@@ -241,8 +248,9 @@ pub fn merge_and_check(items: Vec<TaggedSpec>) -> (BTreeMap<PathBuf, MergedFile>
     let mut diags = Vec::new();
     let out = merged
         .into_iter()
-        .map(|(key, (contents, sources))| {
-            let contents = normalize_newlines(&contents);
+        .map(|(key, file)| {
+            let (joined, sources) = file.finish();
+            let contents = normalize_newlines(&joined);
             if let Some((Some(budget), host_id)) = path_meta.get(&key) {
                 check_hard_bytes(budget, contents.len(), &key, host_id, &mut diags);
             }
@@ -257,6 +265,29 @@ pub fn merge_and_check(items: Vec<TaggedSpec>) -> (BTreeMap<PathBuf, MergedFile>
         .collect();
 
     (out, diags)
+}
+
+/// One output path while its sections are collected.
+struct PendingFile {
+    sections: Vec<(Option<String>, String)>,
+    sources: Vec<SourceEntry>,
+    merge: bool,
+}
+
+impl PendingFile {
+    /// The joined text and its sources. Fences are added here, before the byte check, so they
+    /// count against a host's cap; a non-merged file keeps its one (last-wins) section verbatim.
+    fn finish(mut self) -> (String, Vec<SourceEntry>) {
+        let text = if self.merge {
+            join_sections(self.sections)
+        } else {
+            self.sections
+                .pop()
+                .map(|(_, text)| text)
+                .unwrap_or_default()
+        };
+        (text, self.sources)
+    }
 }
 
 /// Emit a blocking hard-byte diagnostic if a final merged file exceeds a `Bytes` + `Hard` budget.
@@ -415,6 +446,7 @@ mod tests {
                 relative_path: PathBuf::from(path),
                 contents: contents.to_string(),
                 merge: true,
+                plugin: None,
             },
             budget,
             host_id,
@@ -436,6 +468,69 @@ mod tests {
         let mut tagged = item(path, contents, budget, host_id);
         tagged.spec.merge = false;
         tagged
+    }
+
+    /// A merged section tagged with `plugin`.
+    fn tagged(
+        path: &str,
+        contents: &str,
+        plugin: &str,
+        budget: Option<Budget>,
+        host_id: &'static str,
+    ) -> TaggedSpec {
+        let mut tagged = item(path, contents, budget, host_id);
+        tagged.spec.plugin = Some(plugin.to_owned());
+        tagged
+    }
+
+    #[test]
+    fn fences_count_against_codex_cap() {
+        // Plugin `p` adds 61 + 2 × 1 = 63 fence bytes around a section ending in a newline.
+        let fits = format!("{}\n", "a".repeat(32_704));
+        let (merged, diags) = merge_and_check(vec![tagged(
+            "AGENTS.md",
+            &fits,
+            "p",
+            Some(codex_hard_byte_budget()),
+            "codex",
+        )]);
+        assert_eq!(merged[Path::new("AGENTS.md")].contents.len(), 32_768);
+        assert!(diags.iter().all(|d| !d.is_error()), "got: {diags:?}");
+
+        let over = format!("{}\n", "a".repeat(32_705));
+        let (_, diags) = merge_and_check(vec![tagged(
+            "AGENTS.md",
+            &over,
+            "p",
+            Some(codex_hard_byte_budget()),
+            "codex",
+        )]);
+        let errors: Vec<&Diagnostic> = diags.iter().filter(|d| d.is_error()).collect();
+        assert_eq!(errors.len(), 1, "got: {diags:?}");
+        assert!(
+            errors[0].message.contains("1 bytes over"),
+            "over by exactly one byte; got: {}",
+            errors[0].message
+        );
+
+        let (_, diags) = merge_and_check(vec![item(
+            "AGENTS.md",
+            &over,
+            Some(codex_hard_byte_budget()),
+            "codex",
+        )]);
+        assert!(
+            diags.iter().all(|d| !d.is_error()),
+            "the same section untagged carries no fence; got: {diags:?}"
+        );
+    }
+
+    #[test]
+    fn standalone_plugin_files_are_never_fenced() {
+        let mut spec = standalone("skills/s/SKILL.md", "body\n", None, "claude-code");
+        spec.spec.plugin = Some("alpha".to_owned());
+        let (merged, _) = merge_and_check(vec![spec]);
+        assert_eq!(merged[Path::new("skills/s/SKILL.md")].contents, b"body\n");
     }
 
     #[test]

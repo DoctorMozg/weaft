@@ -78,7 +78,10 @@ pub(crate) fn compile_target(
             let body = compile::render(artifact, &ctx)?;
             let mapped = map_fields(&resolved, artifact, target.field_transforms());
             let framed = serialize::frame(resolved.cell.format, &mapped, &body);
-            let file = target.emit_artifact(&resolved, &artifact.frontmatter.name, framed);
+            let mut file = target.emit_artifact(&resolved, &artifact.frontmatter.name, framed);
+            // Until package-scope resolution tags specs itself (plan M16a), the unit names the
+            // owning plugin.
+            file.plugin = unit.plugin_name().map(str::to_owned);
 
             let key = normalize_separators(&file.relative_path);
             path_meta
@@ -108,6 +111,7 @@ pub(crate) fn compile_target(
                     relative_path: file.relative_path,
                     contents,
                     merge: file.concatenate,
+                    plugin: file.plugin,
                 },
                 budget,
                 host_id,

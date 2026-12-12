@@ -1,6 +1,7 @@
 //! CLI subcommands and the small helpers they share.
 
 pub mod build;
+mod fence;
 pub mod init;
 pub mod lint;
 pub mod pipeline;

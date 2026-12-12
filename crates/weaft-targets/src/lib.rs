@@ -36,6 +36,8 @@ pub struct EmittedFile {
     /// If true, contents from multiple artifacts sharing this path are concatenated
     /// (used for the single-file `AGENTS.md` target). Binary/unique files set false.
     pub concatenate: bool,
+    /// The plugin that owns this file in a collection; `None` for flat and project-level files.
+    pub plugin: Option<String>,
 }
 
 impl EmittedFile {
@@ -44,6 +46,7 @@ impl EmittedFile {
             relative_path: path.into(),
             contents: contents.into_bytes(),
             concatenate: false,
+            plugin: None,
         }
     }
 
@@ -52,6 +55,7 @@ impl EmittedFile {
             relative_path: path.into(),
             contents: contents.into_bytes(),
             concatenate: true,
+            plugin: None,
         }
     }
 }
@@ -98,6 +102,7 @@ pub trait Target {
             relative_path: spec.relative_path,
             contents: spec.contents.into_bytes(),
             concatenate: spec.merge,
+            plugin: spec.plugin,
         }
     }
 

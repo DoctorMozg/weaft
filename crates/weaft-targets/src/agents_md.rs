@@ -50,6 +50,7 @@ impl Target for AgentsMd {
             relative_path: spec.relative_path,
             contents: contents.into_bytes(),
             concatenate: spec.merge,
+            plugin: spec.plugin,
         }
     }
 }

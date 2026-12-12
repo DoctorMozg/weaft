@@ -31,6 +31,8 @@ pub struct EmittedSpec {
     pub contents: String,
     /// Whether artifacts sharing this path merge into one file (e.g. `AGENTS.md` sections).
     pub merge: bool,
+    /// The plugin that owns this spec in a collection; `None` for flat and project-level files.
+    pub plugin: Option<String>,
 }
 
 /// The pure `emit` stage: compute an artifact's [`EmittedSpec`] from its resolved cell.
@@ -48,6 +50,7 @@ pub fn emit(resolved: &Resolved, name: &str, framed: String) -> EmittedSpec {
         relative_path: PathBuf::from(layout.path_template.replace("{name}", name)),
         contents: framed,
         merge: layout.merge,
+        plugin: None,
     }
 }
 

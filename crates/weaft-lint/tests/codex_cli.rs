@@ -673,7 +673,10 @@ fn regression_visible_config_reports_overflow_when_its_candidate_is_excluded() {
 
     let scan = lint(&tree, &[], 1);
     let error = finding(&scan, CHAIN, "sub/.codex/config.toml", "error");
-    assert!(error["message"].as_str().unwrap().contains("`AGENTS.md`"));
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("total 27 bytes with a 4-byte limit"));
+    assert!(message.contains("truncated `AGENTS.md`"));
+    assert!(message.contains("skipped `sub/AGENTS.md`"));
     assert_eq!(paths(&scan), ["AGENTS.md"]);
 }
 
@@ -832,39 +835,29 @@ fn review_repair_explicit_config_anchors_overflow_from_unrequested_fallback() {
 }
 
 #[test]
-fn review_repair_explicit_shadowed_file_anchors_overflow_from_unrequested_override() {
+fn review_repair_shadowed_file_does_not_reanchor_overflow() {
     let tree = codex_repo();
     tree.file("sub/.codex/config.toml", "project_doc_max_bytes = 4\n");
     tree.file("sub/AGENTS.md", "keep");
     tree.file("sub/AGENTS.override.md", "Too large");
 
-    let scan = lint(&tree, &["sub/AGENTS.md"], 1);
+    let scan = lint(&tree, &["sub/AGENTS.md"], 0);
 
     assert_eq!(paths(&scan), ["sub/AGENTS.md"]);
-    let error = finding(&scan, CHAIN, "sub/AGENTS.md", "error");
-    assert!(
-        error["message"]
-            .as_str()
-            .unwrap()
-            .contains("truncated `sub/AGENTS.override.md`")
-    );
+    assert!(findings(&scan, CHAIN).is_empty());
+    let walked = lint(&tree, &["sub"], 1);
+    finding(&walked, CHAIN, "sub/AGENTS.override.md", "error");
 
-    tree.file(
-        "weaft-lint.toml",
-        format!("{CODEX}exclude = [\"sub/AGENTS.override.md\"]\n"),
-    );
-    let walked = lint(&tree, &["sub"], 0);
-    assert!(findings(&walked, CHAIN).is_empty());
-    for args in [&["sub/AGENTS.md"][..], &["sub", "sub/AGENTS.md"]] {
-        let scan = lint(&tree, args, 1);
-        assert_eq!(paths(&scan), ["sub/AGENTS.md"]);
-        let error = finding(&scan, CHAIN, "sub/AGENTS.md", "error");
-        assert!(
-            error["message"]
-                .as_str()
-                .unwrap()
-                .contains("truncated `sub/AGENTS.override.md`")
-        );
+    for policy in [
+        "exclude = [\"sub/AGENTS.override.md\"]",
+        "[ignore]\n\"sub/AGENTS.override.md\" = [\"WLB004\"]",
+    ] {
+        tree.file("weaft-lint.toml", format!("{CODEX}{policy}\n"));
+        for args in [&["sub"][..], &["sub/AGENTS.md"], &["sub", "sub/AGENTS.md"]] {
+            let scan = lint(&tree, args, 0);
+            assert!(paths(&scan).contains(&"sub/AGENTS.md"));
+            assert!(findings(&scan, CHAIN).is_empty());
+        }
     }
 }
 
@@ -986,9 +979,24 @@ fn review_repair_strict_does_not_escalate_pre_fatal_empty_scan_notices() {
     assert!(paths(&allowed).is_empty());
 }
 
+#[test]
+fn review_repair_regular_dot_codex_does_not_create_a_config_endpoint() {
+    let tree = codex_repo();
+    tree.file(
+        "weaft-lint.toml",
+        format!("{CODEX}[codex]\nproject_doc_max_bytes = 4\n"),
+    );
+    tree.file("AGENTS.md", "Too large");
+    tree.file("sub/.codex", "A regular file");
+
+    let scan = lint(&tree, &[], 1);
+    assert!(findings(&scan, INVALID_CONFIG).is_empty());
+    finding(&scan, CHAIN, "AGENTS.md", "error");
+}
+
 #[cfg(unix)]
 #[test]
-fn review_repair_config_metadata_failure_warns_and_uses_next_layer() {
+fn review_repair_config_metadata_failure_warns_without_adding_an_overflow_anchor() {
     let tree = codex_repo();
     tree.file(
         "weaft-lint.toml",
@@ -1000,11 +1008,12 @@ fn review_repair_config_metadata_failure_warns_and_uses_next_layer() {
     assert!(findings(&missing, INVALID_CONFIG).is_empty());
     finding(&missing, CHAIN, "AGENTS.md", "error");
 
-    tree.symlink(".codex/config.toml", ".codex/config.toml");
-    let metadata_error = fs::metadata(tree.path().join(".codex/config.toml")).unwrap_err();
+    let config = "sub/.codex/config.toml";
+    tree.symlink(config, config);
+    let metadata_error = fs::metadata(tree.path().join(config)).unwrap_err();
     let unreadable = lint(&tree, &[], 1);
 
-    let warning = finding(&unreadable, INVALID_CONFIG, ".codex/config.toml", "warning");
+    let warning = finding(&unreadable, INVALID_CONFIG, config, "warning");
     assert!(
         warning["message"]
             .as_str()

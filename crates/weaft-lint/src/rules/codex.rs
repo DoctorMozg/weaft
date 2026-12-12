@@ -96,7 +96,6 @@ struct Scope<'a> {
     /// Whether each directory has been traversed with host-layout exemptions.
     directories: BTreeMap<PathBuf, bool>,
     files: BTreeSet<&'a Path>,
-    explicit_files: BTreeSet<PathBuf>,
 }
 
 impl<'a> Scope<'a> {
@@ -104,35 +103,26 @@ impl<'a> Scope<'a> {
     fn new(ctx: &'a Context, cwd: &Path, inputs: &[PathBuf]) -> Self {
         let mut directories = BTreeMap::new();
         let files: BTreeSet<_> = ctx.files.iter().map(|file| file.abs.as_path()).collect();
-        let mut explicit_files = BTreeSet::new();
         if inputs.is_empty() {
             collect_directories(ctx, &ctx.root, &mut directories);
         } else {
             let mut physical_root = None;
             for input in inputs {
                 let input = cwd.join(input);
-                let is_directory = input.is_dir();
+                if !input.is_dir() {
+                    continue;
+                }
                 let Ok(path) = walk::normalize_input(&input) else {
                     continue;
                 };
-                let file_name = if is_directory { None } else { path.file_name() };
-                let Ok(installed) =
-                    walk::root_spelling(&ctx.root, &path, file_name, &mut physical_root)
+                let Ok(installed) = walk::root_spelling(&ctx.root, &path, None, &mut physical_root)
                 else {
                     continue;
                 };
-                if is_directory {
-                    collect_directories(ctx, &installed, &mut directories);
-                } else if files.contains(installed.as_path()) {
-                    explicit_files.insert(installed);
-                }
+                collect_directories(ctx, &installed, &mut directories);
             }
         }
-        Self {
-            directories,
-            files,
-            explicit_files,
-        }
+        Self { directories, files }
     }
 
     /// Track which endpoints have a checked file even with project docs disabled.
@@ -170,6 +160,11 @@ impl<'a> Scope<'a> {
             || BUILTIN_NAMES
                 .iter()
                 .any(|name| self.files.contains(directory.join(name).as_path()))
+    }
+
+    /// Ordinary discovery already admits explicitly named files through walk exclusions.
+    fn reports(&self, ctx: &Context, path: &Path, relative: &str) -> bool {
+        self.files.contains(path) || !excluded(ctx, relative)
     }
 }
 
@@ -294,36 +289,28 @@ struct Scan<'a> {
 }
 
 impl Scan<'_> {
-    /// Ordinary discovery has already admitted explicitly named files through walk exclusions.
-    fn reports(&self, path: &Path, relative: &str) -> bool {
-        self.scope.files.contains(path) || !excluded(self.ctx, relative)
-    }
-
     fn visible_path(&self, path: &Path) -> Option<String> {
-        report_path(&self.ctx.root, path).filter(|rel| self.reports(path, rel))
+        report_path(&self.ctx.root, path).filter(|rel| self.scope.reports(self.ctx, path, rel))
     }
 
-    /// A sibling may shadow a requested file without becoming a checked file itself.
-    fn anchor(
-        &self,
-        directory: &Path,
-        local: Option<&Candidate>,
-        config: Option<&Path>,
-    ) -> Option<String> {
+    /// Report on the selected local document only when it belongs to the scan.
+    fn local_anchor(&self, local: Option<&Candidate>) -> Option<String> {
         local
             .filter(|file| {
                 self.scope.files.contains(file.path.as_path())
                     || (file.fallback && self.scope.includes(&file.path))
             })
             .and_then(|file| self.visible_path(&file.path))
-            .or_else(|| {
-                BUILTIN_NAMES
-                    .iter()
-                    .map(|name| directory.join(name))
-                    .find(|path| self.scope.explicit_files.contains(path))
-                    .and_then(|path| self.visible_path(&path))
-            })
-            .or_else(|| config.and_then(|path| self.visible_path(path)))
+    }
+
+    /// Only directory walks or explicit config arguments give the layer its own anchor.
+    fn config_anchor(&self, directory: &Path) -> Option<String> {
+        let config = directory.join(CONFIG);
+        (self.layers[directory].exists
+            && (self.scope.directories.contains_key(directory)
+                || self.scope.files.contains(config.as_path())))
+        .then(|| self.visible_path(&config))
+        .flatten()
     }
 
     /// Use one endpoint's settings to select and charge each file in its ancestor chain.
@@ -341,8 +328,6 @@ impl Scan<'_> {
         }
         let settings = Effective::for_chain(&directories, &self.layers, &self.ctx.config.codex);
         let selected_directory = self.scope.selects(directory);
-        let config_path =
-            (self.layers[directory].exists && selected_directory).then(|| directory.join(CONFIG));
         if settings.cap == 0 {
             if selected_directory || has_checked_file {
                 self.used_layers
@@ -352,43 +337,38 @@ impl Scan<'_> {
         }
         let local = Candidate::pick(directory, settings.fallback_names)
             .filter(|file| selected_directory || self.scope.includes(&file.path));
-        if local.is_none() && config_path.is_none() {
+        let config = self.config_anchor(directory);
+        if local.is_none() && config.is_none() {
+            if selected_directory && !self.layers[directory].problems.is_empty() {
+                self.used_layers.insert(directory.to_owned());
+            }
             return;
         }
-        let anchor = self.anchor(directory, local.as_ref(), config_path.as_deref());
+        let mut anchor = self.local_anchor(local.as_ref()).or(config);
         self.used_layers
             .extend(directories.iter().map(|path| (*path).to_owned()));
-        let anchored_on_config = anchor
-            .as_deref()
-            .is_some_and(|path| Path::new(path).ends_with(CONFIG));
-        // A config can report inherited overflow even with an excluded local document.
-        let local = local.filter(|file| {
-            !anchored_on_config
-                || report_path(&self.ctx.root, &file.path)
-                    .is_none_or(|rel| self.reports(&file.path, &rel))
+        let excluded_local = local.as_ref().is_some_and(|file| {
+            report_path(&self.ctx.root, &file.path)
+                .is_some_and(|rel| !self.scope.reports(self.ctx, &file.path, &rel))
         });
         let candidates = directories[1..]
             .iter()
             .rev()
             .filter_map(|path| Candidate::pick(path, settings.fallback_names))
-            .chain(local);
+            .map(|candidate| (candidate, false))
+            .chain(local.map(|candidate| (candidate, true)));
         let mut budget = Budget::new(settings.cap);
-        for candidate in candidates {
-            let relative = walk::relative_path(&self.ctx.root, &candidate.path).ok();
-            let label = relative.as_deref().map_or_else(
-                || candidate.path.to_string_lossy().into_owned(),
-                walk::slash_path,
-            );
-            if candidate.fallback
-                && relative
-                    .as_ref()
-                    .is_some_and(|path| path.to_str().is_some())
-                && self.scope.includes(&candidate.path)
-                && self.reports(&candidate.path, &label)
-            {
-                self.fallbacks.insert(label.clone());
+        for (candidate, is_local) in candidates {
+            if is_local && excluded_local && budget.lost.is_empty() {
+                anchor = None;
             }
-            budget.charge(candidate, &label);
+            charge_candidate(
+                self.ctx,
+                &self.scope,
+                &mut self.fallbacks,
+                &mut budget,
+                candidate,
+            );
         }
         if let Some(finding) = anchor.and_then(|path| budget.finding(path)) {
             out.push(finding);
@@ -410,6 +390,31 @@ impl Scan<'_> {
             }));
         }
     }
+}
+
+/// Chain accounting cannot depend on whether the candidate has a reportable path.
+fn charge_candidate(
+    ctx: &Context,
+    scope: &Scope<'_>,
+    fallbacks: &mut BTreeSet<String>,
+    budget: &mut Budget,
+    candidate: Candidate,
+) {
+    let relative = walk::relative_path(&ctx.root, &candidate.path).ok();
+    let label = relative.as_deref().map_or_else(
+        || candidate.path.to_string_lossy().into_owned(),
+        walk::slash_path,
+    );
+    if candidate.fallback
+        && relative
+            .as_ref()
+            .is_some_and(|path| path.to_str().is_some())
+        && scope.includes(&candidate.path)
+        && scope.reports(ctx, &candidate.path, &label)
+    {
+        fallbacks.insert(label.clone());
+    }
+    budget.charge(candidate, &label);
 }
 
 /// Independent of the lint root, use the nearest checkout or just the endpoint.
@@ -457,7 +462,11 @@ impl Layer {
         match fs::metadata(path) {
             Ok(metadata) if metadata.is_file() => {},
             Ok(_) => return Self::default(),
-            Err(error) if error.kind() == ErrorKind::NotFound => return Self::default(),
+            Err(error)
+                if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
+            {
+                return Self::default();
+            },
             Err(error) => return Self::unreadable("inspect", &error),
         }
         let bytes = match fs::read(path) {
@@ -474,7 +483,6 @@ impl Layer {
 
     fn unreadable(action: &str, error: &io::Error) -> Self {
         Self {
-            exists: true,
             problems: vec![format!("Cannot {action} Codex config: {error}")],
             ..Self::default()
         }

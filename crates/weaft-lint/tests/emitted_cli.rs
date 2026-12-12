@@ -172,6 +172,44 @@ fn codex_inventories_selected_nested_project_documents() {
     }
 }
 
+#[test]
+fn emitted_codex_doc_kinds_ignore_native_layout_prefixes() {
+    let tree = Tree::new();
+    tree.file("out/.claude/agents/AGENTS.md", "first");
+    tree.file("out/.claude/commands/AGENTS.override.md", "second");
+    tree.file("out/.claude/rules/AGENTS.md", "third");
+
+    let result = scan(&tree, "codex", 0);
+    assert_eq!(
+        result["files_checked"],
+        json!([
+            {"path": ".claude/agents/AGENTS.md", "kind": "agents-md"},
+            {"path": ".claude/commands/AGENTS.override.md", "kind": "agents-override"},
+            {"path": ".claude/rules/AGENTS.md", "kind": "agents-md"}
+        ])
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn selected_codex_endpoint_stays_checked_when_an_ancestor_probe_fails() {
+    let tree = Tree::new();
+    tree.symlink("out/AGENTS.md", "out/AGENTS.md");
+    tree.file("out/nested/AGENTS.md", "local instructions");
+
+    let result = scan(&tree, "codex", 0);
+    assert_eq!(
+        result["files_checked"],
+        json!([{"path": "nested/AGENTS.md", "kind": "agents-md"}])
+    );
+    let findings = result["findings"].as_array().unwrap();
+    assert!(
+        findings.iter().any(|finding| {
+            finding["rule"] == "WLX005" && finding["path"] == "nested/AGENTS.md"
+        })
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn codex_reads_the_target_of_an_emitted_instruction_link() {
@@ -305,6 +343,43 @@ fn skipped_toml_agents_contribute_bytes_without_anchoring_findings() {
         json!([{"path": descendant, "kind": "prompt"}])
     );
     assert_eq!(skipped_paths(&result), [".codex/agents/review.toml"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn unsupported_links_are_skipped_even_when_their_targets_cannot_be_resolved() {
+    let tree = Tree::new();
+    let toml = ".codex/agents/review.toml";
+    let link = format!("out/{toml}");
+    tree.symlink(&link, &link);
+    tree.symlink("out/.mcp.json", "out/.mcp.json");
+
+    let claude = scan(&tree, "claude-code", 0);
+    assert_eq!(skipped_paths(&claude), [".mcp.json"]);
+    assert_eq!(claude["findings"], json!([]));
+
+    let codex = scan(&tree, "codex", 0);
+    assert_eq!(skipped_paths(&codex), [toml]);
+    assert_eq!(codex["findings"], json!([]));
+
+    tree.file(
+        "out/.codex/config.toml",
+        "project_doc_fallback_filenames = ['review.toml', 'notes.md']\n",
+    );
+    let descendant = ".codex/agents/nested/notes.md";
+    tree.file(&format!("out/{descendant}"), "local instructions");
+    let codex = scan(&tree, "codex", 0);
+    assert_eq!(skipped_paths(&codex), [toml]);
+    assert_eq!(
+        codex["files_checked"],
+        json!([{"path": descendant, "kind": "prompt"}])
+    );
+    let findings = codex["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0]["rule"], "WLX005");
+    assert_eq!(findings[0]["path"], descendant);
+    let message = findings[0]["message"].as_str().unwrap();
+    assert!(message.contains(toml), "{message}");
 }
 
 #[test]

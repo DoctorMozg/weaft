@@ -1,11 +1,11 @@
 //! Adapter for the shared host and rule registries.
 
 use weaft_hosts::budget::BudgetUnit;
-use weaft_hosts::capability::{self, Disposition, Tokenizer};
+use weaft_hosts::capability::{self, Tokenizer};
 
 use crate::discovery::FileKind;
 
-pub use weaft_hosts::capability::Tokenizer::Cl100kBase;
+pub use weaft_hosts::capability::{Disposition, Tokenizer::Cl100kBase};
 pub use weaft_hosts::kind::ArtifactKind;
 pub use weaft_hosts::rules;
 pub use weaft_hosts::serfmt::SerFormat;

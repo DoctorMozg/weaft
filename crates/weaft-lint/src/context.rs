@@ -11,12 +11,17 @@ use crate::finding::Finding;
 use crate::frontmatter::Frontmatter;
 use crate::run::ToolError;
 
-pub(crate) const CODEX_DOC_NAMES: [&str; 2] = ["AGENTS.override.md", "AGENTS.md"];
+pub(crate) const CODEX_DOCS: [(&str, FileKind); 2] = [
+    ("AGENTS.override.md", FileKind::AgentsOverride),
+    ("AGENTS.md", FileKind::AgentsMd),
+];
 
 /// Match installed names without changing other hosts' discovery classifications.
-pub(crate) fn is_codex_doc(path: &Path) -> bool {
-    path.file_name()
-        .is_some_and(|name| CODEX_DOC_NAMES.iter().any(|candidate| name == *candidate))
+pub(crate) fn codex_doc_kind(path: &Path) -> Option<FileKind> {
+    let name = path.file_name()?;
+    CODEX_DOCS
+        .iter()
+        .find_map(|(candidate, kind)| (name == *candidate).then_some(*kind))
 }
 
 /// Keep genuinely unreadable regular files in Codex scope without supplying placeholder text.

@@ -9,9 +9,9 @@ use std::path::{Path, PathBuf};
 
 use crate::cli::Args;
 use crate::context::{
-    CheckedFile, Context, PendingFallback, UnreadableCandidates, entry_reads, is_codex_doc,
+    CheckedFile, Context, PendingFallback, UnreadableCandidates, codex_doc_kind, entry_reads,
 };
-use crate::discovery::{FileKind, classify, infer_hosts};
+use crate::discovery::{FileKind, infer_hosts};
 use crate::finding::{Finding, Severity};
 use crate::hosts::resolve_host;
 use crate::hosts::rules::{Level, WLB004, WLX005};
@@ -222,7 +222,7 @@ fn resolve_file_failures(
         {
             return Err(failure.error);
         }
-        if !is_codex_doc(&failure.abs) {
+        if codex_doc_kind(&failure.abs).is_none() {
             unreadable.pending_fallbacks.insert(
                 failure.rel,
                 PendingFallback {
@@ -313,8 +313,8 @@ fn execute_context(opts: &Options, mut context: Context) -> Result<Outcome, Tool
         .map(|file| (file.rel, file.kind))
         .collect();
     for path in chain_files {
-        let kind = if emitted && is_codex_doc(Path::new(&path)) {
-            classify(&path).map_or(FileKind::Prompt, |entry| entry.kind)
+        let kind = if emitted {
+            codex_doc_kind(Path::new(&path)).unwrap_or(FileKind::Prompt)
         } else {
             FileKind::Prompt
         };

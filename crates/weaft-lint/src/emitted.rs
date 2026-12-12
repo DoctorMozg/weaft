@@ -95,11 +95,16 @@ impl Collection {
                 abs.display()
             )));
         }
-        let entry = classification.ok().and_then(|kind| {
-            TABLE
-                .iter()
-                .find(|entry| entry.kind == kind && entry_reads(host, entry))
-        });
+        let kind = match classification {
+            Ok(kind) => kind,
+            Err(reason) => {
+                self.scope.skipped.push((rel, reason));
+                return Ok(());
+            },
+        };
+        let entry = TABLE
+            .iter()
+            .find(|entry| entry.kind == kind && entry_reads(host, entry));
         if link {
             match fs::metadata(&abs) {
                 Ok(metadata) if metadata.is_file() => {},
@@ -118,13 +123,6 @@ impl Collection {
                 },
             }
         }
-        let kind = match classification {
-            Ok(kind) => kind,
-            Err(reason) => {
-                self.scope.skipped.push((rel, reason));
-                return Ok(());
-            },
-        };
         self.read_file(abs, rel, kind, entry)
     }
 

@@ -6,7 +6,7 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use crate::config::{CodexConfig, path_prefix_matches};
-use crate::context::{CODEX_DOC_NAMES, Context};
+use crate::context::{CODEX_DOCS, Context};
 use crate::finding::{Finding, Severity};
 use crate::hosts::rules::{WLB004, WLS005, WLX005};
 use crate::spec::{Basis, Example, RuleSpec};
@@ -196,8 +196,9 @@ impl<'a> Scope<'a> {
     fn selects(&self, directory: &Path, fallback_names: &[String]) -> bool {
         self.directories.contains_key(directory)
             || self.files.contains(directory.join(CONFIG).as_path())
-            || CODEX_DOC_NAMES
+            || CODEX_DOCS
                 .into_iter()
+                .map(|(name, _)| name)
                 .chain(valid_fallbacks(fallback_names))
                 .any(|name| self.files.contains(directory.join(name).as_path()))
     }
@@ -413,7 +414,14 @@ impl Scan<'_> {
             |error| Some(error.path.as_path()),
             |candidate| candidate.as_ref().map(|file| file.path.as_path()),
         );
-        let anchor = self.local_anchor(local_file).or(config);
+        let anchor = self.local_anchor(local_file);
+        // An ancestor probe can fail before this endpoint reaches the budget pass.
+        if let Some(path) = &anchor
+            && self.ctx.emitted.is_some()
+        {
+            self.chain_files.insert(path.clone());
+        }
+        let anchor = anchor.or(config);
         let warning_anchor = local_path
             .and_then(|path| self.visible_path(path))
             .or_else(|| anchor.clone());
@@ -642,9 +650,9 @@ struct Candidate {
 impl Candidate {
     /// Probe in priority order because even an empty regular file shadows the rest.
     fn pick(directory: &Path, fallbacks: &[String]) -> Result<Option<Self>, DocumentError> {
-        let names = CODEX_DOC_NAMES
+        let names = CODEX_DOCS
             .into_iter()
-            .map(|name| (name, false))
+            .map(|(name, _)| (name, false))
             .chain(valid_fallbacks(fallbacks).map(|name| (name, true)));
         for (name, fallback) in names {
             let path = directory.join(name);

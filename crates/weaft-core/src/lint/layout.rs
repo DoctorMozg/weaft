@@ -9,15 +9,22 @@
 //!   `SKILL.md` — its content is ignored. Always a warning (never escalated under `--strict`).
 
 use crate::diag::Diagnostic;
-use crate::ir::Project;
+use crate::ir::{Project, Unit};
 use std::collections::BTreeMap;
 use std::path::Path;
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules;
 
 pub fn check(project: &Project) -> Vec<Diagnostic> {
+    let flat = !project.is_collection();
+    super::per_unit(project, |unit| check_unit(unit, flat))
+}
+
+/// Scan one unit's `skills/` directory. `duplicate_skill` is a flat-project warning; in a
+/// collection the same pair is a `weaft::plugin::duplicate` error, so it has one owner.
+fn check_unit(unit: Unit<'_>, flat: bool) -> Vec<Diagnostic> {
     let mut out = Vec::new();
-    let skills_dir = project.root.join("skills");
+    let skills_dir = unit.source_dir().join("skills");
     if !skills_dir.is_dir() {
         return out;
     }
@@ -29,7 +36,7 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
     // duplicate_skill (ADR §6): both `skills/<name>.md` and `skills/<name>/SKILL.md` exist. The
     // directory form wins at parse time; surface the ambiguity here. Warn-by-default, hard error
     // under `--strict`.
-    for (stem, flat_path) in &flat_stems {
+    for (stem, flat_path) in flat_stems.iter().filter(|_| flat) {
         if subdirs.contains_key(stem.as_str()) {
             let message = format!(
                 "skill `{stem}` exists as both `{flat_path}` and `{stem}/SKILL.md`; \
@@ -340,6 +347,35 @@ mod tests {
             "a project with no skills/ dir must produce no layout diagnostics; got: {diags:?}",
         );
 
+        drop(fs::remove_dir_all(&root));
+    }
+
+    #[test]
+    fn layout_scans_plugin_skills_dir() {
+        use crate::plugin::test_support::collection_project;
+        let root = std::env::temp_dir().join(format!("weaft-layout-plugin-{}", std::process::id()));
+        drop(fs::remove_dir_all(&root));
+        let skills = root.join("plugins/alpha/skills");
+        write_under(&skills, "dup.md", "---\nname: dup\ndescription: d\n---\n");
+        write_under(
+            &skills,
+            "dup/SKILL.md",
+            "---\nname: dup\ndescription: d\n---\n",
+        );
+        write_under(&skills, "x/notes.md", "notes\n");
+        let project = collection_project(&root, &[("alpha", vec![])]);
+
+        let found = check(&project);
+        assert!(
+            found.iter().all(|d| d.rule() != &rules::WLX002),
+            "collection pairs belong to weaft::plugin::duplicate: {found:?}"
+        );
+        let missing: Vec<_> = found
+            .iter()
+            .filter(|d| d.rule() == &rules::WLS003)
+            .collect();
+        assert_eq!(missing.len(), 1, "{found:?}");
+        assert_eq!(missing[0].plugin.as_deref(), Some("alpha"));
         drop(fs::remove_dir_all(&root));
     }
 }

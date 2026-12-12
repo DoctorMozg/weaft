@@ -2,7 +2,7 @@
 
 use super::{FieldPosition, artifact_hosts, authored_position, is_set, known_fields};
 use crate::diag::Diagnostic;
-use crate::ir::{Artifact, Project};
+use crate::ir::{Artifact, Project, Unit};
 use serde_yaml_ng::Value;
 use std::collections::BTreeSet;
 use weaft_hosts::capability::{
@@ -15,13 +15,18 @@ use weaft_hosts::serfmt::SerFormat;
 
 /// Check the fields read by each effective host and the limits of Claude Code's denylist.
 pub(super) fn check(project: &Project) -> Vec<Diagnostic> {
+    super::per_unit(project, check_unit)
+}
+
+/// The pass for one unit; [`super::per_unit`] tags each finding with the unit's plugin.
+fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
     let mut findings = Vec::new();
-    for artifact in &project.artifacts {
+    for artifact in unit.artifacts() {
         let known = known_fields(artifact.kind);
         if known.is_empty() {
             continue;
         }
-        for host in artifact_hosts(project, &artifact.frontmatter.targets) {
+        for host in artifact_hosts(unit, &artifact.frontmatter.targets) {
             let cell = host.kinds.get(artifact.kind);
             if cell.disposition != Disposition::Native
                 || cell.layout.merge
@@ -596,5 +601,25 @@ mod tests {
     fn dropping_a_subagent_does_not_warn_about_its_fields() {
         let actual = subagent_findings("tools: [Read]\nreadonly: true", &["agents-md"]);
         assert!(actual.is_empty(), "{actual:?}");
+    }
+
+    #[test]
+    fn represented_runs_per_unit() {
+        use crate::plugin::test_support::{collection_project, prose};
+        let agent = prose(Subagent, "rev", "tools: [Read]\n", "Review.");
+        let mut project = collection_project(
+            std::path::Path::new("/tmp/represented-units"),
+            &[("alpha", vec![agent])],
+        );
+        project.info.targets.supported = vec!["cursor".into()];
+        for plugin in &mut project.collection.as_mut().unwrap().plugins {
+            plugin.info.targets.supported = vec!["cursor".into()];
+        }
+        let found: Vec<Diagnostic> = super::check(&project)
+            .into_iter()
+            .filter(|d| d.rule() == &WLC003)
+            .collect();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].plugin.as_deref(), Some("alpha"));
     }
 }

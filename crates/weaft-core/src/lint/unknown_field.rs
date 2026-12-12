@@ -2,15 +2,20 @@
 
 use super::known_fields;
 use crate::diag::Diagnostic;
-use crate::ir::{Project, SINGLETON_KEY};
+use crate::ir::{Project, SINGLETON_KEY, Unit};
 use weaft_hosts::capability::{self, CODEX, FieldSource};
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::WLC005;
 
 /// Check top-level authored fields. Override blocks stay open to host-specific keys.
 pub(super) fn check(project: &Project) -> Vec<Diagnostic> {
+    super::per_unit(project, check_unit)
+}
+
+/// The pass for one unit; [`super::per_unit`] tags each finding with the unit's plugin.
+fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
     let mut findings = Vec::new();
-    for artifact in &project.artifacts {
+    for artifact in unit.artifacts() {
         let known = known_fields(artifact.kind);
         if known.is_empty() {
             continue;

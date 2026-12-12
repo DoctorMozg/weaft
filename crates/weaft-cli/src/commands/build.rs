@@ -8,14 +8,14 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use weaft_core::compile;
 use weaft_core::diag::{Diagnostic, WeftError};
-use weaft_core::ir::{Artifact, Project};
+use weaft_core::ir::{Artifact, Project, Unit};
 use weaft_core::params::{self, ParamValues};
 use weaft_core::pipeline::emit::EmittedSpec;
 use weaft_core::pipeline::map::map_fields;
 use weaft_core::pipeline::resolve::{Resolved, resolve};
 use weaft_core::{fs, lint};
 use weaft_hosts::budget::{Budget, BudgetSeverity, BudgetUnit};
-use weaft_hosts::capability::{self, Disposition};
+use weaft_hosts::capability::{self, Disposition, HostCapabilities};
 use weaft_hosts::rules;
 use weaft_hosts::sourcemap::{
     SourceEntry, SourceMap, SourceMapFile, VERSION, fnv1a64_hex, sidecar_path,
@@ -432,13 +432,28 @@ fn copy_assets(
     target_dir: &Path,
     merged: &mut BTreeMap<PathBuf, MergedFile>,
 ) -> miette::Result<usize> {
-    let assets = fs::list_assets(&project.root)?;
+    let host = target.capabilities();
+    let mut count = 0;
+    for unit in project.units() {
+        count += copy_unit_assets(unit, target, host, target_dir, merged)?;
+    }
+    Ok(count)
+}
+
+/// Copy one unit's `assets/` beside each of its emitted skills.
+fn copy_unit_assets(
+    unit: Unit<'_>,
+    target: &dyn Target,
+    host: &HostCapabilities,
+    target_dir: &Path,
+    merged: &mut BTreeMap<PathBuf, MergedFile>,
+) -> miette::Result<usize> {
+    let assets = fs::list_assets(unit.source_dir())?;
     if assets.is_empty() {
         return Ok(0);
     }
-    let host = target.capabilities();
     let mut count = 0;
-    for skill in project.skills() {
+    for skill in unit.skills() {
         if !skill.frontmatter.targets.supports(target.id()) {
             continue;
         }

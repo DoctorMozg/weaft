@@ -12,7 +12,7 @@ mod unknown_field;
 pub mod unused;
 
 use crate::diag::{Diagnostic, Severity};
-use crate::ir::{Project, Targets};
+use crate::ir::{Project, ProjectInfo, Targets, Unit};
 use serde_yaml_ng::Value;
 use std::collections::BTreeSet;
 use weaft_hosts::capability::{self, FieldRule, FieldSource, HostCapabilities};
@@ -43,12 +43,15 @@ pub fn run(project: &Project, strict: bool) -> Vec<Diagnostic> {
 /// The hosts a project targets: its declared `supported` list, or all known hosts if
 /// the list is empty. Unknown ids are skipped here (reported by [`targets::check`]).
 pub fn project_hosts(project: &Project) -> Vec<&'static HostCapabilities> {
-    if project.info.targets.supported.is_empty() {
+    info_hosts(&project.info)
+}
+
+/// The hosts one `ProjectInfo` targets; an empty `supported` list means every known host.
+pub fn info_hosts(info: &ProjectInfo) -> Vec<&'static HostCapabilities> {
+    if info.targets.supported.is_empty() {
         capability::all().to_vec()
     } else {
-        project
-            .info
-            .targets
+        info.targets
             .supported
             .iter()
             .filter_map(|id| capability::by_id(id))
@@ -56,15 +59,33 @@ pub fn project_hosts(project: &Project) -> Vec<&'static HostCapabilities> {
     }
 }
 
-/// Effective hosts for one artifact: the project hosts intersected with the artifact's
-/// own `targets.supported`.
-pub fn artifact_hosts<'a>(
-    project: &Project,
+/// A unit's effective hosts: the one host list compile, lint, tokens and assets all read.
+pub fn unit_hosts(unit: Unit<'_>) -> Vec<&'static HostCapabilities> {
+    info_hosts(unit.info())
+}
+
+/// Effective hosts for one artifact: the unit's hosts intersected with the artifact's own
+/// `targets.supported`.
+pub fn artifact_hosts(
+    unit: Unit<'_>,
     artifact_targets: &Targets,
-) -> Vec<&'a HostCapabilities> {
-    project_hosts(project)
+) -> Vec<&'static HostCapabilities> {
+    unit_hosts(unit)
         .into_iter()
         .filter(|h| artifact_targets.supports(h.id))
+        .collect()
+}
+
+/// Run a unit-scoped pass over every unit, tagging each finding with the unit's plugin.
+fn per_unit(project: &Project, pass: impl Fn(Unit<'_>) -> Vec<Diagnostic>) -> Vec<Diagnostic> {
+    project
+        .units()
+        .into_iter()
+        .flat_map(|unit| {
+            pass(unit)
+                .into_iter()
+                .map(move |d| d.with_plugin(unit.plugin_name()))
+        })
         .collect()
 }
 

@@ -12,7 +12,7 @@
 //! Budgets are weaft heuristics, not host-documented limits (see `capability.rs`).
 
 use crate::diag::Diagnostic;
-use crate::ir::{Artifact, Project};
+use crate::ir::{Artifact, Project, Unit};
 use crate::pipeline::resolve::resolve;
 use crate::{compile, params};
 use weaft_hosts::budget::{Budget, BudgetUnit};
@@ -24,10 +24,15 @@ use weaft_hosts::tokens;
 const WARN_AT: f64 = 0.80;
 
 pub fn check(project: &Project) -> Vec<Diagnostic> {
+    super::per_unit(project, check_unit)
+}
+
+/// The pass for one unit; [`super::per_unit`] tags each finding with the unit's plugin.
+fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
     let mut out = Vec::new();
 
     // Lint renders with declared defaults; CLI build may override with --param.
-    let resolved = match params::resolve(&project.info.parameters, &[]) {
+    let resolved = match params::resolve(&unit.info().parameters, &[]) {
         Ok(p) => p,
         Err(e) => {
             out.push(Diagnostic::error(&rules::WLT001, e.to_string()));
@@ -35,8 +40,8 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
         },
     };
 
-    for artifact in &project.artifacts {
-        for host in super::artifact_hosts(project, &artifact.frontmatter.targets) {
+    for artifact in unit.artifacts() {
+        for host in super::artifact_hosts(unit, &artifact.frontmatter.targets) {
             let cell = resolve(artifact, host);
             // A dropped kind emits no file, so it is not a budget concern (disposition gate
             // replaces the v1 `supports_subagents` skip).
@@ -48,7 +53,7 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
             let Some(budget) = soft_token_budget(cell.cell.budget) else {
                 continue;
             };
-            match compile::render(artifact, &project.info, host, &resolved, &project.root) {
+            match compile::render(artifact, unit.info(), host, &resolved, &unit.project.root) {
                 Ok(body) => out.extend(check_one(artifact, host.id, &budget, &body)),
                 Err(e) => out.push(render_error(artifact, host.id, &e)),
             }

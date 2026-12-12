@@ -5,19 +5,24 @@
 //! structured experience is lost for that target.
 
 use crate::diag::Diagnostic;
-use crate::ir::Project;
+use crate::ir::{Project, Unit};
 use weaft_hosts::capability::AskUserSupport;
 use weaft_hosts::rules;
 
 pub fn check(project: &Project) -> Vec<Diagnostic> {
+    super::per_unit(project, check_unit)
+}
+
+/// The pass for one unit; [`super::per_unit`] tags each finding with the unit's plugin.
+fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
     let mut out = Vec::new();
 
     // (a) A subagent asks via a primitive its host cannot use inside a subagent.
-    for agent in project.agents() {
+    for agent in unit.agents() {
         if !uses_ask(&agent.body) {
             continue;
         }
-        for host in super::artifact_hosts(project, &agent.frontmatter.targets) {
+        for host in super::artifact_hosts(unit, &agent.frontmatter.targets) {
             if host.ask_user_support != AskUserSupport::None && !host.ask_user_in_subagents {
                 out.push(
                     Diagnostic::warning(
@@ -37,12 +42,12 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
     }
 
     // (b) Any artifact asks on a host that has no structured question primitive at all.
-    for artifact in project.skills().chain(project.agents()) {
+    for artifact in unit.skills().chain(unit.agents()) {
         if !uses_ask(&artifact.body) {
             continue;
         }
         let name = &artifact.frontmatter.name;
-        for host in super::artifact_hosts(project, &artifact.frontmatter.targets) {
+        for host in super::artifact_hosts(unit, &artifact.frontmatter.targets) {
             if host.ask_user_support == AskUserSupport::None {
                 out.push(
                     Diagnostic::warning(

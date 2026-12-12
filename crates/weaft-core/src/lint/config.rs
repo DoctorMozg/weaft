@@ -285,10 +285,14 @@ fn select_artifact<'a>(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<&'a Artifact> {
     let qualified = selector.split_once(':');
-    let mut selected = project.artifacts.iter().filter(|artifact| match qualified {
-        Some(parts) => qualified_parts(artifact) == parts,
-        None => artifact.frontmatter.name == selector,
-    });
+    let units = project.units();
+    let mut selected = units
+        .iter()
+        .flat_map(|unit| unit.artifacts())
+        .filter(|artifact| match qualified {
+            Some(parts) => qualified_parts(artifact) == parts,
+            None => artifact.frontmatter.name == selector,
+        });
     let Some(first) = selected.next() else {
         diagnostics.push(Diagnostic::warning(
             &rules::WLF004,

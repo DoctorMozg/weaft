@@ -8,7 +8,7 @@
 //! per-kind validity, C-OPEN-QUESTIONS).
 
 use crate::diag::Diagnostic;
-use crate::ir::{Artifact, Project};
+use crate::ir::{Artifact, Project, Unit};
 use std::collections::HashMap;
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules;
@@ -29,8 +29,15 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
         ));
     }
 
+    out.extend(super::per_unit(project, check_unit));
+    out
+}
+
+/// Prose and duplicate checks for one unit: a name may repeat across plugins, not within one.
+fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
     let mut seen: HashMap<(ArtifactKind, &str), &str> = HashMap::new();
-    for artifact in &project.artifacts {
+    for artifact in unit.artifacts() {
         if is_prose(artifact.kind) {
             check_prose(artifact, &mut out);
             check_name_format(artifact, &mut out);
@@ -430,5 +437,32 @@ mod name_format_tests {
             diags.iter().all(|d| d.rule() != &rules::WLS002),
             "a skill with a valid slug must not produce WLS002 error; got: {diags:?}",
         );
+    }
+
+    #[test]
+    fn lint_same_name_in_two_plugins_is_not_duplicate() {
+        use crate::plugin::test_support::{collection_project, prose};
+        let skill = || prose(ArtifactKind::Skill, "dup", "", "Body.");
+        let project = collection_project(
+            std::path::Path::new("/tmp/req-two"),
+            &[("alpha", vec![skill()]), ("beta", vec![skill()])],
+        );
+        assert!(check(&project).iter().all(|d| d.rule() != &rules::WLX001));
+    }
+
+    #[test]
+    fn lint_same_name_twice_in_one_plugin_is_duplicate_tagged() {
+        use crate::plugin::test_support::{collection_project, prose};
+        let skill = || prose(ArtifactKind::Skill, "dup", "", "Body.");
+        let project = collection_project(
+            std::path::Path::new("/tmp/req-one"),
+            &[("alpha", vec![skill(), skill()]), ("beta", vec![])],
+        );
+        let dups: Vec<_> = check(&project)
+            .into_iter()
+            .filter(|d| d.rule() == &rules::WLX001)
+            .collect();
+        assert_eq!(dups.len(), 1);
+        assert_eq!(dups[0].plugin.as_deref(), Some("alpha"));
     }
 }

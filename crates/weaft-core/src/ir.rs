@@ -106,22 +106,6 @@ impl Project {
             .as_ref()
             .map_or(self.info.name.as_str(), |p| p.name.as_str())
     }
-
-    /// Every `Skill`-kind artifact, in declaration order. Migration accessor: callers that
-    /// only need the structural `name`/`description`/`targets`/`body` read these directly.
-    pub fn skills(&self) -> impl Iterator<Item = &Artifact> {
-        self.artifacts
-            .iter()
-            .filter(|a| a.kind == ArtifactKind::Skill)
-    }
-
-    /// Every `Subagent`-kind artifact, in declaration order. Migration accessor (see
-    /// [`Project::skills`]).
-    pub fn agents(&self) -> impl Iterator<Item = &Artifact> {
-        self.artifacts
-            .iter()
-            .filter(|a| a.kind == ArtifactKind::Subagent)
-    }
 }
 
 /// Contents of `weaft.yaml`: project-wide metadata, target config, shared parameters, and
@@ -472,7 +456,7 @@ fn insert_field<T: Serialize>(
 /// Pins the v2 IR types: the kind-tagged [`Artifact`]/`ArtifactMeta` that *retains* the
 /// per-target `Targets` override blocks, the extended [`ProjectInfo`] singletons
 /// (`settings`/`mcp_servers`/`ignore`/`plugin`), `PluginIdentity`, and the
-/// `Project::skills()`/`agents()` kind accessors.
+/// `Unit::skills()`/`agents()` kind accessors.
 #[cfg(test)]
 mod v2_artifact_ir_tests {
     use super::*;
@@ -653,8 +637,8 @@ is_background: false
     }
 
     #[test]
-    fn project_skills_returns_only_skill_kind_artifacts() {
-        // `Project::skills()` filters `artifacts` by kind. Build a mixed-kind project and
+    fn unit_skills_returns_only_skill_kind_artifacts() {
+        // `Unit::skills()` filters the unit's artifacts by kind. Build a mixed-kind project and
         // assert only the Skill-kind artifacts come back (and `agents()` only Subagent-kind).
         let project = Project {
             info: minimal_info(),
@@ -669,20 +653,15 @@ is_background: false
             warnings: Vec::new(),
         };
 
-        let skill_names: Vec<&str> = project
-            .skills()
-            .map(|s| s.frontmatter.name.as_str())
-            .collect();
+        let unit = project.units()[0];
+        let skill_names: Vec<&str> = unit.skills().map(|s| s.frontmatter.name.as_str()).collect();
         assert_eq!(
             skill_names,
             ["alpha", "beta"],
             "skills() must return only Skill-kind artifacts, in order",
         );
 
-        let agent_names: Vec<&str> = project
-            .agents()
-            .map(|a| a.frontmatter.name.as_str())
-            .collect();
+        let agent_names: Vec<&str> = unit.agents().map(|a| a.frontmatter.name.as_str()).collect();
         assert_eq!(
             agent_names,
             ["reviewer"],

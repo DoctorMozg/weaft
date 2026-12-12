@@ -12,7 +12,7 @@
 //! check is *not* here — it needs the merged bytes, so it lives in `weaft-cli/merge_and_check`.
 
 use crate::diag::Diagnostic;
-use crate::ir::{Artifact, Project, Targets};
+use crate::ir::{Artifact, Project, Targets, Unit};
 use crate::pipeline::resolve::resolve;
 use weaft_hosts::capability::{self, Disposition};
 use weaft_hosts::rules;
@@ -22,14 +22,21 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
 
     // Unknown target ids — hard errors — across the project and every artifact.
     check_ids(&project.info.targets, None, &mut out);
-    for artifact in &project.artifacts {
+    out.extend(super::per_unit(project, check_unit));
+    out
+}
+
+/// Artifact ids, drops and empty intersections for one unit, against its effective hosts.
+fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    for artifact in unit.artifacts() {
         check_ids(&artifact.frontmatter.targets, Some(artifact), &mut out);
     }
 
     // Disposition-driven drop warning, scoped to present artifacts: one warning per
     // (present artifact, targeted host) pair whose resolved cell is `Drop`.
-    for artifact in &project.artifacts {
-        for host in super::artifact_hosts(project, &artifact.frontmatter.targets) {
+    for artifact in unit.artifacts() {
+        for host in super::artifact_hosts(unit, &artifact.frontmatter.targets) {
             if resolve(artifact, host).disposition == Disposition::Drop {
                 out.push(drop_warning(artifact, host.id));
             }
@@ -39,10 +46,10 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
     // Empty-intersection warning: an artifact with a non-empty `supported` list that shares
     // no host with the project's effective set will never be compiled. This is always a
     // configuration mistake, not an intentional no-op.
-    for artifact in &project.artifacts {
+    for artifact in unit.artifacts() {
         let explicit = &artifact.frontmatter.targets.supported;
         if !explicit.is_empty()
-            && super::artifact_hosts(project, &artifact.frontmatter.targets).is_empty()
+            && super::artifact_hosts(unit, &artifact.frontmatter.targets).is_empty()
         {
             out.push(
                 Diagnostic::warning(

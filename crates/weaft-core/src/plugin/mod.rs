@@ -112,6 +112,24 @@ pub(crate) mod test_support {
     use crate::ir::{Artifact, Project, ProjectInfo};
     use std::path::Path;
 
+    /// A prose artifact with `frontmatter` YAML (beyond `name`/`description`) and `body`.
+    pub(crate) fn prose(
+        kind: weaft_hosts::kind::ArtifactKind,
+        name: &str,
+        frontmatter: &str,
+        body: &str,
+    ) -> Artifact {
+        Artifact {
+            kind,
+            frontmatter: serde_yaml_ng::from_str(&format!(
+                "name: {name}\ndescription: {name} description\n{frontmatter}"
+            ))
+            .expect("valid fixture frontmatter"),
+            body: body.to_owned(),
+            source_path: format!("{name}.md").into(),
+        }
+    }
+
     /// A collection rooted at `root` with `plugins_dir: plugins` and the given plugins, each with a
     /// default `plugin.yaml` and the project's info minus the project-only singletons.
     pub(crate) fn collection_project(root: &Path, plugins: &[(&str, Vec<Artifact>)]) -> Project {

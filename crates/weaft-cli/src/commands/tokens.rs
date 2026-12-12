@@ -10,7 +10,8 @@
 //! skill targeting a host whose Skill cell drops (e.g. antigravity) is omitted. The budget unit is
 //! taken from the resolved cell, so byte budgets are labeled distinctly from token budgets.
 
-use super::build::{resolve_params, select_targets};
+use super::build::{select_targets, validate_flat_params};
+use super::pipeline::{parse_overrides, unit_params};
 use super::report;
 use std::path::Path;
 use std::process::ExitCode;
@@ -36,7 +37,8 @@ pub struct Args {
 
 pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     let project = super::load(manifest)?;
-    let resolved_params = resolve_params(&project, &args.params)?;
+    let overrides = parse_overrides(&args.params)?;
+    validate_flat_params(&project, &overrides)?;
     let targets = select_targets(&project, args.target.as_deref())?;
     report(&project.warnings);
 
@@ -44,26 +46,22 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
         let host = target.capabilities();
         println!("{} ({}):", host.display_name, host.id);
 
-        for artifact in &project.artifacts {
-            if !artifact.frontmatter.targets.supports(target.id()) {
-                continue;
+        for unit in project.units() {
+            let params = unit_params(unit, &overrides)?;
+            let ctx = RenderCtx::for_unit(unit, host, &params);
+            for artifact in unit.artifacts() {
+                if !artifact.frontmatter.targets.supports(target.id()) {
+                    continue;
+                }
+                // Gate on the disposition resolver, not a host-wide bool: only report budgets
+                // for artifacts the host actually emits (a dropped kind produces no file).
+                let resolved = resolve(artifact, host);
+                if resolved.disposition == Disposition::Drop {
+                    continue;
+                }
+                let body = compile::render(artifact, &ctx)?;
+                print_line(&artifact_label(artifact), &body, resolved.cell.budget, host);
             }
-            // Gate on the disposition resolver, not a host-wide bool: only report budgets for
-            // artifacts the host actually emits (a dropped kind produces no file to budget).
-            let resolved = resolve(artifact, host);
-            if resolved.disposition == Disposition::Drop {
-                continue;
-            }
-            let ctx = RenderCtx {
-                project: &project.info,
-                host,
-                params: &resolved_params,
-                project_root: &project.root,
-                source_dir: &project.root,
-                plugin: None,
-            };
-            let body = compile::render(artifact, &ctx)?;
-            print_line(&artifact_label(artifact), &body, resolved.cell.budget, host);
         }
         println!();
     }

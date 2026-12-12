@@ -7,7 +7,7 @@
 //! and `build` agree on the byte cap because they exercise one code path, not two.
 
 use super::build::{merge_and_check, project_targets};
-use super::pipeline::compile_target;
+use super::pipeline::{CompileInput, compile_target, unit_params};
 use super::report;
 use std::path::Path;
 use std::process::ExitCode;
@@ -64,16 +64,20 @@ fn hard_byte_dry_run(
 ) -> Vec<Diagnostic> {
     // Lint has no `--param`, so render with declared defaults (matches the core budget lint). A
     // failure here is already reported by that lint; swallow it rather than abort the whole report.
-    let Ok(resolved) = super::build::resolve_params(project, &[]) else {
+    if unit_params(project.units()[0], &[]).is_err() {
         return Vec::new();
+    }
+    let input = CompileInput {
+        project,
+        overrides: &[],
     };
 
     let mut out = Vec::new();
     let mut render_reported = existing.iter().any(|d| d.rule() == &rules::WLT001);
     for target in project_targets(project) {
-        match compile_target(project, target, &resolved) {
-            Ok((tagged, _drop_warnings)) => {
-                let (_, byte_diags) = merge_and_check(tagged);
+        match compile_target(&input, target) {
+            Ok(compiled) => {
+                let (_, byte_diags) = merge_and_check(compiled.specs);
                 out.extend(byte_diags);
             },
             // Collect at most one render error (the core budget lint owns precise per-cell

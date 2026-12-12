@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use weaft_core::compile::{self, RenderCtx};
 use weaft_core::diag::Diagnostic;
-use weaft_core::ir::{Artifact, Project};
-use weaft_core::params::ParamValues;
+use weaft_core::ir::{Artifact, Project, Unit};
+use weaft_core::params::{self, ParamValues};
 use weaft_core::pipeline::emit::EmittedSpec;
 use weaft_core::pipeline::map::map_fields;
 use weaft_core::pipeline::resolve::resolve;
@@ -25,23 +25,36 @@ pub(crate) struct TaggedSpec {
     pub(super) source: SourceEntry,
 }
 
+/// What one compile needs besides the target: the project and the parsed `--param` overrides.
+pub(crate) struct CompileInput<'a> {
+    pub project: &'a Project,
+    pub overrides: &'a [(String, String)],
+}
+
+/// One target's compile result: the emitted specs and the compile-stage diagnostics.
+pub(crate) struct CompileOutput {
+    pub specs: Vec<TaggedSpec>,
+    pub diags: Vec<Diagnostic>,
+}
+
 /// The generic v2 pipeline driver: drive resolve → render → map → serialize → emit over every
-/// artifact for one target (ADR-0001).
+/// artifact of every unit for one target (ADR-0001).
 ///
 /// For each artifact the project compiles for this host:
 /// - `resolve` decides the disposition. A `Drop` raises one warning naming the artifact and the
 ///   host (the matrix-driven drop that replaces v1's hardcoded backend skips) and emits no file.
-/// - `Native`/`Fold` flow through `render` (core) → `map_fields` (core, with the host's transform
-///   set) → `serialize::frame` (targets) → `Target::emit_artifact` (targets, path from the matrix
-///   layout). Each emitted file is tagged with its cell's budget + host id for the byte check.
+/// - `Native`/`Fold` flow through `render` (core, with the unit's [`RenderCtx`] and parameters) →
+///   `map_fields` (core, with the host's transform set) → `serialize::frame` (targets) →
+///   `Target::emit_artifact` (targets, path from the matrix layout). Each emitted file is tagged
+///   with its cell's budget + host id for the byte check.
 ///
 /// After the per-artifact loop the host's `post_emit` seam runs over the file list; the returned
-/// [`TaggedSpec`]s are then merged and byte-checked by [`merge_and_check`] in `run`.
-pub fn compile_target(
-    project: &Project,
+/// [`TaggedSpec`]s are then merged and byte-checked by `merge_and_check`.
+pub(crate) fn compile_target(
+    input: &CompileInput<'_>,
     target: &dyn Target,
-    params: &ParamValues,
-) -> miette::Result<(Vec<TaggedSpec>, Vec<Diagnostic>)> {
+) -> miette::Result<CompileOutput> {
+    let project = input.project;
     let host = target.capabilities();
     let mut files = Vec::new();
     let mut diags: Vec<Diagnostic> = Vec::new();
@@ -49,42 +62,38 @@ pub fn compile_target(
     // reordering `post_emit` might do, mirroring how `merge_and_check` keys budgets by path.
     let mut path_meta: BTreeMap<String, (Option<Budget>, &'static str)> = BTreeMap::new();
 
-    for artifact in &project.artifacts {
-        if !artifact.frontmatter.targets.supports(target.id()) {
-            continue;
-        }
-        let resolved = resolve(artifact, host);
-        if resolved.disposition == Disposition::Drop {
-            diags.push(drop_warning(artifact, host.id));
-            continue;
-        }
+    for unit in project.units() {
+        let params = unit_params(unit, input.overrides)?;
+        let ctx = RenderCtx::for_unit(unit, host, &params);
+        for artifact in unit.artifacts() {
+            if !artifact.frontmatter.targets.supports(target.id()) {
+                continue;
+            }
+            let resolved = resolve(artifact, host);
+            if resolved.disposition == Disposition::Drop {
+                diags.push(drop_warning(artifact, host.id).with_plugin(unit.plugin_name()));
+                continue;
+            }
 
-        let ctx = RenderCtx {
-            project: &project.info,
-            host,
-            params,
-            project_root: &project.root,
-            source_dir: &project.root,
-            plugin: None,
-        };
-        let body = compile::render(artifact, &ctx)?;
-        let mapped = map_fields(&resolved, artifact, target.field_transforms());
-        let framed = serialize::frame(resolved.cell.format, &mapped, &body);
-        let file = target.emit_artifact(&resolved, &artifact.frontmatter.name, framed);
+            let body = compile::render(artifact, &ctx)?;
+            let mapped = map_fields(&resolved, artifact, target.field_transforms());
+            let framed = serialize::frame(resolved.cell.format, &mapped, &body);
+            let file = target.emit_artifact(&resolved, &artifact.frontmatter.name, framed);
 
-        let key = normalize_separators(&file.relative_path);
-        path_meta
-            .entry(key)
-            .or_insert((resolved.cell.budget, host.id));
-        files.push(ArtifactEmission {
-            file,
-            source: source_entry(artifact, &project.root)?,
-        });
+            let key = normalize_separators(&file.relative_path);
+            path_meta
+                .entry(key)
+                .or_insert((resolved.cell.budget, host.id));
+            files.push(ArtifactEmission {
+                file,
+                source: source_entry(artifact, &project.root)?,
+            });
+        }
     }
 
     target.post_emit(&mut files);
 
-    let tagged = files
+    let specs = files
         .into_iter()
         .map(|ArtifactEmission { file, source }| {
             let key = normalize_separators(&file.relative_path);
@@ -107,7 +116,24 @@ pub fn compile_target(
         })
         .collect();
 
-    Ok((tagged, diags))
+    Ok(CompileOutput { specs, diags })
+}
+
+/// Parse raw `--param key=value` flags; values are coerced per unit by [`unit_params`].
+pub(crate) fn parse_overrides(raw: &[String]) -> miette::Result<Vec<(String, String)>> {
+    Ok(raw
+        .iter()
+        .map(|r| params::parse_override(r))
+        .collect::<Result<Vec<_>, _>>()?)
+}
+
+/// The parameter values `unit` renders with: its declared parameters, each overridden by
+/// `--param` (coerced where the unit declares the name, a plain string where it does not).
+pub(crate) fn unit_params(
+    unit: Unit<'_>,
+    overrides: &[(String, String)],
+) -> miette::Result<ParamValues> {
+    Ok(params::resolve(&unit.info().parameters, overrides)?)
 }
 
 /// Resolve parser paths against the manifest directory, including synthetic singleton paths.
@@ -149,4 +175,71 @@ fn drop_warning(artifact: &Artifact, host_id: &str) -> Diagnostic {
         ),
     )
     .with_artifact(artifact.kind, &artifact.frontmatter.name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unit_params;
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+    use weaft_core::ir::{Parameter, Project, ProjectInfo, Targets, Unit};
+    use weaft_core::params::ParamValue;
+    use weaft_core::plugin::{Collection, Plugin, PluginManifest};
+
+    fn info(parameters: BTreeMap<String, Parameter>) -> ProjectInfo {
+        ProjectInfo {
+            name: "fx".into(),
+            version: "0.1.0".into(),
+            description: String::new(),
+            meta: Default::default(),
+            targets: Targets::default(),
+            parameters,
+            settings: None,
+            mcp_servers: BTreeMap::new(),
+            ignore: Vec::new(),
+            plugin: None,
+            lint: None,
+            plugins_dir: None,
+            marketplace: None,
+        }
+    }
+
+    #[test]
+    fn unit_params_override_wins() {
+        let strictness = Parameter::String {
+            default: Some("high".into()),
+            description: None,
+        };
+        let alpha = Plugin {
+            name: "alpha".into(),
+            dir: PathBuf::from("/r/plugins/alpha"),
+            manifest: PluginManifest::default(),
+            info: info(BTreeMap::from([("strictness".to_owned(), strictness)])),
+            artifacts: Vec::new(),
+            shadowed_skills: Vec::new(),
+        };
+        let project = Project {
+            info: info(BTreeMap::new()),
+            artifacts: Vec::new(),
+            root: PathBuf::from("/r"),
+            collection: Some(Collection {
+                plugins_dir: PathBuf::from("/r/plugins"),
+                marketplace: None,
+                plugins: vec![alpha],
+            }),
+            warnings: Vec::new(),
+        };
+        let unit: Unit<'_> = project.units()[1];
+        let string = |s: &str| ParamValue::String(s.to_owned());
+
+        let defaults = unit_params(unit, &[]).unwrap();
+        assert_eq!(defaults.get("strictness"), Some(&string("high")));
+
+        let low = unit_params(unit, &[("strictness".into(), "low".into())]).unwrap();
+        assert_eq!(low.get("strictness"), Some(&string("low")));
+
+        let extra = unit_params(unit, &[("mode".into(), "fast".into())]).unwrap();
+        assert_eq!(extra.get("mode"), Some(&string("fast")));
+        assert_eq!(extra.get("strictness"), Some(&string("high")));
+    }
 }

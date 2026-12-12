@@ -59,15 +59,7 @@ fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
             let Some(budget) = soft_token_budget(cell.cell.budget) else {
                 continue;
             };
-            let ctx = RenderCtx {
-                project: unit.info(),
-                host,
-                params: &resolved,
-                project_root: &unit.project.root,
-                source_dir: &unit.project.root,
-                plugin: None,
-            };
-            match compile::render(artifact, &ctx) {
+            match compile::render(artifact, &RenderCtx::for_unit(unit, host, &resolved)) {
                 Ok(body) => out.extend(check_one(artifact, host.id, &budget, &body)),
                 Err(e) => out.push(render_error(artifact, host.id, &e)),
             }

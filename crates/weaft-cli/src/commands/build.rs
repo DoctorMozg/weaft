@@ -1,6 +1,8 @@
 //! `weaft build` — compile skills and subagents to host-specific files under `dist/`.
 
-use super::pipeline::{TaggedSpec, compile_target};
+use super::pipeline::{
+    CompileInput, CompileOutput, TaggedSpec, compile_target, parse_overrides, unit_params,
+};
 use super::{report, write_file};
 use miette::{IntoDiagnostic, WrapErr};
 use std::collections::BTreeMap;
@@ -9,7 +11,6 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use weaft_core::diag::{Diagnostic, WeftError};
 use weaft_core::ir::{Project, Unit};
-use weaft_core::params::{self, ParamValues};
 use weaft_core::pipeline::resolve::{Resolved, resolve};
 use weaft_core::{fs, lint};
 use weaft_hosts::budget::{Budget, BudgetSeverity, BudgetUnit};
@@ -38,18 +39,23 @@ pub struct Args {
 
 pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     let project = super::load(manifest)?;
-    let resolved = resolve_params(&project, &args.params)?;
+    let overrides = parse_overrides(&args.params)?;
+    validate_flat_params(&project, &overrides)?;
     let targets = select_targets(&project, args.target.as_deref())?;
+    let input = CompileInput {
+        project: &project,
+        overrides: &overrides,
+    };
 
     let mut all_diags: Vec<Diagnostic> = project.warnings.clone();
     let mut total_files = 0usize;
 
     for target in &targets {
-        let (tagged, diags) = compile_target(&project, *target, &resolved)?;
+        let CompileOutput { specs, diags } = compile_target(&input, *target)?;
         all_diags.extend(diags);
 
         // Drive the single merge stage so the hard-byte check fires on real builds.
-        let (merged, merge_diags) = merge_and_check(tagged);
+        let (merged, merge_diags) = merge_and_check(specs);
         all_diags.extend(merge_diags);
         total_files += write_target(&project, *target, args, merged)?;
     }
@@ -122,13 +128,17 @@ fn remove_sidecar(path: &Path) -> miette::Result<()> {
     }
 }
 
-/// Resolve declared parameters against `--param` overrides.
-pub(crate) fn resolve_params(project: &Project, raw: &[String]) -> miette::Result<ParamValues> {
-    let overrides = raw
-        .iter()
-        .map(|r| params::parse_override(r))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(params::resolve(&project.info.parameters, &overrides)?)
+/// Resolve a flat project's parameters against `--param` up front, before target selection, so a
+/// bad override fails first, exactly where it always has. Collections resolve per unit inside
+/// [`compile_target`].
+pub(crate) fn validate_flat_params(
+    project: &Project,
+    overrides: &[(String, String)],
+) -> miette::Result<()> {
+    if !project.is_collection() {
+        unit_params(project.units()[0], overrides)?;
+    }
+    Ok(())
 }
 
 /// Pick the target backends to build: one explicit `--target`, or all project hosts.
@@ -306,8 +316,8 @@ fn copy_assets(
 ) -> miette::Result<usize> {
     let host = target.capabilities();
     let mut count = 0;
-    // Plugin skills are not compiled per unit yet, so their assets have no emitted SKILL.md to
-    // sit beside. Package placement (plan M16a) adds them under `plugins/<plugin>/`.
+    // Plugin skills still resolve at project scope, so their assets have no package directory to
+    // land in yet. Package placement (plan M16a) adds them under `plugins/<plugin>/`.
     for unit in project
         .units()
         .into_iter()

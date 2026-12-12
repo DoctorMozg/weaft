@@ -1,7 +1,7 @@
 //! `weaft preview` — render artifacts for one target and print to stdout (no files).
 
-use super::build::{merge_and_check, resolve_params, select_targets};
-use super::pipeline::compile_target;
+use super::build::{merge_and_check, select_targets, validate_flat_params};
+use super::pipeline::{CompileInput, CompileOutput, compile_target, parse_overrides};
 use super::report;
 use std::path::Path;
 use std::process::ExitCode;
@@ -19,7 +19,8 @@ pub struct Args {
 
 pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     let project = super::load(manifest)?;
-    let resolved = resolve_params(&project, &args.params)?;
+    let overrides = parse_overrides(&args.params)?;
+    validate_flat_params(&project, &overrides)?;
 
     // Default to the first selected target rather than every one.
     let target = *select_targets(&project, args.target.as_deref())?
@@ -27,8 +28,15 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
         .ok_or_else(|| WeftError::unknown_target("<none supported>"))?;
 
     // Same merge + hard-byte path as `build`, so preview shows exactly the files build writes.
-    let (tagged, compile_diags) = compile_target(&project, target, &resolved)?;
-    let (merged, merge_diags) = merge_and_check(tagged);
+    let input = CompileInput {
+        project: &project,
+        overrides: &overrides,
+    };
+    let CompileOutput {
+        specs,
+        diags: compile_diags,
+    } = compile_target(&input, target)?;
+    let (merged, merge_diags) = merge_and_check(specs);
     let mut diags = project.warnings.clone();
     diags.extend(compile_diags);
     diags.extend(merge_diags);

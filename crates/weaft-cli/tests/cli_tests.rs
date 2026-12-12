@@ -1468,3 +1468,40 @@ fn flat_explicit_target_outside_supported_still_compiles() {
     drop(std::fs::remove_dir_all(&root));
     drop(std::fs::remove_dir_all(&out));
 }
+
+#[test]
+fn flat_param_error_precedes_target_selection() {
+    let root = tmp_dir("flat-param-first");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("weaft.yaml"),
+        "name: p\nversion: 0.1.0\nparameters:\n  strict:\n    type: bool\n",
+    )
+    .unwrap();
+    for sub in ["build", "preview", "tokens"] {
+        let mut cmd = weaft();
+        cmd.args([
+            sub,
+            "--target",
+            "nope",
+            "--param",
+            "strict=maybe",
+            "--manifest-path",
+        ])
+        .arg(&root);
+        if sub == "build" {
+            cmd.arg("--out").arg(root.join("dist"));
+        }
+        let assert = cmd.assert().failure();
+        let stderr = String::from_utf8_lossy(&assert.get_output().stderr).into_owned();
+        assert!(
+            stderr.contains("weaft::param::type_mismatch"),
+            "{sub}: the bad --param must fail first; got: {stderr}"
+        );
+        assert!(
+            !stderr.contains("weaft::target::unknown"),
+            "{sub}: target selection must not run before parameter validation; got: {stderr}"
+        );
+    }
+    drop(std::fs::remove_dir_all(&root));
+}

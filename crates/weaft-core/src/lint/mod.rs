@@ -5,6 +5,7 @@ pub mod ask_user;
 pub mod budget;
 mod config;
 pub mod layout;
+pub mod plugin;
 mod represented;
 pub mod required;
 pub mod targets;
@@ -27,6 +28,7 @@ pub fn run(
     include: &dyn Fn(Option<&str>) -> bool,
 ) -> Vec<Diagnostic> {
     let mut out = project.warnings.clone();
+    out.extend(plugin::check(project));
     out.extend(required::check(project));
     out.extend(targets::check(project));
     out.extend(layout::check(project));

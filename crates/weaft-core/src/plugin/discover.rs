@@ -200,7 +200,7 @@ fn resolve_plugins_dir(root: &Path, raw: &Value) -> Result<PathBuf, WeftError> {
 }
 
 /// A plugin directory holds a kind folder or a `plugin.yaml`.
-fn is_plugin_dir(dir: &Path) -> bool {
+pub(crate) fn is_plugin_dir(dir: &Path) -> bool {
     dir.join("plugin.yaml").is_file()
         || ArtifactKind::all().iter().any(|kind| {
             ArtifactKind::from_folder(kind.as_str()) == Some(*kind)

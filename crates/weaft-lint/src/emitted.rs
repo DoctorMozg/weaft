@@ -171,9 +171,9 @@ fn classify(host: &str, rel: &str) -> Option<Result<FileKind, &'static str>> {
     {
         return Some(Err("plugin collection files are not checked"));
     }
-    emitted_layouts(host).find_map(|cell| {
-        matches_path(cell.layout.path_template, rel)
-            .then(|| classify_format(host, cell.kind, cell.format))
+    emitted_layouts(host).find_map(|layout| {
+        matches_path(layout.path_template, rel)
+            .then(|| classify_format(host, layout.kind, layout.format))
             .flatten()
     })
 }

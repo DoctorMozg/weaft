@@ -1,7 +1,7 @@
 //! Adapter for the shared host and rule registries.
 
 use weaft_hosts::budget::BudgetUnit;
-use weaft_hosts::capability::{self, Disposition, KindCapabilities, Tokenizer};
+use weaft_hosts::capability::{self, Disposition, Tokenizer};
 
 use crate::discovery::FileKind;
 
@@ -34,13 +34,29 @@ pub fn resolve_host(id: &str) -> Option<&'static str> {
     (!NOT_SELECTABLE.contains(&host.id)).then_some(host.id)
 }
 
+/// Read-side view of one compiler output layout.
+pub struct EmittedLayout {
+    pub kind: ArtifactKind,
+    pub path_template: &'static str,
+    pub disposition: Disposition,
+    pub format: SerFormat,
+}
+
 /// Read the emitted layouts in matrix order, including cells folded into another output.
-pub fn emitted_layouts(host: &str) -> impl Iterator<Item = &'static KindCapabilities> {
+pub fn emitted_layouts(host: &str) -> impl Iterator<Item = EmittedLayout> {
     capability::by_id(host).into_iter().flat_map(|host| {
         ArtifactKind::all()
             .iter()
-            .map(|kind| host.kinds.get(*kind))
-            .filter(|cell| cell.disposition != Disposition::Drop)
+            .map(|kind| {
+                let cell = host.kinds.get(*kind);
+                EmittedLayout {
+                    kind: cell.kind,
+                    path_template: cell.layout.path_template,
+                    disposition: cell.disposition,
+                    format: cell.format,
+                }
+            })
+            .filter(|layout| layout.disposition != Disposition::Drop)
     })
 }
 

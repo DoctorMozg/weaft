@@ -20,7 +20,7 @@ const CHAIN_HELP: &str = "Assumes a trusted project with project_root_markers = 
     The budget excludes global ~/.codex instructions and separators. \
     weaft build uses a fixed 32 KiB cap and may disagree.";
 
-const EMITTED_CHAIN_HELP: &str = "Sizes the chain from the emitted directory. \
+const EMITTED_CHAIN_HELP: &str = "Assumes a trusted project. Sizes the chain from the emitted directory. \
     The budget excludes global ~/.codex instructions and separators. \
     weaft build uses a fixed 32 KiB cap and may disagree.";
 
@@ -114,13 +114,13 @@ pub fn check(
         scope: Scope::new(ctx, cwd, inputs),
         layers: BTreeMap::new(),
         used_layers: BTreeSet::new(),
-        fallbacks: BTreeSet::new(),
+        chain_files: BTreeSet::new(),
     };
     for (directory, has_checked_file) in scan.scope.endpoints() {
         scan.check_directory(&directory, has_checked_file, out);
     }
     scan.report_config_problems(out);
-    scan.fallbacks
+    scan.chain_files
 }
 
 /// Filesystem paths eligible for reporting, separate from inherited chain paths.
@@ -204,6 +204,15 @@ impl<'a> Scope<'a> {
 
     /// Ordinary discovery already admits explicitly named files through walk exclusions.
     fn reports(&self, ctx: &Context, path: &Path, relative: &str) -> bool {
+        // Unsupported layouts can supply chain bytes without being report endpoints.
+        if let Some(emitted) = &ctx.emitted
+            && emitted
+                .skipped
+                .binary_search_by_key(&relative, |(path, _)| path.as_str())
+                .is_ok()
+        {
+            return false;
+        }
         self.files.contains(path) || !excluded(ctx, relative)
     }
 }
@@ -325,7 +334,7 @@ struct Scan<'a> {
     scope: Scope<'a>,
     layers: BTreeMap<PathBuf, Layer>,
     used_layers: BTreeSet<PathBuf>,
-    fallbacks: BTreeSet<String>,
+    chain_files: BTreeSet<String>,
 }
 
 impl Scan<'_> {
@@ -438,7 +447,7 @@ impl Scan<'_> {
         }
     }
 
-    /// Record selected fallbacks even when the read phase cannot reach them.
+    /// Record selected documents that the ordinary inventory may not include.
     fn check_budget(
         &mut self,
         directory: &Path,
@@ -446,12 +455,11 @@ impl Scan<'_> {
         cap: usize,
         mut anchor: Option<String>,
     ) -> Result<Option<Finding>, DocumentError> {
-        for candidate in candidates
-            .iter()
-            .filter(|file| file.fallback && self.scope.includes(&file.path))
-        {
+        for candidate in candidates.iter().filter(|file| {
+            (file.fallback || self.ctx.emitted.is_some()) && self.scope.includes(&file.path)
+        }) {
             if let Some(path) = self.visible_path(&candidate.path) {
-                self.fallbacks.insert(path);
+                self.chain_files.insert(path);
             }
         }
         let mut budget = Budget::new(cap);

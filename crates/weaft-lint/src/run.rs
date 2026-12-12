@@ -11,7 +11,7 @@ use crate::cli::Args;
 use crate::context::{
     CheckedFile, Context, PendingFallback, UnreadableCandidates, entry_reads, is_codex_doc,
 };
-use crate::discovery::{FileKind, infer_hosts};
+use crate::discovery::{FileKind, classify, infer_hosts};
 use crate::finding::{Finding, Severity};
 use crate::hosts::resolve_host;
 use crate::hosts::rules::{Level, WLB004, WLX005};
@@ -269,7 +269,7 @@ pub fn execute_emitted(
 
 /// Apply the same rule, sorting and severity pipeline to either inventory.
 fn execute_context(opts: &Options, mut context: Context) -> Result<Outcome, ToolError> {
-    let (mut findings, fallbacks) = rules::run(&context, &context.cwd, &opts.paths);
+    let (mut findings, chain_files) = rules::run(&context, &context.cwd, &opts.paths);
     for pending in
         std::mem::take(&mut context.unreadable_candidates.pending_fallbacks).into_values()
     {
@@ -284,11 +284,12 @@ fn execute_context(opts: &Options, mut context: Context) -> Result<Outcome, Tool
     apply_config(&context, &mut findings);
     findings.extend(context.config_notices);
 
+    let emitted = context.emitted.is_some();
     let skipped = context.emitted.map_or_else(Vec::new, |scope| scope.skipped);
     if context.files.is_empty()
         && skipped.is_empty()
         && context.unreadable_candidates.paths.is_empty()
-        && fallbacks.is_empty()
+        && chain_files.is_empty()
         && !checked_chain
         && !opts.allow_empty
     {
@@ -311,12 +312,13 @@ fn execute_context(opts: &Options, mut context: Context) -> Result<Outcome, Tool
         .into_iter()
         .map(|file| (file.rel, file.kind))
         .collect();
-    for path in fallbacks {
-        files_checked.entry(path).or_insert(FileKind::Prompt);
-    }
-    // A configured Codex fallback can also be an unsupported emitted artifact.
-    for (path, _) in &skipped {
-        files_checked.remove(path);
+    for path in chain_files {
+        let kind = if emitted && is_codex_doc(Path::new(&path)) {
+            classify(&path).map_or(FileKind::Prompt, |entry| entry.kind)
+        } else {
+            FileKind::Prompt
+        };
+        files_checked.entry(path).or_insert(kind);
     }
     Ok(Outcome {
         findings,

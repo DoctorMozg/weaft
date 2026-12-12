@@ -135,12 +135,41 @@ fn codex_uses_only_the_emitted_root_for_chain_files_and_layers() {
     assert_eq!(result["findings"].as_array().unwrap().len(), 1);
     assert_eq!(finding["rule"], "WLB004");
     assert_eq!(finding["path"], "nested/.codex/config.toml");
+    let help = finding["help"].as_str().unwrap();
+    assert!(help.contains("Assumes a trusted project."), "{help}");
+    assert!(help.contains("from the emitted directory"), "{help}");
     assert!(
         finding["message"]
             .as_str()
             .unwrap()
             .contains("truncated `AGENTS.md`")
     );
+}
+
+#[test]
+fn codex_inventories_selected_nested_project_documents() {
+    for (name, kind) in [
+        ("AGENTS.md", "agents-md"),
+        ("AGENTS.override.md", "agents-override"),
+    ] {
+        let tree = Tree::new();
+        let path = format!("nested/{name}");
+        let file = format!("out/{path}");
+        tree.file("out/.codex/config.toml", "project_doc_max_bytes = 6\n");
+        let inventory = json!([{"path": path, "kind": kind}]);
+
+        tree.file(&file, "within");
+        let clean = scan(&tree, "codex", 0);
+        assert_eq!(clean["files_checked"], inventory);
+        assert_eq!(clean["findings"], json!([]));
+
+        tree.file(&file, "oversized");
+        let over = scan(&tree, "codex", 1);
+        assert_eq!(over["files_checked"], inventory);
+        assert_eq!(over["findings"].as_array().unwrap().len(), 1);
+        assert_eq!(over["findings"][0]["rule"], "WLB004");
+        assert_eq!(over["findings"][0]["path"], path);
+    }
 }
 
 #[cfg(unix)]
@@ -249,7 +278,7 @@ fn codex_does_not_follow_config_links_outside_the_emitted_root() {
 }
 
 #[test]
-fn a_skipped_toml_agent_is_not_also_listed_as_checked() {
+fn skipped_toml_agents_contribute_bytes_without_anchoring_findings() {
     let tree = Tree::new();
     tree.file(
         "out/.codex/config.toml",
@@ -257,17 +286,23 @@ fn a_skipped_toml_agent_is_not_also_listed_as_checked() {
     );
     tree.file("out/.codex/agents/review.toml", "name = 'review'\n");
 
-    tree.file("out/nested/notes.md", "abc");
+    let skipped_only = scan(&tree, "codex", 0);
+    assert_eq!(skipped_only["files_checked"], json!([]));
+    assert_eq!(skipped_only["findings"], json!([]));
+    assert_eq!(skipped_paths(&skipped_only), [".codex/agents/review.toml"]);
 
+    let descendant = ".codex/agents/nested/notes.md";
+    tree.file(&format!("out/{descendant}"), "abc");
     let result = scan(&tree, "codex", 1);
 
+    assert_eq!(result["findings"].as_array().unwrap().len(), 1);
     assert_eq!(result["findings"][0]["rule"], "WLB004");
-    assert_eq!(result["findings"][0]["path"], ".codex/agents/review.toml");
+    assert_eq!(result["findings"][0]["path"], descendant);
+    let message = result["findings"][0]["message"].as_str().unwrap();
+    assert!(message.contains(".codex/agents/review.toml"), "{message}");
     assert_eq!(
         result["files_checked"],
-        json!([
-            {"path": "nested/notes.md", "kind": "prompt"}
-        ])
+        json!([{"path": descendant, "kind": "prompt"}])
     );
     assert_eq!(skipped_paths(&result), [".codex/agents/review.toml"]);
 }

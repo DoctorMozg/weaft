@@ -190,10 +190,15 @@ impl<'a> Scope<'a> {
     fn selects(&self, directory: &Path, fallback_names: &[String]) -> bool {
         self.directories.contains_key(directory)
             || self.files.contains(directory.join(CONFIG).as_path())
-            || CODEX_DOC_NAMES
-                .into_iter()
-                .chain(valid_fallbacks(fallback_names))
-                .any(|name| self.files.contains(directory.join(name).as_path()))
+            || self.has_instruction(directory, fallback_names)
+    }
+
+    /// Identify discovered instructions without probing candidates again.
+    fn has_instruction(&self, directory: &Path, fallback_names: &[String]) -> bool {
+        CODEX_DOC_NAMES
+            .into_iter()
+            .chain(valid_fallbacks(fallback_names))
+            .any(|name| self.files.contains(directory.join(name).as_path()))
     }
 
     /// Ordinary discovery already admits explicitly named files through walk exclusions.
@@ -364,6 +369,14 @@ impl Scan<'_> {
         self.claim_configured_fallbacks(&[directory], settings.fallback_names);
         let selected_directory = self.scope.selects(directory, settings.fallback_names);
         if settings.cap == 0 {
+            if !self.ctx.unreadable_candidates.pending_fallbacks.is_empty()
+                && (self.config_anchor(directory).is_some()
+                    || self
+                        .scope
+                        .has_instruction(directory, settings.fallback_names))
+            {
+                self.claim_configured_fallbacks(&directories[1..], settings.fallback_names);
+            }
             if selected_directory || has_checked_file {
                 self.used_layers
                     .extend(directories.iter().map(|path| (*path).to_owned()));

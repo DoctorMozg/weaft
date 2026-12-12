@@ -277,6 +277,49 @@ fn native_fallback_probe_error_is_skipped_at_zero_cap() {
 }
 
 #[test]
+fn zero_cap_child_config_skips_ancestor_fallback_probe_errors() {
+    let tree = codex_repo("[codex]\nproject_doc_max_bytes = 0\n");
+    tree.symlink("CLAUDE.md", "CLAUDE.md");
+    tree.file(
+        "child/.codex/config.toml",
+        "project_doc_fallback_filenames = [\"CLAUDE.md\"]\n",
+    );
+
+    let config_only = lint(&tree, &["--allow-empty"], 0);
+    assert!(config_only["findings"].as_array().unwrap().is_empty());
+
+    tree.file("child/AGENTS.md", "child instructions");
+    let scan = lint(&tree, &[], 0);
+    assert!(scan["findings"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn zero_cap_child_chain_skips_an_explicit_ancestor_fallback_read_error() {
+    let tree = codex_repo("");
+    tree.file("TEAM.md", "ancestor instructions");
+    tree.file("child/other.md", "ordinary prompt");
+    tree.file(
+        "child/.codex/config.toml",
+        "project_doc_max_bytes = 0\nproject_doc_fallback_filenames = [\"TEAM.md\"]\n",
+    );
+    let Some(_permissions) = deny_read(&tree.path().join("TEAM.md")) else {
+        return;
+    };
+
+    let unrelated = lint(&tree, &["TEAM.md", "child/other.md"], 2);
+    assert!(
+        unrelated["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("TEAM.md")
+    );
+
+    tree.file("child/AGENTS.md", "child instructions");
+    let scan = lint(&tree, &["TEAM.md", "child/AGENTS.md"], 0);
+    assert!(scan["findings"].as_array().unwrap().is_empty());
+}
+
+#[test]
 fn explicit_unreadable_fallback_respects_precedence_and_zero_cap() {
     let settings = "[codex]\nproject_doc_fallback_filenames = [\"TEAM.md\"]\n";
     let tree = codex_repo(settings);

@@ -152,3 +152,97 @@ fn select_marketplace<'a>(
         collection.marketplace.as_ref()
     }
 }
+
+#[cfg(all(test, feature = "unstable-plugin-packages"))]
+mod tests {
+    use crate::commands::pipeline::{CompileInput, compile_target, finish_target};
+    use crate::commands::plugin_filter::PluginFilter;
+    use std::path::Path;
+    use weaft_core::diag::Diagnostic;
+    use weaft_core::parse;
+    use weaft_core::plugin::Marketplace;
+    use weaft_hosts::capability::{self, HostCapabilities, KindCapabilitiesTable, PluginCell};
+    use weaft_hosts::kind::ArtifactKind;
+    use weaft_hosts::rules;
+    use weaft_targets::{EmittedFile, PluginPackage, Target, opencode::Opencode};
+
+    struct InlineOpencode {
+        caps: &'static HostCapabilities,
+    }
+
+    impl InlineOpencode {
+        fn new() -> Self {
+            let mut host = capability::OPENCODE.clone();
+            let mut cells = host.kinds.0;
+            cells[ArtifactKind::Skill.index()].plugin = PluginCell::INLINE;
+            cells[ArtifactKind::Subagent.index()].plugin = PluginCell::INLINE;
+            host.kinds = KindCapabilitiesTable(cells);
+            Self {
+                caps: Box::leak(Box::new(host)),
+            }
+        }
+    }
+
+    impl Target for InlineOpencode {
+        fn id(&self) -> &'static str {
+            "opencode"
+        }
+
+        fn capabilities(&self) -> &'static HostCapabilities {
+            self.caps
+        }
+
+        fn package_files(
+            &self,
+            packages: &[PluginPackage<'_>],
+            marketplace: Option<&Marketplace>,
+        ) -> Result<Vec<EmittedFile>, Vec<Diagnostic>> {
+            Opencode.package_files(packages, marketplace)
+        }
+    }
+
+    #[test]
+    fn opencode_index_goldens_forced_on() {
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugin-collection");
+        let project = parse::load_project(&fixture).expect("load install fixture");
+        let filter = PluginFilter::All;
+        let input = CompileInput {
+            project: &project,
+            overrides: &[],
+            explicit_target: false,
+            filter: &filter,
+        };
+        let target = InlineOpencode::new();
+        let out = compile_target(&input, &target).expect("compile forced-on opencode");
+        let (merged, diags) = finish_target(out, &filter);
+
+        let inline_assets: Vec<&Diagnostic> = diags
+            .iter()
+            .filter(|d| d.rule() == &rules::WLP014)
+            .collect();
+        assert_eq!(
+            inline_assets.len(),
+            1,
+            "expected one WLP014 inline-assets warning for greet; got: {diags:#?}"
+        );
+        assert_eq!(inline_assets[0].plugin.as_deref(), Some("greeter"));
+        assert!(inline_assets[0].message.contains("skill `greet`"));
+
+        let greeter = merged
+            .get(Path::new("plugins/greeter/index.ts"))
+            .expect("plugins/greeter/index.ts must be emitted");
+        let reviewer = merged
+            .get(Path::new("plugins/reviewer-kit/index.ts"))
+            .expect("plugins/reviewer-kit/index.ts must be emitted");
+
+        insta::assert_snapshot!(
+            "opencode_index_greeter",
+            String::from_utf8(greeter.contents.clone()).unwrap()
+        );
+        insta::assert_snapshot!(
+            "opencode_index_reviewer_kit",
+            String::from_utf8(reviewer.contents.clone()).unwrap()
+        );
+    }
+}

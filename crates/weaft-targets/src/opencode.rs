@@ -9,7 +9,10 @@
 //! (ADR-0008: no `name`, no Claude `tools` list). opencode needs no value transforms, so it keeps the
 //! default no-op [`crate::Target::field_transforms`].
 
-use crate::Target;
+use crate::opencode_plugin::render_index_ts;
+use crate::{EmittedFile, PluginPackage, Target};
+use weaft_core::diag::Diagnostic;
+use weaft_core::plugin::{Marketplace, package_root};
 use weaft_hosts::capability::{self, HostCapabilities};
 
 pub struct Opencode;
@@ -21,5 +24,25 @@ impl Target for Opencode {
 
     fn capabilities(&self) -> &'static HostCapabilities {
         &capability::OPENCODE
+    }
+
+    fn package_files(
+        &self,
+        packages: &[PluginPackage<'_>],
+        _marketplace: Option<&Marketplace>,
+    ) -> Result<Vec<EmittedFile>, Vec<Diagnostic>> {
+        let mut files = Vec::new();
+        for pkg in packages {
+            if pkg.inline.is_empty() {
+                continue;
+            }
+            let mut file = EmittedFile::text(
+                package_root(pkg.name).join("index.ts"),
+                render_index_ts(pkg),
+            );
+            file.plugin = Some(pkg.name.to_owned());
+            files.push(file);
+        }
+        Ok(files)
     }
 }

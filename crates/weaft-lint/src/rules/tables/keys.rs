@@ -9,9 +9,9 @@ pub const CLAUDE_SKILLS: &str = "https://code.claude.com/docs/en/skills#frontmat
 pub const CLAUDE_AGENTS: &str = "https://code.claude.com/docs/en/sub-agents#frontmatter-reference";
 pub const CLAUDE_SKIPS: &str =
     "https://code.claude.com/docs/en/sub-agents#subagent-files-claude-code-skips";
-pub const CLAUDE_MODELS: &str = "https://code.claude.com/docs/en/model-config#model-aliases";
+const CLAUDE_MODELS: &str = "https://code.claude.com/docs/en/model-config";
 pub const CURSOR_RULES: &str = "https://docs.grok.com/build/agents-window/rules#rule-anatomy";
-pub const CHECKED_ON: &str = "2026-12-12";
+pub const CHECKED_ON: &str = "2026-12-10";
 const CLAUDE_RULES: &str = "https://code.claude.com/docs/en/memory#rule-frontmatter-reference";
 const CURSOR_AGENTS: &str =
     "https://docs.grok.com/build/agents-window/subagents#configuration-fields";
@@ -126,7 +126,6 @@ pub struct ValueRow {
 
 const SKILL_COMMAND: &[FileKind] = &[ClaudeSkill, ClaudeCommand];
 const SUBAGENT: &[FileKind] = &[ClaudeSubagent];
-const SKILL_COMMAND_SUBAGENT: &[FileKind] = &[ClaudeSkill, ClaudeCommand, ClaudeSubagent];
 const EFFORT: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 
 /// Keep the scope and provenance visible alongside each value set.
@@ -195,10 +194,19 @@ pub static VALUES: &[ValueRow] = &[
         CLAUDE_AGENTS
     ),
     claude_value!(
-        SKILL_COMMAND_SUBAGENT,
+        SUBAGENT,
         "model",
         None,
-        &[
+        &["sonnet", "opus", "haiku", "fable", "inherit"],
+        CLAUDE_AGENTS
+    ),
+    // Skill and command models accept /model aliases. The later check includes opusplan[1m].
+    ValueRow {
+        host: "claude-code",
+        kinds: SKILL_COMMAND,
+        key: "model",
+        nested: None,
+        values: &[
             "inherit",
             "default",
             "best",
@@ -211,6 +219,7 @@ pub static VALUES: &[ValueRow] = &[
             "opusplan",
             "opusplan[1m]",
         ],
-        CLAUDE_MODELS
-    ),
+        source: CLAUDE_MODELS,
+        checked_on: "2026-12-12",
+    },
 ];

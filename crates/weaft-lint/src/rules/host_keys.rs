@@ -14,7 +14,7 @@ const IGNORED: RuleSpec = RuleSpec {
     rule: &WLC008,
     basis: Basis::Recommendation,
     default: Severity::Warning,
-    trigger: "A selected host ignores a frontmatter key, or its documentation omits support for the `tools` key on Cursor agents. Cursor ignores `globs` and `description` when `alwaysApply: true`. A documented ignore that widens permissions, such as Claude Code ignoring `readonly: true`, is a hard error. Inert values and omissions from the documentation warn. [Cursor agent fields](https://docs.grok.com/build/agents-window/subagents#configuration-fields), [Claude Code agent fields](https://code.claude.com/docs/en/sub-agents#frontmatter-reference).",
+    trigger: "A selected host ignores a frontmatter key, or its documentation omits support for the `tools` key on Cursor agents. Cursor ignores `globs` and `description` when `alwaysApply: true`. Claude Code's general handling of unknown subagent fields supports a warning for `readonly`. [Cursor agent fields](https://docs.grok.com/build/agents-window/subagents#configuration-fields), [Claude Code agent fields](https://code.claude.com/docs/en/sub-agents#frontmatter-reference).",
     hosts: &["claude-code", "cursor"],
     source: CURSOR_RULES,
     checked_on: CHECKED_ON,
@@ -121,20 +121,14 @@ fn check_key(
             )
         },
         KeyStatus::Ignored(IgnoreReason::Documented) => {
-            let (severity, help) = if row.restricts && restricts(key, value) {
-                (
-                    Severity::Error,
-                    "Hard requirement. Use a supported restriction to limit the agent.",
-                )
+            let help = if row.restricts && restricts(key, value) {
+                "Recommendation. Use a supported restriction to limit the agent."
             } else {
-                (
-                    IGNORED.default,
-                    "Recommendation. Remove the ignored key or use one the host supports.",
-                )
+                "Recommendation. Remove the ignored key or use one the host supports."
             };
             (
                 IGNORED.rule,
-                severity,
+                IGNORED.default,
                 format!("`{}` ignores `{key}`", row.host),
                 help,
             )

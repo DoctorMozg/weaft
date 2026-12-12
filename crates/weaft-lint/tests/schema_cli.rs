@@ -164,7 +164,7 @@ fn cursor_accepts_false_readonly() {
 }
 
 #[test]
-fn claude_subagent_reports_ignored_readonly_by_consequence() {
+fn claude_subagent_warns_about_ignored_readonly() {
     let tree = repo();
     select_hosts(&tree, &["claude-code"]);
     let read_write = ".claude/agents/read-write.md";
@@ -177,12 +177,13 @@ fn claude_subagent_reports_ignored_readonly_by_consequence() {
         "---\nname: read-write\ndescription: Reads and edits files\nreadonly: false\n---\nRead and edit a file.\n",
     );
 
-    let scan = lint(&tree, 1);
+    let scan = lint(&tree, 0);
     let item = finding(&scan, "WLC008", CLAUDE_AGENT);
-    assert_location(item, "claude-code", "error", 4);
+    assert_location(item, "claude-code", "warning", 4);
     assert!(item["message"].as_str().unwrap().contains("readonly"));
     let details = format!("{} {}", item["message"], item["help"]);
     assert!(details.contains(CLAUDE_SUBAGENTS), "{details}");
+    assert!(details.contains("supported restriction"), "{details}");
     let inert = finding(&scan, "WLC008", read_write);
     assert_location(inert, "claude-code", "warning", 4);
 }
@@ -318,6 +319,26 @@ fn claude_subagent_without_frontmatter_has_missing_required_fields() {
 }
 
 #[test]
+fn claude_subagent_warns_about_unusable_required_values() {
+    let tree = repo();
+    for invalid in ["\"\"", "\"   \"", "123", "true", "[entry]", "{key: value}"] {
+        tree.file(
+            CLAUDE_AGENT,
+            format!("---\nname: {invalid}\ndescription: {invalid}\n---\nRead a file.\n"),
+        );
+        let scan = lint(&tree, 0);
+        let items = scan["findings"].as_array().unwrap();
+        assert_eq!(items.len(), 2, "{invalid}: {scan}");
+        for (item, key, line) in [(&items[0], "name", 2), (&items[1], "description", 3)] {
+            assert_eq!(item["rule"], "WLS006");
+            assert_eq!(item["path"], CLAUDE_AGENT);
+            assert_location(item, "claude-code", "warning", line);
+            assert!(item["message"].as_str().unwrap().contains(key));
+        }
+    }
+}
+
+#[test]
 fn claude_subagent_name_checks_length_colons_and_leading_hyphens() {
     let tree = repo();
     for (name, valid) in [
@@ -391,6 +412,24 @@ fn claude_subagent_permission_mode_and_unknown_model_are_advisory() {
         "---\nname: example\ndescription: Reads files\npermissionMode: plan\nmodel: inherit\n---\nRead a file.\n",
     );
     assert_clean(&lint(&tree, 0), &[CLAUDE_AGENT]);
+}
+
+#[test]
+fn claude_skill_and_subagent_use_their_documented_model_aliases() {
+    let tree = repo();
+    tree.file(
+        CLAUDE_AGENT,
+        "---\nname: example\ndescription: Reads files\nmodel: opusplan[1m]\n---\nRead a file.\n",
+    );
+    tree.file(
+        CLAUDE_SKILL,
+        "---\ndescription: Reads files\nmodel: opusplan[1m]\n---\nRead a file.\n",
+    );
+    let scan = lint(&tree, 0);
+    assert_eq!(scan["findings"].as_array().unwrap().len(), 1);
+    let item = finding(&scan, "WLS008", CLAUDE_AGENT);
+    assert_location(item, "claude-code", "warning", 4);
+    assert!(item["help"].as_str().unwrap().contains(CLAUDE_SUBAGENTS));
 }
 
 #[test]

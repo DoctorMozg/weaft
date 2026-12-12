@@ -57,7 +57,7 @@ const REQUIRED: RuleSpec = RuleSpec {
     rule: &WLS006,
     basis: Basis::Hard,
     default: Severity::Error,
-    trigger: "A native Claude Code subagent is missing name or description. Claude Code skips the file.",
+    trigger: "A native Claude Code subagent is missing name or description. Claude Code skips the file. Present but blank or non-string values warn because their loading behavior is unverified.",
     hosts: &[CLAUDE],
     source: CLAUDE_SKIPS,
     checked_on: CHECKED_ON,
@@ -161,23 +161,27 @@ pub fn check(ctx: &Context, out: &mut Vec<Finding>) {
 fn check_subagent(file: &CheckedFile, frontmatter: Option<&Frontmatter>, out: &mut Vec<Finding>) {
     let mapping = frontmatter.and_then(|block| block.mapping.as_ref());
     for key in ["name", "description"] {
-        if mapping
-            .and_then(|fields| fields.get(key))
-            .is_none_or(Value::is_null)
-        {
-            out.push(
-                Finding::new(
-                    REQUIRED.rule,
-                    REQUIRED.default,
-                    &file.rel,
-                    format!("Claude Code skips this subagent because it is missing `{key}`"),
-                )
+        let (severity, message) = match mapping.and_then(|fields| fields.get(key)) {
+            None | Some(Value::Null) => (
+                REQUIRED.default,
+                format!("Claude Code skips this subagent because it is missing `{key}`"),
+            ),
+            Some(value) if value.as_str().is_none_or(|text| text.trim().is_empty()) => (
+                Severity::Warning,
+                format!("Use a non-empty string for the Claude Code subagent's `{key}`"),
+            ),
+            Some(_) => continue,
+        };
+        out.push(
+            Finding::new(REQUIRED.rule, severity, &file.rel, message)
                 .at(frontmatter.and_then(|block| block.key_line(key)), None)
                 .for_host(CLAUDE),
-            );
-        }
+        );
     }
-    let Some(name) = mapping.and_then(|fields| fields.get("name")?.as_str()) else {
+    let Some(name) = mapping
+        .and_then(|fields| fields.get("name")?.as_str())
+        .filter(|name| !name.trim().is_empty())
+    else {
         return;
     };
     if name.starts_with('-') || name.contains(':') || name.chars().count() > NAME_CAP {

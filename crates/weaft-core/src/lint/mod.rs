@@ -9,20 +9,27 @@ pub mod targets;
 pub mod tools;
 pub mod unused;
 
-use crate::diag::Diagnostic;
+use crate::diag::{Diagnostic, Severity};
 use crate::ir::{Project, Targets};
 use weaft_hosts::capability::{self, HostCapabilities};
 
-/// Run every lint pass over a project. `strict` upgrades budget overflows to errors.
+/// Run every lint pass over a project. `strict` upgrades warnings for rules marked as escalating.
 pub fn run(project: &Project, strict: bool) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     out.extend(required::check(project));
     out.extend(targets::check(project));
-    out.extend(layout::check(project, strict));
+    out.extend(layout::check(project));
     out.extend(ask_user::check(project));
     out.extend(tools::check(project));
     out.extend(unused::check(project));
-    out.extend(budget::check(project, strict));
+    out.extend(budget::check(project));
+    if strict {
+        for diagnostic in &mut out {
+            if diagnostic.severity == Severity::Warning && diagnostic.rule().escalates() {
+                diagnostic.severity = Severity::Error;
+            }
+        }
+    }
     out
 }
 
@@ -121,7 +128,7 @@ mod layout_registration_tests {
         assert!(
             diags
                 .iter()
-                .any(|d| d.code == "weaft::lint::duplicate_skill"),
+                .any(|d| d.rule() == &weaft_hosts::rules::WLX002),
             "lint::run must surface a duplicate_skill diagnostic for a coexistence project \
              (layout pass registered); got: {diags:?}",
         );

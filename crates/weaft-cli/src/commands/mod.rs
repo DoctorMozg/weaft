@@ -47,7 +47,7 @@ pub fn report(diags: &[Diagnostic]) -> DiagTally {
         eprintln!(
             "{}[{}]: {}{artifact}",
             d.severity.label(),
-            d.code,
+            d.rule(),
             d.message
         );
         if let Some(help) = &d.help {

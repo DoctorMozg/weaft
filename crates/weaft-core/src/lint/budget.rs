@@ -17,22 +17,20 @@ use crate::pipeline::resolve::resolve;
 use crate::{compile, params};
 use weaft_hosts::budget::{Budget, BudgetUnit};
 use weaft_hosts::capability::Disposition;
+use weaft_hosts::rules;
 use weaft_hosts::tokens;
-
-const BUDGET: &str = "weaft::lint::token_budget";
-const RENDER: &str = "weaft::lint::render";
 
 /// Fraction of the budget at which a warning fires.
 const WARN_AT: f64 = 0.80;
 
-pub fn check(project: &Project, strict: bool) -> Vec<Diagnostic> {
+pub fn check(project: &Project) -> Vec<Diagnostic> {
     let mut out = Vec::new();
 
     // Lint renders with declared defaults; CLI build may override with --param.
     let resolved = match params::resolve(&project.info.parameters, &[]) {
         Ok(p) => p,
         Err(e) => {
-            out.push(Diagnostic::error(RENDER, e.to_string()));
+            out.push(Diagnostic::error(&rules::WLT001, e.to_string()));
             return out;
         },
     };
@@ -52,7 +50,7 @@ pub fn check(project: &Project, strict: bool) -> Vec<Diagnostic> {
             };
             let name = &artifact.frontmatter.name;
             match compile::render(artifact, &project.info, host, &resolved, &project.root) {
-                Ok(body) => out.extend(check_one(name, host.id, &budget, &body, strict)),
+                Ok(body) => out.extend(check_one(name, host.id, &budget, &body)),
                 Err(e) => out.push(render_error(name, host.id, &e)),
             }
         }
@@ -69,15 +67,8 @@ fn soft_token_budget(budget: Option<Budget>) -> Option<Budget> {
 }
 
 /// Build the soft-token diagnostic for one rendered body, or `None` if it is comfortably within
-/// budget. Over budget → an error under `--strict`, a warning otherwise; in the 80–100% band →
-/// an advisory "approaching budget" warning.
-fn check_one(
-    name: &str,
-    host_id: &str,
-    budget: &Budget,
-    body: &str,
-    strict: bool,
-) -> Option<Diagnostic> {
+/// budget. The over-budget rule escalates under strict lint, while the 80–100% advisory stays a warning.
+fn check_one(name: &str, host_id: &str, budget: &Budget, body: &str) -> Option<Diagnostic> {
     let BudgetUnit::Tokens(tokenizer) = budget.unit else {
         return None; // not a token budget; nothing for the soft-token lint to do
     };
@@ -91,19 +82,15 @@ fn check_one(
             "{count}/{limit} tokens ({:.0}%) — over the {host_id} budget",
             pct * 100.0
         );
-        let diag = if strict {
-            Diagnostic::error(BUDGET, msg)
-        } else {
-            Diagnostic::warning(BUDGET, msg)
-        };
         Some(
-            diag.with_artifact(artifact)
+            Diagnostic::warning(&rules::WLB001, msg)
+                .with_artifact(artifact)
                 .with_help("trim the body or move detail into assets/ (Claude) or fragments"),
         )
     } else if pct >= WARN_AT {
         Some(
             Diagnostic::warning(
-                BUDGET,
+                &rules::WLB002,
                 format!(
                     "{count}/{limit} tokens ({:.0}%) — approaching budget",
                     pct * 100.0
@@ -117,7 +104,7 @@ fn check_one(
 }
 
 fn render_error(name: &str, host_id: &str, e: &crate::diag::WeftError) -> Diagnostic {
-    Diagnostic::error(RENDER, format!("{e}"))
+    Diagnostic::error(&rules::WLT001, format!("{e}"))
         .with_artifact(format!("{name} → {host_id}"))
         .with_help("check `host.*` references and `{% include %}` paths")
 }
@@ -135,8 +122,7 @@ mod soft_token_tests {
     use crate::ir::{Artifact, Meta, Project, ProjectInfo, Skill, SkillMeta, Targets};
     use std::collections::BTreeMap;
     use std::path::PathBuf;
-
-    const BUDGET_CODE: &str = "weaft::lint::token_budget";
+    use weaft_hosts::rules;
 
     /// A body comfortably over the claude-code 8000-token soft budget. cl100k counts most words
     /// as ~1 token, so ~12k whitespace-separated words is safely over 8000 tokens.
@@ -189,7 +175,7 @@ mod soft_token_tests {
     fn over_budget_diags<'a>(diags: &'a [Diagnostic], name: &str) -> Vec<&'a Diagnostic> {
         diags
             .iter()
-            .filter(|d| d.code == BUDGET_CODE)
+            .filter(|d| d.rule() == &rules::WLB001)
             .filter(|d| d.artifact.as_deref().is_some_and(|a| a.contains(name)))
             .collect()
     }
@@ -199,7 +185,7 @@ mod soft_token_tests {
         // An over-budget skill on claude-code (8000-token soft cap) must produce a budget WARNING
         // when strict is false — advisory, non-blocking.
         let p = project(vec![skill("huge", &over_budget_body(), &["claude-code"])]);
-        let diags = check(&p, false);
+        let diags = check(&p);
 
         let budget = over_budget_diags(&diags, "huge");
         assert_eq!(
@@ -220,7 +206,7 @@ mod soft_token_tests {
         // budget's only blocking mode in core). Pinning both severities across the strict flag is
         // the stricter contract that keeps the soft-token-only contract meaningful.
         let p = project(vec![skill("huge", &over_budget_body(), &["claude-code"])]);
-        let diags = check(&p, true);
+        let diags = crate::lint::run(&p, true);
 
         let budget = over_budget_diags(&diags, "huge");
         assert_eq!(
@@ -239,10 +225,10 @@ mod soft_token_tests {
         // A tiny skill body cannot exceed the soft cap, so the budget lint must stay silent for it
         // (boundary symmetry: the warn/error tests above only fire on genuine overflow).
         let p = project(vec![skill("tiny", "just a few words", &["claude-code"])]);
-        let diags = check(&p, false);
+        let diags = check(&p);
 
         assert!(
-            over_budget_diags(&diags, "tiny").is_empty(),
+            diags.is_empty(),
             "a within-budget skill must produce no budget diagnostic; got: {diags:?}",
         );
     }

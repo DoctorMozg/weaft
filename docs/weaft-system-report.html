@@ -506,7 +506,7 @@ const STAGE_DATA = {
     ],
     invariants: [
       { label: 'C-SOURCE-LAYOUT', text: 'Only 5 prose folders (skills, agents, instructions, commands, hooks) + 4 manifest singletons (settings, mcp_servers, ignore, plugin).' },
-      { label: 'ADR-0007', text: 'Directory skill wins over flat when stems match. Lint fires duplicate_skill warning (error under --strict).' },
+      { label: 'ADR-0007', text: 'Directory skill wins over flat when stems match. Lint reports WLX002 duplicate-skill as a warning, or as an error under --strict.' },
     ],
   },
   parse: {
@@ -1208,7 +1208,7 @@ setTimeout(() => selectStage('source'), 100);
       </div>
       <div style="font-size:12px; color:var(--muted); margin-top:12px;">
         <div style="padding:8px; background:var(--bg3); border-radius:4px; border-left:3px solid var(--yellow);">
-          <strong style="color:var(--yellow);">Coexistence rule:</strong> if both forms exist for the same stem, directory wins. Flat is shadowed silently. <code>duplicate_skill</code> lint warning fires (error under <code>--strict</code>).
+          <strong style="color:var(--yellow);">Coexistence rule:</strong> if both forms exist for the same stem, directory wins. Lint reports <code>WLX002 duplicate-skill</code> as a warning, or as an error under <code>--strict</code>.
         </div>
       </div>
     </div>
@@ -1235,7 +1235,10 @@ setTimeout(() => selectStage('source'), 100);
 <!-- SECTION 7: Lint Passes -->
 <section>
   <h2>🔍 Lint Passes</h2>
-  <p style="font-size:13px; color:var(--muted); margin-bottom:16px;">Run by <code>weaft lint</code> and automatically before <code>weaft build</code>. Pass <code>--strict</code> to escalate budget and layout warnings to errors.</p>
+  <p style="font-size:13px; color:var(--muted); margin-bottom:16px;">
+    <code>weaft lint</code> prints rule IDs and names from the registry in <a href="../crates/weaft-hosts/src/rules.rs"><code>crates/weaft-hosts/src/rules.rs</code></a>.
+    <code>--strict</code> upgrades <code>WLB001 token-budget</code> and <code>WLX002 duplicate-skill</code> to errors.
+  </p>
   <div class="lint-list">
     <div class="lint-item">
       <div>
@@ -1243,7 +1246,11 @@ setTimeout(() => selectStage('source'), 100);
         <div style="font-size:11px; color:var(--muted);">lint/required.rs</div>
       </div>
       <div>
-        <div class="lint-desc">Checks that every artifact has a <code>name</code> and <code>description</code> field. Hard error — never downgraded.</div>
+        <div class="lint-desc">
+          <code>WLS001 required-field</code> checks the project name and version and the name and description of prose artifacts.
+          <code>WLS002 invalid-name</code> flags invalid prose artifact names.
+          <code>WLX001 duplicate-name</code> flags repeated names within the same artifact kind. All three are errors.
+        </div>
       </div>
     </div>
     <div class="lint-item">
@@ -1252,7 +1259,11 @@ setTimeout(() => selectStage('source'), 100);
         <div style="font-size:11px; color:var(--muted);">lint/targets.rs</div>
       </div>
       <div>
-        <div class="lint-desc">Checks for unknown target ids in <code>targets.supported</code> and artifacts that use unsupported host combinations (e.g. Subagent on agents-md).</div>
+        <div class="lint-desc">
+          <code>WLF002 invalid-target-id</code> flags unknown target IDs in supported lists and override keys.
+          <code>WLC001 dropped</code> warns when a host cannot represent a targeted artifact.
+          <code>WLC002 empty-intersection</code> warns when an artifact's target list has no host in common with the project.
+        </div>
       </div>
     </div>
     <div class="lint-item">
@@ -1262,8 +1273,11 @@ setTimeout(() => selectStage('source'), 100);
       </div>
       <div>
         <div>
-          <div class="lint-desc">Two passes: <strong>duplicate_skill</strong> (flat + directory coexistence) and <strong>missing_skill_md</strong> (skill directory with no SKILL.md).</div>
-          <div class="lint-escalates">⚠️ duplicate_skill: warn by default, hard error with <code>--strict</code><br>missing_skill_md: always warn, never escalated</div>
+          <div class="lint-desc">
+            <code>WLX002 duplicate-skill</code> flags a flat skill and directory skill with the same stem.
+            <code>WLS003 missing-skill-md</code> warns when a skill directory has no <code>SKILL.md</code>.
+          </div>
+          <div class="lint-escalates"><code>WLX002</code> is a warning by default and an error with <code>--strict</code>.</div>
         </div>
       </div>
     </div>
@@ -1273,7 +1287,19 @@ setTimeout(() => selectStage('source'), 100);
         <div style="font-size:11px; color:var(--muted);">lint/ask_user.rs</div>
       </div>
       <div>
-        <div class="lint-desc">Validates use of <code>AskUserQuestion</code> / ask primitives against host support. Warns when a skill uses structured ask on a host that only supports non-blocking or no ask.</div>
+        <div class="lint-desc">
+          <code>WLC006 ask-user-unsupported</code> warns when an artifact asks the user on a host with no question primitive.
+          <code>WLC007 ask-user-in-subagent</code> warns when the host's question tool is unavailable inside a subagent.
+        </div>
+      </div>
+    </div>
+    <div class="lint-item">
+      <div>
+        <div class="lint-code">tools</div>
+        <div style="font-size:11px; color:var(--muted);">lint/tools.rs</div>
+      </div>
+      <div>
+        <div class="lint-desc"><code>WLC003 field-not-represented</code> warns when a subagent lists tools on a host with no tool allowlist field.</div>
       </div>
     </div>
     <div class="lint-item">
@@ -1283,7 +1309,7 @@ setTimeout(() => selectStage('source'), 100);
       </div>
       <div>
         <div>
-          <div class="lint-desc">Checks for <code>{{ params.* }}</code> declarations that never appear in any artifact body. Helps catch stale parameter declarations.</div>
+          <div class="lint-desc"><code>WLT002 unused-parameter</code> warns when a declared parameter has no reference in an artifact body.</div>
           <div class="lint-escalates">⚠️ Known v1 limitation: for directory skills, only <code>SKILL.md</code> body is searched (not phase files). False-positives possible for params used only in phases.</div>
         </div>
       </div>
@@ -1295,8 +1321,13 @@ setTimeout(() => selectStage('source'), 100);
       </div>
       <div>
         <div>
-          <div class="lint-desc">Token/byte budget check. Renders each skill to count tokens (cl100k_base approximation). Hard byte budget: Codex AGENTS.md 32 KiB. Soft token budgets: claude-code 8000, cursor 6000.</div>
-          <div class="lint-escalates">⚠️ Budget overflow: warn by default, hard error with <code>--strict</code></div>
+          <div class="lint-desc">
+            <code>WLB001 token-budget</code> reports counts over budget. <code>WLB002 token-budget-near</code> warns at 80–100% of budget.
+            Skill budgets of 8000 for Claude Code and 6000 for Cursor are weaft heuristics. Token counts use the <code>cl100k_base</code> approximation.
+            <code>WLT001 render</code> reports errors that prevent rendering.
+            The CLI checks merged output separately. <code>WLB003 hard-bytes</code> is an error when Codex <code>AGENTS.md</code> exceeds 32 KiB.
+          </div>
+          <div class="lint-escalates"><code>WLB001</code> is a warning by default and an error with <code>--strict</code>.</div>
         </div>
       </div>
     </div>

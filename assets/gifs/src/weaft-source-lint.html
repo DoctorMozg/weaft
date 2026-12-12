@@ -2,12 +2,12 @@
 <!--
   README GIF: weaft lint --strict. A skill that grew too long sits under Claude Code's budget but
   over Cursor's, and --strict turns that warning into a CI failure. Gold marks the one live
-  measurement while the bars grow. Render: ./render.sh weaft-lint
+  measurement while the bars grow. Render: ./render.sh weaft-source-lint
 -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>weaft lint GIF</title>
+<title>weaft source lint GIF</title>
 <link rel="stylesheet" href="kit/fonts.css">
 <link rel="stylesheet" href="kit/tokens.css">
 <link rel="stylesheet" href="video.css">
@@ -41,8 +41,7 @@
     <span class="num" id="n1" style="top:192px"></span>
 
     <div class="g-box out is-fail abs" id="out" style="top:300px">
-      <div class="ln">error[weaft::lint::token_budget]: 7304/6000 tokens (122%)</div>
-      <div class="ln">  — over the cursor budget (safe-deleter → cursor)</div>
+      <div class="ln">error[WLB001 token-budget]: 7304/6000 tokens (122%) — over the cursor budget (safe-deleter → cursor)</div>
       <div class="ln">  help: trim the body or move detail into assets/ (Claude) or fragments</div>
     </div>
 

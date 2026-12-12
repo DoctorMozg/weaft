@@ -4,6 +4,7 @@ pub mod build;
 mod fence;
 pub mod init;
 pub mod lint;
+mod package;
 pub mod pipeline;
 pub mod plugin_filter;
 pub mod preview;

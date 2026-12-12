@@ -76,4 +76,9 @@ impl PluginFilter {
     pub fn keeps(&self, d: &Diagnostic) -> bool {
         self.includes(d.plugin.as_deref())
     }
+
+    /// True when `--plugin` narrowed a collection to a subset of its plugins.
+    pub fn is_filtered(&self) -> bool {
+        matches!(self, Self::Only(_))
+    }
 }

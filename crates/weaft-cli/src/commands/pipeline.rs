@@ -19,14 +19,15 @@ use weaft_hosts::budget::Budget;
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::{self, Rule};
 use weaft_hosts::sourcemap::SourceEntry;
-use weaft_targets::{ArtifactEmission, Target, serialize};
+use weaft_targets::{ArtifactEmission, InlineArtifact, Target, serialize};
 
-/// An emitted spec with its source and the budget assigned to its output path.
+/// An emitted spec with its optional source (None for generated manifests/indexes, alignment A10)
+/// and the budget assigned to its output path.
 pub(crate) struct TaggedSpec {
     pub(super) spec: EmittedSpec,
     pub(super) budget: Option<Budget>,
     pub(super) host_id: &'static str,
-    pub(super) source: SourceEntry,
+    pub(super) source: Option<SourceEntry>,
 }
 
 /// Rules emitted by [`compile_target`] that `weaft lint` already owns through its core passes
@@ -56,11 +57,14 @@ pub(crate) struct AssetCopy {
     pub dest: PathBuf,
 }
 
-/// One target's compile result: the emitted specs, planned asset copies and diagnostics.
+/// One target's compile result: the emitted specs, planned asset copies, package metadata inputs
+/// and diagnostics.
 pub(crate) struct CompileOutput {
     pub specs: Vec<TaggedSpec>,
     pub diags: Vec<Diagnostic>,
     pub assets: Vec<AssetCopy>,
+    pub inline: BTreeMap<String, Vec<InlineArtifact>>,
+    pub package_paths: BTreeMap<String, Vec<PathBuf>>,
 }
 
 /// The generic v2 pipeline driver: drive resolve → render → map → serialize → emit over every
@@ -82,6 +86,8 @@ struct TargetAcc {
     files: Vec<ArtifactEmission>,
     diags: Vec<Diagnostic>,
     assets: Vec<AssetCopy>,
+    inline: BTreeMap<String, Vec<InlineArtifact>>,
+    package_paths: BTreeMap<String, Vec<PathBuf>>,
     // Budget + host id keyed by normalized emit path: path-scoped metadata that survives any
     // reordering `post_emit` might do, mirroring how `merge_and_check` keys budgets by path.
     path_meta: BTreeMap<String, (Option<Budget>, &'static str)>,
@@ -119,16 +125,22 @@ pub(crate) fn compile_target(
                 },
                 budget,
                 host_id,
-                source,
+                source: Some(source),
             }
         })
         .collect();
 
-    Ok(CompileOutput {
+    let mut out = CompileOutput {
         specs,
         diags: acc.diags,
         assets: acc.assets,
-    })
+        inline: acc.inline,
+        package_paths: acc.package_paths,
+    };
+    if input.project.is_collection() {
+        super::package::package_stage(input, target, &mut out);
+    }
+    Ok(out)
 }
 
 /// Compile one unit's artifacts for `target`: skip narrowed plugin hosts (warning `WLP012` on
@@ -170,33 +182,70 @@ fn compile_unit(
         if let Some(diag) = placement_warning(unit, artifact, host, &resolved)? {
             acc.diags.push(diag);
         }
-        if !resolved.writes_file() {
+        let should_render = match resolved.placement {
+            Placement::Inline => included && unit.plugin_name().is_some(),
+            Placement::Package | Placement::Project => included || resolved.layout.merge,
+            Placement::Drop | Placement::Pending => false,
+        };
+        if !should_render {
             continue;
         }
-        if !included && !resolved.layout.merge {
-            continue;
-        }
-
         let resolved_params = match &params {
             Some(p) => p,
             None => params.insert(unit_params(unit, input.overrides)?),
         };
         let ctx = RenderCtx::for_unit(unit, host, resolved_params);
-        let body = compile::render(artifact, &ctx)?;
-        let mapped = map_fields(&resolved, artifact, target.field_transforms());
-        let framed = serialize::frame(resolved.cell.format, &mapped, &body);
-        let file = target.emit_artifact(&resolved, &artifact.frontmatter.name, framed);
-
-        let key = normalize_separators(&file.relative_path);
-        acc.path_meta
-            .entry(key)
-            .or_insert((resolved.cell.budget, host.id));
-        acc.files.push(ArtifactEmission {
-            file,
-            source: source_entry(artifact, &input.project.root)?,
-        });
+        acc.render_artifact(artifact, &resolved, &ctx, target)?;
     }
     Ok(())
+}
+
+impl TargetAcc {
+    fn render_artifact(
+        &mut self,
+        artifact: &Artifact,
+        resolved: &Resolved<'_>,
+        ctx: &RenderCtx<'_>,
+        target: &dyn Target,
+    ) -> miette::Result<()> {
+        let body = compile::render(artifact, ctx)?;
+        let mapped = map_fields(resolved, artifact, target.field_transforms());
+        if resolved.placement == Placement::Inline {
+            if let Some(plugin) = resolved.plugin {
+                self.inline
+                    .entry(plugin.to_owned())
+                    .or_default()
+                    .push(InlineArtifact {
+                        kind: artifact.kind,
+                        name: artifact.frontmatter.name.clone(),
+                        description: artifact.frontmatter.description.clone(),
+                        body,
+                        fields: mapped,
+                    });
+            }
+            return Ok(());
+        }
+
+        let framed = serialize::frame(resolved.cell.format, &mapped, &body);
+        let file = target.emit_artifact(resolved, &artifact.frontmatter.name, framed);
+        if resolved.placement == Placement::Package {
+            if let Some(plugin) = resolved.plugin {
+                self.package_paths
+                    .entry(plugin.to_owned())
+                    .or_default()
+                    .push(file.relative_path.clone());
+            }
+        }
+        let key = normalize_separators(&file.relative_path);
+        self.path_meta
+            .entry(key)
+            .or_insert((resolved.cell.budget, target.capabilities().id));
+        self.files.push(ArtifactEmission {
+            file,
+            source: source_entry(artifact, ctx.project_root)?,
+        });
+        Ok(())
+    }
 }
 
 fn placement_warning(
@@ -420,6 +469,8 @@ mod tests {
                 Diagnostic::warning(&rules::WLC001, "root drop"),
             ],
             assets: Vec::new(),
+            inline: BTreeMap::new(),
+            package_paths: BTreeMap::new(),
         };
         let filter = PluginFilter::Only(BTreeSet::from(["alpha".to_owned()]));
         let (_, diags) = finish_target(out, &filter);

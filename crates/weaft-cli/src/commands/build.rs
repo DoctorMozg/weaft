@@ -240,12 +240,14 @@ pub fn merge_and_check(items: Vec<TaggedSpec>) -> (BTreeMap<PathBuf, MergedFile>
         match merged.get_mut(&key) {
             Some(file) if spec.merge => {
                 file.sections.push((spec.plugin, spec.contents));
-                file.sources.push(source);
+                if let Some(source) = source {
+                    file.sources.push(source);
+                }
             },
             _ => {
                 let file = PendingFile {
                     sections: vec![(spec.plugin, spec.contents)],
-                    sources: vec![source],
+                    sources: source.into_iter().collect(),
                     merge: spec.merge,
                 };
                 merged.insert(key, file);
@@ -408,11 +410,11 @@ mod tests {
             },
             budget,
             host_id,
-            source: SourceEntry {
+            source: Some(SourceEntry {
                 artifact: "demo".to_owned(),
                 kind: "instruction".to_owned(),
                 source_path: "instructions/demo.md".to_owned(),
-            },
+            }),
         }
     }
 

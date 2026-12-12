@@ -1,9 +1,13 @@
 //! Collection discovery: validate `plugins_dir`, find the plugins under it and check their names.
 
+use super::merge::effective_info;
 use super::{Collection, Marketplace, Plugin, PluginManifest};
 use crate::diag::{Diagnostic, WeftError};
 use crate::ir::ProjectInfo;
-use crate::parse::{load_artifacts, parse_yaml, read, subdirectories, yaml_label, yaml_span};
+use crate::parse::{
+    load_artifacts_with_shadowed, parse_yaml, plugin_singletons, read, subdirectories, yaml_label,
+    yaml_span,
+};
 use serde_yaml_ng::Value;
 use std::path::{Component, Path, PathBuf};
 use weaft_hosts::kind::ArtifactKind;
@@ -170,22 +174,39 @@ fn is_plugin_dir(dir: &Path) -> bool {
         })
 }
 
-/// Load one plugin: its `plugin.yaml` and its file-backed artifacts.
-fn load_plugin(name: String, dir: PathBuf, info: &ProjectInfo) -> Result<Plugin, WeftError> {
+/// Load one plugin: its `plugin.yaml`, its effective info, its file-backed artifacts and its
+/// `McpServer` singleton.
+fn load_plugin(name: String, dir: PathBuf, project: &ProjectInfo) -> Result<Plugin, WeftError> {
     let manifest = read_manifest(&name, &dir)?;
-    let artifacts = load_artifacts(&dir)?;
+    let info = effective_info(project, &name, &manifest)?;
+    let (mut artifacts, shadowed) = load_artifacts_with_shadowed(&dir)?;
+    // Plan decision 17: a manifest-only kind (reachable through a `kind:` override) belongs in
+    // weaft.yaml, never in a plugin's Markdown.
+    if let Some(artifact) = artifacts
+        .iter()
+        .find(|a| ArtifactKind::from_folder(a.kind.as_str()) != Some(a.kind))
+    {
+        return Err(WeftError::PluginConfig {
+            plugin: name,
+            message: format!(
+                "`{}` declares `kind: {}`, which only weaft.yaml can declare",
+                relative_display(&dir, &artifact.source_path),
+                artifact.kind.serde_name()
+            ),
+        });
+    }
+    artifacts.extend(plugin_singletons(&info));
+    let shadowed_skills = shadowed
+        .iter()
+        .map(|path| path.strip_prefix(&dir).unwrap_or(path).to_path_buf())
+        .collect();
     Ok(Plugin {
-        info: ProjectInfo {
-            settings: None,
-            ignore: Vec::new(),
-            plugin: None,
-            ..info.clone()
-        },
         name,
         dir,
         manifest,
+        info,
         artifacts,
-        shadowed_skills: Vec::new(),
+        shadowed_skills,
     })
 }
 
@@ -232,10 +253,7 @@ fn value_text(value: &Value) -> String {
 mod tests {
     use super::*;
     use crate::diag::WeftError;
-    use crate::ir::Project;
-    use crate::parse::load_project_gated;
-    use std::fs;
-    use std::path::{Path, PathBuf};
+    use crate::plugin::test_support::Tree;
     use weaft_hosts::kind::ArtifactKind;
     use weaft_hosts::rules::WLP009;
 
@@ -244,74 +262,6 @@ mod tests {
     const MISSING: &str = "does not exist or is not a directory";
     const KEBAB: &str = "must be kebab-case: lowercase letters and digits joined by single hyphens";
     const PREFIX: &str = "must not start with `claude-` or `anthropic-`";
-
-    /// A temp project tree, removed on drop.
-    pub(crate) struct Tree(PathBuf);
-
-    impl Tree {
-        /// A project named `d` with `manifest_tail` appended to its `weaft.yaml`.
-        pub(crate) fn new(tag: &str, manifest_tail: &str) -> Self {
-            let root =
-                std::env::temp_dir().join(format!("weaft-discover-{tag}-{}", std::process::id()));
-            drop(fs::remove_dir_all(&root));
-            fs::create_dir_all(&root).unwrap();
-            let tree = Self(root);
-            tree.file(
-                "weaft.yaml",
-                &format!("name: d\nversion: 0.1.0\n{manifest_tail}"),
-            );
-            tree
-        }
-
-        /// The default collection: `plugins_dir: plugins` plus `manifest_tail`.
-        pub(crate) fn collection(tag: &str, manifest_tail: &str) -> Self {
-            Self::new(tag, &format!("plugins_dir: plugins\n{manifest_tail}"))
-        }
-
-        pub(crate) fn root(&self) -> &Path {
-            &self.0
-        }
-
-        pub(crate) fn file(&self, rel: &str, contents: &str) -> &Self {
-            let path = self.0.join(rel);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, contents).unwrap();
-            self
-        }
-
-        pub(crate) fn dir(&self, rel: &str) -> &Self {
-            fs::create_dir_all(self.0.join(rel)).unwrap();
-            self
-        }
-
-        /// A prose file with valid frontmatter named after its stem.
-        pub(crate) fn prose(&self, rel: &str) -> &Self {
-            let stem = Path::new(rel).file_stem().unwrap().to_str().unwrap();
-            let stem = if stem == "SKILL" {
-                Path::new(rel)
-                    .parent()
-                    .and_then(Path::file_name)
-                    .and_then(|s| s.to_str())
-                    .unwrap()
-            } else {
-                stem
-            };
-            self.file(
-                rel,
-                &format!("---\nname: {stem}\ndescription: About {stem}.\n---\nBody of {stem}.\n"),
-            )
-        }
-
-        pub(crate) fn load(&self) -> Result<Project, WeftError> {
-            load_project_gated(&self.0, true)
-        }
-    }
-
-    impl Drop for Tree {
-        fn drop(&mut self) {
-            drop(fs::remove_dir_all(&self.0));
-        }
-    }
 
     fn plugins_dir_reason(err: WeftError) -> &'static str {
         match err {
@@ -623,5 +573,70 @@ mod tests {
                 .chain(plugins.iter().flat_map(|p| &p.artifacts))
                 .all(|a| a.kind != ArtifactKind::Plugin)
         );
+    }
+
+    #[test]
+    fn plugin_markdown_cannot_declare_manifest_kinds() {
+        let settings = "---\nname: s\ndescription: S.\nkind: settings\n---\nBody.\n";
+        let tree = Tree::collection("manifest-kind", "");
+        tree.file("plugins/alpha/instructions/s.md", settings);
+        let err = tree.load().unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "plugin `alpha`: `instructions/s.md` declares `kind: settings`, which only weaft.yaml can declare"
+        );
+        let code = miette::Diagnostic::code(&err).unwrap().to_string();
+        assert_eq!(code, "weaft::plugin::config");
+
+        let flat = Tree::new("manifest-kind-flat", "");
+        flat.file("instructions/s.md", settings);
+        let project = flat.load().unwrap();
+        assert!(
+            project
+                .artifacts
+                .iter()
+                .any(|a| a.kind == ArtifactKind::Settings && a.frontmatter.name == "s")
+        );
+    }
+
+    #[test]
+    fn shadowed_flat_skill_retained_in_collections() {
+        let tree = Tree::collection("shadowed", "");
+        tree.prose("plugins/alpha/skills/x.md")
+            .prose("plugins/alpha/skills/x/SKILL.md")
+            .prose("plugins/alpha/skills/y.md");
+        let project = tree.load().unwrap();
+        let alpha = &project.collection.as_ref().unwrap().plugins[0];
+        let skills: Vec<_> = alpha
+            .artifacts
+            .iter()
+            .filter(|a| a.kind == ArtifactKind::Skill)
+            .map(|a| {
+                a.source_path
+                    .strip_prefix(&alpha.dir)
+                    .unwrap()
+                    .to_path_buf()
+            })
+            .collect();
+        assert_eq!(
+            skills,
+            [PathBuf::from("skills/x/SKILL.md"), "skills/y.md".into()]
+        );
+        assert_eq!(alpha.shadowed_skills, [PathBuf::from("skills/x.md")]);
+
+        let flat = Tree::new("shadowed-flat", "");
+        flat.prose("skills/x.md").prose("skills/x/SKILL.md");
+        let project = flat.load().unwrap();
+        let skills: Vec<_> = project
+            .artifacts
+            .iter()
+            .map(|a| {
+                a.source_path
+                    .strip_prefix(flat.root())
+                    .unwrap()
+                    .to_path_buf()
+            })
+            .collect();
+        assert_eq!(skills, [PathBuf::from("skills/x/SKILL.md")]);
     }
 }

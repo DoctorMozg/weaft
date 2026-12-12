@@ -8,6 +8,7 @@
 pub const PLUGIN_PACKAGES: bool = cfg!(feature = "unstable-plugin-packages");
 
 pub mod discover;
+mod merge;
 
 pub use discover::{is_kebab_name, validate_plugin_name};
 
@@ -113,8 +114,79 @@ pub struct Owner {
 #[cfg(test)]
 pub(crate) mod test_support {
     use super::{Collection, Plugin, PluginManifest};
+    use crate::diag::WeftError;
     use crate::ir::{Artifact, Project, ProjectInfo};
-    use std::path::Path;
+    use crate::parse::load_project_gated;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    /// A temp project tree, removed on drop.
+    pub(crate) struct Tree(PathBuf);
+
+    impl Tree {
+        /// A project named `d` with `manifest_tail` appended to its `weaft.yaml`.
+        pub(crate) fn new(tag: &str, manifest_tail: &str) -> Self {
+            let root = std::env::temp_dir()
+                .join(format!("weaft-plugin-tree-{tag}-{}", std::process::id()));
+            drop(fs::remove_dir_all(&root));
+            fs::create_dir_all(&root).unwrap();
+            let tree = Self(root);
+            tree.file(
+                "weaft.yaml",
+                &format!("name: d\nversion: 0.1.0\n{manifest_tail}"),
+            );
+            tree
+        }
+
+        /// The default collection: `plugins_dir: plugins` plus `manifest_tail`.
+        pub(crate) fn collection(tag: &str, manifest_tail: &str) -> Self {
+            Self::new(tag, &format!("plugins_dir: plugins\n{manifest_tail}"))
+        }
+
+        pub(crate) fn root(&self) -> &Path {
+            &self.0
+        }
+
+        pub(crate) fn file(&self, rel: &str, contents: &str) -> &Self {
+            let path = self.0.join(rel);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, contents).unwrap();
+            self
+        }
+
+        pub(crate) fn dir(&self, rel: &str) -> &Self {
+            fs::create_dir_all(self.0.join(rel)).unwrap();
+            self
+        }
+
+        /// A prose file with valid frontmatter named after its stem.
+        pub(crate) fn prose(&self, rel: &str) -> &Self {
+            let stem = Path::new(rel).file_stem().unwrap().to_str().unwrap();
+            let stem = if stem == "SKILL" {
+                Path::new(rel)
+                    .parent()
+                    .and_then(Path::file_name)
+                    .and_then(|s| s.to_str())
+                    .unwrap()
+            } else {
+                stem
+            };
+            self.file(
+                rel,
+                &format!("---\nname: {stem}\ndescription: About {stem}.\n---\nBody of {stem}.\n"),
+            )
+        }
+
+        pub(crate) fn load(&self) -> Result<Project, WeftError> {
+            load_project_gated(&self.0, true)
+        }
+    }
+
+    impl Drop for Tree {
+        fn drop(&mut self) {
+            drop(fs::remove_dir_all(&self.0));
+        }
+    }
 
     /// A prose artifact with `frontmatter` YAML (beyond `name`/`description`) and `body`.
     pub(crate) fn prose(

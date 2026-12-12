@@ -143,6 +143,10 @@ pub enum WeftError {
     #[error("invalid `marketplace:` in weaft.yaml: {message}")]
     #[diagnostic(code(weaft::plugin::marketplace))]
     Marketplace { message: String },
+
+    #[error("plugin `{plugin}`: {message}")]
+    #[diagnostic(code(weaft::plugin::config))]
+    PluginConfig { plugin: String, message: String },
 }
 
 impl WeftError {

@@ -49,12 +49,7 @@ pub(crate) fn load_project_gated(
             return Err(WeftError::PluginPackagesUnavailable { manifest });
         }
         let (collection, warnings) = crate::plugin::discover::load_collection(&root, &info)?;
-        // Collection mode: the project level holds only its singletons, and the `Plugin`
-        // singleton is never synthesized (ADR-0010).
-        let artifacts = singleton_artifacts(&info)
-            .into_iter()
-            .filter(|a| a.kind != ArtifactKind::Plugin)
-            .collect();
+        let artifacts = project_singletons(&info, true);
         return Ok(Project {
             info,
             artifacts,
@@ -68,7 +63,7 @@ pub(crate) fn load_project_gated(
     // Append manifest singletons after the deterministically-sorted file-backed artifacts. They
     // are synthesized only when the manifest declares them so an undeclared config kind
     // never produces a synthetic artifact — and thus never a downstream drop-warning.
-    artifacts.extend(singleton_artifacts(&info));
+    artifacts.extend(project_singletons(&info, false));
 
     Ok(Project {
         info,
@@ -164,71 +159,95 @@ impl<'de, A: MapAccess<'de>> MapAccess<'de> for SkipLint<A> {
     }
 }
 
-/// Synthesize singleton config artifacts from the declared manifest fields (C-SOURCE-LAYOUT).
-/// Each is built via [`Artifact::from_singleton`], which packs the opaque value under
-/// [`crate::ir::SINGLETON_KEY`]. Conditional synthesis (only when declared) keeps undeclared
-/// config kinds out of the pipeline entirely. `mcp_servers` is a `BTreeMap`, so its
-/// iteration order is sorted by key — deterministic without extra sorting (C-DETERMINISM).
-fn singleton_artifacts(info: &ProjectInfo) -> Vec<Artifact> {
-    let mut singletons = Vec::new();
-
-    // Aggregate every declared server into ONE McpServer artifact under the standard `mcpServers`
-    // envelope — the host `.mcp.json` shape: a single document nesting each server under its name
-    // key (`{ "mcpServers": { "<name>": <decl>, ... } }`). McpServer is Native only on claude-code
-    // today, so the claude shape is the one emitted; a per-host MCP transform (e.g. Codex's TOML
-    // `[mcp_servers.<name>]`) would be a future map-stage transform. One document is also why the
-    // cell is merge:false — multiple artifacts would have concatenated into invalid JSON. The
-    // `BTreeMap` iteration is key-sorted, so the envelope's order is deterministic (C-DETERMINISM).
-    if !info.mcp_servers.is_empty() {
-        let servers: serde_yaml_ng::Mapping = info
-            .mcp_servers
-            .iter()
-            .map(|(name, value)| (serde_yaml_ng::Value::String(name.clone()), value.clone()))
-            .collect();
-        let mut envelope = serde_yaml_ng::Mapping::new();
-        envelope.insert(
-            serde_yaml_ng::Value::String("mcpServers".to_string()),
-            serde_yaml_ng::Value::Mapping(servers),
-        );
-        singletons.push(Artifact::from_singleton(
-            ArtifactKind::McpServer,
-            "mcp",
-            serde_yaml_ng::Value::Mapping(envelope),
-        ));
+/// Synthesize the project-level singleton config artifacts from the declared manifest fields
+/// (C-SOURCE-LAYOUT). Each is built via [`Artifact::from_singleton`], which packs the opaque value
+/// under [`crate::ir::SINGLETON_KEY`]. Conditional synthesis (only when declared) keeps undeclared
+/// config kinds out of the pipeline entirely.
+///
+/// A flat project gets `mcp_servers`, `settings`, `plugin` and `ignore`, in that order. A
+/// collection's project level gets only `settings` and `ignore`: each plugin carries its own
+/// `McpServer` ([`plugin_singletons`]), and the `Plugin` singleton is never synthesized
+/// (ADR-0010).
+fn project_singletons(info: &ProjectInfo, collection: bool) -> Vec<Artifact> {
+    if collection {
+        [settings_singleton(info), ignore_singleton(info)]
+            .into_iter()
+            .flatten()
+            .collect()
+    } else {
+        [
+            mcp_singleton(info),
+            settings_singleton(info),
+            plugin_singleton(info),
+            ignore_singleton(info),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
     }
+}
 
-    if let Some(settings) = &info.settings {
-        singletons.push(Artifact::from_singleton(
-            ArtifactKind::Settings,
-            "settings",
-            settings.clone(),
-        ));
+/// A plugin's singletons, from its effective info: one `McpServer` at most.
+pub(crate) fn plugin_singletons(effective: &ProjectInfo) -> Vec<Artifact> {
+    mcp_singleton(effective).into_iter().collect()
+}
+
+/// Aggregate every declared server into ONE `McpServer` artifact under the standard `mcpServers`
+/// envelope — the host `.mcp.json` shape: a single document nesting each server under its name
+/// key (`{ "mcpServers": { "<name>": <decl>, ... } }`). `McpServer` is Native only on claude-code
+/// today, so the claude shape is the one emitted; a per-host MCP transform (e.g. Codex's TOML
+/// `[mcp_servers.<name>]`) would be a future map-stage transform. One document is also why the
+/// cell is merge:false — multiple artifacts would have concatenated into invalid JSON. The
+/// `BTreeMap` iteration is key-sorted, so the envelope's order is deterministic (C-DETERMINISM).
+fn mcp_singleton(info: &ProjectInfo) -> Option<Artifact> {
+    if info.mcp_servers.is_empty() {
+        return None;
     }
+    let servers: serde_yaml_ng::Mapping = info
+        .mcp_servers
+        .iter()
+        .map(|(name, value)| (serde_yaml_ng::Value::String(name.clone()), value.clone()))
+        .collect();
+    let mut envelope = serde_yaml_ng::Mapping::new();
+    envelope.insert(
+        serde_yaml_ng::Value::String("mcpServers".to_string()),
+        serde_yaml_ng::Value::Mapping(servers),
+    );
+    Some(Artifact::from_singleton(
+        ArtifactKind::McpServer,
+        "mcp",
+        serde_yaml_ng::Value::Mapping(envelope),
+    ))
+}
 
-    if let Some(plugin) = &info.plugin {
+fn settings_singleton(info: &ProjectInfo) -> Option<Artifact> {
+    info.settings.as_ref().map(|settings| {
+        Artifact::from_singleton(ArtifactKind::Settings, "settings", settings.clone())
+    })
+}
+
+fn plugin_singleton(info: &ProjectInfo) -> Option<Artifact> {
+    info.plugin.as_ref().map(|plugin| {
         // Re-serialize the typed PluginIdentity back to an opaque value so the serialize stage
         // treats every singleton's payload uniformly. A serialize failure here is a logic bug
         // (PluginIdentity is a plain struct of serializable fields), not a user-input error.
         let value =
             serde_yaml_ng::to_value(plugin).expect("PluginIdentity serializes to a YAML value");
-        singletons.push(Artifact::from_singleton(
-            ArtifactKind::Plugin,
-            &plugin.name,
-            value,
-        ));
-    }
+        Artifact::from_singleton(ArtifactKind::Plugin, &plugin.name, value)
+    })
+}
 
-    if !info.ignore.is_empty() {
-        let value = serde_yaml_ng::to_value(&info.ignore)
-            .expect("ignore patterns serialize to a YAML sequence");
-        singletons.push(Artifact::from_singleton(
-            ArtifactKind::Ignore,
-            "ignore",
-            value,
-        ));
+fn ignore_singleton(info: &ProjectInfo) -> Option<Artifact> {
+    if info.ignore.is_empty() {
+        return None;
     }
-
-    singletons
+    let value = serde_yaml_ng::to_value(&info.ignore)
+        .expect("ignore patterns serialize to a YAML sequence");
+    Some(Artifact::from_singleton(
+        ArtifactKind::Ignore,
+        "ignore",
+        value,
+    ))
 }
 
 /// Load every kind-folder under `root` into a single deterministically-ordered artifact list
@@ -236,7 +255,16 @@ fn singleton_artifacts(info: &ProjectInfo) -> Vec<Artifact> {
 /// a `kind:` frontmatter override then wins over the folder. Unknown top-level folders are not
 /// folder-backed kinds, so they are simply skipped — never an error (C-SOURCE-LAYOUT).
 pub(crate) fn load_artifacts(root: &Path) -> Result<Vec<Artifact>, WeftError> {
+    load_artifacts_with_shadowed(root).map(|(artifacts, _)| artifacts)
+}
+
+/// [`load_artifacts`], plus the flat `skills/<name>.md` paths hidden by a sibling
+/// `skills/<name>/SKILL.md` (plan decision 16: a collection reports them as `duplicate`).
+pub(crate) fn load_artifacts_with_shadowed(
+    root: &Path,
+) -> Result<(Vec<Artifact>, Vec<PathBuf>), WeftError> {
     let mut artifacts: Vec<Artifact> = Vec::new();
+    let mut shadowed: Vec<PathBuf> = Vec::new();
     for kind in ArtifactKind::all() {
         // Only the prose kinds are folder-backed; `as_str` is exactly the folder name for
         // those and round-trips through `from_folder` (the manifest-only kinds return None).
@@ -247,7 +275,9 @@ pub(crate) fn load_artifacts(root: &Path) -> Result<Vec<Artifact>, WeftError> {
         // Skill is the only two-mode kind (flat `skills/<name>.md` PLUS directory
         // `skills/<name>/SKILL.md`, ADR-0007); every other folder-backed kind stays flat-only.
         if *kind == ArtifactKind::Skill {
-            artifacts.extend(load_skill_dir(&root.join(folder))?);
+            let (skills, hidden) = load_skill_dir(&root.join(folder))?;
+            artifacts.extend(skills);
+            shadowed.extend(hidden);
         } else {
             artifacts.extend(load_kind_dir(&root.join(folder), *kind)?);
         }
@@ -261,7 +291,8 @@ pub(crate) fn load_artifacts(root: &Path) -> Result<Vec<Artifact>, WeftError> {
             .cmp(&b.kind.index())
             .then_with(|| a.source_path.cmp(&b.source_path))
     });
-    Ok(artifacts)
+    shadowed.sort();
+    Ok((artifacts, shadowed))
 }
 
 /// Load every `*.md` file in one kind-folder into [`Artifact`]s tagged with `folder_kind`,
@@ -285,12 +316,13 @@ fn load_kind_dir(dir: &Path, folder_kind: ArtifactKind) -> Result<Vec<Artifact>,
 /// `skills/<name>.md` file and the directory `skills/<name>/SKILL.md`. Descent is exactly one
 /// level — files deeper than a skill's own `SKILL.md` (e.g. `phases/*.md`) are never collected.
 /// When both forms resolve to the same stem the directory form wins and the flat file is silently
-/// excluded here (the `duplicate_skill` lint surfaces the coexistence). A missing `skills/`
+/// excluded here and returned as shadowed (the `duplicate_skill` lint surfaces the coexistence in
+/// flat projects). A missing `skills/`
 /// directory yields an empty list — a project need not have skills. Both forms go through the same
 /// [`parse_artifact`] path, so a `kind:` frontmatter override still reclassifies either form.
-fn load_skill_dir(skills_dir: &Path) -> Result<Vec<Artifact>, WeftError> {
+fn load_skill_dir(skills_dir: &Path) -> Result<(Vec<Artifact>, Vec<PathBuf>), WeftError> {
     if !skills_dir.is_dir() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
 
     // Directory form: each immediate subdirectory's `SKILL.md`, iff it exists as a file. The
@@ -298,6 +330,7 @@ fn load_skill_dir(skills_dir: &Path) -> Result<Vec<Artifact>, WeftError> {
     // file the directory form shadows.
     let mut artifacts: Vec<Artifact> = Vec::new();
     let mut dir_stems: BTreeSet<String> = BTreeSet::new();
+    let mut shadowed: Vec<PathBuf> = Vec::new();
     for subdir in subdirectories(skills_dir)? {
         let skill_md = subdir.join("SKILL.md");
         if !skill_md.is_file() {
@@ -318,6 +351,7 @@ fn load_skill_dir(skills_dir: &Path) -> Result<Vec<Artifact>, WeftError> {
         }
         if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
             if dir_stems.contains(stem) {
+                shadowed.push(path);
                 continue;
             }
         }
@@ -325,7 +359,7 @@ fn load_skill_dir(skills_dir: &Path) -> Result<Vec<Artifact>, WeftError> {
         artifacts.push(parse_artifact(&path, &src, ArtifactKind::Skill)?);
     }
 
-    Ok(artifacts)
+    Ok((artifacts, shadowed))
 }
 
 /// Collect every immediate subdirectory of `dir` as an absolute, sorted path list. A missing
@@ -568,6 +602,71 @@ mod tests {
         // Raw values: a wrong type parses here and is rejected later, in collection mode only.
         let raw = parse_project_info(&format!("{base}plugins_dir: 3\n")).unwrap();
         assert_eq!(raw.plugins_dir, Some(Value::Number(3.into())));
+    }
+
+    fn kinds_and_names(project: &Project) -> Vec<(ArtifactKind, String)> {
+        project
+            .artifacts
+            .iter()
+            .map(|a| (a.kind, a.frontmatter.name.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn settings_and_ignore_are_project_level_in_collections() {
+        use crate::plugin::test_support::Tree;
+        let tree = Tree::collection(
+            "project-level",
+            "settings: {a: 1}\nignore: [x]\nmcp_servers:\n  fs: {command: npx}\nplugin: {name: id}\n",
+        );
+        tree.prose("plugins/alpha/skills/a.md");
+        let project = tree.load().unwrap();
+        assert_eq!(
+            kinds_and_names(&project),
+            [
+                (ArtifactKind::Settings, "settings".to_owned()),
+                (ArtifactKind::Ignore, "ignore".to_owned()),
+            ]
+        );
+        let alpha = &project.collection.as_ref().unwrap().plugins[0];
+        assert!(alpha.artifacts.iter().all(|a| !matches!(
+            a.kind,
+            ArtifactKind::Settings | ArtifactKind::Ignore | ArtifactKind::Plugin
+        )));
+    }
+
+    #[test]
+    fn flat_singletons_byte_identical() {
+        let quickstart = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/quickstart");
+        let expected = [
+            (ArtifactKind::Instruction, "overview"),
+            (ArtifactKind::Skill, "hello"),
+            (ArtifactKind::Skill, "safe-deleter"),
+            (ArtifactKind::Subagent, "code-reviewer"),
+            (ArtifactKind::McpServer, "mcp"),
+            (ArtifactKind::Settings, "settings"),
+        ]
+        .map(|(kind, name)| (kind, name.to_owned()));
+        for enabled in [false, true] {
+            let project = load_project_gated(&quickstart, enabled).unwrap();
+            assert_eq!(kinds_and_names(&project), expected);
+            assert!(project.collection.is_none() && project.warnings.is_empty());
+        }
+
+        let tree = crate::plugin::test_support::Tree::new(
+            "flat-singletons",
+            "settings: {a: 1}\nignore: [x]\nmcp_servers:\n  fs: {command: npx}\nplugin: {name: id}\n",
+        );
+        let project = tree.load().unwrap();
+        assert_eq!(
+            kinds_and_names(&project),
+            [
+                (ArtifactKind::McpServer, "mcp".to_owned()),
+                (ArtifactKind::Settings, "settings".to_owned()),
+                (ArtifactKind::Plugin, "id".to_owned()),
+                (ArtifactKind::Ignore, "ignore".to_owned()),
+            ]
+        );
     }
 
     #[test]
@@ -1179,7 +1278,9 @@ mod skill_dir_layout_tests {
             "---\nname: greeter\ndescription: Says hello.\n---\nHello there.\n",
         );
 
-        let artifacts = load_skill_dir(&skills).expect("a directory skill must load");
+        let artifacts = load_skill_dir(&skills)
+            .map(|(skills, _)| skills)
+            .expect("a directory skill must load");
         assert_eq!(
             artifacts.len(),
             1,
@@ -1211,7 +1312,9 @@ mod skill_dir_layout_tests {
             "---\nname: safe\ndescription: A flat skill.\n---\nBe careful.\n",
         );
 
-        let artifacts = load_skill_dir(&skills).expect("a flat skill must still load");
+        let artifacts = load_skill_dir(&skills)
+            .map(|(skills, _)| skills)
+            .expect("a flat skill must still load");
         assert_eq!(
             artifacts.len(),
             1,
@@ -1244,7 +1347,9 @@ mod skill_dir_layout_tests {
             "---\nname: dup\ndescription: the DIRECTORY form.\n---\nDirectory body.\n",
         );
 
-        let artifacts = load_skill_dir(&skills).expect("coexisting forms must load");
+        let artifacts = load_skill_dir(&skills)
+            .map(|(skills, _)| skills)
+            .expect("coexisting forms must load");
         let dups: Vec<&Artifact> = artifacts
             .iter()
             .filter(|a| a.frontmatter.name == "dup")
@@ -1280,7 +1385,9 @@ mod skill_dir_layout_tests {
             "Phase research content.\n",
         );
 
-        let artifacts = load_skill_dir(&skills).expect("a directory skill with phases must load");
+        let artifacts = load_skill_dir(&skills)
+            .map(|(skills, _)| skills)
+            .expect("a directory skill with phases must load");
         assert_eq!(
             artifacts.len(),
             1,
@@ -1306,7 +1413,9 @@ mod skill_dir_layout_tests {
             "---\nname: dir\ndescription: a directory skill.\n---\nDir body.\n",
         );
 
-        let artifacts = load_skill_dir(&skills).expect("mixed forms must load");
+        let artifacts = load_skill_dir(&skills)
+            .map(|(skills, _)| skills)
+            .expect("mixed forms must load");
         assert_eq!(
             artifacts.len(),
             2,
@@ -1331,8 +1440,9 @@ mod skill_dir_layout_tests {
             "---\nname: rev\ndescription: lives in skills/ but is a subagent.\nkind: subagent\n---\nReview code.\n",
         );
 
-        let artifacts =
-            load_skill_dir(&skills).expect("a directory skill with kind override must load");
+        let artifacts = load_skill_dir(&skills)
+            .map(|(skills, _)| skills)
+            .expect("a directory skill with kind override must load");
         let rev = artifact_named(&artifacts, "rev");
         assert_eq!(
             rev.kind,
@@ -1356,8 +1466,9 @@ mod skill_dir_layout_tests {
             "---\nname: stray\ndescription: a top-level SKILL.md, not a directory skill.\n---\nBody.\n",
         );
 
-        let artifacts =
-            load_skill_dir(&skills).expect("a stray top-level SKILL.md must load cleanly");
+        let artifacts = load_skill_dir(&skills)
+            .map(|(skills, _)| skills)
+            .expect("a stray top-level SKILL.md must load cleanly");
         assert_eq!(
             artifacts.len(),
             0,
@@ -1384,6 +1495,7 @@ mod skill_dir_layout_tests {
         .unwrap();
 
         let artifacts = load_skill_dir(&skills)
+            .map(|(skills, _)| skills)
             .expect("a skills/foo.md/SKILL.md directory skill must load without crashing");
         assert_eq!(
             artifacts.len(),

@@ -14,6 +14,7 @@ pub mod lint;
 pub mod params;
 pub mod parse;
 pub mod pipeline;
+pub mod plugin;
 
 pub use diag::{Diagnostic, Severity, WeftError};
 pub use ir::{

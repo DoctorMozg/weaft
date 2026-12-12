@@ -20,7 +20,19 @@ const MANIFEST_NAME: &str = "weaft.yaml";
 pub(crate) const INVALID_LINT_TAG: &str = "weaft-invalid-lint";
 
 /// Load a whole project given a path to `weaft.yaml` (or a directory containing it).
+///
+/// A manifest with `plugins_dir:` is rejected unless this build has the
+/// `unstable-plugin-packages` feature ([`crate::plugin::PLUGIN_PACKAGES`]).
 pub fn load_project(manifest_path: &Path) -> Result<Project, WeftError> {
+    load_project_gated(manifest_path, crate::plugin::PLUGIN_PACKAGES)
+}
+
+/// [`load_project`] with the release gate injected, so tests can assemble collections in both
+/// feature modes.
+pub(crate) fn load_project_gated(
+    manifest_path: &Path,
+    enabled: bool,
+) -> Result<Project, WeftError> {
     let manifest = resolve_manifest(manifest_path)?;
     let root = manifest
         .parent()
@@ -32,6 +44,9 @@ pub fn load_project(manifest_path: &Path) -> Result<Project, WeftError> {
         span: yaml_span(&e, &src),
         src,
     })?;
+    if info.plugins_dir.is_some() && !enabled {
+        return Err(WeftError::PluginPackagesUnavailable { manifest });
+    }
 
     let mut artifacts = load_artifacts(&root)?;
     // Append manifest singletons after the deterministically-sorted file-backed artifacts. They
@@ -489,6 +504,26 @@ fn yaml_label(err: &serde_yaml_ng::Error) -> String {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn collection_gate_follows_flag() {
+        let root = std::env::temp_dir().join(format!("weaft-gate-flag-{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&root));
+        std::fs::create_dir_all(root.join("plugins/a/skills")).unwrap();
+        let manifest = root.join("weaft.yaml");
+
+        std::fs::write(&manifest, "name: g\nversion: 0.1.0\nplugins_dir: plugins\n").unwrap();
+        assert!(matches!(
+            load_project_gated(&root, false),
+            Err(WeftError::PluginPackagesUnavailable { .. })
+        ));
+        assert!(load_project_gated(&root, true).is_ok());
+
+        std::fs::write(&manifest, "name: g\nversion: 0.1.0\n").unwrap();
+        assert!(load_project_gated(&root, false).is_ok());
+        assert!(load_project_gated(&root, true).is_ok());
+        drop(std::fs::remove_dir_all(&root));
+    }
 
     #[test]
     fn plugin_keys_record_presence_including_null() {

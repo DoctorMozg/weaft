@@ -106,6 +106,13 @@ pub enum WeftError {
         expected: &'static str,
         got: String,
     },
+
+    #[error("plugin packages are not yet available (`plugins_dir:` in {})", manifest.display())]
+    #[diagnostic(
+        code(weaft::plugin::unavailable),
+        help("this weaft build compiles flat projects only; see ADR-0013 item 13")
+    )]
+    PluginPackagesUnavailable { manifest: PathBuf },
 }
 
 impl WeftError {

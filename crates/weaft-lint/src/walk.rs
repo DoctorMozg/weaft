@@ -125,7 +125,7 @@ pub fn collect(
 }
 
 /// Resolve directory identity while keeping the installed name of an explicit file.
-fn root_spelling(
+pub(crate) fn root_spelling(
     root: &Path,
     path: &Path,
     file_name: Option<&OsStr>,

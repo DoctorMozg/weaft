@@ -26,6 +26,8 @@ pub struct CheckedFile {
 
 /// Inventory and selections for one invocation.
 pub struct Context {
+    /// Normalized working directory used to resolve input paths.
+    pub cwd: PathBuf,
     /// Scan and configuration root.
     pub root: PathBuf,
     /// Selected host IDs.

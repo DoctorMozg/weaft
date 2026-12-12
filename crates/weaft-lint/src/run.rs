@@ -9,7 +9,7 @@ use crate::cli::Args;
 use crate::context::Context;
 use crate::discovery::{FileKind, infer_hosts};
 use crate::finding::{Finding, Severity};
-use crate::hosts::rules::Level;
+use crate::hosts::rules::{Level, WLB004};
 use crate::{config, frontmatter, rules, walk};
 
 /// Settings for one invocation.
@@ -113,6 +113,7 @@ pub(crate) fn build_context(opts: &Options, cwd: &Path) -> Result<Context, ToolE
     let profiles = config.profiles.iter().copied().collect();
 
     Ok(Context {
+        cwd,
         root,
         hosts,
         profiles,
@@ -125,15 +126,18 @@ pub(crate) fn build_context(opts: &Options, cwd: &Path) -> Result<Context, ToolE
 /// Discover files and run lint rules.
 pub fn execute(opts: &Options, cwd: &Path) -> Result<Outcome, ToolError> {
     let context = build_context(opts, cwd)?;
-    let (mut findings, fallbacks) = rules::run(&context, cwd, &opts.paths);
+    let (mut findings, fallbacks) = rules::run(&context, &context.cwd, &opts.paths);
+    // A config-only endpoint can be checked without adding its config to discovery.
+    let checked_config_chain = findings.iter().any(|finding| finding.rule() == &WLB004);
     apply_config(&context, &mut findings);
     findings.extend(context.config_notices);
-    if opts.strict {
-        escalate_warnings(&mut findings);
-    }
-    sort_findings(&mut findings);
 
-    if context.files.is_empty() && fallbacks.is_empty() && !opts.allow_empty {
+    if context.files.is_empty()
+        && fallbacks.is_empty()
+        && !checked_config_chain
+        && !opts.allow_empty
+    {
+        sort_findings(&mut findings);
         return Err(ToolError {
             message: format!(
                 "no files found under {} (use --allow-empty to allow an empty scan)",
@@ -142,6 +146,10 @@ pub fn execute(opts: &Options, cwd: &Path) -> Result<Outcome, ToolError> {
             notices: findings,
         });
     }
+    if opts.strict {
+        escalate_warnings(&mut findings);
+    }
+    sort_findings(&mut findings);
 
     let mut files_checked: BTreeMap<_, _> = context
         .files

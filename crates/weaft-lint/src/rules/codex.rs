@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use std::fs;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use crate::config::{CodexConfig, path_prefix_matches};
@@ -28,7 +29,7 @@ const CHAIN_SIZE: RuleSpec = RuleSpec {
     hosts: &[HOST],
     source: "https://github.com/openai/codex/blob/ec29bc224d01685e84c0886f2aa2b204bfa5db63/codex-rs/core/src/agents_md.rs",
     checked_on: "2026-12-10",
-    counterparts: &[],
+    counterparts: &["WLB003"],
     pass: Example {
         files: &[("AGENTS.md", "keep"), (CONFIG, "project_doc_max_bytes = 4")],
         config: CODEX_SCAN,
@@ -46,7 +47,7 @@ const INVALID_CONFIG: RuleSpec = RuleSpec {
     rule: &WLS005,
     basis: Basis::Recommendation,
     default: Severity::Warning,
-    trigger: "A repo .codex/config.toml is invalid TOML or has an invalid project document cap or fallback list.",
+    trigger: "A repo .codex/config.toml cannot be read, is invalid TOML, or has an invalid project document cap or fallback list.",
     hosts: &[HOST],
     source: "https://github.com/openai/codex/pull/8359 (project config layers, ADR-0014 section 2)",
     checked_on: "2026-12-10",
@@ -83,8 +84,8 @@ pub fn check(
         used_layers: BTreeSet::new(),
         fallbacks: BTreeSet::new(),
     };
-    for directory in scan.scope.endpoints() {
-        scan.check_directory(&directory, out);
+    for (directory, has_checked_file) in scan.scope.endpoints() {
+        scan.check_directory(&directory, has_checked_file, out);
     }
     scan.report_config_problems(out);
     scan.fallbacks
@@ -95,41 +96,58 @@ struct Scope<'a> {
     /// Whether each directory has been traversed with host-layout exemptions.
     directories: BTreeMap<PathBuf, bool>,
     files: BTreeSet<&'a Path>,
+    explicit_files: BTreeSet<PathBuf>,
 }
 
 impl<'a> Scope<'a> {
     /// Reuse the installed spelling of checked files and find directories for fallback discovery.
     fn new(ctx: &'a Context, cwd: &Path, inputs: &[PathBuf]) -> Self {
         let mut directories = BTreeMap::new();
+        let files: BTreeSet<_> = ctx.files.iter().map(|file| file.abs.as_path()).collect();
+        let mut explicit_files = BTreeSet::new();
         if inputs.is_empty() {
             collect_directories(ctx, &ctx.root, &mut directories);
         } else {
+            let mut physical_root = None;
             for input in inputs {
-                let Ok(path) = std::path::absolute(cwd.join(input)) else {
+                let input = cwd.join(input);
+                let is_directory = input.is_dir();
+                let Ok(path) = walk::normalize_input(&input) else {
                     continue;
                 };
-                if path.is_dir() {
-                    if let Ok(path) = walk::normalize_input(&path) {
-                        collect_directories(ctx, &path, &mut directories);
-                    }
+                let file_name = if is_directory { None } else { path.file_name() };
+                let Ok(installed) =
+                    walk::root_spelling(&ctx.root, &path, file_name, &mut physical_root)
+                else {
+                    continue;
+                };
+                if is_directory {
+                    collect_directories(ctx, &installed, &mut directories);
+                } else if files.contains(installed.as_path()) {
+                    explicit_files.insert(installed);
                 }
             }
         }
         Self {
             directories,
-            files: ctx.files.iter().map(|file| file.abs.as_path()).collect(),
+            files,
+            explicit_files,
         }
     }
 
-    /// Explicit file inputs only add the directories that can select those files.
-    fn endpoints(&self) -> BTreeSet<PathBuf> {
-        let mut endpoints: BTreeSet<_> = self.directories.keys().cloned().collect();
+    /// Track which endpoints have a checked file even with project docs disabled.
+    fn endpoints(&self) -> BTreeMap<PathBuf, bool> {
+        let mut endpoints: BTreeMap<_, _> = self
+            .directories
+            .keys()
+            .map(|path| (path.clone(), false))
+            .collect();
         for file in &self.files {
             if let Some(parent) = file.parent() {
-                endpoints.insert(parent.to_owned());
+                endpoints.insert(parent.to_owned(), true);
                 if file.ends_with(CONFIG) {
                     if let Some(project) = parent.parent() {
-                        endpoints.insert(project.to_owned());
+                        endpoints.insert(project.to_owned(), true);
                     }
                 }
             }
@@ -276,8 +294,45 @@ struct Scan<'a> {
 }
 
 impl Scan<'_> {
+    /// Ordinary discovery has already admitted explicitly named files through walk exclusions.
+    fn reports(&self, path: &Path, relative: &str) -> bool {
+        self.scope.files.contains(path) || !excluded(self.ctx, relative)
+    }
+
+    fn visible_path(&self, path: &Path) -> Option<String> {
+        report_path(&self.ctx.root, path).filter(|rel| self.reports(path, rel))
+    }
+
+    /// A sibling may shadow a requested file without becoming a checked file itself.
+    fn anchor(
+        &self,
+        directory: &Path,
+        local: Option<&Candidate>,
+        config: Option<&Path>,
+    ) -> Option<String> {
+        local
+            .filter(|file| {
+                self.scope.files.contains(file.path.as_path())
+                    || (file.fallback && self.scope.includes(&file.path))
+            })
+            .and_then(|file| self.visible_path(&file.path))
+            .or_else(|| {
+                BUILTIN_NAMES
+                    .iter()
+                    .map(|name| directory.join(name))
+                    .find(|path| self.scope.explicit_files.contains(path))
+                    .and_then(|path| self.visible_path(&path))
+            })
+            .or_else(|| config.and_then(|path| self.visible_path(path)))
+    }
+
     /// Use one endpoint's settings to select and charge each file in its ancestor chain.
-    fn check_directory(&mut self, directory: &Path, out: &mut Vec<Finding>) {
+    fn check_directory(
+        &mut self,
+        directory: &Path,
+        has_checked_file: bool,
+        out: &mut Vec<Finding>,
+    ) {
         let directories = chain_directories(directory);
         for ancestor in &directories {
             self.layers
@@ -285,25 +340,33 @@ impl Scan<'_> {
                 .or_insert_with(|| Layer::read(&ancestor.join(CONFIG)));
         }
         let settings = Effective::for_chain(&directories, &self.layers, &self.ctx.config.codex);
-        let local = Candidate::pick(directory, settings.fallback_names);
         let selected_directory = self.scope.selects(directory);
-        let local_path = local
-            .as_ref()
-            .filter(|file| selected_directory || self.scope.includes(&file.path))
-            .map(|file| file.path.as_path());
         let config_path =
             (self.layers[directory].exists && selected_directory).then(|| directory.join(CONFIG));
-        if local_path.is_none() && config_path.is_none() {
+        if settings.cap == 0 {
+            if selected_directory || has_checked_file {
+                self.used_layers
+                    .extend(directories.iter().map(|path| (*path).to_owned()));
+            }
             return;
         }
-        let anchor = local_path
-            .into_iter()
-            .chain(config_path.as_deref())
-            .find_map(|path| {
-                report_path(&self.ctx.root, path).filter(|rel| !excluded(self.ctx, rel))
-            });
+        let local = Candidate::pick(directory, settings.fallback_names)
+            .filter(|file| selected_directory || self.scope.includes(&file.path));
+        if local.is_none() && config_path.is_none() {
+            return;
+        }
+        let anchor = self.anchor(directory, local.as_ref(), config_path.as_deref());
         self.used_layers
             .extend(directories.iter().map(|path| (*path).to_owned()));
+        let anchored_on_config = anchor
+            .as_deref()
+            .is_some_and(|path| Path::new(path).ends_with(CONFIG));
+        // A config can report inherited overflow even with an excluded local document.
+        let local = local.filter(|file| {
+            !anchored_on_config
+                || report_path(&self.ctx.root, &file.path)
+                    .is_none_or(|rel| self.reports(&file.path, &rel))
+        });
         let candidates = directories[1..]
             .iter()
             .rev()
@@ -311,21 +374,24 @@ impl Scan<'_> {
             .chain(local);
         let mut budget = Budget::new(settings.cap);
         for candidate in candidates {
-            let Some(rel) = report_path(&self.ctx.root, &candidate.path) else {
-                continue;
-            };
+            let relative = walk::relative_path(&self.ctx.root, &candidate.path).ok();
+            let label = relative.as_deref().map_or_else(
+                || candidate.path.to_string_lossy().into_owned(),
+                walk::slash_path,
+            );
             if candidate.fallback
+                && relative
+                    .as_ref()
+                    .is_some_and(|path| path.to_str().is_some())
                 && self.scope.includes(&candidate.path)
-                && !excluded(self.ctx, &rel)
+                && self.reports(&candidate.path, &label)
             {
-                self.fallbacks.insert(rel.clone());
+                self.fallbacks.insert(label.clone());
             }
-            budget.charge(candidate, &rel);
+            budget.charge(candidate, &label);
         }
-        if let Some(path) = anchor {
-            if let Some(finding) = budget.finding(path) {
-                out.push(finding);
-            }
+        if let Some(finding) = anchor.and_then(|path| budget.finding(path)) {
+            out.push(finding);
         }
     }
 
@@ -334,9 +400,7 @@ impl Scan<'_> {
         for directory in &self.used_layers {
             let layer = &self.layers[directory];
             let config = directory.join(CONFIG);
-            let Some(path) =
-                report_path(&self.ctx.root, &config).filter(|rel| !excluded(self.ctx, rel))
-            else {
+            let Some(path) = self.visible_path(&config) else {
                 continue;
             };
             out.extend(layer.problems.iter().map(|problem| {
@@ -390,16 +454,29 @@ struct Layer {
 impl Layer {
     /// Unknown project settings belong to Codex and are ignored here.
     fn read(path: &Path) -> Self {
-        if !fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) {
-            return Self::default();
+        match fs::metadata(path) {
+            Ok(metadata) if metadata.is_file() => {},
+            Ok(_) => return Self::default(),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Self::default(),
+            Err(error) => return Self::unreadable("inspect", &error),
         }
-        let (settings, problems) = fs::read(path)
-            .map(|bytes| CodexConfig::project_layer(&bytes))
-            .unwrap_or_default();
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) => return Self::unreadable("read", &error),
+        };
+        let (settings, problems) = CodexConfig::project_layer(&bytes);
         Self {
             exists: true,
             settings,
             problems,
+        }
+    }
+
+    fn unreadable(action: &str, error: &io::Error) -> Self {
+        Self {
+            exists: true,
+            problems: vec![format!("Cannot {action} Codex config: {error}")],
+            ..Self::default()
         }
     }
 }
@@ -464,9 +541,6 @@ impl Budget {
 
     /// A truncated whitespace prefix consumes no budget, even when its suffix is lost.
     fn charge(&mut self, file: Candidate, rel: &str) {
-        if self.cap == 0 {
-            return;
-        }
         if self.remaining == 0 {
             if file.bytes != 0 {
                 self.total = self.total.saturating_add(file.bytes);

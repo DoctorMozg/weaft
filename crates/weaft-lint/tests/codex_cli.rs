@@ -2,10 +2,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[expect(
-    dead_code,
-    reason = "this suite only uses a subset of the shared fixture"
-)]
 mod common;
 
 use common::Tree;
@@ -425,6 +421,59 @@ fn explicit_directory_finds_fallback_and_explicit_file_is_counted_once() {
 }
 
 #[test]
+fn explicitly_named_instructions_under_exclude_report_overflow() {
+    let tree = codex_repo();
+    tree.file(
+        "weaft-lint.toml",
+        format!(
+            "{CODEX}exclude = [\"legacy/\"]\n[codex]\nproject_doc_max_bytes = 4\nproject_doc_fallback_filenames = [\"TEAM.md\"]\n"
+        ),
+    );
+    let standard = "legacy/standard/AGENTS.md";
+    let fallback = "legacy/fallback/TEAM.md";
+    tree.file(standard, "Too large");
+    tree.file(fallback, "Too large");
+
+    let walked = lint(&tree, &["--allow-empty"], 0);
+    assert!(findings(&walked, CHAIN).is_empty());
+    assert!(paths(&walked).is_empty());
+
+    let explicit = lint(&tree, &[standard, fallback], 1);
+    assert_eq!(paths(&explicit), [fallback, standard]);
+    assert_eq!(
+        findings(&explicit, CHAIN)
+            .iter()
+            .map(|finding| {
+                (
+                    finding["path"].as_str().unwrap(),
+                    finding["severity"].as_str().unwrap(),
+                )
+            })
+            .collect::<Vec<_>>(),
+        [(fallback, "error"), (standard, "error")]
+    );
+}
+
+#[test]
+fn explicitly_named_config_under_exclude_reports_invalid_values() {
+    let tree = codex_repo();
+    tree.file(
+        "weaft-lint.toml",
+        format!("{CODEX}exclude = [\"legacy/\"]\n"),
+    );
+    let config = "legacy/.codex/config.toml";
+    tree.file(config, "project_doc_max_bytes = -1\n");
+
+    let walked = lint(&tree, &["--allow-empty"], 0);
+    assert!(findings(&walked, INVALID_CONFIG).is_empty());
+    assert!(paths(&walked).is_empty());
+
+    let explicit = lint(&tree, &[config], 0);
+    finding(&explicit, INVALID_CONFIG, config, "warning");
+    assert_eq!(paths(&explicit), [config]);
+}
+
+#[test]
 fn excluded_fallback_still_spends_budget_and_stays_out_of_inventory() {
     let tree = codex_repo();
     tree.file(
@@ -712,4 +761,282 @@ fn regression_overlapping_external_walks_are_independent_of_input_order() {
 
     let scratch_first = scan([&explicit_scratch, "../other"]);
     assert_eq!(scratch_first, broad_first);
+}
+
+#[cfg(unix)]
+#[test]
+fn review_repair_aliased_directory_obeys_installed_exclusions() {
+    let tree = Tree::new();
+    tree.git_dir("repo");
+    tree.file(
+        "repo/weaft-lint.toml",
+        format!(
+            "{CODEX}exclude = [\"sub/\"]\n[codex]\nproject_doc_max_bytes = 4\nproject_doc_fallback_filenames = [\"TEAM.md\"]\n"
+        ),
+    );
+    tree.file("repo/sub/TEAM.md", "Too large");
+    tree.symlink("alias", "repo");
+
+    let installed = lint(&tree, &["--root", "repo", "--allow-empty", "repo/sub"], 0);
+    let aliased = lint(&tree, &["--root", "repo", "--allow-empty", "alias/sub"], 0);
+
+    assert_eq!(aliased, installed);
+    assert!(paths(&aliased).is_empty());
+    assert!(findings(&aliased, CHAIN).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn review_repair_aliased_directory_and_explicit_file_share_inventory_entry() {
+    let tree = Tree::new();
+    tree.git_dir("repo");
+    tree.file(
+        "repo/weaft-lint.toml",
+        format!("{CODEX}[codex]\nproject_doc_fallback_filenames = [\"TEAM.md\"]\n"),
+    );
+    tree.file("repo/sub/TEAM.md", "keep");
+    tree.symlink("alias", "repo");
+
+    let aliased = lint(
+        &tree,
+        &["--root", "repo", "alias/sub", "repo/sub/TEAM.md"],
+        0,
+    );
+
+    assert_eq!(paths(&aliased), ["sub/TEAM.md"]);
+
+    let alias_only = lint(&tree, &["--root", "repo", "alias/sub"], 0);
+    assert_eq!(paths(&alias_only), ["sub/TEAM.md"]);
+}
+
+#[test]
+fn review_repair_explicit_config_anchors_overflow_from_unrequested_fallback() {
+    let tree = codex_repo();
+    let config = "sub/.codex/config.toml";
+    tree.file(
+        config,
+        "project_doc_max_bytes = 4\nproject_doc_fallback_filenames = [\"TEAM.md\"]\n",
+    );
+    tree.file("sub/TEAM.md", "Too large");
+
+    let scan = lint(&tree, &[config], 1);
+
+    assert_eq!(paths(&scan), [config]);
+    let error = finding(&scan, CHAIN, config, "error");
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap()
+            .contains("truncated `sub/TEAM.md`")
+    );
+}
+
+#[test]
+fn review_repair_explicit_shadowed_file_anchors_overflow_from_unrequested_override() {
+    let tree = codex_repo();
+    tree.file("sub/.codex/config.toml", "project_doc_max_bytes = 4\n");
+    tree.file("sub/AGENTS.md", "keep");
+    tree.file("sub/AGENTS.override.md", "Too large");
+
+    let scan = lint(&tree, &["sub/AGENTS.md"], 1);
+
+    assert_eq!(paths(&scan), ["sub/AGENTS.md"]);
+    let error = finding(&scan, CHAIN, "sub/AGENTS.md", "error");
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap()
+            .contains("truncated `sub/AGENTS.override.md`")
+    );
+
+    tree.file(
+        "weaft-lint.toml",
+        format!("{CODEX}exclude = [\"sub/AGENTS.override.md\"]\n"),
+    );
+    let walked = lint(&tree, &["sub"], 0);
+    assert!(findings(&walked, CHAIN).is_empty());
+    for args in [&["sub/AGENTS.md"][..], &["sub", "sub/AGENTS.md"]] {
+        let scan = lint(&tree, args, 1);
+        assert_eq!(paths(&scan), ["sub/AGENTS.md"]);
+        let error = finding(&scan, CHAIN, "sub/AGENTS.md", "error");
+        assert!(
+            error["message"]
+                .as_str()
+                .unwrap()
+                .contains("truncated `sub/AGENTS.override.md`")
+        );
+    }
+}
+
+#[test]
+fn review_repair_excluded_local_file_only_reports_overflow_in_descendant_chain() {
+    let tree = codex_repo();
+    tree.file(
+        "weaft-lint.toml",
+        format!("{CODEX}exclude = [\"sub/AGENTS.md\"]\n"),
+    );
+    tree.file("AGENTS.md", "ok");
+    tree.file("sub/AGENTS.md", "Too large");
+    tree.file("sub/.codex/config.toml", "project_doc_max_bytes = 4\n");
+
+    let local = lint(&tree, &[], 0);
+    assert_eq!(paths(&local), ["AGENTS.md"]);
+    assert!(findings(&local, CHAIN).is_empty());
+
+    tree.file("sub/child/AGENTS.md", "child");
+    let descendant = lint(&tree, &[], 1);
+    assert_eq!(paths(&descendant), ["AGENTS.md", "sub/child/AGENTS.md"]);
+    let error = finding(&descendant, CHAIN, "sub/child/AGENTS.md", "error");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("truncated `sub/AGENTS.md`"));
+    assert!(message.contains("skipped `sub/child/AGENTS.md`"));
+}
+
+#[test]
+fn review_repair_zero_cap_skips_fallback_inventory_and_reports_invalid_sibling_key() {
+    let tree = codex_repo();
+    tree.file(
+        "weaft-lint.toml",
+        format!("{CODEX}[codex]\nproject_doc_fallback_filenames = [\"TEAM.md\"]\n"),
+    );
+    tree.file(
+        ".codex/config.toml",
+        "project_doc_max_bytes = 0\nproject_doc_fallback_filenames = \"invalid\"\n",
+    );
+    tree.file("TEAM.md", "Too large");
+
+    let scan = lint(&tree, &["--allow-empty"], 0);
+
+    let warning = finding(&scan, INVALID_CONFIG, ".codex/config.toml", "warning");
+    assert!(
+        warning["message"]
+            .as_str()
+            .unwrap()
+            .contains("project_doc_fallback_filenames")
+    );
+    assert!(paths(&scan).is_empty());
+    assert!(findings(&scan, CHAIN).is_empty());
+
+    tree.file(
+        "sub/weaft-lint.toml",
+        format!("{CODEX}[codex]\nproject_doc_fallback_filenames = [\"TEAM.md\"]\n"),
+    );
+    tree.file("sub/TEAM.md", "Too large");
+    let inherited = lint(&tree, &["--root", "sub", "--allow-empty"], 0);
+    finding(
+        &inherited,
+        INVALID_CONFIG,
+        "../.codex/config.toml",
+        "warning",
+    );
+    assert!(paths(&inherited).is_empty());
+    assert!(findings(&inherited, CHAIN).is_empty());
+}
+
+#[test]
+fn review_repair_targeted_config_only_directory_returns_normal_overflow_json() {
+    let tree = codex_repo();
+    tree.file("AGENTS.md", "Too large");
+    tree.file("sub/.codex/config.toml", "project_doc_max_bytes = 4\n");
+
+    let scan = lint(&tree, &["sub"], 1);
+
+    let error = finding(&scan, CHAIN, "sub/.codex/config.toml", "error");
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap()
+            .contains("truncated `AGENTS.md`")
+    );
+    assert!(scan["files_checked"].is_array());
+    assert!(scan.get("error").is_none());
+
+    tree.file(
+        "weaft-lint.toml",
+        format!("{CODEX}[ignore]\n\"sub/.codex/config.toml\" = [\"WLB004\"]\n"),
+    );
+    let suppressed = lint(&tree, &["sub"], 0);
+    assert!(findings(&suppressed, CHAIN).is_empty());
+}
+
+#[test]
+fn review_repair_strict_does_not_escalate_pre_fatal_empty_scan_notices() {
+    let tree = codex_repo();
+    tree.file(
+        "weaft-lint.toml",
+        format!("{CODEX}[codex]\nproject_doc_max_bytes = 0\n"),
+    );
+    tree.file(".codex/config.toml", "project_doc_max_bytes = [\n");
+
+    tree.cmd()
+        .arg("--strict")
+        .assert()
+        .code(2)
+        .stdout(predicate::str::contains(
+            "warning[WLS005 codex-config-invalid]",
+        ))
+        .stderr(predicate::str::contains("no files found"));
+
+    let fatal = lint(&tree, &["--strict"], 2);
+    assert!(fatal.get("error").is_some());
+    assert!(fatal.get("findings").is_none());
+
+    let allowed = lint(&tree, &["--strict", "--allow-empty"], 1);
+    finding(&allowed, INVALID_CONFIG, ".codex/config.toml", "error");
+    assert!(paths(&allowed).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn review_repair_config_metadata_failure_warns_and_uses_next_layer() {
+    let tree = codex_repo();
+    tree.file(
+        "weaft-lint.toml",
+        format!("{CODEX}[codex]\nproject_doc_max_bytes = 4\n"),
+    );
+    tree.file("AGENTS.md", "Too large");
+
+    let missing = lint(&tree, &[], 1);
+    assert!(findings(&missing, INVALID_CONFIG).is_empty());
+    finding(&missing, CHAIN, "AGENTS.md", "error");
+
+    tree.symlink(".codex/config.toml", ".codex/config.toml");
+    let metadata_error = fs::metadata(tree.path().join(".codex/config.toml")).unwrap_err();
+    let unreadable = lint(&tree, &[], 1);
+
+    let warning = finding(&unreadable, INVALID_CONFIG, ".codex/config.toml", "warning");
+    assert!(
+        warning["message"]
+            .as_str()
+            .unwrap()
+            .contains(&metadata_error.to_string())
+    );
+    finding(&unreadable, CHAIN, "AGENTS.md", "error");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn review_repair_config_read_failure_warns_and_uses_next_layer() {
+    let tree = codex_repo();
+    tree.file(
+        "weaft-lint.toml",
+        format!("{CODEX}[codex]\nproject_doc_max_bytes = 4\n"),
+    );
+    tree.file("AGENTS.md", "Too large");
+    // Linux exposes this as a regular file, but reading it at offset zero fails.
+    tree.symlink(".codex/config.toml", "/proc/self/mem");
+    let config = tree.path().join(".codex/config.toml");
+    assert!(fs::metadata(&config).unwrap().is_file());
+    let read_error = fs::read(&config).unwrap_err();
+
+    let scan = lint(&tree, &[], 1);
+
+    let warning = finding(&scan, INVALID_CONFIG, ".codex/config.toml", "warning");
+    assert!(
+        warning["message"]
+            .as_str()
+            .unwrap()
+            .contains(&read_error.to_string())
+    );
+    finding(&scan, CHAIN, "AGENTS.md", "error");
 }

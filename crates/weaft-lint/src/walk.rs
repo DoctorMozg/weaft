@@ -601,6 +601,7 @@ mod tests {
         Options {
             paths: paths.iter().map(PathBuf::from).collect(),
             root: None,
+            profiles: Vec::new(),
             allow_empty: false,
             strict: false,
         }

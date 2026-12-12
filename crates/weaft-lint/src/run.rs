@@ -20,6 +20,8 @@ pub struct Options {
     pub paths: Vec<PathBuf>,
     /// Optional scan-root override.
     pub root: Option<PathBuf>,
+    /// Profile IDs requested on the command line.
+    pub profiles: Vec<String>,
     /// Whether an empty inventory is accepted.
     pub allow_empty: bool,
     /// Whether warnings escalate to errors.
@@ -31,6 +33,7 @@ impl From<Args> for Options {
         Self {
             paths: args.paths,
             root: args.root,
+            profiles: args.profiles,
             allow_empty: args.allow_empty,
             strict: args.strict,
         }
@@ -90,6 +93,7 @@ impl std::error::Error for ToolError {}
 
 /// Load configuration, discover files and determine the effective host selection.
 pub(crate) fn build_context(opts: &Options, cwd: &Path) -> Result<Context, ToolError> {
+    let cli_profiles = config::resolve_profiles(&opts.profiles, "--profile")?;
     let cwd = std::path::absolute(cwd)
         .map_err(|error| ToolError::io("resolve working directory", cwd, &error))?;
     let cwd = walk::normalize_input(&cwd)?;
@@ -124,7 +128,12 @@ pub(crate) fn build_context(opts: &Options, cwd: &Path) -> Result<Context, ToolE
             file.frontmatter = frontmatter::parse(&file.contents);
         }
     }
-    let profiles = config.profiles.iter().copied().collect();
+    let profiles = config
+        .profiles
+        .iter()
+        .copied()
+        .chain(cli_profiles)
+        .collect();
 
     Ok(Context {
         cwd,

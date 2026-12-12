@@ -56,7 +56,6 @@ pub struct Context {
     /// Selected host IDs.
     pub hosts: BTreeSet<&'static str>,
     /// Selected profile IDs.
-    #[expect(dead_code, reason = "profile-specific rules land in later units")]
     pub profiles: BTreeSet<&'static str>,
     /// Checked files in report order.
     pub files: Vec<CheckedFile>,

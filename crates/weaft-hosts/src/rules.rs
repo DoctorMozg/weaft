@@ -234,6 +234,12 @@ declare_rules! {
     WLP006, "manifest-value", Plugin, Weaft, Status::Live, false, false;
     WLP007, "marketplace", Plugin, Weaft, Status::Live, false, false;
     WLP008, "shape-changed", Plugin, Weaft, Status::Live, true, false;
+    WLA001, "portable-unknown-key", AgentSkills, WeaftLint, Status::Live, true, true;
+    WLA002, "portable-required", AgentSkills, WeaftLint, Status::Live, true, true;
+    WLA003, "portable-name-format", AgentSkills, WeaftLint, Status::Live, true, true;
+    WLA004, "portable-name-dir-mismatch", AgentSkills, WeaftLint, Status::Live, true, true;
+    WLA005, "portable-description-length", AgentSkills, WeaftLint, Status::Live, true, true;
+    WLA006, "portable-compatibility-length", AgentSkills, WeaftLint, Status::Live, true, true;
 }
 
 /// Looks up an exact ID, including retired IDs and redirects.
@@ -609,7 +615,7 @@ mod tests {
             assert_eq!(by_code(rule.code()), Some(*rule));
             assert!(rule.is_live());
         }
-        assert_eq!(all().len(), 42);
+        assert_eq!(all().len(), 48);
         assert_eq!(WLC003.to_string(), "WLC003 field-not-represented");
         assert!(!names.contains("asset-unsupported-by-target"));
         assert!(!names.contains("subagent-unsupported-by-target"));

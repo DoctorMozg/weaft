@@ -18,6 +18,8 @@ use crate::run::ToolError;
 const FILE_NAME: &str = "weaft-lint.toml";
 const DOTFILE_NAME: &str = ".weaft-lint.toml";
 const VERSION: u32 = 1;
+pub(crate) const PORTABLE: &str = "portable";
+const KNOWN_PROFILES: &[&str] = &[PORTABLE];
 
 /// Codex settings supplied by the linter or by one project config layer.
 #[derive(Default, Deserialize)]
@@ -176,9 +178,7 @@ impl ConfigFile {
                 config.version
             )));
         }
-        if let Some(profile) = self.profiles.first() {
-            return Err(invalid_config(&format!("unknown profile `{profile}`")));
-        }
+        config.profiles = resolve_profiles(&self.profiles, FILE_NAME)?;
         if config.exclude.iter().any(String::is_empty) {
             return Err(invalid_config("exclude contains an empty path prefix"));
         }
@@ -228,6 +228,22 @@ fn resolve_hosts(
                 )));
             }
             Ok(host)
+        })
+        .collect()
+}
+
+/// Resolve profile IDs independently of the host registry.
+pub(crate) fn resolve_profiles(
+    ids: &[String],
+    source: &str,
+) -> Result<Vec<&'static str>, ToolError> {
+    ids.iter()
+        .map(|id| {
+            KNOWN_PROFILES
+                .iter()
+                .copied()
+                .find(|profile| profile == id)
+                .ok_or_else(|| ToolError::new(format!("{source}: unknown profile `{id}`")))
         })
         .collect()
 }

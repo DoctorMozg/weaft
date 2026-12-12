@@ -150,7 +150,7 @@ fn invalid_config_values_exit_two_and_name_the_problem() {
         ("hosts = [\"nope\"]", "nope"),
         ("hosts = [\"antigravity\"]", "antigravity"),
         ("profiles = [\"nope\"]", "nope"),
-        ("profiles = [\"portable\"]", "portable"),
+        ("profiles = [\"PORTABLE\"]", "PORTABLE"),
         ("unexpected_key = true", "unexpected_key"),
         ("[rules]\nWLS004 = \"fatal\"", "fatal"),
     ] {

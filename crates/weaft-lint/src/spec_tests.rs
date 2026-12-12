@@ -20,6 +20,7 @@ fn run_example(example: &Example) -> Vec<Finding> {
     let options = Options {
         paths: Vec::new(),
         root: None,
+        profiles: Vec::new(),
         allow_empty: false,
         strict: false,
     };

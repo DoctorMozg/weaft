@@ -50,6 +50,12 @@ Regenerate this page with `WEAFT_LINT_BLESS=1 cargo test -p weaft-lint rules_ref
 | `WLP006` | manifest-value | `weaft` | `WLP` | false | false | live |
 | `WLP007` | marketplace | `weaft` | `WLP` | false | false | live |
 | `WLP008` | shape-changed | `weaft` | `WLP` | true | false | live |
+| `WLA001` | portable-unknown-key | `weaft-lint` | `WLA` | true | true | live |
+| `WLA002` | portable-required | `weaft-lint` | `WLA` | true | true | live |
+| `WLA003` | portable-name-format | `weaft-lint` | `WLA` | true | true | live |
+| `WLA004` | portable-name-dir-mismatch | `weaft-lint` | `WLA` | true | true | live |
+| `WLA005` | portable-description-length | `weaft-lint` | `WLA` | true | true | live |
+| `WLA006` | portable-compatibility-length | `weaft-lint` | `WLA` | true | true | live |
 
 ## weaft-lint rule specs
 
@@ -67,3 +73,9 @@ Regenerate this page with `WEAFT_LINT_BLESS=1 cargo test -p weaft-lint rules_ref
 | `WLX003` | recommendation | warning | cursor | Subagents in .cursor/agents/ and .claude/agents/ have the same name (or file stem when no name is set) in one project. Cursor gives .cursor/agents/ precedence when both files are loaded in the same workspace. | https://docs.grok.com/build/agents-window/subagents | 2026-12-10 |  |
 | `WLX004` | hard | warning | opencode | OpenCode reads AGENTS.md ahead of a discovered CLAUDE.md in the same directory. | https://opencode.ai/docs/instructions/#claudemd-fallback | 2026-12-12 |  |
 | `WLX005` | recommendation | warning | codex | A Codex project document probe fails, or a selected document cannot be read while budget remains. | https://github.com/openai/codex/blob/ec29bc224d01685e84c0886f2aa2b204bfa5db63/codex-rs/core/src/agents_md.rs | 2026-12-10 |  |
+| `WLA001` | hard | error |  | A portable skill uses a frontmatter key outside the six fields accepted by claude.ai uploads and the Skills API. | https://code.claude.com/docs/en/skills#using-skill-frontmatter-outside-claude-code | 2026-12-12 |  |
+| `WLA002` | hard | error |  | A portable skill lacks a required Skills API frontmatter key, `name` or `description`. | https://platform.claude.com/docs/en/build-with-claude/skills-guide#creating-a-skill | 2026-12-12 | WLS001 |
+| `WLA003` | recommendation | warning |  | A portable skill name falls outside 1–64 ASCII lowercase letters, digits, or hyphens, or has leading, trailing, or consecutive hyphens. The reference validator applies NFKC and accepts some Unicode names. | https://agentskills.io/specification#name-field | 2026-12-12 | WLS002 |
+| `WLA004` | recommendation | warning |  | A portable skill name differs from its parent directory. This check compares the authored strings directly. | https://agentskills.io/specification#name-field | 2026-12-12 |  |
+| `WLA005` | hard | error |  | A portable skill description fails the Skills API requirement for non-empty text of at most 1,024 characters. | https://platform.claude.com/docs/en/build-with-claude/skills-guide#creating-a-skill | 2026-12-12 |  |
+| `WLA006` | recommendation | warning |  | A portable skill's optional compatibility value is not text or exceeds 500 characters. | https://agentskills.io/specification#compatibility-field | 2026-12-12 |  |

@@ -611,8 +611,16 @@ mod tests {
         let tree = Tree::new();
         tree.git_dir(".");
         tree.file(".gitignore", ".claude/\n");
-        for (path, _, _, _) in FIXTURES.iter().rev() {
-            tree.file(path, BODY);
+        for (path, kind, _, _) in FIXTURES.iter().rev() {
+            let contents = if *kind == FileKind::ClaudeSubagent {
+                concat!(
+                    "---\nname: inventory\ndescription: Inventory fixture\n---\n",
+                    "Fixture contents\n"
+                )
+            } else {
+                BODY
+            };
+            tree.file(path, contents);
             for excluded in [".git", "node_modules", "target", "vendor", ".venv", "dist"] {
                 tree.file(&format!("{excluded}/{path}"), BODY);
             }

@@ -4,6 +4,9 @@
 //! malformed YAML yields just the parse finding.
 
 mod codex;
+mod host_keys;
+mod schema;
+pub mod tables;
 mod yaml_parse;
 
 use std::collections::BTreeSet;
@@ -22,16 +25,23 @@ use crate::spec::RuleSpec;
     )
 )]
 pub fn catalogue() -> Vec<&'static RuleSpec> {
-    [yaml_parse::SPECS, codex::SPECS]
-        .into_iter()
-        .flatten()
-        .collect()
+    [
+        yaml_parse::SPECS,
+        codex::SPECS,
+        schema::SPECS,
+        host_keys::SPECS,
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// Run all rule families over one scan.
 pub fn run(ctx: &Context, cwd: &Path, inputs: &[PathBuf]) -> (Vec<Finding>, BTreeSet<String>) {
     let mut findings = Vec::new();
     yaml_parse::check(ctx, &mut findings);
+    schema::check(ctx, &mut findings);
+    host_keys::check(ctx, &mut findings);
     let fallbacks = codex::check(ctx, cwd, inputs, &mut findings);
     (findings, fallbacks)
 }

@@ -211,6 +211,10 @@ declare_rules! {
     WLS003, "missing-skill-md", Schema, Weaft, Status::Live, false, false;
     WLS004, "yaml-parse", Schema, WeaftLint, Status::Live, true, true;
     WLS005, "codex-config-invalid", Schema, WeaftLint, Status::Live, true, true;
+    WLS006, "required-frontmatter", Schema, WeaftLint, Status::Live, true, true;
+    WLS007, "agent-name-format", Schema, WeaftLint, Status::Live, true, true;
+    WLS008, "invalid-enum-value", Schema, WeaftLint, Status::Live, true, true;
+    WLS009, "description-listing-cap", Schema, WeaftLint, Status::Live, true, true;
     WLX001, "duplicate-name", Conflict, Weaft, Status::Live, false, false;
     WLX002, "duplicate-skill", Conflict, Weaft, Status::Live, false, true;
     WLX003, "same-name-subagent", Conflict, WeaftLint, Status::Live, true, true;
@@ -605,7 +609,7 @@ mod tests {
             assert_eq!(by_code(rule.code()), Some(*rule));
             assert!(rule.is_live());
         }
-        assert_eq!(all().len(), 38);
+        assert_eq!(all().len(), 42);
         assert_eq!(WLC003.to_string(), "WLC003 field-not-represented");
         assert!(!names.contains("asset-unsupported-by-target"));
         assert!(!names.contains("subagent-unsupported-by-target"));

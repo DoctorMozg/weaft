@@ -320,6 +320,31 @@ fn zero_cap_child_chain_skips_an_explicit_ancestor_fallback_read_error() {
 }
 
 #[test]
+fn walked_child_uses_an_inherited_zero_cap_without_probing_local_fallbacks() {
+    let tree = codex_repo("");
+    tree.file("TEAM.md", "ancestor instructions");
+    tree.file("parent/child/NOTES.md", "child instructions");
+    tree.file("parent/child/other.md", "ordinary prompt");
+    tree.file(
+        "parent/.codex/config.toml",
+        "project_doc_max_bytes = 0\nproject_doc_fallback_filenames = [\"TEAM.md\", \"NOTES.md\"]\n",
+    );
+    let Some(_permissions) = deny_read(&tree.path().join("TEAM.md")) else {
+        return;
+    };
+
+    let unrelated = lint(&tree, &["TEAM.md", "parent/child/other.md"], 2);
+    assert!(
+        unrelated["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("TEAM.md")
+    );
+    let scan = lint(&tree, &["TEAM.md", "parent/child"], 0);
+    assert!(scan["findings"].as_array().unwrap().is_empty());
+}
+
+#[test]
 fn explicit_unreadable_fallback_respects_precedence_and_zero_cap() {
     let settings = "[codex]\nproject_doc_fallback_filenames = [\"TEAM.md\"]\n";
     let tree = codex_repo(settings);

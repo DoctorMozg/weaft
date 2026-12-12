@@ -2,7 +2,7 @@
 
 use super::fence::join_sections;
 use super::pipeline::{
-    CompileInput, CompileOutput, TaggedSpec, compile_target, parse_overrides, unit_params,
+    CompileInput, TaggedSpec, compile_target, finish_target, parse_overrides, unit_params,
 };
 use super::plugin_filter::{PluginArgs, PluginFilter};
 use super::{report, write_file};
@@ -50,26 +50,25 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
         ));
     }
     let project = super::load(manifest)?;
-    PluginFilter::from_names(&project, args.plugins.names())?;
+    let filter = PluginFilter::from_names(&project, args.plugins.names())?;
     let overrides = parse_overrides(&args.params)?;
     validate_flat_params(&project, &overrides)?;
     let targets = select_targets(&project, args.target.as_deref())?;
     let input = CompileInput {
         project: &project,
         overrides: &overrides,
+        explicit_target: args.target.is_some(),
+        filter: &filter,
     };
 
     let mut all_diags: Vec<Diagnostic> = project.warnings.clone();
     let mut total_files = 0usize;
 
     for target in &targets {
-        let CompileOutput { specs, diags } = compile_target(&input, *target)?;
-        all_diags.extend(diags);
-
-        // Drive the single merge stage so the hard-byte check fires on real builds.
-        let (merged, merge_diags) = merge_and_check(specs);
-        all_diags.extend(merge_diags);
-        total_files += write_target(&project, *target, args, merged)?;
+        let compiled = compile_target(&input, *target)?;
+        let (merged, target_diags) = finish_target(compiled, &filter);
+        all_diags.extend(target_diags);
+        total_files += write_target(&project, *target, args, &filter, merged)?;
     }
 
     let tally = report(&all_diags);
@@ -91,6 +90,7 @@ fn write_target(
     project: &Project,
     target: &dyn Target,
     args: &Args,
+    filter: &PluginFilter,
     mut merged: BTreeMap<PathBuf, MergedFile>,
 ) -> miette::Result<usize> {
     let relative_sidecar = sidecar_path(Path::new(""), target.id());
@@ -104,7 +104,7 @@ fn write_target(
 
     let emitted = merged.len();
     let copied = if target.capabilities().supports_assets {
-        copy_assets(project, target, &target_dir, &mut merged)?
+        copy_assets(project, target, &target_dir, filter, &mut merged)?
     } else {
         0
     };
@@ -354,17 +354,18 @@ fn copy_assets(
     project: &Project,
     target: &dyn Target,
     target_dir: &Path,
+    filter: &PluginFilter,
     merged: &mut BTreeMap<PathBuf, MergedFile>,
 ) -> miette::Result<usize> {
     let host = target.capabilities();
     let mut count = 0;
-    // Plugin skills still resolve at project scope, so their assets have no package directory to
-    // land in yet. Package placement (plan M16a) adds them under `plugins/<plugin>/`.
-    for unit in project
-        .units()
-        .into_iter()
-        .filter(|unit| unit.plugin.is_none())
-    {
+    for unit in project.units() {
+        if !filter.includes(unit.plugin_name()) {
+            continue;
+        }
+        if unit.plugin_name().is_some() && !lint::unit_hosts(unit).iter().any(|h| h.id == host.id) {
+            continue;
+        }
         count += copy_unit_assets(unit, target, host, target_dir, merged)?;
     }
     Ok(count)

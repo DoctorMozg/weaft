@@ -1,7 +1,7 @@
 //! `weaft preview` — render artifacts for one target and print to stdout (no files).
 
-use super::build::{merge_and_check, select_targets, validate_flat_params};
-use super::pipeline::{CompileInput, CompileOutput, compile_target, parse_overrides};
+use super::build::{select_targets, validate_flat_params};
+use super::pipeline::{CompileInput, compile_target, finish_target, parse_overrides};
 use super::plugin_filter::{PluginArgs, PluginFilter};
 use super::report;
 use std::path::Path;
@@ -22,7 +22,7 @@ pub struct Args {
 
 pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     let project = super::load(manifest)?;
-    PluginFilter::from_names(&project, args.plugins.names())?;
+    let filter = PluginFilter::from_names(&project, args.plugins.names())?;
     let overrides = parse_overrides(&args.params)?;
     validate_flat_params(&project, &overrides)?;
 
@@ -35,15 +35,13 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     let input = CompileInput {
         project: &project,
         overrides: &overrides,
+        explicit_target: args.target.is_some(),
+        filter: &filter,
     };
-    let CompileOutput {
-        specs,
-        diags: compile_diags,
-    } = compile_target(&input, target)?;
-    let (merged, merge_diags) = merge_and_check(specs);
+    let compiled = compile_target(&input, target)?;
+    let (merged, target_diags) = finish_target(compiled, &filter);
     let mut diags = project.warnings.clone();
-    diags.extend(compile_diags);
-    diags.extend(merge_diags);
+    diags.extend(target_diags);
     let tally = report(&diags);
 
     println!(

@@ -1,7 +1,7 @@
 //! `--plugin NAME`: process only some plugins of a collection (ADR-0012 item 12).
 
 use std::collections::BTreeSet;
-use weaft_core::diag::WeftError;
+use weaft_core::diag::{Diagnostic, WeftError};
 use weaft_core::ir::Project;
 
 /// The `--plugin` flag, flattened into the `Args` of build, preview, tokens and lint. It exists
@@ -69,5 +69,11 @@ impl PluginFilter {
             Self::All => true,
             Self::Only(names) => plugin.is_none_or(|p| names.contains(p)),
         }
+    }
+
+    /// Whether a diagnostic should be kept under this filter. Untagged diagnostics (project-level,
+    /// merged, gate) are always kept.
+    pub fn keeps(&self, d: &Diagnostic) -> bool {
+        self.includes(d.plugin.as_deref())
     }
 }

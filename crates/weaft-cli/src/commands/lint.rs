@@ -1,13 +1,13 @@
 //! `weaft lint` — run all lint passes and report findings.
 //!
 //! Besides the core lint passes, `lint` runs a **dry-run** of the build pipeline through the same
-//! [`merge_and_check`] path `weaft build` uses: the hard-byte cap (ADR-0005, e.g. codex's
+//! [`finish_target`] path `weaft build` uses: the hard-byte cap (ADR-0005, e.g. codex's
 //! 32 KiB `AGENTS.md`) needs the *merged* emitted bytes, which core lint cannot see, so it is
 //! enforced here by driving the real merge stage without writing any files. This guarantees `lint`
 //! and `build` agree on the byte cap because they exercise one code path, not two.
 
-use super::build::{merge_and_check, project_targets};
-use super::pipeline::{CompileInput, compile_target, unit_params};
+use super::build::project_targets;
+use super::pipeline::{COMPILE_OWNED, CompileInput, compile_target, finish_target, unit_params};
 use super::plugin_filter::{PluginArgs, PluginFilter};
 use super::report;
 use std::path::Path;
@@ -27,10 +27,10 @@ pub struct Args {
 
 pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     let project = super::load(manifest)?;
-    PluginFilter::from_names(&project, args.plugins.names())?;
+    let filter = PluginFilter::from_names(&project, args.plugins.names())?;
 
-    let mut diags = lint::run(&project, args.strict);
-    let dry = hard_byte_dry_run(&project, &diags);
+    let mut diags = lint::run(&project, args.strict, &|p| filter.includes(p));
+    let dry = hard_byte_dry_run(&project, &filter, &diags);
     diags.extend(dry);
 
     let tally = report(&diags);
@@ -47,14 +47,13 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     })
 }
 
-/// Drive the build pipeline's merge stage for every target the project compiles for, returning the
-/// hard-byte diagnostics without writing any files.
+/// Drive the build pipeline's finish stage for every target the project compiles for, returning
+/// non-core diagnostics (such as the hard-byte cap) without writing any files.
 ///
-/// This reuses [`compile_target`] + [`merge_and_check`] verbatim, so the hard-byte cap activates
+/// This reuses [`compile_target`] + [`finish_target`] verbatim, so the hard-byte cap activates
 /// for `lint` exactly when it activates for `build` — including for any host (e.g. codex) whose
-/// backend is registered later. Only [`merge_and_check`]'s diagnostics are folded in; the
-/// `compile_target` drop warnings are already produced by the core `targets` lint, so folding them
-/// here too would double-report them.
+/// backend is registered later. Rules listed in [`COMPILE_OWNED`] are dropped here because the
+/// core `targets` lint already emits them, avoiding double-reporting.
 ///
 /// The dry-run never aborts the lint report: a render failure (a strict-undefined `host.*`, a
 /// missing `{% include %}`) is collected as a diagnostic and the remaining targets still run, so
@@ -64,6 +63,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
 /// budget (subagents, instructions). A param-resolution failure is likewise left to that lint.
 fn hard_byte_dry_run(
     project: &weaft_core::ir::Project,
+    filter: &PluginFilter,
     existing: &[Diagnostic],
 ) -> Vec<Diagnostic> {
     // Lint has no `--param`, so render with declared defaults (matches the core budget lint). A
@@ -74,6 +74,8 @@ fn hard_byte_dry_run(
     let input = CompileInput {
         project,
         overrides: &[],
+        explicit_target: false,
+        filter,
     };
 
     let mut out = Vec::new();
@@ -81,8 +83,12 @@ fn hard_byte_dry_run(
     for target in project_targets(project) {
         match compile_target(&input, target) {
             Ok(compiled) => {
-                let (_, byte_diags) = merge_and_check(compiled.specs);
-                out.extend(byte_diags);
+                let (_, target_diags) = finish_target(compiled, filter);
+                out.extend(
+                    target_diags
+                        .into_iter()
+                        .filter(|d| !COMPILE_OWNED.contains(&d.rule())),
+                );
             },
             // Collect at most one render error (the core budget lint owns precise per-cell
             // reporting); the point here is only to not let a render failure swallow the report.

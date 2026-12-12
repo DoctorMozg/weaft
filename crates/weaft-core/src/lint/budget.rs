@@ -24,13 +24,22 @@ use weaft_hosts::tokens;
 /// Fraction of the budget at which a warning fires.
 const WARN_AT: f64 = 0.80;
 
-pub fn check(project: &Project) -> Vec<Diagnostic> {
+pub fn check(project: &Project, include: &dyn Fn(Option<&str>) -> bool) -> Vec<Diagnostic> {
     // A bad project-level default is reported once, untagged, rather than again by every plugin
     // that inherits it; a plugin unit then reports only its own parameter errors.
     if let Err(e) = params::resolve(&project.info.parameters, &[]) {
         return vec![Diagnostic::error(&rules::WLT001, e.to_string())];
     }
-    super::per_unit(project, check_unit)
+    project
+        .units()
+        .into_iter()
+        .filter(|unit| include(unit.plugin_name()))
+        .flat_map(|unit| {
+            check_unit(unit)
+                .into_iter()
+                .map(move |d| d.with_plugin(unit.plugin_name()))
+        })
+        .collect()
 }
 
 /// The pass for one unit; [`super::per_unit`] tags each finding with the unit's plugin.
@@ -206,7 +215,7 @@ mod soft_token_tests {
         // An over-budget skill on claude-code (8000-token soft cap) must produce a budget WARNING
         // when strict is false — advisory, non-blocking.
         let p = project(vec![skill("huge", &over_budget_body(), &["claude-code"])]);
-        let diags = check(&p);
+        let diags = check(&p, &|_| true);
 
         let budget = over_budget_diags(&diags, "huge");
         assert_eq!(
@@ -227,7 +236,7 @@ mod soft_token_tests {
         // budget's only blocking mode in core). Pinning both severities across the strict flag is
         // the stricter contract that keeps the soft-token-only contract meaningful.
         let p = project(vec![skill("huge", &over_budget_body(), &["claude-code"])]);
-        let diags = crate::lint::run(&p, true);
+        let diags = crate::lint::run(&p, true, &|_| true);
 
         let budget = over_budget_diags(&diags, "huge");
         assert_eq!(
@@ -246,7 +255,7 @@ mod soft_token_tests {
         // A tiny skill body cannot exceed the soft cap, so the budget lint must stay silent for it
         // (boundary symmetry: the warn/error tests above only fire on genuine overflow).
         let p = project(vec![skill("tiny", "just a few words", &["claude-code"])]);
-        let diags = check(&p);
+        let diags = check(&p, &|_| true);
 
         assert!(
             diags.is_empty(),

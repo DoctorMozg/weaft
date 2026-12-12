@@ -237,7 +237,7 @@ mod tests {
         );
         let project = project_at(root.clone());
 
-        let diags = crate::lint::run(&project, true);
+        let diags = crate::lint::run(&project, true, &|_| true);
         let dup = with_rule(&diags, &rules::WLX002);
         assert_eq!(
             dup.len(),
@@ -283,7 +283,7 @@ mod tests {
         write_under(&root, "skills/x/notes.md", "loose notes, not a SKILL.md\n");
         let project = project_at(root.clone());
 
-        let diags = crate::lint::run(&project, true);
+        let diags = crate::lint::run(&project, true, &|_| true);
         let missing = with_rule(&diags, &rules::WLS003);
         assert_eq!(
             missing.len(),

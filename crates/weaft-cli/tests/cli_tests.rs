@@ -936,7 +936,7 @@ fn lint_corpus_uses_live_weaft_rules() {
     let strict_fixture = strict_lint_project_at("lint-rule-corpus");
     for root in [&quickstart(), &strict_fixture] {
         let project = weaft_core::parse::load_project(root).unwrap();
-        let findings = weaft_core::lint::run(&project, false);
+        let findings = weaft_core::lint::run(&project, false, &|_| true);
         assert!(!findings.is_empty(), "expected lint findings in {root:?}");
         for finding in findings {
             let rule = finding.rule();

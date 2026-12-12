@@ -1,19 +1,21 @@
 //! The per-target compile driver shared by `build`, `preview` and `lint`.
 
-use super::build::normalize_separators;
+use super::build::{MergedFile, merge_and_check, normalize_separators};
+use super::plugin_filter::PluginFilter;
 use miette::{IntoDiagnostic, WrapErr};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use weaft_core::compile::{self, RenderCtx};
 use weaft_core::diag::Diagnostic;
 use weaft_core::ir::{Artifact, Project, Unit};
+use weaft_core::lint;
 use weaft_core::params::{self, ParamValues};
 use weaft_core::pipeline::emit::EmittedSpec;
 use weaft_core::pipeline::map::map_fields;
 use weaft_core::pipeline::resolve::resolve;
 use weaft_hosts::budget::Budget;
 use weaft_hosts::capability::Disposition;
-use weaft_hosts::rules;
+use weaft_hosts::rules::{self, Rule};
 use weaft_hosts::sourcemap::SourceEntry;
 use weaft_targets::{ArtifactEmission, Target, serialize};
 
@@ -25,10 +27,18 @@ pub(crate) struct TaggedSpec {
     pub(super) source: SourceEntry,
 }
 
-/// What one compile needs besides the target: the project and the parsed `--param` overrides.
+/// Rules emitted by [`compile_target`] that `weaft lint` already owns through its core passes
+/// (`lint/targets.rs`), so lint drops the compile copies from [`finish_target`] instead of
+/// double-reporting them (plan "Diagnostic ownership", alignment A4).
+pub(crate) const COMPILE_OWNED: &[&Rule] = &[&rules::WLC001];
+
+/// What one compile needs besides the target: the project, parsed `--param` overrides, whether
+/// `--target` was passed explicitly, and the active `--plugin` filter.
 pub(crate) struct CompileInput<'a> {
     pub project: &'a Project,
     pub overrides: &'a [(String, String)],
+    pub explicit_target: bool,
+    pub filter: &'a PluginFilter,
 }
 
 /// One target's compile result: the emitted specs and the compile-stage diagnostics.
@@ -50,57 +60,34 @@ pub(crate) struct CompileOutput {
 ///
 /// After the per-artifact loop the host's `post_emit` seam runs over the file list; the returned
 /// [`TaggedSpec`]s are then merged and byte-checked by `merge_and_check`.
+/// Per-target working buffers accumulated across units before `post_emit`.
+#[derive(Default)]
+struct TargetAcc {
+    files: Vec<ArtifactEmission>,
+    diags: Vec<Diagnostic>,
+    // Budget + host id keyed by normalized emit path: path-scoped metadata that survives any
+    // reordering `post_emit` might do, mirroring how `merge_and_check` keys budgets by path.
+    path_meta: BTreeMap<String, (Option<Budget>, &'static str)>,
+}
+
 pub(crate) fn compile_target(
     input: &CompileInput<'_>,
     target: &dyn Target,
 ) -> miette::Result<CompileOutput> {
-    let project = input.project;
-    let host = target.capabilities();
-    let mut files = Vec::new();
-    let mut diags: Vec<Diagnostic> = Vec::new();
-    // Budget + host id keyed by normalized emit path: path-scoped metadata that survives any
-    // reordering `post_emit` might do, mirroring how `merge_and_check` keys budgets by path.
-    let mut path_meta: BTreeMap<String, (Option<Budget>, &'static str)> = BTreeMap::new();
+    let mut acc = TargetAcc::default();
 
-    for unit in project.units() {
-        let params = unit_params(unit, input.overrides)?;
-        let ctx = RenderCtx::for_unit(unit, host, &params);
-        for artifact in unit.artifacts() {
-            if !artifact.frontmatter.targets.supports(target.id()) {
-                continue;
-            }
-            let resolved = resolve(artifact, host);
-            if resolved.disposition == Disposition::Drop {
-                diags.push(drop_warning(artifact, host.id).with_plugin(unit.plugin_name()));
-                continue;
-            }
-
-            let body = compile::render(artifact, &ctx)?;
-            let mapped = map_fields(&resolved, artifact, target.field_transforms());
-            let framed = serialize::frame(resolved.cell.format, &mapped, &body);
-            let mut file = target.emit_artifact(&resolved, &artifact.frontmatter.name, framed);
-            // Until package-scope resolution tags specs itself (plan M16a), the unit names the
-            // owning plugin.
-            file.plugin = unit.plugin_name().map(str::to_owned);
-
-            let key = normalize_separators(&file.relative_path);
-            path_meta
-                .entry(key)
-                .or_insert((resolved.cell.budget, host.id));
-            files.push(ArtifactEmission {
-                file,
-                source: source_entry(artifact, &project.root)?,
-            });
-        }
+    for unit in input.project.units() {
+        compile_unit(input, unit, target, &mut acc)?;
     }
 
-    target.post_emit(&mut files);
+    target.post_emit(&mut acc.files);
 
-    let specs = files
+    let specs = acc
+        .files
         .into_iter()
         .map(|ArtifactEmission { file, source }| {
             let key = normalize_separators(&file.relative_path);
-            let (budget, host_id) = path_meta.get(&key).copied().unwrap_or((None, ""));
+            let (budget, host_id) = acc.path_meta.get(&key).copied().unwrap_or((None, ""));
             // EmittedFile contents are built from a String (text/section/emit_artifact), so the
             // bytes are provably valid UTF-8 — the conversion cannot fail on real input.
             let contents = String::from_utf8(file.contents).expect(
@@ -120,7 +107,85 @@ pub(crate) fn compile_target(
         })
         .collect();
 
-    Ok(CompileOutput { specs, diags })
+    Ok(CompileOutput {
+        specs,
+        diags: acc.diags,
+    })
+}
+
+/// Compile one unit's artifacts for `target`: skip narrowed plugin hosts (warning `WLP012` on
+/// `--target`), skip non-merged artifacts of excluded plugins without rendering, and resolve
+/// parameters lazily only when the unit renders at least one artifact on this host.
+fn compile_unit(
+    input: &CompileInput<'_>,
+    unit: Unit<'_>,
+    target: &dyn Target,
+    acc: &mut TargetAcc,
+) -> miette::Result<()> {
+    let host = target.capabilities();
+    if let Some(plugin) = unit.plugin_name() {
+        if !lint::unit_hosts(unit).iter().any(|h| h.id == host.id) {
+            if input.explicit_target {
+                acc.diags.push(target_skipped(plugin, host.id));
+            }
+            return Ok(());
+        }
+    }
+    let included = input.filter.includes(unit.plugin_name());
+    let mut params: Option<ParamValues> = None;
+    for artifact in unit.artifacts() {
+        if !artifact.frontmatter.targets.supports(target.id()) {
+            continue;
+        }
+        let resolved = resolve(artifact, host);
+        if resolved.disposition == Disposition::Drop {
+            acc.diags
+                .push(drop_warning(artifact, host.id).with_plugin(unit.plugin_name()));
+            continue;
+        }
+        if !included && !resolved.cell.layout.merge {
+            continue;
+        }
+
+        let resolved_params = match &params {
+            Some(p) => p,
+            None => params.insert(unit_params(unit, input.overrides)?),
+        };
+        let ctx = RenderCtx::for_unit(unit, host, resolved_params);
+        let body = compile::render(artifact, &ctx)?;
+        let mapped = map_fields(&resolved, artifact, target.field_transforms());
+        let framed = serialize::frame(resolved.cell.format, &mapped, &body);
+        let mut file = target.emit_artifact(&resolved, &artifact.frontmatter.name, framed);
+        // Until package-scope resolution tags specs itself (plan M16a), the unit names the
+        // owning plugin.
+        file.plugin = unit.plugin_name().map(str::to_owned);
+
+        let key = normalize_separators(&file.relative_path);
+        acc.path_meta
+            .entry(key)
+            .or_insert((resolved.cell.budget, host.id));
+        acc.files.push(ArtifactEmission {
+            file,
+            source: source_entry(artifact, &input.project.root)?,
+        });
+    }
+    Ok(())
+}
+
+/// The one post-compile boundary shared by `build`, `preview` and `lint`: merge specs (keeping
+/// merged files full) and filter diagnostics to the active [`PluginFilter`].
+pub(crate) fn finish_target(
+    out: CompileOutput,
+    filter: &PluginFilter,
+) -> (BTreeMap<PathBuf, MergedFile>, Vec<Diagnostic>) {
+    let (merged, merge_diags) = merge_and_check(out.specs);
+    let diags = out
+        .diags
+        .into_iter()
+        .chain(merge_diags)
+        .filter(|d| filter.keeps(d))
+        .collect();
+    (merged, diags)
 }
 
 /// Parse raw `--param key=value` flags; values are coerced per unit by [`unit_params`].
@@ -181,14 +246,26 @@ fn drop_warning(artifact: &Artifact, host_id: &str) -> Diagnostic {
     .with_artifact(artifact.kind, &artifact.frontmatter.name)
 }
 
+/// Warning emitted when `--target <host>` selects a host that a plugin unit narrowed out.
+fn target_skipped(plugin: &str, host_id: &str) -> Diagnostic {
+    Diagnostic::warning(
+        &rules::WLP012,
+        format!("plugin `{plugin}` does not target `{host_id}`; skipped"),
+    )
+    .with_plugin(Some(plugin))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::unit_params;
-    use std::collections::BTreeMap;
+    use super::{CompileOutput, finish_target, unit_params};
+    use crate::commands::plugin_filter::PluginFilter;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::path::PathBuf;
+    use weaft_core::diag::Diagnostic;
     use weaft_core::ir::{Parameter, Project, ProjectInfo, Targets, Unit};
     use weaft_core::params::ParamValue;
     use weaft_core::plugin::{Collection, Plugin, PluginManifest};
+    use weaft_hosts::rules;
 
     fn info(parameters: BTreeMap<String, Parameter>) -> ProjectInfo {
         ProjectInfo {
@@ -245,5 +322,21 @@ mod tests {
         let extra = unit_params(unit, &[("mode".into(), "fast".into())]).unwrap();
         assert_eq!(extra.get("mode"), Some(&string("fast")));
         assert_eq!(extra.get("strictness"), Some(&string("high")));
+    }
+
+    #[test]
+    fn finish_target_filters_plugin_diags_and_keeps_untagged() {
+        let out = CompileOutput {
+            specs: Vec::new(),
+            diags: vec![
+                Diagnostic::warning(&rules::WLC001, "alpha drop").with_plugin(Some("alpha")),
+                Diagnostic::warning(&rules::WLC001, "beta drop").with_plugin(Some("beta")),
+                Diagnostic::warning(&rules::WLC001, "root drop"),
+            ],
+        };
+        let filter = PluginFilter::Only(BTreeSet::from(["alpha".to_owned()]));
+        let (_, diags) = finish_target(out, &filter);
+        let messages: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(messages, vec!["alpha drop", "root drop"]);
     }
 }

@@ -17,6 +17,8 @@ use super::report;
 use std::path::Path;
 use std::process::ExitCode;
 use weaft_core::compile::{self, RenderCtx};
+use weaft_core::lint;
+use weaft_core::params::ParamValues;
 use weaft_core::pipeline::resolve::resolve;
 use weaft_hosts::budget::{Budget, BudgetUnit};
 use weaft_hosts::capability::{Disposition, HostCapabilities};
@@ -54,8 +56,12 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
             if !filter.includes(unit.plugin_name()) {
                 continue;
             }
-            let params = unit_params(unit, &overrides)?;
-            let ctx = RenderCtx::for_unit(unit, host, &params);
+            if unit.plugin_name().is_some()
+                && !lint::unit_hosts(unit).iter().any(|h| h.id == host.id)
+            {
+                continue;
+            }
+            let mut params: Option<ParamValues> = None;
             for artifact in unit.artifacts() {
                 if !artifact.frontmatter.targets.supports(target.id()) {
                     continue;
@@ -66,8 +72,17 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
                 if resolved.disposition == Disposition::Drop {
                     continue;
                 }
+                let resolved_params = match &params {
+                    Some(p) => p,
+                    None => params.insert(unit_params(unit, &overrides)?),
+                };
+                let ctx = RenderCtx::for_unit(unit, host, resolved_params);
                 let body = compile::render(artifact, &ctx)?;
-                print_line(&artifact_label(artifact), &body, resolved.cell.budget, host);
+                let label = match unit.plugin_name() {
+                    Some(plugin) => format!("[{plugin}] {}", artifact_label(artifact)),
+                    None => artifact_label(artifact),
+                };
+                print_line(&label, &body, resolved.cell.budget, host);
             }
         }
         println!();

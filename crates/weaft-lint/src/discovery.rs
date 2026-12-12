@@ -80,8 +80,9 @@ const CURSOR_AGENTS: &str = "https://docs.grok.com/build/agents-window/subagents
 const OPENCODE_RULES: &str = "https://opencode.ai/docs/rules/";
 const OPENCODE_INSTRUCTIONS: &str = "https://opencode.ai/docs/instructions/#claudemd-fallback";
 const OPENCODE_SKILLS: &str = "https://opencode.ai/docs/skills#discovery";
-const OPENCODE_AGENTS: &str = "https://opencode.ai/docs/agents/";
-const AGENT_SKILLS_SPEC: &str = "https://agentskills.io/specification";
+const OPENCODE_AGENTS: &str = "https://opencode.ai/docs/migrate-v1/#agent-files";
+const AGENT_SKILLS_SPEC: &str =
+    "https://agentskills.io/client-implementation/adding-skills-support#where-to-scan";
 const CODEX_AGENTS: &str = "https://learn.chatgpt.com/docs/agent-configuration/agents-md";
 const CHECKED_ON: &str = "2026-12-10";
 const SHARED_SKILL_READERS_CHECKED_ON: &str = "2026-12-11";

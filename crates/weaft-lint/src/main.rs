@@ -19,6 +19,7 @@ mod output;
 mod reference;
 mod rules;
 mod run;
+mod sourcemap;
 mod spec;
 #[cfg(test)]
 mod spec_tests;
@@ -44,6 +45,7 @@ fn main() -> ExitCode {
     let mut args = cli::Args::parse();
     let format = args.format;
     let emitted = args.emitted.take();
+    let sourcemap = args.sourcemap.take();
     let options = run::Options::from(args);
     let result = std::env::current_dir()
         .map_err(|error| {
@@ -51,9 +53,13 @@ fn main() -> ExitCode {
         })
         .and_then(|cwd| match emitted.as_deref() {
             None => run::execute(&options, &cwd),
-            Some([host, directory]) => {
-                run::execute_emitted(&options, &cwd, host, Path::new(directory))
-            },
+            Some([host, directory]) => run::execute_emitted(
+                &options,
+                &cwd,
+                host,
+                Path::new(directory),
+                sourcemap.as_deref(),
+            ),
             Some(_) => unreachable!("clap enforces two values for --emitted"),
         });
 
@@ -107,6 +113,7 @@ fn report_error(format: Format, error: run::ToolError) {
             findings: error.notices,
             files_checked: Vec::new(),
             skipped: Vec::new(),
+            sourcemap: None,
         };
         let notices = output::render(format, &outcome);
         if let Err(error) = io::stdout().lock().write_all(notices.as_bytes()) {

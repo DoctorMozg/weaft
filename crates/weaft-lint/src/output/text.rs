@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use crate::finding::{Finding, Severity};
+use crate::finding::{Finding, Severity, Source};
 use crate::run::Outcome;
 
 /// Render findings followed by a summary of the checked inventory.
@@ -52,9 +52,23 @@ fn write_finding(text: &mut String, finding: &Finding) {
             write!(text, ":{column}").expect("writing text to a String is infallible");
         }
     }
+    write_sources(text, &finding.sources);
     text.push('\n');
     if let Some(help) = &finding.help {
         writeln!(text, "  help: {help}").expect("writing text to a String is infallible");
+    }
+}
+
+/// Source paths are sidecar strings, so escape control characters in the human log.
+fn write_sources(text: &mut String, sources: &[Source]) {
+    if let [first, rest @ ..] = sources {
+        write!(text, " from {}", first.source_path.escape_debug())
+            .expect("writing text to a String is infallible");
+        for source in rest {
+            write!(text, ", {}", source.source_path.escape_debug())
+                .expect("writing text to a String is infallible");
+        }
+        text.push_str(" (relative to the weaft project root)");
     }
 }
 
@@ -86,6 +100,7 @@ mod tests {
             findings: vec![finding],
             files_checked: vec![(path.to_owned(), FileKind::ClaudeSubagent)],
             skipped: Vec::new(),
+            sourcemap: None,
         };
 
         let text = render(&outcome);

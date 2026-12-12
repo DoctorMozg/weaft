@@ -30,6 +30,10 @@ pub struct Args {
     #[arg(long, value_names = ["HOST", "DIR"], num_args = 2, action = clap::ArgAction::Set, conflicts_with = "paths")]
     pub emitted: Option<Vec<OsString>>,
 
+    /// Attribute findings using an explicit compiler sidecar (unstable).
+    #[arg(long, value_name = "FILE", requires = "emitted")]
+    pub sourcemap: Option<PathBuf>,
+
     /// Override the detected repository root.
     #[arg(long, value_name = "DIR")]
     pub root: Option<PathBuf>,

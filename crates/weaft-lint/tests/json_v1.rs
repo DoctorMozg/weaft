@@ -20,7 +20,7 @@ enum Document {
 }
 
 /// Completed scan, including runs that report lint errors.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct Scan {
     version: u32,
@@ -31,7 +31,7 @@ struct Scan {
 }
 
 /// Consumer identity is keyed on `rule`. The `name` is for display only.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct Finding {
     rule: String,
@@ -47,6 +47,16 @@ struct Finding {
     help: Option<String>,
     #[serde(default, deserialize_with = "present")]
     host: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    sources: Option<Vec<Origin>>,
+}
+
+/// A source is identified by its artifact and weaft-project-relative path.
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Origin {
+    artifact: String,
+    source_path: String,
 }
 
 /// Optional fields may be omitted but must hold their declared type when present.
@@ -74,9 +84,8 @@ struct CheckedFile {
     kind: String,
 }
 
-/// Inventory entry reserved for future emitted-mode scans.
-#[expect(dead_code, reason = "emitted-mode entries are reserved in this unit")]
-#[derive(Debug, Deserialize)]
+/// Inventory entry skipped during an emitted-mode scan.
+#[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct SkippedFile {
     path: String,
@@ -89,6 +98,10 @@ struct SkippedFile {
 struct Summary {
     errors: usize,
     warnings: usize,
+    #[serde(default, deserialize_with = "present")]
+    sourcemap: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    sourcemap_stale: Option<usize>,
 }
 
 /// Fatal invocation result.
@@ -138,7 +151,9 @@ fn reads_hand_written_contract_examples() {
         clean.summary,
         Summary {
             errors: 0,
-            warnings: 0
+            warnings: 0,
+            sourcemap: None,
+            sourcemap_stale: None,
         }
     );
 
@@ -209,6 +224,7 @@ fn assert_findings(scan: &Scan) {
             .contains("Fix the YAML frontmatter.")
     );
     assert_eq!(located.host.as_deref(), Some("claude-code"));
+    assert!(located.sources.is_none());
     assert_eq!(notice.rule, "WLF003");
     assert_eq!(notice.name, "config-notice");
     assert_eq!(notice.severity, Severity::Warning);
@@ -218,6 +234,7 @@ fn assert_findings(scan: &Scan) {
         (None, None, &None, &None)
     );
     assert!(notice.message.contains("ignored"));
+    assert!(notice.sources.is_none());
 
     assert_eq!(
         scan.files_checked,
@@ -230,7 +247,9 @@ fn assert_findings(scan: &Scan) {
         scan.summary,
         Summary {
             errors: 1,
-            warnings: 1
+            warnings: 1,
+            sourcemap: None,
+            sourcemap_stale: None,
         }
     );
 }
@@ -307,6 +326,8 @@ fn binary_json_uses_the_final_severity_and_totals_under_strict() {
             Summary {
                 errors: 0,
                 warnings: 1,
+                sourcemap: None,
+                sourcemap_stale: None,
             },
         ),
         (
@@ -316,6 +337,8 @@ fn binary_json_uses_the_final_severity_and_totals_under_strict() {
             Summary {
                 errors: 1,
                 warnings: 0,
+                sourcemap: None,
+                sourcemap_stale: None,
             },
         ),
     ] {
@@ -353,5 +376,73 @@ fn binary_tool_errors_are_one_document_even_after_a_config_notice() {
         let error_key = stdout.find("\"error\"").unwrap();
         let message_key = stdout.find("\"message\"").unwrap();
         assert!(version_key < error_key && error_key < message_key);
+    }
+}
+
+#[test]
+fn emitted_binary_matches_strict_v1_example_and_snapshot() {
+    let tree = Tree::new();
+    tree.git_dir(".");
+    tree.file(
+        "weaft-lint.toml",
+        "version = 1\n[codex]\nproject_doc_max_bytes = 4096\n",
+    );
+    tree.file(
+        "out/codex/AGENTS.md",
+        include_bytes!("fixtures/emitted-sourcemap/codex/AGENTS.md"),
+    );
+    tree.file(
+        "out/codex/.agents/skills/s/SKILL.md",
+        include_bytes!("fixtures/emitted-sourcemap/codex/.agents/skills/s/SKILL.md"),
+    );
+    let map_path = "out/.weaft/codex.sourcemap.json";
+    tree.file(
+        map_path,
+        include_bytes!("fixtures/emitted-sourcemap/.weaft/codex.sourcemap.json"),
+    );
+
+    let output = tree
+        .cmd()
+        .args([
+            "--format",
+            "json",
+            "--emitted",
+            "codex",
+            "out/codex",
+            "--sourcemap",
+            map_path,
+        ])
+        .assert()
+        .code(1);
+    let stdout = &output.get_output().stdout;
+    let expected = scan(include_bytes!("fixtures/json-v1/emitted-sourcemap.json"));
+    assert_eq!(scan(stdout), expected);
+
+    let snapshot = include_str!("snapshots/json_v1__emitted_sourcemap.snap");
+    assert_eq!(scan(snapshot_body(snapshot).as_bytes()), expected);
+    insta::assert_snapshot!("emitted_sourcemap", std::str::from_utf8(stdout).unwrap());
+}
+
+#[test]
+fn emitted_contract_rejects_unknown_source_keys_and_null_fields() {
+    let document = include_str!("fixtures/json-v1/emitted-sourcemap.json");
+    let mut null_sources: serde_json::Value = serde_json::from_str(document).unwrap();
+    null_sources["findings"][0]["sources"] = serde_json::Value::Null;
+    assert!(serde_json::from_value::<Document>(null_sources).is_err());
+
+    for (field, invalid) in [
+        (
+            r#""artifact": "a""#,
+            r#""artifact": "a", "kind": "instruction""#,
+        ),
+        (r#""sourcemap": "used""#, r#""sourcemap": null"#),
+        (r#""sourcemap_stale": 0"#, r#""sourcemap_stale": null"#),
+    ] {
+        let changed = document.replacen(field, invalid, 1);
+        assert_ne!(document, changed);
+        assert!(
+            serde_json::from_str::<Document>(&changed).is_err(),
+            "{changed}"
+        );
     }
 }

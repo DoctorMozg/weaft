@@ -15,7 +15,7 @@ use crate::discovery::{FileKind, infer_hosts};
 use crate::finding::{Finding, Severity};
 use crate::hosts::resolve_host;
 use crate::hosts::rules::{Level, WLB004, WLX005};
-use crate::{config, emitted, frontmatter, rules, walk};
+use crate::{config, emitted, frontmatter, rules, sourcemap, walk};
 
 /// Settings for one invocation.
 pub struct Options {
@@ -51,6 +51,8 @@ pub struct Outcome {
     pub files_checked: Vec<(String, FileKind)>,
     /// Unsupported inputs reported by modes that track skipped paths.
     pub skipped: Vec<(String, &'static str)>,
+    /// Sidecar status and stale count for a completed emitted scan.
+    pub sourcemap: Option<sourcemap::Summary>,
 }
 
 /// Failure that makes a run invalid and exits with code 2.
@@ -247,7 +249,7 @@ fn with_notices(mut error: ToolError, notices: Vec<Finding>) -> ToolError {
 
 /// Discover files and run lint rules.
 pub fn execute(opts: &Options, cwd: &Path) -> Result<Outcome, ToolError> {
-    execute_context(opts, build_context(opts, cwd)?)
+    execute_context(opts, build_context(opts, cwd)?, None)
 }
 
 /// Check one host's compiled output using the configuration of the invoking repository.
@@ -256,19 +258,26 @@ pub fn execute_emitted(
     cwd: &Path,
     host: &OsStr,
     directory: &Path,
+    sidecar: Option<&Path>,
 ) -> Result<Outcome, ToolError> {
     let host_id = host
         .to_str()
         .and_then(resolve_host)
         .ok_or_else(|| ToolError::new(format!("unknown or unavailable emitted host {host:?}")))?;
+    let sidecar = sidecar.map(|path| cwd.join(path));
     execute_context(
         opts,
         build_context_for(opts, cwd, Some((host_id, directory)))?,
+        sidecar.as_deref(),
     )
 }
 
 /// Apply the same rule, sorting and severity pipeline to either inventory.
-fn execute_context(opts: &Options, mut context: Context) -> Result<Outcome, ToolError> {
+fn execute_context(
+    opts: &Options,
+    mut context: Context,
+    sidecar: Option<&Path>,
+) -> Result<Outcome, ToolError> {
     let (mut findings, chain_files) = rules::run(&context, &context.cwd, &opts.paths);
     for pending in
         std::mem::take(&mut context.unreadable_candidates.pending_fallbacks).into_values()
@@ -282,7 +291,6 @@ fn execute_context(opts: &Options, mut context: Context) -> Result<Outcome, Tool
         .iter()
         .any(|finding| finding.rule() == &WLB004 || finding.rule() == &WLX005);
     apply_config(&context, &mut findings);
-    findings.extend(context.config_notices);
 
     let emitted = context.emitted.is_some();
     let skipped = context.emitted.map_or_else(Vec::new, |scope| scope.skipped);
@@ -293,6 +301,7 @@ fn execute_context(opts: &Options, mut context: Context) -> Result<Outcome, Tool
         && !checked_chain
         && !opts.allow_empty
     {
+        findings.extend(context.config_notices);
         sort_findings(&mut findings);
         return Err(ToolError {
             message: format!(
@@ -302,6 +311,8 @@ fn execute_context(opts: &Options, mut context: Context) -> Result<Outcome, Tool
             notices: findings,
         });
     }
+    let sourcemap = emitted.then(|| sourcemap::attach(&context.root, sidecar, &mut findings));
+    findings.extend(context.config_notices);
     if opts.strict {
         escalate_warnings(&mut findings);
     }
@@ -324,6 +335,7 @@ fn execute_context(opts: &Options, mut context: Context) -> Result<Outcome, Tool
         findings,
         files_checked: files_checked.into_iter().collect(),
         skipped,
+        sourcemap,
     })
 }
 

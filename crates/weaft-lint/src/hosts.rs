@@ -9,6 +9,7 @@ pub use weaft_hosts::capability::{Disposition, Tokenizer::Cl100kBase};
 pub use weaft_hosts::kind::ArtifactKind;
 pub use weaft_hosts::rules;
 pub use weaft_hosts::serfmt::SerFormat;
+pub use weaft_hosts::sourcemap::{SourceMap, SourceMapError, fnv1a64_hex};
 
 /// Registered hosts whose input formats are outside this linter's scope.
 pub const NOT_SELECTABLE: &[&str] = &["antigravity"];

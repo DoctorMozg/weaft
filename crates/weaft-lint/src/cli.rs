@@ -1,5 +1,6 @@
 //! Command-line arguments for the standalone linter.
 
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 use clap::{Parser, ValueEnum};
@@ -24,6 +25,10 @@ pub enum Format {
 pub struct Args {
     /// Files or directories to check. With no paths, scan the repository.
     pub paths: Vec<PathBuf>,
+
+    /// Check a compiler output directory using the selected host's emit layout.
+    #[arg(long, value_names = ["HOST", "DIR"], num_args = 2, action = clap::ArgAction::Set, conflicts_with = "paths")]
+    pub emitted: Option<Vec<OsString>>,
 
     /// Override the detected repository root.
     #[arg(long, value_name = "DIR")]

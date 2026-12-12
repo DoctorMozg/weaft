@@ -20,6 +20,10 @@ const CHAIN_HELP: &str = "Assumes a trusted project with project_root_markers = 
     The budget excludes global ~/.codex instructions and separators. \
     weaft build uses a fixed 32 KiB cap and may disagree.";
 
+const EMITTED_CHAIN_HELP: &str = "Sizes the chain from the emitted directory. \
+    The budget excludes global ~/.codex instructions and separators. \
+    weaft build uses a fixed 32 KiB cap and may disagree.";
+
 const LOADER_SOURCE: &str = "https://github.com/openai/codex/blob/ec29bc224d01685e84c0886f2aa2b204bfa5db63/codex-rs/core/src/agents_md.rs";
 
 const CHAIN_SIZE: RuleSpec = RuleSpec {
@@ -136,7 +140,9 @@ impl<'a> Scope<'a> {
             .map(|file| file.abs.as_path())
             .chain(ctx.unreadable_candidates.paths.iter().map(PathBuf::as_path))
             .collect();
-        if inputs.is_empty() {
+        if let Some(scope) = &ctx.emitted {
+            directories.extend(scope.directories.iter().cloned().map(|path| (path, false)));
+        } else if inputs.is_empty() {
             collect_directories(ctx, &ctx.root, &mut directories);
         } else {
             let mut physical_root = None;
@@ -332,7 +338,8 @@ impl Scan<'_> {
         local
             .filter(|file| {
                 self.scope.files.contains(file.path.as_path())
-                    || (file.fallback && self.scope.includes(&file.path))
+                    || ((file.fallback || self.ctx.emitted.is_some())
+                        && self.scope.includes(&file.path))
             })
             .and_then(|file| self.visible_path(&file.path))
     }
@@ -354,11 +361,12 @@ impl Scan<'_> {
         has_checked_file: bool,
         out: &mut Vec<Finding>,
     ) {
-        let directories = chain_directories(directory);
+        let bound = self.ctx.emitted.as_ref().map(|_| self.ctx.root.as_path());
+        let directories = chain_directories(directory, bound);
         for ancestor in &directories {
             self.layers
                 .entry((*ancestor).to_owned())
-                .or_insert_with(|| Layer::read(&ancestor.join(CONFIG)));
+                .or_insert_with(|| Layer::read(&ancestor.join(CONFIG), bound));
         }
         let settings = Effective::for_chain(&directories, &self.layers, &self.ctx.config.codex);
         self.claim_configured_fallbacks(&[directory], settings.fallback_names);
@@ -464,7 +472,7 @@ impl Scan<'_> {
                     error,
                 })?;
         }
-        Ok(anchor.and_then(|path| budget.finding(path)))
+        Ok(anchor.and_then(|path| budget.finding(path, self.ctx.emitted.is_some())))
     }
 
     /// Report each invalid config key once even when several chains use that layer.
@@ -533,20 +541,16 @@ impl DocumentError {
     }
 }
 
-/// Independent of the lint root, use the nearest checkout or just the endpoint.
-fn chain_directories(directory: &Path) -> Vec<&Path> {
-    let Some(root) = directory
-        .ancestors()
-        .find(|ancestor| has_git_marker(ancestor))
-    else {
-        return vec![directory];
-    };
-    let mut directories: Vec<_> = directory
-        .ancestors()
-        .take_while(|ancestor| *ancestor != root)
-        .collect();
-    directories.push(root);
-    directories
+/// Emitted output supplies its own project root. Native chains use the nearest checkout.
+fn chain_directories<'a>(directory: &'a Path, bound: Option<&Path>) -> Vec<&'a Path> {
+    let mut directories = Vec::new();
+    for ancestor in directory.ancestors() {
+        directories.push(ancestor);
+        if bound.map_or_else(|| has_git_marker(ancestor), |root| root == ancestor) {
+            return directories;
+        }
+    }
+    vec![directory]
 }
 
 /// Resolve the installed path without relying on the process working directory.
@@ -573,17 +577,24 @@ struct Layer {
 }
 
 impl Layer {
+    /// Emitted config layers must resolve inside the output root.
+    fn read(path: &Path, bound: Option<&Path>) -> Self {
+        let Some(root) = bound else {
+            return Self::read_file(path);
+        };
+        match path.canonicalize() {
+            Ok(path) if path.starts_with(root) => Self::read_file(&path),
+            Ok(_) => Self::default(),
+            Err(error) => Self::inspect_error(&error),
+        }
+    }
+
     /// Unknown project settings belong to Codex and are ignored here.
-    fn read(path: &Path) -> Self {
+    fn read_file(path: &Path) -> Self {
         match fs::metadata(path) {
             Ok(metadata) if metadata.is_file() => {},
             Ok(_) => return Self::default(),
-            Err(error)
-                if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
-            {
-                return Self::default();
-            },
-            Err(error) => return Self::unreadable("inspect", &error),
+            Err(error) => return Self::inspect_error(&error),
         }
         let bytes = match fs::read(path) {
             Ok(bytes) => bytes,
@@ -594,6 +605,14 @@ impl Layer {
             exists: true,
             settings,
             problems,
+        }
+    }
+
+    fn inspect_error(error: &io::Error) -> Self {
+        if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) {
+            Self::default()
+        } else {
+            Self::unreadable("inspect", error)
         }
     }
 
@@ -708,7 +727,7 @@ impl Budget {
     }
 
     /// Report one finding on the endpoint, with all affected project documents.
-    fn finding(self, path: String) -> Option<Finding> {
+    fn finding(self, path: String, emitted: bool) -> Option<Finding> {
         (!self.lost.is_empty()).then(|| {
             Finding::new(
                 CHAIN_SIZE.rule,
@@ -722,7 +741,11 @@ impl Budget {
                 ),
             )
             .for_host(HOST)
-            .with_help(CHAIN_HELP)
+            .with_help(if emitted {
+                EMITTED_CHAIN_HELP
+            } else {
+                CHAIN_HELP
+            })
         })
     }
 }

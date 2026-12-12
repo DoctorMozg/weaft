@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::Config;
 use crate::discovery::{Entry, FileKind};
+use crate::emitted;
 use crate::finding::Finding;
 use crate::frontmatter::Frontmatter;
 use crate::run::ToolError;
@@ -51,7 +52,7 @@ pub struct CheckedFile {
 pub struct Context {
     /// Normalized working directory used to resolve input paths.
     pub cwd: PathBuf,
-    /// Scan and configuration root.
+    /// Scan root, also the bound for emitted Codex chains.
     pub root: PathBuf,
     /// Selected host IDs.
     pub hosts: BTreeSet<&'static str>,
@@ -61,6 +62,8 @@ pub struct Context {
     pub files: Vec<CheckedFile>,
     /// I/O failures that need the Codex chain's candidate and budget decisions.
     pub unreadable_candidates: UnreadableCandidates,
+    /// Extra inventory for scans using the compiler's output layout.
+    pub emitted: Option<emitted::Scope>,
     /// Configuration resolved from the invocation root.
     pub config: Config,
     /// Warnings emitted while resolving configuration.

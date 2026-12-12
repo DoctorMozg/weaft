@@ -1,13 +1,14 @@
 //! Adapter for the shared host and rule registries.
 
 use weaft_hosts::budget::BudgetUnit;
-use weaft_hosts::capability::{self, Tokenizer};
-use weaft_hosts::kind::ArtifactKind;
+use weaft_hosts::capability::{self, Disposition, KindCapabilities, Tokenizer};
 
 use crate::discovery::FileKind;
 
 pub use weaft_hosts::capability::Tokenizer::Cl100kBase;
+pub use weaft_hosts::kind::ArtifactKind;
 pub use weaft_hosts::rules;
+pub use weaft_hosts::serfmt::SerFormat;
 
 /// Registered hosts whose input formats are outside this linter's scope.
 pub const NOT_SELECTABLE: &[&str] = &["antigravity"];
@@ -31,6 +32,16 @@ pub fn resolve_host(id: &str) -> Option<&'static str> {
         .find_map(|(alias, target)| (*alias == id).then_some(*target));
     let host = capability::by_id(canonical.unwrap_or(id))?;
     (!NOT_SELECTABLE.contains(&host.id)).then_some(host.id)
+}
+
+/// Read the emitted layouts in matrix order, including cells folded into another output.
+pub fn emitted_layouts(host: &str) -> impl Iterator<Item = &'static KindCapabilities> {
+    capability::by_id(host).into_iter().flat_map(|host| {
+        ArtifactKind::all()
+            .iter()
+            .map(|kind| host.kinds.get(*kind))
+            .filter(|cell| cell.disposition != Disposition::Drop)
+    })
 }
 
 /// A token budget and its counting model from one capability cell.

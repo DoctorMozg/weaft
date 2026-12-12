@@ -12,7 +12,7 @@ use weaft_core::ir::Artifact;
 use weaft_core::params::{self, ParamValues};
 use weaft_core::parse;
 use weaft_core::pipeline::map::map_fields;
-use weaft_core::pipeline::resolve::resolve;
+use weaft_core::pipeline::resolve::{Scope, resolve};
 use weaft_hosts::kind::ArtifactKind;
 use weaft_targets::{serialize, target_by_id};
 
@@ -52,7 +52,7 @@ fn compile_artifact(target_id: &str, kind: ArtifactKind, name: &str) -> String {
     let params = defaults(&project);
 
     let artifact = find_artifact(&project, kind, name);
-    let resolved = resolve(artifact, host);
+    let resolved = resolve(artifact, host, Scope::Project);
     let ctx = RenderCtx {
         project: &project.info,
         host,

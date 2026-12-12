@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use weaft_core::diag::{Diagnostic, WeftError};
 use weaft_core::ir::{Project, Unit};
-use weaft_core::pipeline::resolve::{Resolved, resolve};
+use weaft_core::pipeline::resolve::{Resolved, Scope, resolve};
 use weaft_core::{fs, lint};
 use weaft_hosts::budget::{Budget, BudgetSeverity, BudgetUnit};
 use weaft_hosts::capability::{self, Disposition, HostCapabilities};
@@ -388,7 +388,7 @@ fn copy_unit_assets(
         if !skill.frontmatter.targets.supports(target.id()) {
             continue;
         }
-        let resolved = resolve(skill, host);
+        let resolved = resolve(skill, host, Scope::Project);
         // A host that drops the Skill kind emits no SKILL.md, so there is nowhere to put assets.
         if resolved.disposition == Disposition::Drop {
             continue;
@@ -739,7 +739,7 @@ mod asset_path_tests {
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
     use weaft_core::ir::{Artifact, ArtifactMeta, Targets};
-    use weaft_core::pipeline::resolve::resolve;
+    use weaft_core::pipeline::resolve::{Scope, resolve};
     use weaft_hosts::capability;
     use weaft_hosts::kind::ArtifactKind;
 
@@ -761,7 +761,7 @@ mod asset_path_tests {
     #[test]
     fn claude_assets_land_in_the_skill_md_parent_dir() {
         let host = capability::by_id("claude-code").expect("claude-code host");
-        let resolved = resolve(&skill("safe-deleter"), host);
+        let resolved = resolve(&skill("safe-deleter"), host, Scope::Project);
         assert_eq!(
             skill_asset_dir(&resolved, "safe-deleter"),
             Path::new("skills/safe-deleter"),
@@ -775,7 +775,7 @@ mod asset_path_tests {
         // assets must follow into `.agents/skills/<name>/` — not the pre-fix hardcoded
         // `skills/<name>/` that applied claude's layout to every host.
         let host = capability::by_id("codex").expect("codex host");
-        let resolved = resolve(&skill("safe-deleter"), host);
+        let resolved = resolve(&skill("safe-deleter"), host, Scope::Project);
         assert_eq!(
             skill_asset_dir(&resolved, "safe-deleter"),
             Path::new(".agents/skills/safe-deleter"),

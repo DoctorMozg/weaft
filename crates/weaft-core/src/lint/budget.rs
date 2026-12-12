@@ -15,7 +15,7 @@ use crate::compile::{self, RenderCtx};
 use crate::diag::Diagnostic;
 use crate::ir::{Artifact, Project, Unit};
 use crate::params;
-use crate::pipeline::resolve::resolve;
+use crate::pipeline::resolve::{Scope, resolve};
 use weaft_hosts::budget::{Budget, BudgetUnit};
 use weaft_hosts::capability::Disposition;
 use weaft_hosts::rules;
@@ -57,7 +57,7 @@ fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
 
     for artifact in unit.artifacts() {
         for host in super::artifact_hosts(unit, &artifact.frontmatter.targets) {
-            let cell = resolve(artifact, host);
+            let cell = resolve(artifact, host, Scope::Project);
             // A dropped kind emits no file, so it is not a budget concern (disposition gate
             // replaces the v1 `supports_subagents` skip).
             if cell.disposition == Disposition::Drop {

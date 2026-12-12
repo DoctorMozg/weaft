@@ -13,7 +13,7 @@
 
 use crate::diag::Diagnostic;
 use crate::ir::{Artifact, Project, Targets, Unit};
-use crate::pipeline::resolve::resolve;
+use crate::pipeline::resolve::{Scope, resolve};
 use weaft_hosts::capability::{self, Disposition};
 use weaft_hosts::rules;
 
@@ -37,7 +37,7 @@ fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
     // (present artifact, targeted host) pair whose resolved cell is `Drop`.
     for artifact in unit.artifacts() {
         for host in super::artifact_hosts(unit, &artifact.frontmatter.targets) {
-            if resolve(artifact, host).disposition == Disposition::Drop {
+            if resolve(artifact, host, Scope::Project).disposition == Disposition::Drop {
                 out.push(drop_warning(artifact, host.id));
             }
         }

@@ -166,7 +166,7 @@ mod new_backend_tests {
     use std::path::{Path, PathBuf};
     use weaft_core::ir::{Artifact, ArtifactMeta, Targets};
     use weaft_core::pipeline::map::map_fields;
-    use weaft_core::pipeline::resolve::resolve;
+    use weaft_core::pipeline::resolve::{Scope, resolve};
     use weaft_hosts::capability;
     use weaft_hosts::kind::ArtifactKind;
 
@@ -196,7 +196,7 @@ mod new_backend_tests {
         let backend = target_by_id(id)
             .unwrap_or_else(|| panic!("target_by_id({id:?}) must resolve to a backend"));
         let host = backend.capabilities();
-        let resolved = resolve(art, host);
+        let resolved = resolve(art, host, Scope::Project);
         let mapped = map_fields(&resolved, art, backend.field_transforms());
         let framed = frame(resolved.cell.format, &mapped, &art.body);
         backend.emit_artifact(&resolved, &art.frontmatter.name, framed)

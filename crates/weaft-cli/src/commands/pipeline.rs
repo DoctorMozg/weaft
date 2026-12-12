@@ -12,7 +12,7 @@ use weaft_core::lint;
 use weaft_core::params::{self, ParamValues};
 use weaft_core::pipeline::emit::EmittedSpec;
 use weaft_core::pipeline::map::map_fields;
-use weaft_core::pipeline::resolve::resolve;
+use weaft_core::pipeline::resolve::{Scope, resolve};
 use weaft_hosts::budget::Budget;
 use weaft_hosts::capability::Disposition;
 use weaft_hosts::rules::{self, Rule};
@@ -137,7 +137,7 @@ fn compile_unit(
         if !artifact.frontmatter.targets.supports(target.id()) {
             continue;
         }
-        let resolved = resolve(artifact, host);
+        let resolved = resolve(artifact, host, Scope::Project);
         if resolved.disposition == Disposition::Drop {
             acc.diags
                 .push(drop_warning(artifact, host.id).with_plugin(unit.plugin_name()));

@@ -19,7 +19,7 @@ use std::process::ExitCode;
 use weaft_core::compile::{self, RenderCtx};
 use weaft_core::lint;
 use weaft_core::params::ParamValues;
-use weaft_core::pipeline::resolve::resolve;
+use weaft_core::pipeline::resolve::{Scope, resolve};
 use weaft_hosts::budget::{Budget, BudgetUnit};
 use weaft_hosts::capability::{Disposition, HostCapabilities};
 use weaft_hosts::tokens;
@@ -68,7 +68,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
                 }
                 // Gate on the disposition resolver, not a host-wide bool: only report budgets
                 // for artifacts the host actually emits (a dropped kind produces no file).
-                let resolved = resolve(artifact, host);
+                let resolved = resolve(artifact, host, Scope::Project);
                 if resolved.disposition == Disposition::Drop {
                     continue;
                 }

@@ -178,7 +178,7 @@ fn get_in_mapping(value: &Value, key: &str) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use crate::ir::{Artifact, ArtifactMeta};
-    use crate::pipeline::resolve::resolve;
+    use crate::pipeline::resolve::{Scope, resolve};
     use serde_yaml_ng::Value;
     use std::path::PathBuf;
     use weaft_hosts::capability::{self, HostCapabilities};
@@ -274,7 +274,7 @@ is_background: false
         // absent. `model` must likewise come from the same override block.
         let claude = host("claude-code");
         let art = artifact_from(ArtifactKind::Skill, SAFE_DELETER_FM, "# body\n");
-        let resolved = resolve(&art, claude);
+        let resolved = resolve(&art, claude, Scope::Project);
 
         let mapped = map_fields(&resolved, &art, &NoTransforms);
 
@@ -315,7 +315,7 @@ is_background: false
         // targets.cursor.globs.
         let cursor = host("cursor");
         let art = artifact_from(ArtifactKind::Skill, SAFE_DELETER_FM, "# body\n");
-        let resolved = resolve(&art, cursor);
+        let resolved = resolve(&art, cursor, Scope::Project);
 
         let mapped = map_fields(&resolved, &art, &NoTransforms);
 
@@ -358,7 +358,7 @@ is_background: false
             CODE_REVIEWER_FM,
             "You review code.\n",
         );
-        let resolved = resolve(&art, claude);
+        let resolved = resolve(&art, claude, Scope::Project);
 
         let mapped = map_fields(&resolved, &art, &NoTransforms);
 
@@ -382,7 +382,11 @@ is_background: false
     /// Map a claude-code subagent built from `fm`, for the ADR-0015 flag-source tests.
     fn map_claude_subagent(fm: &str) -> MappedFields {
         let art = artifact_from(ArtifactKind::Subagent, fm, "You review code.\n");
-        map_fields(&resolve(&art, host("claude-code")), &art, &NoTransforms)
+        map_fields(
+            &resolve(&art, host("claude-code"), Scope::Project),
+            &art,
+            &NoTransforms,
+        )
     }
 
     /// Subagent frontmatter with the given raw YAML lines appended after `name`/`description`.
@@ -459,7 +463,7 @@ is_background: false
         // emitted as name, description, allowed-tools, model — in that order.
         let claude = host("claude-code");
         let art = artifact_from(ArtifactKind::Skill, SAFE_DELETER_FM, "# body\n");
-        let resolved = resolve(&art, claude);
+        let resolved = resolve(&art, claude, Scope::Project);
 
         let mapped = map_fields(&resolved, &art, &NoTransforms);
 
@@ -476,7 +480,7 @@ is_background: false
         // it produces exactly the same ordered (key, value) pairs as the field-map dictates.
         let claude = host("claude-code");
         let art = artifact_from(ArtifactKind::Skill, SAFE_DELETER_FM, "# body\n");
-        let resolved = resolve(&art, claude);
+        let resolved = resolve(&art, claude, Scope::Project);
 
         let mapped = map_fields(&resolved, &art, &NoTransforms);
 
@@ -544,7 +548,7 @@ is_background: false
             "settings",
             settings_singleton_value(),
         );
-        let resolved = resolve(&art, claude);
+        let resolved = resolve(&art, claude, Scope::Project);
 
         let mapped = map_fields(&resolved, &art, &NoTransforms);
 
@@ -581,7 +585,7 @@ is_background: false
             serde_yaml_ng::from_str("command: npx\nargs:\n  - \"-y\"\n  - server-filesystem\n")
                 .expect("mcp server fixture must be valid YAML");
         let art = Artifact::from_singleton(ArtifactKind::McpServer, "fs", value);
-        let resolved = resolve(&art, claude);
+        let resolved = resolve(&art, claude, Scope::Project);
 
         let mapped = map_fields(&resolved, &art, &NoTransforms);
 
@@ -613,7 +617,7 @@ is_background: false
             CODE_REVIEWER_FM,
             "You review code.\n",
         );
-        let resolved = resolve(&art, codex);
+        let resolved = resolve(&art, codex, Scope::Project);
 
         let mapped = map_fields(&resolved, &art, &OnlyDeveloperInstructions);
 

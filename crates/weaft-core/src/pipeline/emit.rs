@@ -45,7 +45,7 @@ pub struct EmittedSpec {
 /// in `weaft-cli`'s `merge_and_check`).
 #[must_use]
 pub fn emit(resolved: &Resolved, name: &str, framed: String) -> EmittedSpec {
-    let layout = resolved.cell.layout;
+    let layout = resolved.layout;
     EmittedSpec {
         relative_path: PathBuf::from(layout.path_template.replace("{name}", name)),
         contents: framed,
@@ -61,7 +61,7 @@ pub fn emit(resolved: &Resolved, name: &str, framed: String) -> EmittedSpec {
 mod tests {
     use super::{EmittedSpec, emit};
     use crate::ir::{Artifact, ArtifactMeta, Targets};
-    use crate::pipeline::resolve::{Resolved, resolve};
+    use crate::pipeline::resolve::{Resolved, Scope, resolve};
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
     use weaft_hosts::capability;
@@ -91,7 +91,7 @@ mod tests {
         // substituting `{name}` into the cell's `path_template` — no hardcoded `format!`.
         let host = capability::by_id("claude-code").expect("claude-code host must exist");
         let art = artifact(ArtifactKind::Skill, "demo");
-        let resolved: Resolved = resolve(&art, host);
+        let resolved: Resolved = resolve(&art, host, Scope::Project);
 
         let spec: EmittedSpec = emit(&resolved, &art.frontmatter.name, "framed".to_string());
 
@@ -116,7 +116,7 @@ mod tests {
         // and merge=true (multiple artifacts concatenate into that one file downstream).
         let host = capability::by_id("agents-md").expect("agents-md host must exist");
         let art = artifact(ArtifactKind::Skill, "demo");
-        let resolved = resolve(&art, host);
+        let resolved = resolve(&art, host, Scope::Project);
 
         let spec = emit(&resolved, &art.frontmatter.name, "section body".to_string());
 
@@ -140,8 +140,8 @@ mod tests {
 
         let alpha = artifact(ArtifactKind::Skill, "alpha-skill");
         let beta = artifact(ArtifactKind::Skill, "beta-skill");
-        let r_alpha = resolve(&alpha, host);
-        let r_beta = resolve(&beta, host);
+        let r_alpha = resolve(&alpha, host, Scope::Project);
+        let r_beta = resolve(&beta, host, Scope::Project);
 
         let s_alpha = emit(&r_alpha, &alpha.frontmatter.name, "a".to_string());
         let s_beta = emit(&r_beta, &beta.frontmatter.name, "b".to_string());
@@ -171,7 +171,7 @@ mod tests {
         // Subagent named "code-reviewer" emits to `agents/code-reviewer.md`, merge=false.
         let host = capability::by_id("claude-code").expect("claude-code host must exist");
         let art = artifact(ArtifactKind::Subagent, "code-reviewer");
-        let resolved = resolve(&art, host);
+        let resolved = resolve(&art, host, Scope::Project);
 
         let spec = emit(&resolved, &art.frontmatter.name, "body".to_string());
 

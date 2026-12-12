@@ -21,8 +21,29 @@
 #[cfg(test)]
 use crate::diag::WeftError;
 use crate::ir::Artifact;
-use weaft_hosts::capability::{Disposition, HostCapabilities, KindCapabilities};
+use weaft_hosts::capability::{Disposition, HostCapabilities, KindCapabilities, Layout};
 use weaft_hosts::kind::ArtifactKind;
+
+/// Resolution scope: flat project layout or (from M15) a collection plugin package.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    Project,
+}
+
+/// Where an artifact lands on a host after resolving its kind and scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placement {
+    /// Emitted at the host's project-scope layout.
+    Project,
+    /// Emitted inside a plugin package.
+    Package,
+    /// Consumed by a code-plugin generator rather than written as a standalone file.
+    Inline,
+    /// Dropped because the host cannot represent the kind.
+    Drop,
+    /// Dropped while the host's plugin API is pending release.
+    Pending,
+}
 
 /// The outcome of resolving one `(artifact, host)` pair, consumed by the render/map/emit
 /// stages.
@@ -44,34 +65,54 @@ pub struct Resolved<'a> {
     /// The id of the host this was resolved against (e.g. `"claude-code"`). The `map` stage
     /// needs it to read `FieldSource::TargetOverride` blocks via `Targets::override_for`.
     pub host_id: &'static str,
+    /// Resolved emission placement for this artifact on this host and scope.
+    pub placement: Placement,
+    /// Layout governing the emitted path and merge behavior.
+    pub layout: Layout,
 }
 
-/// Resolve one `(artifact, host)` pair into a [`Resolved`], assuming a well-formed matrix.
+/// Resolve one `(artifact, host, scope)` triple into a [`Resolved`], assuming a well-formed matrix.
 ///
 /// For `Native`/`Drop` the effective kind is the artifact's own kind and the resolved cell is
 /// that kind's cell. For `Fold { into }` the effective kind becomes `into` and the resolved
 /// cell is the fold *target* cell. This is the infallible happy path; the termination invariant
 /// is checked only by `resolve_checked`.
 #[must_use]
-pub fn resolve<'a>(artifact: &Artifact, host: &'a HostCapabilities) -> Resolved<'a> {
+pub fn resolve<'a>(artifact: &Artifact, host: &'a HostCapabilities, scope: Scope) -> Resolved<'a> {
+    let Scope::Project = scope;
     let cell = host.kinds.get(artifact.kind);
     match cell.disposition {
-        Disposition::Native | Disposition::Drop => Resolved {
+        Disposition::Native => Resolved {
             effective_kind: artifact.kind,
             disposition: cell.disposition,
             cell,
             host_id: host.id,
+            placement: Placement::Project,
+            layout: cell.layout,
         },
-        Disposition::Fold { into } => Resolved {
-            effective_kind: into,
+        Disposition::Drop => Resolved {
+            effective_kind: artifact.kind,
             disposition: cell.disposition,
-            cell: host.kinds.get(into),
+            cell,
             host_id: host.id,
+            placement: Placement::Drop,
+            layout: cell.layout,
+        },
+        Disposition::Fold { into } => {
+            let target = host.kinds.get(into);
+            Resolved {
+                effective_kind: into,
+                disposition: cell.disposition,
+                cell: target,
+                host_id: host.id,
+                placement: Placement::Project,
+                layout: target.layout,
+            }
         },
     }
 }
 
-/// Resolve one `(artifact, host)` pair, additionally enforcing the ≤1-hop fold termination
+/// Resolve one `(artifact, host, scope)` triple, additionally enforcing the ≤1-hop fold termination
 /// invariant (C-SUPPORT-DISPOSITION): a fold target must itself be `Native`, never another
 /// fold (or a drop). The matrix tests guard this statically; this is the defensive runtime
 /// guard for a matrix-authoring slip, returning a hard [`WeftError`] rather than chasing the
@@ -80,6 +121,7 @@ pub fn resolve<'a>(artifact: &Artifact, host: &'a HostCapabilities) -> Resolved<
 pub fn resolve_checked<'a>(
     artifact: &Artifact,
     host: &'a HostCapabilities,
+    scope: Scope,
 ) -> Result<Resolved<'a>, WeftError> {
     let source_cell = host.kinds.get(artifact.kind);
     if let Disposition::Fold { into } = source_cell.disposition {
@@ -92,7 +134,7 @@ pub fn resolve_checked<'a>(
             });
         }
     }
-    Ok(resolve(artifact, host))
+    Ok(resolve(artifact, host, scope))
 }
 
 #[cfg(test)]
@@ -109,7 +151,7 @@ mod tests {
 
     // The pure happy path returns `Resolved` directly; the checked path enforces the ≤1-hop fold
     // termination invariant and returns a `WeftError` when a fold target itself folds.
-    use crate::pipeline::resolve::{Resolved, resolve, resolve_checked};
+    use crate::pipeline::resolve::{Placement, Resolved, Scope, resolve, resolve_checked};
 
     /// A bare file-backed artifact of `kind` named `name`, no targets/fields. The `map` stage is
     /// what reads fields; `resolve` is a pure function of `(artifact.kind, host)`, so the
@@ -189,7 +231,7 @@ mod tests {
         let claude = capability::by_id("claude-code").expect("claude-code host must exist");
         let art = artifact(ArtifactKind::Subagent, "code-reviewer");
 
-        let resolved: Resolved = resolve(&art, claude);
+        let resolved: Resolved = resolve(&art, claude, Scope::Project);
 
         assert_eq!(
             resolved.disposition,
@@ -213,7 +255,7 @@ mod tests {
         let agents_md = capability::by_id("agents-md").expect("agents-md host must exist");
         let art = artifact(ArtifactKind::Subagent, "code-reviewer");
 
-        let resolved = resolve(&art, agents_md);
+        let resolved = resolve(&art, agents_md, Scope::Project);
 
         assert_eq!(
             resolved.disposition,
@@ -229,7 +271,7 @@ mod tests {
         let claude = capability::by_id("claude-code").expect("claude-code host must exist");
         let art = artifact(ArtifactKind::Settings, "settings");
 
-        let resolved = resolve(&art, claude);
+        let resolved = resolve(&art, claude, Scope::Project);
 
         assert_eq!(
             resolved.disposition,
@@ -255,7 +297,7 @@ mod tests {
         );
         let art = artifact(ArtifactKind::Instruction, "house-rules");
 
-        let resolved = resolve(&art, &folded);
+        let resolved = resolve(&art, &folded, Scope::Project);
 
         assert_eq!(
             resolved.effective_kind,
@@ -289,7 +331,7 @@ mod tests {
         );
         let art = artifact(ArtifactKind::Instruction, "house-rules");
 
-        let result = resolve_checked(&art, &two_hop);
+        let result = resolve_checked(&art, &two_hop, Scope::Project);
 
         assert!(
             result.is_err(),
@@ -312,9 +354,26 @@ mod tests {
         );
         let art = artifact(ArtifactKind::Instruction, "house-rules");
 
-        let checked = resolve_checked(&art, &folded)
+        let checked = resolve_checked(&art, &folded, Scope::Project)
             .expect("a well-formed single-hop fold must pass the termination guard");
         assert_eq!(checked.effective_kind, ArtifactKind::Skill);
         assert_eq!(checked.cell.kind, ArtifactKind::Skill);
+    }
+
+    #[test]
+    fn resolve_project_scope_unchanged() {
+        for host in capability::all() {
+            for kind in ArtifactKind::all() {
+                let art = artifact(*kind, "demo");
+                let resolved = resolve(&art, host, Scope::Project);
+                assert_eq!(resolved.layout, resolved.cell.layout);
+                match resolved.disposition {
+                    Disposition::Drop => assert_eq!(resolved.placement, Placement::Drop),
+                    Disposition::Native | Disposition::Fold { .. } => {
+                        assert_eq!(resolved.placement, Placement::Project);
+                    },
+                }
+            }
+        }
     }
 }

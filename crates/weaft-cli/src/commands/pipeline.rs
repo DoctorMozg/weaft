@@ -14,6 +14,7 @@ use weaft_core::params::{self, ParamValues};
 use weaft_core::pipeline::emit::{EmittedSpec, output_path};
 use weaft_core::pipeline::map::map_fields;
 use weaft_core::pipeline::resolve::{Placement, Resolved, Scope, resolve};
+use weaft_core::plugin::diags;
 use weaft_hosts::budget::Budget;
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::{self, Rule};
@@ -31,7 +32,12 @@ pub(crate) struct TaggedSpec {
 /// Rules emitted by [`compile_target`] that `weaft lint` already owns through its core passes
 /// (`lint/targets.rs`), so lint drops the compile copies from [`finish_target`] instead of
 /// double-reporting them (plan "Diagnostic ownership", alignment A4).
-pub(crate) const COMPILE_OWNED: &[&Rule] = &[&rules::WLC001];
+pub(crate) const COMPILE_OWNED: &[&Rule] = &[
+    &rules::WLC001,
+    &rules::WLP001,
+    &rules::WLP004,
+    &rules::WLP014,
+];
 
 /// What one compile needs besides the target: the project, parsed `--param` overrides, whether
 /// `--target` was passed explicitly, and the active `--plugin` filter.
@@ -161,14 +167,11 @@ fn compile_unit(
         {
             plan_skill_assets(&resolved, &artifact.frontmatter.name, &unit_assets, acc);
         }
-        match resolved.placement {
-            Placement::Drop => {
-                acc.diags
-                    .push(drop_warning(artifact, host.id).with_plugin(unit.plugin_name()));
-                continue;
-            },
-            Placement::Pending | Placement::Inline => continue,
-            Placement::Project | Placement::Package => {},
+        if let Some(diag) = placement_warning(unit, artifact, host, &resolved)? {
+            acc.diags.push(diag);
+        }
+        if !resolved.writes_file() {
+            continue;
         }
         if !included && !resolved.layout.merge {
             continue;
@@ -194,6 +197,40 @@ fn compile_unit(
         });
     }
     Ok(())
+}
+
+fn placement_warning(
+    unit: Unit<'_>,
+    artifact: &Artifact,
+    host: &weaft_hosts::capability::HostCapabilities,
+    resolved: &Resolved<'_>,
+) -> miette::Result<Option<Diagnostic>> {
+    let diag = match resolved.placement {
+        Placement::Drop => Some(drop_warning(artifact, host.id).with_plugin(unit.plugin_name())),
+        Placement::Pending => Some(diags::opencode_pending(artifact, unit.plugin_name())),
+        Placement::Inline if artifact.kind == ArtifactKind::Skill => {
+            if let Some(plugin) = unit.plugin_name() {
+                if fs::list_assets(unit.source_dir())?.is_empty() {
+                    None
+                } else {
+                    Some(diags::inline_assets(artifact, host.id, plugin))
+                }
+            } else {
+                None
+            }
+        },
+        Placement::Project if unit.project.is_collection() && host.package.is_some() => {
+            let path = output_path(resolved, &artifact.frontmatter.name);
+            Some(diags::outside_package(
+                artifact,
+                host.id,
+                &path,
+                unit.plugin_name(),
+            ))
+        },
+        Placement::Project | Placement::Package | Placement::Inline => None,
+    };
+    Ok(diag)
 }
 
 fn plan_skill_assets(

@@ -12,9 +12,13 @@
 //! check is *not* here — it needs the merged bytes, so it lives in `weaft-cli/merge_and_check`.
 
 use crate::diag::Diagnostic;
+use crate::fs;
 use crate::ir::{Artifact, Project, Targets, Unit};
-use crate::pipeline::resolve::{Scope, resolve};
-use weaft_hosts::capability::{self, Disposition};
+use crate::pipeline::emit::output_path;
+use crate::pipeline::resolve::{Placement, Scope, resolve};
+use crate::plugin::diags;
+use weaft_hosts::capability::{self, HostCapabilities};
+use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules;
 
 pub fn check(project: &Project) -> Vec<Diagnostic> {
@@ -33,13 +37,11 @@ fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
         check_ids(&artifact.frontmatter.targets, Some(artifact), &mut out);
     }
 
-    // Disposition-driven drop warning, scoped to present artifacts: one warning per
-    // (present artifact, targeted host) pair whose resolved cell is `Drop`.
+    // Placement-driven warnings (drops, opencode pending, outside-package, inline-assets),
+    // scoped to present artifacts.
     for artifact in unit.artifacts() {
         for host in super::artifact_hosts(unit, &artifact.frontmatter.targets) {
-            if resolve(artifact, host, Scope::Project).disposition == Disposition::Drop {
-                out.push(drop_warning(artifact, host.id));
-            }
+            out.extend(placement_warnings(unit, artifact, host));
         }
     }
 
@@ -70,7 +72,42 @@ fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
     out
 }
 
-/// Share the disposition rule with build so both commands identify drops the same way.
+/// Placement warnings for one `(unit, artifact, host)` triple: drops, pending opencode cells,
+/// project-scope files written outside a host's packages, and inlined skills with `assets/`.
+fn placement_warnings(
+    unit: Unit<'_>,
+    artifact: &Artifact,
+    host: &HostCapabilities,
+) -> Vec<Diagnostic> {
+    let resolved = resolve(artifact, host, Scope::for_unit(unit));
+    match resolved.placement {
+        Placement::Drop => vec![drop_warning(artifact, host.id).with_plugin(unit.plugin_name())],
+        Placement::Pending => vec![diags::opencode_pending(artifact, unit.plugin_name())],
+        Placement::Project if unit.project.is_collection() && host.package.is_some() => {
+            let path = output_path(&resolved, &artifact.frontmatter.name);
+            vec![diags::outside_package(
+                artifact,
+                host.id,
+                &path,
+                unit.plugin_name(),
+            )]
+        },
+        Placement::Inline if artifact.kind == ArtifactKind::Skill => {
+            let Some(plugin) = unit.plugin_name() else {
+                return Vec::new();
+            };
+            let has_assets = fs::list_assets(unit.source_dir()).is_ok_and(|a| !a.is_empty());
+            if has_assets {
+                vec![diags::inline_assets(artifact, host.id, plugin)]
+            } else {
+                Vec::new()
+            }
+        },
+        Placement::Project | Placement::Package | Placement::Inline => Vec::new(),
+    }
+}
+
+/// Share the placement rule with build so both commands identify drops the same way.
 fn drop_warning(artifact: &Artifact, host_id: &str) -> Diagnostic {
     Diagnostic::warning(
         &rules::WLC001,
@@ -589,5 +626,46 @@ mod empty_intersection_tests {
             diags.iter().all(|d| d.rule() != &rules::WLC002),
             "an artifact with an empty `supported` list must not warn; got: {diags:?}",
         );
+    }
+}
+
+#[cfg(test)]
+mod placement_warning_tests {
+    use super::placement_warnings;
+    use crate::plugin::test_support::Tree;
+    use weaft_hosts::capability::{self, KindCapabilitiesTable, PluginCell};
+    use weaft_hosts::kind::ArtifactKind;
+    use weaft_hosts::rules;
+
+    #[test]
+    fn lint_inline_assets_forced_on() {
+        let mut inline_opencode = capability::OPENCODE.clone();
+        let mut cells = inline_opencode.kinds.0;
+        cells[ArtifactKind::Skill.index()].plugin = PluginCell::INLINE;
+        inline_opencode.kinds = KindCapabilitiesTable(cells);
+
+        let with_assets = Tree::collection("inline-assets-yes", "");
+        with_assets
+            .prose("plugins/alpha/skills/s/SKILL.md")
+            .file("plugins/alpha/assets/n.txt", "note\n");
+        let project = with_assets.load().unwrap();
+        let unit = project.units()[1];
+        let skill = &unit.artifacts()[0];
+
+        let diags = placement_warnings(unit, skill, &inline_opencode);
+        assert_eq!(diags.len(), 1, "{diags:?}");
+        assert_eq!(diags[0].rule(), &rules::WLP014);
+        assert_eq!(diags[0].plugin.as_deref(), Some("alpha"));
+        assert!(diags[0].message.contains("skill `s`"), "{diags:?}");
+        assert!(diags[0].message.contains("opencode"), "{diags:?}");
+
+        let without_assets = Tree::collection("inline-assets-no", "");
+        without_assets.prose("plugins/alpha/skills/s/SKILL.md");
+        let project = without_assets.load().unwrap();
+        let unit = project.units()[1];
+        let skill = &unit.artifacts()[0];
+
+        let diags = placement_warnings(unit, skill, &inline_opencode);
+        assert!(diags.is_empty(), "{diags:?}");
     }
 }

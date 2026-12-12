@@ -617,3 +617,59 @@ fn tokens_skips_unwritten() {
         "pending opencode artifacts must not appear in tokens; got:\n{opencode_section}"
     );
 }
+
+#[test]
+fn outside_package_and_pending_warnings_build_and_lint() {
+    let fx = Fixture::new("placement-warns", &["claude-code", "codex", "opencode"])
+        .manifest_extra("settings:\n  permissions:\n    defaultMode: acceptEdits\n")
+        .instruction("alpha", "i", "Rules.\n")
+        .skill("alpha", "s", "Skill.\n")
+        .agent("alpha", "r", "Agent.\n");
+
+    let expected_outside = [
+        ("[alpha]", "instruction `i`", "`claude-code`"),
+        (
+            "settings `settings` from weaft.yaml",
+            "`claude-code`",
+            "`.claude/settings.json`",
+        ),
+        ("[alpha]", "instruction `i`", "`codex`"),
+        ("[alpha]", "subagent `r`", "`.codex/agents/r.toml`"),
+    ];
+    for sub in ["build", "lint"] {
+        let out = fx.cmd(sub).output().unwrap();
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(out.status.success(), "{sub} failed:\n{stderr}");
+
+        let outside: Vec<&str> = stderr
+            .lines()
+            .filter(|l| l.starts_with("warning[WLP001 outside-package]:"))
+            .collect();
+        let pending: Vec<&str> = stderr
+            .lines()
+            .filter(|l| l.starts_with("warning[WLP004 opencode-pending]:"))
+            .collect();
+        assert_eq!(outside.len(), 4, "{sub}:\n{outside:#?}\nfull:\n{stderr}");
+        for (a, b, c) in expected_outside {
+            assert_eq!(
+                outside
+                    .iter()
+                    .filter(|l| l.contains(a) && l.contains(b) && l.contains(c))
+                    .count(),
+                1,
+                "{sub} missing ({a}, {b}, {c}):\n{outside:#?}"
+            );
+        }
+        assert_eq!(pending.len(), 2, "{sub}:\n{pending:#?}\nfull:\n{stderr}");
+        for needle in ["skill `s`", "subagent `r`"] {
+            assert_eq!(
+                pending
+                    .iter()
+                    .filter(|l| l.contains("[alpha]") && l.contains(needle))
+                    .count(),
+                1,
+                "{sub} missing pending {needle}:\n{pending:#?}"
+            );
+        }
+    }
+}

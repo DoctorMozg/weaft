@@ -3,11 +3,12 @@
 use super::{FieldPosition, artifact_hosts, authored_position, is_set, known_fields};
 use crate::diag::Diagnostic;
 use crate::ir::{Artifact, Project, Unit};
+use crate::pipeline::resolve::{Placement, Scope, resolve};
 use serde_yaml_ng::Value;
 use std::collections::BTreeSet;
 use weaft_hosts::capability::{
-    CLAUDE_CODE, CLAUDE_NON_WRITING_TOOLS, CLAUDE_WRITE_TOOLS, Disposition, FieldSource,
-    HostCapabilities, KindCapabilities,
+    CLAUDE_CODE, CLAUDE_NON_WRITING_TOOLS, CLAUDE_WRITE_TOOLS, FieldSource, HostCapabilities,
+    KindCapabilities,
 };
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::{WLC003, WLC004};
@@ -21,20 +22,23 @@ pub(super) fn check(project: &Project) -> Vec<Diagnostic> {
 /// The pass for one unit; [`super::per_unit`] tags each finding with the unit's plugin.
 fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
     let mut findings = Vec::new();
+    let scope = Scope::for_unit(unit);
     for artifact in unit.artifacts() {
         let known = known_fields(artifact.kind);
         if known.is_empty() {
             continue;
         }
         for host in artifact_hosts(unit, &artifact.frontmatter.targets) {
-            let cell = host.kinds.get(artifact.kind);
-            if cell.disposition != Disposition::Native
-                || cell.layout.merge
-                || cell.format == SerFormat::Json
+            let resolved = resolve(artifact, host, scope);
+            if !matches!(
+                resolved.placement,
+                Placement::Project | Placement::Package | Placement::Inline
+            ) || resolved.layout.merge
+                || resolved.cell.format == SerFormat::Json
             {
                 continue;
             }
-            check_host_fields(artifact, host, &known, &mut findings);
+            check_host_fields(artifact, host, resolved.cell, &known, &mut findings);
             if host.id == CLAUDE_CODE.id && artifact.kind == ArtifactKind::Subagent {
                 check_claude_readonly(artifact, &mut findings);
             }
@@ -47,10 +51,10 @@ fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
 fn check_host_fields(
     artifact: &Artifact,
     host: &HostCapabilities,
+    cell: &KindCapabilities,
     known: &BTreeSet<&str>,
     findings: &mut Vec<Diagnostic>,
 ) {
-    let cell = host.kinds.get(artifact.kind);
     let top_level = artifact
         .frontmatter
         .fields
@@ -621,5 +625,31 @@ mod tests {
             .collect();
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].plugin.as_deref(), Some("alpha"));
+    }
+
+    #[test]
+    fn tools_not_enforced_plugin_subagent() {
+        use crate::plugin::test_support::{collection_project, prose};
+        let agent = prose(Subagent, "rev", "tools: [Read]\n", "Review.");
+        let mut project = collection_project(
+            std::path::Path::new("/tmp/represented-plugin-subagent"),
+            &[("alpha", vec![agent])],
+        );
+        project.info.targets.supported = vec!["codex".into(), "opencode".into()];
+        for plugin in &mut project.collection.as_mut().unwrap().plugins {
+            plugin.info.targets.supported = vec!["codex".into(), "opencode".into()];
+        }
+        let found: Vec<Diagnostic> = super::check(&project)
+            .into_iter()
+            .filter(|d| d.rule() == &WLC003)
+            .collect();
+        assert_eq!(
+            found.len(),
+            1,
+            "only codex Project warns; opencode Pending skips: {found:?}"
+        );
+        assert_eq!(found[0].plugin.as_deref(), Some("alpha"));
+        assert!(found[0].message.contains("codex"), "{found:?}");
+        assert!(!found[0].message.contains("opencode"), "{found:?}");
     }
 }

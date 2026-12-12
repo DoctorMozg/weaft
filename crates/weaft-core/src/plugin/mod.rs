@@ -13,6 +13,7 @@ pub fn package_root(plugin: &str) -> PathBuf {
     PathBuf::from("plugins").join(plugin)
 }
 
+pub mod diags;
 pub mod discover;
 mod merge;
 

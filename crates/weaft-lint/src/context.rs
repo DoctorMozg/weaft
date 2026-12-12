@@ -13,10 +13,6 @@ pub struct CheckedFile {
     /// Root-relative path with slash separators.
     pub rel: String,
     /// Absolute installed path, including a symlink's own name.
-    #[expect(
-        dead_code,
-        reason = "rules will use the absolute path for related files"
-    )]
     pub abs: PathBuf,
     /// Kind reported for this file.
     pub kind: FileKind,

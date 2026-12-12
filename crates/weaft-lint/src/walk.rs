@@ -372,7 +372,7 @@ fn checkout_boundary<'a>(root: &Path, start: &'a Path) -> Result<Option<&'a Path
 }
 
 /// Recognize an external markerless host tree only when its path names a discovery layout.
-fn markerless_host_root(start: &Path) -> Option<&Path> {
+pub(crate) fn markerless_host_root(start: &Path) -> Option<&Path> {
     if start.file_name().is_some_and(is_host_dir) {
         return start.parent();
     }
@@ -507,7 +507,7 @@ fn strip_verbatim_prefix<'a>(path: &'a Path, base: &Path) -> Option<&'a Path> {
 }
 
 /// Keep explicit paths outside the root representable with parent components.
-fn relative_path(root: &Path, path: &Path) -> Result<PathBuf, ToolError> {
+pub(crate) fn relative_path(root: &Path, path: &Path) -> Result<PathBuf, ToolError> {
     let (base, suffix) = shared_prefix(root, path)?;
     let mut relative = PathBuf::new();
     for _ in root.ancestors().take_while(|parent| *parent != base) {
@@ -518,7 +518,7 @@ fn relative_path(root: &Path, path: &Path) -> Result<PathBuf, ToolError> {
 }
 
 /// Use slash separators without treating Unix backslashes as separators.
-fn slash_path(path: &Path) -> String {
+pub(crate) fn slash_path(path: &Path) -> String {
     path.components()
         .filter_map(|component| match component {
             Component::ParentDir | Component::Normal(_) => {

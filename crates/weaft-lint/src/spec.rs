@@ -6,7 +6,6 @@ use crate::hosts::rules::Rule;
 /// Evidence supporting a rule's default severity.
 pub enum Basis {
     Hard,
-    #[expect(dead_code, reason = "available to rules with a recommendation default")]
     Recommendation,
     #[expect(dead_code, reason = "available to rules based on heuristics")]
     Heuristic,

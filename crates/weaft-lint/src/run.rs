@@ -1,5 +1,6 @@
 //! Lint pipeline independent of CLI parsing and output.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -124,19 +125,7 @@ pub(crate) fn build_context(opts: &Options, cwd: &Path) -> Result<Context, ToolE
 /// Discover files and run lint rules.
 pub fn execute(opts: &Options, cwd: &Path) -> Result<Outcome, ToolError> {
     let context = build_context(opts, cwd)?;
-    if context.files.is_empty() && !opts.allow_empty {
-        let mut notices = context.config_notices;
-        sort_findings(&mut notices);
-        return Err(ToolError {
-            message: format!(
-                "no files found under {} (use --allow-empty to allow an empty scan)",
-                context.root.display()
-            ),
-            notices,
-        });
-    }
-
-    let mut findings = rules::run(&context);
+    let (mut findings, fallbacks) = rules::run(&context, cwd, &opts.paths);
     apply_config(&context, &mut findings);
     findings.extend(context.config_notices);
     if opts.strict {
@@ -144,13 +133,27 @@ pub fn execute(opts: &Options, cwd: &Path) -> Result<Outcome, ToolError> {
     }
     sort_findings(&mut findings);
 
+    if context.files.is_empty() && fallbacks.is_empty() && !opts.allow_empty {
+        return Err(ToolError {
+            message: format!(
+                "no files found under {} (use --allow-empty to allow an empty scan)",
+                context.root.display()
+            ),
+            notices: findings,
+        });
+    }
+
+    let mut files_checked: BTreeMap<_, _> = context
+        .files
+        .into_iter()
+        .map(|file| (file.rel, file.kind))
+        .collect();
+    for path in fallbacks {
+        files_checked.entry(path).or_insert(FileKind::Prompt);
+    }
     Ok(Outcome {
         findings,
-        files_checked: context
-            .files
-            .into_iter()
-            .map(|file| (file.rel, file.kind))
-            .collect(),
+        files_checked: files_checked.into_iter().collect(),
         skipped: Vec::new(),
     })
 }

@@ -206,12 +206,12 @@ impl<'a> Scope<'a> {
     /// Ordinary discovery already admits explicitly named files through walk exclusions.
     fn reports(&self, ctx: &Context, path: &Path, relative: &str) -> bool {
         // Unsupported layouts can supply chain bytes without being report endpoints.
-        if let Some(emitted) = &ctx.emitted
-            && emitted
+        if ctx.emitted.as_ref().is_some_and(|emitted| {
+            emitted
                 .skipped
                 .binary_search_by_key(&relative, |(path, _)| path.as_str())
                 .is_ok()
-        {
+        }) {
             return false;
         }
         self.files.contains(path) || !excluded(ctx, relative)
@@ -416,10 +416,10 @@ impl Scan<'_> {
         );
         let anchor = self.local_anchor(local_file);
         // An ancestor probe can fail before this endpoint reaches the budget pass.
-        if let Some(path) = &anchor
-            && self.ctx.emitted.is_some()
-        {
-            self.chain_files.insert(path.clone());
+        if self.ctx.emitted.is_some() {
+            if let Some(path) = &anchor {
+                self.chain_files.insert(path.clone());
+            }
         }
         let anchor = anchor.or(config);
         let warning_anchor = local_path

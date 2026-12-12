@@ -1,20 +1,18 @@
-# Plugin packages (unstable)
+# Plugin packages
 
 A weaft project becomes a **plugin collection** when `weaft.yaml` sets `plugins_dir:`. Each
 subdirectory under `plugins_dir` compiles to a per-host plugin package under
 `dist/<host>/plugins/<plugin>/`, alongside a host-specific manifest and one marketplace index per
 host.
 
-This feature is behind the `unstable-plugin-packages` Cargo feature
+Flat projects without `plugins_dir:` remain unchanged
 ([ADR-0012](../decisions/0012-plugin-collections.md),
-[ADR-0013](../decisions/0013-plugin-packages.md)). Default builds reject any `weaft.yaml` that
-declares `plugins_dir:` with `weaft::plugin::unavailable`, leaving flat projects unchanged.
+[ADR-0013](../decisions/0013-plugin-packages.md)).
 
-Build a collection from source with:
+Build a collection with:
 
 ```bash
-cargo run -p weaft-cli --features unstable-plugin-packages -- \
-  build --manifest-path examples/plugin-collection
+cargo run -p weaft-cli -- build --manifest-path examples/plugin-collection
 ```
 
 ## Directory layout
@@ -95,8 +93,7 @@ marketplace:
     email: ops@example.com  # optional
 ```
 
-`build`, `preview`, `tokens`, and `lint` accept repeatable `--plugin <name>` flags in feature
-builds:
+`build`, `preview`, `tokens`, and `lint` accept repeatable `--plugin <name>` flags:
 
 - Merged project-level files (`CLAUDE.md`, `AGENTS.md`) stay complete and fence each plugin's
   sections with `<!-- weaft:plugin <name> -->` / `<!-- weaft:end plugin -->`.
@@ -114,7 +111,7 @@ builds:
 | --- | --- | --- | --- | --- | --- |
 | `claude-code` | `.claude-plugin/plugin.json` | `.claude-plugin/marketplace.json` | `skill`, `subagent`, `mcp_server` | `instruction`, `settings` | yes |
 | `cursor` | `.cursor-plugin/plugin.json` | `.cursor-plugin/marketplace.json` | `skill`, `subagent` | — | no |
-| `codex` | `plugin.json` | `.agents/plugins/marketplace.json` | `skill` | `instruction`, `subagent` | no |
+| `codex` | `.codex-plugin/plugin.json` | `.agents/plugins/marketplace.json` | `skill` | `instruction`, `subagent` | yes (`$<plugin>:<skill>`) |
 | `agents-md` | — | — | — | `instruction`, `skill` | — |
 | `opencode` | *(pending)* | — | `skill`, `subagent` *(pending)* | — | — |
 | `antigravity` | — | — | — | — | — |

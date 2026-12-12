@@ -170,3 +170,45 @@ fn instruction_differs_across_hosts() {
         "instruction output should differ across targets (host.display_name branch)"
     );
 }
+
+/// Pins the serialized `host` context of every registered host for each prose kind, plus the
+/// `project` context of the quickstart, before the plugin-scope matrix change (ADR-0013). A flat
+/// project must keep this context byte-for-byte in both feature modes.
+#[test]
+fn template_context_flat_project() {
+    use std::fmt::Write as _;
+    use weaft_core::ir::{ArtifactMeta, Targets};
+
+    let project = project();
+    let params = defaults(&project);
+    let mut out = String::new();
+    let render = |kind: ArtifactKind, body: &str, host| {
+        let artifact = Artifact {
+            kind,
+            frontmatter: ArtifactMeta {
+                name: "ctx".into(),
+                description: "context probe".into(),
+                targets: Targets::default(),
+                kind_override: None,
+                fields: Default::default(),
+            },
+            body: body.into(),
+            source_path: project.root.join("ctx.md"),
+        };
+        compile::render(&artifact, &project.info, host, &params, &project.root).unwrap()
+    };
+    for host in weaft_hosts::capability::all() {
+        for kind in [
+            ArtifactKind::Skill,
+            ArtifactKind::Subagent,
+            ArtifactKind::Instruction,
+        ] {
+            let rendered = render(kind, "{{ host }}", host);
+            writeln!(out, "## {} {kind:?}\n{rendered}", host.id).unwrap();
+        }
+    }
+    let first = weaft_hosts::capability::all()[0];
+    let ctx = render(ArtifactKind::Skill, "{{ project }}", first);
+    writeln!(out, "## project\n{ctx}").unwrap();
+    insta::assert_snapshot!(out);
+}

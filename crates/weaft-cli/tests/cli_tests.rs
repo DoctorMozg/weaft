@@ -1435,3 +1435,36 @@ fn lint_config_bare_allowance_requires_one_declaration() {
     );
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// An explicit `--target` compiles a flat project for a known host even when `supported` omits it
+/// (`select_targets`). Plugin narrowing must not change this rule for flat projects.
+#[test]
+fn flat_explicit_target_outside_supported_still_compiles() {
+    let root = project_with_one_skill("flat-explicit-target", "claude-code");
+    let out = root.with_extension("dist");
+    drop(std::fs::remove_dir_all(&out));
+
+    weaft()
+        .args(["build", "--target", "cursor", "--manifest-path"])
+        .arg(&root)
+        .arg("--out")
+        .arg(&out)
+        .assert()
+        .success();
+    assert!(
+        out.join("cursor/rules/cleaner.mdc").is_file(),
+        "cursor rule must be written"
+    );
+
+    for sub in ["preview", "tokens"] {
+        weaft()
+            .args([sub, "--target", "cursor", "--manifest-path"])
+            .arg(&root)
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("cleaner"));
+    }
+
+    drop(std::fs::remove_dir_all(&root));
+    drop(std::fs::remove_dir_all(&out));
+}

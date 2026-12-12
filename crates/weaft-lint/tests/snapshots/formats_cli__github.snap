@@ -1,0 +1,13 @@
+---
+source: crates/weaft-lint/tests/formats_cli.rs
+expression: stdout
+---
+::error file=.claude/agents/example.md,line=3,col=6,title=WLS004 yaml-parse::Invalid YAML frontmatter: percent%25: comma,%0Anext%0Dline: duplicate entry with key "x" at line 3 column 6
+::warning file=weaft-lint.toml,title=WLF003 config-notice::`.weaft-lint.toml` was ignored. Use `weaft-lint.toml` to configure weaft-lint.
+error[WLS004 yaml-parse]: Invalid YAML frontmatter: percent%: comma,
+  nextline: duplicate entry with key "x" at line 3 column 6
+  --> .claude/agents/example.md:3:6
+  help: Hard requirement. Fix the YAML frontmatter. Claude Code skips this subagent.
+warning[WLF003 config-notice]: `.weaft-lint.toml` was ignored. Use `weaft-lint.toml` to configure weaft-lint.
+  --> weaft-lint.toml
+1 error, 1 warning in 1 file

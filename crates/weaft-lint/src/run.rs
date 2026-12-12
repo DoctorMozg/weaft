@@ -41,10 +41,6 @@ pub struct Outcome {
     /// Checked root-relative paths and their kinds.
     pub files_checked: Vec<(String, FileKind)>,
     /// Unsupported inputs reported by modes that track skipped paths.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "skip output lands in a later unit")
-    )]
     pub skipped: Vec<(String, &'static str)>,
 }
 

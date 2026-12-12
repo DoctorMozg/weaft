@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "findings": [],
+  "files_checked": [{"path": "AGENTS.md", "kind": "agents-md"}],
+  "skipped": [],
+  "summary": {"errors": 0, "warnings": 0}
+}

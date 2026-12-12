@@ -50,6 +50,13 @@ Regenerate this page with `WEAFT_LINT_BLESS=1 cargo test -p weaft-lint rules_ref
 | `WLP006` | manifest-value | `weaft` | `WLP` | false | false | live |
 | `WLP007` | marketplace | `weaft` | `WLP` | false | false | live |
 | `WLP008` | shape-changed | `weaft` | `WLP` | true | false | live |
+| `WLP009` | skipped-dir | `weaft` | `WLP` | true | false | live |
+| `WLP010` | unused-identity | `weaft` | `WLP` | true | false | live |
+| `WLP011` | missing-plugins-dir | `weaft` | `WLP` | true | false | live |
+| `WLP012` | target-skipped | `weaft` | `WLP` | true | false | live |
+| `WLP013` | index-skipped | `weaft` | `WLP` | true | false | live |
+| `WLP014` | inline-assets | `weaft` | `WLP` | true | false | live |
+| `WLP015` | duplicate | `weaft` | `WLP` | false | false | live |
 | `WLA001` | portable-unknown-key | `weaft-lint` | `WLA` | true | true | live |
 | `WLA002` | portable-required | `weaft-lint` | `WLA` | true | true | live |
 | `WLA003` | portable-name-format | `weaft-lint` | `WLA` | true | true | live |

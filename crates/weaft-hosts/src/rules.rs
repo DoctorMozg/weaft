@@ -234,6 +234,13 @@ declare_rules! {
     WLP006, "manifest-value", Plugin, Weaft, Status::Live, false, false;
     WLP007, "marketplace", Plugin, Weaft, Status::Live, false, false;
     WLP008, "shape-changed", Plugin, Weaft, Status::Live, true, false;
+    WLP009, "skipped-dir", Plugin, Weaft, Status::Live, true, false;
+    WLP010, "unused-identity", Plugin, Weaft, Status::Live, true, false;
+    WLP011, "missing-plugins-dir", Plugin, Weaft, Status::Live, true, false;
+    WLP012, "target-skipped", Plugin, Weaft, Status::Live, true, false;
+    WLP013, "index-skipped", Plugin, Weaft, Status::Live, true, false;
+    WLP014, "inline-assets", Plugin, Weaft, Status::Live, true, false;
+    WLP015, "duplicate", Plugin, Weaft, Status::Live, false, false;
     WLA001, "portable-unknown-key", AgentSkills, WeaftLint, Status::Live, true, true;
     WLA002, "portable-required", AgentSkills, WeaftLint, Status::Live, true, true;
     WLA003, "portable-name-format", AgentSkills, WeaftLint, Status::Live, true, true;
@@ -618,7 +625,7 @@ mod tests {
             assert_eq!(by_code(rule.code()), Some(*rule));
             assert!(rule.is_live());
         }
-        assert_eq!(all().len(), 51);
+        assert_eq!(all().len(), 58);
         assert_eq!(WLC003.to_string(), "WLC003 field-not-represented");
         assert!(!names.contains("asset-unsupported-by-target"));
         assert!(!names.contains("subagent-unsupported-by-target"));
@@ -626,10 +633,11 @@ mod tests {
 
     #[test]
     fn plugin_write_errors_and_strict_flags_match_the_adr() {
-        for rule in [&WLP002, &WLP005, &WLP006, &WLP007] {
+        for rule in [&WLP002, &WLP005, &WLP006, &WLP007, &WLP015] {
             assert_eq!(rule.category(), Category::Plugin);
             assert!(!rule.configurable());
         }
+        assert_eq!(WLP015.name(), "duplicate");
         for rule in all() {
             let escalates = match rule.owner() {
                 Weaft => matches!(rule.code(), "WLB001" | "WLX002"),

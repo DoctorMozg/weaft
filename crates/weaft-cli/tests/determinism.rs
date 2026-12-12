@@ -213,12 +213,16 @@ fn emitted_contents_contain_no_wall_clock_dates() {
 }
 
 /// True if `text` contains a `C:\`-style Windows drive-letter prefix: a single ASCII letter
-/// followed by `:\`. Scoped to the drive-letter shape so a normal `key: value` colon never trips it.
+/// (not part of a multi-letter URI scheme like `https://`) followed by `:\` or `:/`.
 fn contains_windows_drive_letter(text: &str) -> bool {
     let bytes = text.as_bytes();
-    bytes
-        .windows(3)
-        .any(|w| w[0].is_ascii_alphabetic() && w[1] == b':' && (w[2] == b'\\' || w[2] == b'/'))
+    (0..bytes.len().saturating_sub(2)).any(|i| {
+        let preceded_by_ident = i > 0 && bytes[i - 1].is_ascii_alphanumeric();
+        !preceded_by_ident
+            && bytes[i].is_ascii_alphabetic()
+            && bytes[i + 1] == b':'
+            && (bytes[i + 2] == b'\\' || bytes[i + 2] == b'/')
+    })
 }
 
 /// Return the first `YYYY-MM-DD` substring in `text`, if any. A deliberately narrow shape (four
@@ -239,4 +243,79 @@ fn first_iso_date(text: &str) -> Option<String> {
             && w[9].is_ascii_digit();
         is_iso.then(|| String::from_utf8_lossy(w).into_owned())
     })
+}
+
+#[test]
+fn sourcemaps_are_byte_identical_for_different_output_directories() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sourcemap");
+    let out_a = unique_out("sourcemap-a");
+    let out_b = unique_out("sourcemap-b");
+    for out in [&out_a, &out_b] {
+        weaft()
+            .args(["build", "--sourcemap", "--manifest-path"])
+            .arg(&fixture)
+            .arg("--out")
+            .arg(out)
+            .assert()
+            .success();
+    }
+
+    for host in ["codex", "claude-code"] {
+        let relative = format!(".weaft/{host}.sourcemap.json");
+        let first = std::fs::read_to_string(out_a.join(&relative)).unwrap();
+        let second = std::fs::read_to_string(out_b.join(&relative)).unwrap();
+        assert_eq!(first, second, "{host} sidecar changed with --out");
+        for out in [&out_a, &out_b] {
+            assert!(!first.contains(out.file_name().unwrap().to_str().unwrap()));
+        }
+    }
+
+    drop(std::fs::remove_dir_all(&out_a));
+    drop(std::fs::remove_dir_all(&out_b));
+}
+
+#[cfg(feature = "unstable-plugin-packages")]
+#[test]
+fn two_plugin_build_is_deterministic() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugin-collection");
+    let out_a = unique_out("plugin-collection-a");
+    let out_b = unique_out("plugin-collection-b");
+
+    for out in [&out_a, &out_b] {
+        weaft()
+            .args(["build", "--manifest-path"])
+            .arg(&fixture)
+            .arg("--out")
+            .arg(out)
+            .assert()
+            .success();
+    }
+
+    let tree_a = collect_tree(&out_a);
+    let tree_b = collect_tree(&out_b);
+    assert!(!tree_a.is_empty());
+    assert_eq!(tree_a, tree_b, "two builds must be byte-identical");
+
+    for (rel, bytes) in &tree_a {
+        let text = String::from_utf8(bytes.clone())
+            .unwrap_or_else(|_| panic!("emitted `{rel}` must be valid UTF-8"));
+        assert!(!text.contains("/home/"), "`{rel}` embeds /home/");
+        assert!(
+            !text.contains(&out_a.to_string_lossy().to_string()),
+            "`{rel}` embeds --out dir"
+        );
+        assert!(
+            !contains_windows_drive_letter(&text),
+            "`{rel}` embeds Windows drive letter"
+        );
+        assert!(!text.contains('\\'), "`{rel}` embeds backslash");
+        assert!(
+            first_iso_date(&text).is_none(),
+            "`{rel}` embeds ISO date: {:?}",
+            first_iso_date(&text)
+        );
+    }
+
+    drop(std::fs::remove_dir_all(&out_a));
+    drop(std::fs::remove_dir_all(&out_b));
 }

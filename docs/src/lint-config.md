@@ -1,0 +1,102 @@
+# Lint configuration
+
+Use the `lint:` block in `weaft.yaml` to set rule levels or silence findings for
+specific artifacts. To silence the Quickstart's `WLC004` warning for
+`code-reviewer`, add this block to `examples/quickstart/weaft.yaml`.
+
+```yaml
+lint:
+  allow:
+    WLC004: [subagent:code-reviewer]
+```
+
+Run `weaft lint --manifest-path examples/quickstart` from the repository root.
+The Claude Code warning about partial `readonly` support for `code-reviewer`
+disappears. The Cursor warning about the missing tool allowlist (`WLC003`) still
+appears.
+
+Only `weaft lint` reads this block. `weaft build` still reports its own drop
+warnings. `weaft preview` and `weaft tokens` also ignore the block.
+
+## Rule selectors
+
+Both `rules` and `allow` take case-sensitive rule selectors.
+
+| Selector | Matches |
+| --- | --- |
+| `WL` | All live, configurable rules owned by weaft |
+| `WLB` | Budget rules |
+| `WLC` | Capability rules |
+| `WLS` | Schema rules |
+| `WLX` | Conflict rules |
+| `WLT` | Template rules |
+| `WLF` | Config rules |
+| `WLP` | Plugin rules |
+| A full ID such as `WLC003` | One rule |
+
+Category selectors also match only live, configurable rules owned by weaft.
+Under `rules`, set the level to `off`, `warn`, or `error`. An exact ID takes
+precedence over its category, and a category takes precedence over `WL`,
+regardless of key order. weaft applies these levels after `--strict`, so
+`rules: {WLB001: warn}` keeps that finding at warning level in strict mode.
+
+## Artifact selectors
+
+Under `allow`, give each rule selector a list of artifact selectors. A finding
+is silenced if any entry matches both its rule and its artifact, even if
+`rules` sets the finding to `error`. For findings with no associated artifact,
+use `rules` to change the level of a configurable rule.
+
+Use `skill:name`, `subagent:name`, `instruction:name`, `command:name`, or
+`hook:name` for an artifact defined in its own file. For an artifact declared
+in the manifest, use `manifest:settings`, `manifest:mcp`, `manifest:plugin`, or
+`manifest:ignore`. A bare name works when it identifies exactly one declared
+artifact. An ambiguous name produces a `WLF001` error.
+
+## Configurable rules
+
+| Rule ID | Finding |
+| --- | --- |
+| `WLB001` | Token budget exceeded |
+| `WLB002` | Token budget nearly reached |
+| `WLC001` | Target drops the artifact |
+| `WLC002` | Artifact and project targets do not overlap |
+| `WLC003` | Target drops the field |
+| `WLC004` | Target represents only part of the field |
+| `WLC005` | Unknown field |
+| `WLC006` | Target has no structured question tool |
+| `WLC007` | Target's question tool is unavailable to subagents |
+| `WLT002` | Unused parameter |
+
+The plugin IDs `WLP001`, `WLP003`, `WLP004`, and `WLP008` are accepted in
+config and reserved for plugin findings.
+
+The hard byte cap (`WLB003`), schema checks (`WLS001`–`WLS003`), conflicts
+(`WLX001`, `WLX002`), render errors (`WLT001`), and config diagnostics
+(`WLF001`, `WLF002`, `WLF004`) have fixed behavior. Selecting one by ID
+produces a `WLF001` error.
+
+## Config notices
+
+Unknown rules, unknown artifacts, and categories with no configurable matches
+produce a `WLF004` notice and have no effect. For example, `WLX: off` produces
+this notice because weaft has no configurable conflict rules. A `WLF004` notice
+stays a warning under `--strict`.
+
+## Legacy rule names
+
+weaft accepts these aliases until 1.0. Each alias produces a `WLF004`
+deprecation notice naming its replacement ID or IDs. Using an alias and any
+of its IDs in the same map produces a `WLF001` error.
+
+| Legacy name | Rule ID |
+| --- | --- |
+| `dropped` | `WLC001` |
+| `empty_intersection` | `WLC002` |
+| `ask_user_in_subagent` | `WLC007` |
+| `ask_user_unsupported` | `WLC006` |
+| `token_budget` | `WLB001` and `WLB002` |
+| `unused_parameter` | `WLT002` |
+| `field_not_represented` | `WLC003` |
+| `field_partly_represented` | `WLC004` |
+| `field_unknown` | `WLC005` |

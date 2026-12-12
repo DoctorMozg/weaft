@@ -1,0 +1,6 @@
+name: sourcemap
+version: 0.1.0
+targets:
+  supported:
+    - codex
+    - claude-code

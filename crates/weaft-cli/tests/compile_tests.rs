@@ -7,12 +7,13 @@
 //! the v1 bytes they pin.
 
 use std::path::PathBuf;
+use weaft_core::compile::{self, RenderCtx};
 use weaft_core::ir::Artifact;
-use weaft_core::kind::ArtifactKind;
 use weaft_core::params::{self, ParamValues};
+use weaft_core::parse;
 use weaft_core::pipeline::map::map_fields;
-use weaft_core::pipeline::resolve::resolve;
-use weaft_core::{compile, parse};
+use weaft_core::pipeline::resolve::{Scope, resolve};
+use weaft_hosts::kind::ArtifactKind;
 use weaft_targets::{serialize, target_by_id};
 
 fn example_root() -> PathBuf {
@@ -51,8 +52,16 @@ fn compile_artifact(target_id: &str, kind: ArtifactKind, name: &str) -> String {
     let params = defaults(&project);
 
     let artifact = find_artifact(&project, kind, name);
-    let resolved = resolve(artifact, host);
-    let body = compile::render(artifact, &project.info, host, &params, &project.root).unwrap();
+    let resolved = resolve(artifact, host, Scope::Project);
+    let ctx = RenderCtx {
+        project: &project.info,
+        host,
+        params: &params,
+        project_root: &project.root,
+        source_dir: &project.root,
+        plugin: None,
+    };
+    let body = compile::render(artifact, &ctx).unwrap();
     let mapped = map_fields(&resolved, artifact, target.field_transforms());
     let framed = serialize::frame(resolved.cell.format, &mapped, &body);
     let file = target.emit_artifact(&resolved, &artifact.frontmatter.name, framed);
@@ -169,4 +178,54 @@ fn instruction_differs_across_hosts() {
         instruction_output("agents-md", "overview"),
         "instruction output should differ across targets (host.display_name branch)"
     );
+}
+
+/// Pins the serialized `host` context of every registered host for each prose kind, plus the
+/// `project` context of the quickstart, before the plugin-scope matrix change (ADR-0013). A flat
+/// project must keep this context byte-for-byte in both feature modes.
+#[test]
+fn template_context_flat_project() {
+    use std::fmt::Write as _;
+    use weaft_core::ir::{ArtifactMeta, Targets};
+
+    let project = project();
+    let params = defaults(&project);
+    let mut out = String::new();
+    let render = |kind: ArtifactKind, body: &str, host| {
+        let artifact = Artifact {
+            kind,
+            frontmatter: ArtifactMeta {
+                name: "ctx".into(),
+                description: "context probe".into(),
+                targets: Targets::default(),
+                kind_override: None,
+                fields: Default::default(),
+            },
+            body: body.into(),
+            source_path: project.root.join("ctx.md"),
+        };
+        let ctx = RenderCtx {
+            project: &project.info,
+            host,
+            params: &params,
+            project_root: &project.root,
+            source_dir: &project.root,
+            plugin: None,
+        };
+        compile::render(&artifact, &ctx).unwrap()
+    };
+    for host in weaft_hosts::capability::all() {
+        for kind in [
+            ArtifactKind::Skill,
+            ArtifactKind::Subagent,
+            ArtifactKind::Instruction,
+        ] {
+            let rendered = render(kind, "{{ host }}", host);
+            writeln!(out, "## {} {kind:?}\n{rendered}", host.id).unwrap();
+        }
+    }
+    let first = weaft_hosts::capability::all()[0];
+    let ctx = render(ArtifactKind::Skill, "{{ project }}", first);
+    writeln!(out, "## project\n{ctx}").unwrap();
+    insta::assert_snapshot!(out);
 }

@@ -17,6 +17,10 @@
 //! - `tokenizer = Cl100kBase` is an **approximation**; Claude's real tokenizer is not
 //!   public. Counts are within ~5–10% for typical English+code.
 
+mod plugin_scope;
+
+pub use plugin_scope::{PackageSpec, PluginCell, PluginDisposition};
+
 use serde::Serialize;
 
 use crate::budget::{Budget, BudgetSeverity, BudgetUnit};
@@ -96,6 +100,11 @@ pub struct HostCapabilities {
     /// context byte-identical so existing snapshots stay valid.
     #[serde(skip)]
     pub kinds: KindCapabilitiesTable,
+
+    /// Plugin-package manifest and marketplace index paths (ADR-0013 item 2).
+    /// Skipped from `Serialize` so the `{{ host.* }}` template context stays byte-identical.
+    #[serde(skip)]
+    pub package: Option<PackageSpec>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -207,6 +216,8 @@ const fn drop_cell(kind: ArtifactKind) -> KindCapabilities {
         frontmatter_dialect: None,
         field_map: FieldMap(&[]),
         budget: None,
+        omitted_on_purpose: &[],
+        plugin: PluginCell::DROP,
     }
 }
 
@@ -228,6 +239,8 @@ const fn merged_markdown_cell(
         frontmatter_dialect: None,
         field_map: FieldMap(&[]),
         budget,
+        omitted_on_purpose: &[],
+        plugin: PluginCell::PROJECT,
     }
 }
 
@@ -277,12 +290,44 @@ const CLAUDE_SUBAGENT_FIELDS: &[FieldRule] = &[
         emitted: Some("model"),
         transform: false,
     },
+    // ADR-0015 §2: Claude has no readonly key, so `readonly: true` denies the write tools.
+    FieldRule {
+        canonical: FieldSource::TopLevelFlag {
+            key: "readonly",
+            emit: FlagEmit::List(CLAUDE_WRITE_TOOLS.items),
+        },
+        emitted: Some("disallowedTools"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::TopLevelFlag {
+            key: "is_background",
+            emit: FlagEmit::Bool(true),
+        },
+        emitted: Some("background"),
+        transform: false,
+    },
 ];
+
+/// Claude tools that write files, denied for a `readonly: true` subagent (ADR-0015 §2).
+pub const CLAUDE_WRITE_TOOLS: DatedList = DatedList {
+    items: &["Write", "Edit", "NotebookEdit"],
+    source: "https://code.claude.com/docs/en/sub-agents",
+    checked_on: "2026-12-10",
+};
+
+/// Claude tools whose documented behavior is non-writing (ADR-0015 §2).
+pub const CLAUDE_NON_WRITING_TOOLS: DatedList = DatedList {
+    items: &["Read", "Grep", "Glob", "WebFetch", "WebSearch"],
+    source: "https://code.claude.com/docs/en/sub-agents",
+    checked_on: "2026-12-10",
+};
 
 const fn json_singleton_cell(
     kind: ArtifactKind,
     path_template: &'static str,
     merge: bool,
+    plugin: PluginCell,
 ) -> KindCapabilities {
     KindCapabilities {
         kind,
@@ -295,6 +340,8 @@ const fn json_singleton_cell(
         frontmatter_dialect: None,
         field_map: FieldMap(&[]),
         budget: None,
+        omitted_on_purpose: &[],
+        plugin,
     }
 }
 
@@ -314,6 +361,8 @@ const fn claude_code_kinds() -> KindCapabilitiesTable {
             frontmatter_dialect: Some(FrontmatterDialect::YamlDashes),
             field_map: FieldMap(CLAUDE_SKILL_FIELDS),
             budget: Some(skill_token_budget(8000)),
+            omitted_on_purpose: &[],
+            plugin: PluginCell::native("skills/{name}/SKILL.md", true),
         },
         // 2 Subagent
         KindCapabilities {
@@ -327,15 +376,27 @@ const fn claude_code_kinds() -> KindCapabilitiesTable {
             frontmatter_dialect: Some(FrontmatterDialect::YamlDashes),
             field_map: FieldMap(CLAUDE_SUBAGENT_FIELDS),
             budget: None,
+            omitted_on_purpose: &[],
+            plugin: PluginCell::native("agents/{name}.md", true),
         },
         // 3 Command
         drop_cell(ArtifactKind::Command),
         // 4 McpServer — all declared servers aggregate (in parse) into one `mcpServers`-enveloped
         // document, emitted as a single (merge:false) JSON file at the repo ROOT `.mcp.json` (the
         // host-valid path; NOT `.claude/`).
-        json_singleton_cell(ArtifactKind::McpServer, ".mcp.json", false),
+        json_singleton_cell(
+            ArtifactKind::McpServer,
+            ".mcp.json",
+            false,
+            PluginCell::native(".mcp.json", true),
+        ),
         // 5 Settings — single JSON document.
-        json_singleton_cell(ArtifactKind::Settings, ".claude/settings.json", false),
+        json_singleton_cell(
+            ArtifactKind::Settings,
+            ".claude/settings.json",
+            false,
+            PluginCell::PROJECT,
+        ),
         // 6 Plugin
         drop_cell(ArtifactKind::Plugin),
         // 7 Hook
@@ -408,6 +469,8 @@ const fn cursor_kinds() -> KindCapabilitiesTable {
             frontmatter_dialect: Some(FrontmatterDialect::YamlDashes),
             field_map: FieldMap(CURSOR_SKILL_FIELDS),
             budget: Some(skill_token_budget(6000)),
+            omitted_on_purpose: &[],
+            plugin: PluginCell::native("rules/{name}.mdc", false),
         },
         // 2 Subagent
         KindCapabilities {
@@ -421,6 +484,8 @@ const fn cursor_kinds() -> KindCapabilitiesTable {
             frontmatter_dialect: Some(FrontmatterDialect::YamlDashes),
             field_map: FieldMap(CURSOR_SUBAGENT_FIELDS),
             budget: None,
+            omitted_on_purpose: &[],
+            plugin: PluginCell::native("agents/{name}.md", false),
         },
         drop_cell(ArtifactKind::Command),
         drop_cell(ArtifactKind::McpServer),
@@ -471,6 +536,13 @@ const OPENCODE_SUBAGENT_FIELDS: &[FieldRule] = &[
     },
 ];
 
+// ADR-0015 §3: opencode has no background-agent key, so `is_background` drops by design.
+const OPENCODE_SUBAGENT_OMITTED: &[OmittedField] = &[OmittedField {
+    key: "is_background",
+    source: "https://opencode.ai/docs/agents/",
+    checked_on: "2026-12-10",
+}];
+
 // opencode skills share the Claude YAML-frontmatter field shape; subagents have their own map.
 const fn opencode_kinds() -> KindCapabilitiesTable {
     KindCapabilitiesTable([
@@ -487,6 +559,8 @@ const fn opencode_kinds() -> KindCapabilitiesTable {
             frontmatter_dialect: Some(FrontmatterDialect::YamlDashes),
             field_map: FieldMap(CLAUDE_SKILL_FIELDS),
             budget: None,
+            omitted_on_purpose: &[],
+            plugin: PluginCell::PENDING,
         },
         // 2 Subagent
         KindCapabilities {
@@ -500,6 +574,8 @@ const fn opencode_kinds() -> KindCapabilitiesTable {
             frontmatter_dialect: Some(FrontmatterDialect::YamlDashes),
             field_map: FieldMap(OPENCODE_SUBAGENT_FIELDS),
             budget: None,
+            omitted_on_purpose: OPENCODE_SUBAGENT_OMITTED,
+            plugin: PluginCell::PENDING,
         },
         drop_cell(ArtifactKind::Command),
         drop_cell(ArtifactKind::McpServer),
@@ -530,6 +606,13 @@ const CODEX_SUBAGENT_FIELDS: &[FieldRule] = &[
     },
 ];
 
+// ADR-0015 §3: codex subagents have no background key, so `is_background` drops by design.
+const CODEX_SUBAGENT_OMITTED: &[OmittedField] = &[OmittedField {
+    key: "is_background",
+    source: "https://learn.chatgpt.com/docs/agent-configuration/subagents",
+    checked_on: "2026-12-10",
+}];
+
 const fn codex_kinds() -> KindCapabilitiesTable {
     KindCapabilitiesTable([
         // 0 Instruction — merged AGENTS.md with the one concrete HARD byte budget:
@@ -556,6 +639,8 @@ const fn codex_kinds() -> KindCapabilitiesTable {
             frontmatter_dialect: Some(FrontmatterDialect::YamlDashes),
             field_map: FieldMap(CLAUDE_SKILL_FIELDS),
             budget: None,
+            omitted_on_purpose: &[],
+            plugin: PluginCell::native("skills/{name}/SKILL.md", false),
         },
         // 2 Subagent — TOML document.
         KindCapabilities {
@@ -569,6 +654,8 @@ const fn codex_kinds() -> KindCapabilitiesTable {
             frontmatter_dialect: Some(FrontmatterDialect::Toml),
             field_map: FieldMap(CODEX_SUBAGENT_FIELDS),
             budget: None,
+            omitted_on_purpose: CODEX_SUBAGENT_OMITTED,
+            plugin: PluginCell::PROJECT,
         },
         drop_cell(ArtifactKind::Command),
         drop_cell(ArtifactKind::McpServer),
@@ -623,6 +710,10 @@ pub const CLAUDE_CODE: HostCapabilities = HostCapabilities {
     skill_layout: SkillLayout::ClaudeStyle,
     frontmatter_dialect: FrontmatterDialect::YamlDashes,
     kinds: claude_code_kinds(),
+    package: Some(PackageSpec::new(
+        Some(".claude-plugin/plugin.json"),
+        Some(".claude-plugin/marketplace.json"),
+    )),
 };
 
 pub const CURSOR: HostCapabilities = HostCapabilities {
@@ -652,6 +743,10 @@ pub const CURSOR: HostCapabilities = HostCapabilities {
     skill_layout: SkillLayout::CursorMdc,
     frontmatter_dialect: FrontmatterDialect::YamlDashes,
     kinds: cursor_kinds(),
+    package: Some(PackageSpec::new(
+        Some(".cursor-plugin/plugin.json"),
+        Some(".cursor-plugin/marketplace.json"),
+    )),
 };
 
 pub const AGENTS_MD: HostCapabilities = HostCapabilities {
@@ -678,6 +773,7 @@ pub const AGENTS_MD: HostCapabilities = HostCapabilities {
     skill_layout: SkillLayout::AgentsMd,
     frontmatter_dialect: FrontmatterDialect::None,
     kinds: agents_md_kinds(),
+    package: None,
 };
 
 pub const OPENCODE: HostCapabilities = HostCapabilities {
@@ -708,6 +804,7 @@ pub const OPENCODE: HostCapabilities = HostCapabilities {
     skill_layout: SkillLayout::OpencodeSkill,
     frontmatter_dialect: FrontmatterDialect::YamlDashes,
     kinds: opencode_kinds(),
+    package: Some(PackageSpec::new(None, None)),
 };
 
 pub const CODEX: HostCapabilities = HostCapabilities {
@@ -741,11 +838,15 @@ pub const CODEX: HostCapabilities = HostCapabilities {
     // the Agent Skills YAML-frontmatter standard; this names the headline subagent dialect.
     frontmatter_dialect: FrontmatterDialect::Toml,
     kinds: codex_kinds(),
+    package: Some(PackageSpec::new(
+        Some("plugin.json"),
+        Some(".agents/plugins/marketplace.json"),
+    )),
 };
 
 /// The conservative sixth host. UNRESEARCHED — every host-wide flag is set to its safest value
 /// (all features off, no ask primitive, no budget) to match the all-`Drop` kind table in
-/// [`antigravity_kinds`]. RFD-0001 §C-OPEN-QUESTIONS: weaft must under-claim a host it has not
+/// `antigravity_kinds`. RFD-0001 §C-OPEN-QUESTIONS: weaft must under-claim a host it has not
 /// validated rather than emit something that may be wrong. Each field flips from this default
 /// only when a real Antigravity source is consulted (validation date: pending).
 pub const ANTIGRAVITY: HostCapabilities = HostCapabilities {
@@ -773,6 +874,7 @@ pub const ANTIGRAVITY: HostCapabilities = HostCapabilities {
     skill_layout: SkillLayout::AgentsMd,
     frontmatter_dialect: FrontmatterDialect::None,
     kinds: antigravity_kinds(),
+    package: None,
 };
 
 /// Look up a host by its stable id.
@@ -899,15 +1001,41 @@ pub enum FieldSource {
     /// `artifact.frontmatter.targets.override_for(host_id)` then this key. This is how SKILL
     /// fields (`allowed_tools`, `model`, `globs`, `always_apply`) are authored.
     TargetOverride(&'static str),
-    /// Read from a top-level frontmatter field. This is how SUBAGENT fields (`tools`,
-    /// `model`, `readonly`, `is_background`) are authored, and how the structural `name` /
-    /// `description` are always read.
+    /// Read an authored top-level field unchanged, including structural `name` and
+    /// `description` fields.
     TopLevel(&'static str),
     /// A host-required constant with no source field (ADR-0008: opencode's `mode: subagent`).
     Const {
         field: &'static str,
         value: &'static str,
     },
+    /// A boolean top-level field: YAML `true` emits the fixed `emit` value, anything else
+    /// emits nothing (ADR-0015 M-a; richer rewrites stay a transform hook).
+    TopLevelFlag { key: &'static str, emit: FlagEmit },
+}
+
+/// The fixed value a [`FieldSource::TopLevelFlag`] emits when its flag is `true`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FlagEmit {
+    Bool(bool),
+    List(&'static [&'static str]),
+}
+
+/// A host fact list pinned to the doc page it came from and the day it was read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DatedList {
+    pub items: &'static [&'static str],
+    pub source: &'static str,
+    pub checked_on: &'static str,
+}
+
+/// A canonical field a host cell drops on purpose, with the doc that says it has no such key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OmittedField {
+    pub key: &'static str,
+    pub source: &'static str,
+    pub checked_on: &'static str,
 }
 
 impl FieldSource {
@@ -917,7 +1045,8 @@ impl FieldSource {
         match self {
             FieldSource::TargetOverride(k)
             | FieldSource::TopLevel(k)
-            | FieldSource::Const { field: k, .. } => k,
+            | FieldSource::Const { field: k, .. }
+            | FieldSource::TopLevelFlag { key: k, .. } => k,
         }
     }
 }
@@ -972,6 +1101,12 @@ pub struct KindCapabilities {
     pub frontmatter_dialect: Option<FrontmatterDialect>,
     pub field_map: FieldMap,
     pub budget: Option<Budget>,
+    /// Fields this cell drops by design (ADR-0014 §1 cond. 4); hidden from templates.
+    #[serde(skip)]
+    pub omitted_on_purpose: &'static [OmittedField],
+    /// Plugin-scope disposition, layout and namespace rules (ADR-0013 item 2).
+    #[serde(skip)]
+    pub plugin: PluginCell,
 }
 
 /// A host's cells for all nine kinds, keyed by [`ArtifactKind::index`].
@@ -1014,6 +1149,8 @@ mod v2_kind_capability_tests {
             frontmatter_dialect: Some(FrontmatterDialect::YamlDashes),
             field_map: FieldMap(&[]),
             budget: None,
+            omitted_on_purpose: &[],
+            plugin: PluginCell::DROP,
         }
     }
 
@@ -1072,6 +1209,22 @@ mod v2_kind_capability_tests {
         let top = FieldSource::TopLevel("tools");
         assert_eq!(over.key(), "always_apply");
         assert_eq!(top.key(), "tools");
+    }
+
+    #[test]
+    fn field_source_top_level_flag_key_is_its_key() {
+        // Lint and map look rules up by `key()`, so the flag source must answer with the
+        // boolean field it reads, whichever fixed value it emits.
+        let list = FieldSource::TopLevelFlag {
+            key: "readonly",
+            emit: FlagEmit::List(&["Write"]),
+        };
+        let flag = FieldSource::TopLevelFlag {
+            key: "is_background",
+            emit: FlagEmit::Bool(true),
+        };
+        assert_eq!(list.key(), "readonly");
+        assert_eq!(flag.key(), "is_background");
     }
 
     #[test]
@@ -1143,6 +1296,8 @@ mod v2_kind_capability_tests {
                 severity: BudgetSeverity::Hard,
                 source: "Codex AGENTS.md ~32 KiB cap (ADR-0005)",
             }),
+            omitted_on_purpose: &[],
+            plugin: PluginCell::PROJECT,
         };
         assert_eq!(cell.layout.path_template, "AGENTS.md");
         assert!(cell.layout.merge);
@@ -1181,6 +1336,69 @@ mod v2_matrix_tests {
     /// Does the cell emit any rule under the given emitted key?
     fn emits_key(c: &KindCapabilities, emitted: &str) -> bool {
         c.field_map.0.iter().any(|r| r.emitted == Some(emitted))
+    }
+
+    const CLAUDE_SUBAGENTS_DOC: &str = "https://code.claude.com/docs/en/sub-agents";
+
+    #[test]
+    fn claude_tool_dated_lists_carry_items_source_and_check_date() {
+        // ADR-0015 §2: each tool list is pinned to the page it came from and the day it was read.
+        assert_eq!(CLAUDE_WRITE_TOOLS.items, ["Write", "Edit", "NotebookEdit"]);
+        assert_eq!(
+            CLAUDE_NON_WRITING_TOOLS.items,
+            ["Read", "Grep", "Glob", "WebFetch", "WebSearch"],
+        );
+        for list in [CLAUDE_WRITE_TOOLS, CLAUDE_NON_WRITING_TOOLS] {
+            assert_eq!(list.source, CLAUDE_SUBAGENTS_DOC);
+            assert_eq!(list.checked_on, "2026-12-10");
+        }
+    }
+
+    #[test]
+    fn only_opencode_and_codex_subagents_omit_is_background_on_purpose() {
+        // ADR-0014 §1 cond. 4 / ADR-0015 §3: only these two cells drop `is_background` on
+        // purpose; claude-code now emits it, and every other cell has nothing to excuse.
+        let expected: [(&str, &str); 2] = [
+            ("opencode", "https://opencode.ai/docs/agents/"),
+            (
+                "codex",
+                "https://learn.chatgpt.com/docs/agent-configuration/subagents",
+            ),
+        ];
+        for host in all() {
+            for kind in ArtifactKind::all() {
+                let omitted = cell(host, *kind).omitted_on_purpose;
+                let source = expected
+                    .iter()
+                    .find(|(id, _)| *kind == ArtifactKind::Subagent && *id == host.id)
+                    .map(|(_, source)| *source);
+                match source {
+                    Some(source) => assert_eq!(
+                        omitted,
+                        [OmittedField {
+                            key: "is_background",
+                            source,
+                            checked_on: "2026-12-10",
+                        }],
+                        "{} {kind:?} must omit exactly is_background",
+                        host.id,
+                    ),
+                    None => assert!(
+                        omitted.is_empty(),
+                        "{} {kind:?} must omit nothing on purpose, got {omitted:?}",
+                        host.id,
+                    ),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn claude_code_agent_supports_readonly_stays_false() {
+        // Claude has no readonly key; it gets `disallowedTools` from the field map instead, so
+        // templates branching on this flag must keep their claude-code body.
+        let claude = by_id("claude-code").expect("Claude Code must be registered");
+        assert!(!claude.agent_supports_readonly);
     }
 
     #[test]

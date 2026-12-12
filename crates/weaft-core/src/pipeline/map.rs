@@ -1,13 +1,13 @@
-//! The `map` stage — field-map application by [`crate::capability::FieldSource`] plus
+//! The `map` stage — field-map application by [`weaft_hosts::capability::FieldSource`] plus
 //! the transform-hook seam.
 //!
 //! `map` is the fourth pipeline stage (parse → resolve → render → **map** → serialize → emit →
 //! merge). It turns the canonical artifact fields into the host-keyed, ordered output fields the
-//! serialize stage frames, driven entirely by the resolved cell's [`crate::capability::FieldMap`].
-//! For each [`crate::capability::FieldRule`] it:
+//! serialize stage frames, driven entirely by the resolved cell's [`weaft_hosts::capability::FieldMap`].
+//! For each [`weaft_hosts::capability::FieldRule`] it:
 //!
 //! - skips the rule when `emitted` is `None` (the drop tier of ADR-0002);
-//! - reads the canonical value from the source the rule's [`crate::capability::FieldSource`]
+//! - reads the canonical value from the source the rule's [`weaft_hosts::capability::FieldSource`]
 //!   names — `TargetOverride` from `targets.<host>` (how skill fields are authored), `TopLevel`
 //!   from the structural `name`/`description` or the flattened `fields` map (how subagent fields
 //!   are authored). This source distinction is the keystone of this stage;
@@ -20,11 +20,11 @@
 //! reads only matrix data + the IR + the injected transform set, with no serializer or emission
 //! dependency, which is why it lives in core.
 
-use crate::capability::FieldSource;
 use crate::ir::{Artifact, SINGLETON_KEY};
-use crate::kind::ArtifactKind;
 use crate::pipeline::resolve::Resolved;
 use serde_yaml_ng::Value;
+use weaft_hosts::capability::{FieldSource, FlagEmit};
+use weaft_hosts::kind::ArtifactKind;
 
 /// The ordered output of the `map` stage: `(emitted_key, value)` pairs in field-map order, ready
 /// for the serialize stage to frame.
@@ -139,8 +139,8 @@ fn expand_singleton(artifact: &Artifact) -> MappedFields {
 /// Read a canonical field's value from the source its [`FieldSource`] names.
 ///
 /// `TargetOverride` reads `targets.<host>` then the key; `TopLevel("name")`/`("description")`
-/// read the structural fields; any other `TopLevel(key)` reads the flattened `fields` map. The
-/// value is cloned out so the result is owned and the stage stays pure.
+/// read the structural fields; any other `TopLevel(key)` reads the flattened `fields` map.
+/// `TopLevelFlag` emits its fixed value only for a YAML boolean `true`. Values are cloned out.
 fn read_canonical(artifact: &Artifact, host_id: &str, source: FieldSource) -> Option<Value> {
     match source {
         FieldSource::TargetOverride(key) => {
@@ -152,6 +152,16 @@ fn read_canonical(artifact: &Artifact, host_id: &str, source: FieldSource) -> Op
         },
         FieldSource::TopLevel(key) => artifact.frontmatter.fields.get(key).cloned(),
         FieldSource::Const { value, .. } => Some(Value::String(value.to_string())),
+        FieldSource::TopLevelFlag { key, emit } => match artifact.frontmatter.fields.get(key) {
+            Some(Value::Bool(true)) => Some(match emit {
+                FlagEmit::Bool(b) => Value::Bool(b),
+                FlagEmit::List(items) => items
+                    .iter()
+                    .map(|i| Value::String((*i).to_string()))
+                    .collect(),
+            }),
+            _ => None,
+        },
     }
 }
 
@@ -167,12 +177,12 @@ fn get_in_mapping(value: &Value, key: &str) -> Option<Value> {
 
 #[cfg(test)]
 mod tests {
-    use crate::capability::{self, HostCapabilities};
     use crate::ir::{Artifact, ArtifactMeta};
-    use crate::kind::ArtifactKind;
-    use crate::pipeline::resolve::resolve;
+    use crate::pipeline::resolve::{Scope, resolve};
     use serde_yaml_ng::Value;
     use std::path::PathBuf;
+    use weaft_hosts::capability::{self, HostCapabilities};
+    use weaft_hosts::kind::ArtifactKind;
 
     // The map-stage surface under test. `MappedFields` is the ordered
     // `Vec<(String, serde_yaml_ng::Value)>` the serialize stage consumes; `FieldTransformSet`
@@ -264,7 +274,7 @@ is_background: false
         // absent. `model` must likewise come from the same override block.
         let claude = host("claude-code");
         let art = artifact_from(ArtifactKind::Skill, SAFE_DELETER_FM, "# body\n");
-        let resolved = resolve(&art, claude);
+        let resolved = resolve(&art, claude, Scope::Project);
 
         let mapped = map_fields(&resolved, &art, &NoTransforms);
 
@@ -305,7 +315,7 @@ is_background: false
         // targets.cursor.globs.
         let cursor = host("cursor");
         let art = artifact_from(ArtifactKind::Skill, SAFE_DELETER_FM, "# body\n");
-        let resolved = resolve(&art, cursor);
+        let resolved = resolve(&art, cursor, Scope::Project);
 
         let mapped = map_fields(&resolved, &art, &NoTransforms);
 
@@ -348,7 +358,7 @@ is_background: false
             CODE_REVIEWER_FM,
             "You review code.\n",
         );
-        let resolved = resolve(&art, claude);
+        let resolved = resolve(&art, claude, Scope::Project);
 
         let mapped = map_fields(&resolved, &art, &NoTransforms);
 
@@ -369,6 +379,83 @@ is_background: false
         );
     }
 
+    /// Map a claude-code subagent built from `fm`, for the ADR-0015 flag-source tests.
+    fn map_claude_subagent(fm: &str) -> MappedFields {
+        let art = artifact_from(ArtifactKind::Subagent, fm, "You review code.\n");
+        map_fields(
+            &resolve(&art, host("claude-code"), Scope::Project),
+            &art,
+            &NoTransforms,
+        )
+    }
+
+    /// Subagent frontmatter with the given raw YAML lines appended after `name`/`description`.
+    fn subagent_fm(extra: &str) -> String {
+        format!("name: worker\ndescription: Does work.\n{extra}")
+    }
+
+    #[test]
+    fn claude_subagent_readonly_true_emits_disallowed_tools_after_model() {
+        // ADR-0015 §2: Claude has no readonly key, so `readonly: true` becomes a deny list of
+        // the write tools, emitted after `model`. `is_background: false` emits nothing.
+        let mapped = map_claude_subagent(CODE_REVIEWER_FM);
+
+        assert_eq!(
+            keys_in_order(&mapped),
+            ["name", "description", "tools", "model", "disallowedTools"],
+        );
+        assert_eq!(
+            value_for(&mapped, "disallowedTools").map(as_str_seq),
+            Some(vec!["Write", "Edit", "NotebookEdit"]),
+        );
+        assert!(value_for(&mapped, "background").is_none());
+        assert!(value_for(&mapped, "readonly").is_none());
+    }
+
+    #[test]
+    fn claude_subagent_is_background_true_emits_background_true() {
+        let mapped = map_claude_subagent(&subagent_fm("readonly: false\nis_background: true\n"));
+
+        assert_eq!(value_for(&mapped, "background"), Some(&Value::Bool(true)));
+        assert!(
+            value_for(&mapped, "disallowedTools").is_none(),
+            "readonly: false must not emit a deny list",
+        );
+        assert!(value_for(&mapped, "is_background").is_none());
+    }
+
+    #[test]
+    fn claude_subagent_both_flags_true_emit_both_fixed_values_in_order() {
+        let mapped = map_claude_subagent(&subagent_fm("readonly: true\nis_background: true\n"));
+
+        assert_eq!(
+            keys_in_order(&mapped),
+            ["name", "description", "disallowedTools", "background"],
+        );
+        assert_eq!(
+            value_for(&mapped, "disallowedTools").map(as_str_seq),
+            Some(vec!["Write", "Edit", "NotebookEdit"]),
+        );
+        assert_eq!(value_for(&mapped, "background"), Some(&Value::Bool(true)));
+    }
+
+    #[test]
+    fn claude_subagent_flags_absent_false_or_non_bool_emit_nothing() {
+        // Only a YAML boolean `true` triggers the flag; a quoted "true" is a string, not a flag.
+        for extra in [
+            "",
+            "readonly: false\nis_background: false\n",
+            "readonly: \"true\"\nis_background: \"true\"\n",
+        ] {
+            let mapped = map_claude_subagent(&subagent_fm(extra));
+            assert_eq!(
+                keys_in_order(&mapped),
+                ["name", "description"],
+                "frontmatter extra {extra:?} must emit neither flag",
+            );
+        }
+    }
+
     #[test]
     fn output_field_order_equals_the_declared_field_map_order() {
         // C-DETERMINISM: the mapped output order is exactly the cell's field-map declaration
@@ -376,7 +463,7 @@ is_background: false
         // emitted as name, description, allowed-tools, model — in that order.
         let claude = host("claude-code");
         let art = artifact_from(ArtifactKind::Skill, SAFE_DELETER_FM, "# body\n");
-        let resolved = resolve(&art, claude);
+        let resolved = resolve(&art, claude, Scope::Project);
 
         let mapped = map_fields(&resolved, &art, &NoTransforms);
 
@@ -393,7 +480,7 @@ is_background: false
         // it produces exactly the same ordered (key, value) pairs as the field-map dictates.
         let claude = host("claude-code");
         let art = artifact_from(ArtifactKind::Skill, SAFE_DELETER_FM, "# body\n");
-        let resolved = resolve(&art, claude);
+        let resolved = resolve(&art, claude, Scope::Project);
 
         let mapped = map_fields(&resolved, &art, &NoTransforms);
 
@@ -461,7 +548,7 @@ is_background: false
             "settings",
             settings_singleton_value(),
         );
-        let resolved = resolve(&art, claude);
+        let resolved = resolve(&art, claude, Scope::Project);
 
         let mapped = map_fields(&resolved, &art, &NoTransforms);
 
@@ -498,7 +585,7 @@ is_background: false
             serde_yaml_ng::from_str("command: npx\nargs:\n  - \"-y\"\n  - server-filesystem\n")
                 .expect("mcp server fixture must be valid YAML");
         let art = Artifact::from_singleton(ArtifactKind::McpServer, "fs", value);
-        let resolved = resolve(&art, claude);
+        let resolved = resolve(&art, claude, Scope::Project);
 
         let mapped = map_fields(&resolved, &art, &NoTransforms);
 
@@ -530,7 +617,7 @@ is_background: false
             CODE_REVIEWER_FM,
             "You review code.\n",
         );
-        let resolved = resolve(&art, codex);
+        let resolved = resolve(&art, codex, Scope::Project);
 
         let mapped = map_fields(&resolved, &art, &OnlyDeveloperInstructions);
 

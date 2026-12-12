@@ -7,13 +7,13 @@
 //! ## v2 generic artifact model
 //! [`Project`] now carries a single `Vec<Artifact>` rather than separate `skills`/`agents`
 //! vectors: every compiled thing is a kind-tagged [`Artifact`]. The pre-v2 [`Skill`] /
-//! [`Agent`] types are retained as a migration shim — the [`Project::skills`] /
-//! [`Project::agents`] accessors filter by kind.
+//! [`Agent`] types are retained as a migration shim — the [`Unit::skills`] /
+//! [`Unit::agents`] accessors filter by kind.
 
-use crate::kind::ArtifactKind;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use weaft_hosts::kind::ArtifactKind;
 
 /// A fully-loaded weaft project: the `weaft.yaml` info plus every compiled artifact.
 #[derive(Debug, Clone)]
@@ -24,23 +24,87 @@ pub struct Project {
     pub artifacts: Vec<Artifact>,
     /// Absolute path to the project root (directory containing `weaft.yaml`).
     pub root: PathBuf,
+    /// The plugin collection when `weaft.yaml` sets `plugins_dir:`; `None` for flat projects.
+    pub collection: Option<crate::plugin::Collection>,
+    /// Parse-time warnings, reported by every command.
+    pub warnings: Vec<crate::diag::Diagnostic>,
 }
 
-impl Project {
-    /// Every `Skill`-kind artifact, in declaration order. Migration accessor: callers that
-    /// only need the structural `name`/`description`/`targets`/`body` read these directly.
-    pub fn skills(&self) -> impl Iterator<Item = &Artifact> {
-        self.artifacts
+/// One compilation unit: the flat project, a collection's project level, or one plugin.
+///
+/// A borrowed, `Copy` view, so passes keep taking `&Project` and loop [`Project::units`].
+#[derive(Debug, Clone, Copy)]
+pub struct Unit<'a> {
+    pub project: &'a Project,
+    pub plugin: Option<&'a crate::plugin::Plugin>,
+}
+
+impl<'a> Unit<'a> {
+    /// The plugin's effective info, else the project's.
+    pub fn info(self) -> &'a ProjectInfo {
+        self.plugin.map_or(&self.project.info, |p| &p.info)
+    }
+
+    /// The unit's own artifacts (a collection's project level holds only its singletons).
+    pub fn artifacts(self) -> &'a [Artifact] {
+        self.plugin.map_or(self.project.artifacts.as_slice(), |p| {
+            p.artifacts.as_slice()
+        })
+    }
+
+    /// The directory the unit's sources live in: the plugin directory, else the project root.
+    pub fn source_dir(self) -> &'a Path {
+        self.plugin
+            .map_or(self.project.root.as_path(), |p| p.dir.as_path())
+    }
+
+    /// The plugin name, `None` for the project-level unit.
+    pub fn plugin_name(self) -> Option<&'a str> {
+        self.plugin.map(|p| p.name.as_str())
+    }
+
+    /// The unit's `Skill`-kind artifacts, in declaration order.
+    pub fn skills(self) -> impl Iterator<Item = &'a Artifact> {
+        self.artifacts()
             .iter()
             .filter(|a| a.kind == ArtifactKind::Skill)
     }
 
-    /// Every `Subagent`-kind artifact, in declaration order. Migration accessor (see
-    /// [`Project::skills`]).
-    pub fn agents(&self) -> impl Iterator<Item = &Artifact> {
-        self.artifacts
+    /// The unit's `Subagent`-kind artifacts, in declaration order.
+    pub fn agents(self) -> impl Iterator<Item = &'a Artifact> {
+        self.artifacts()
             .iter()
             .filter(|a| a.kind == ArtifactKind::Subagent)
+    }
+}
+
+impl Project {
+    /// Whether `weaft.yaml` set `plugins_dir:` (only the parse gate can create a collection).
+    pub fn is_collection(&self) -> bool {
+        self.collection.is_some()
+    }
+
+    /// The project-level unit, then one unit per plugin, sorted by name. A flat project has one.
+    pub fn units(&self) -> Vec<Unit<'_>> {
+        let mut units = vec![Unit {
+            project: self,
+            plugin: None,
+        }];
+        if let Some(collection) = &self.collection {
+            units.extend(collection.plugins.iter().map(|plugin| Unit {
+                project: self,
+                plugin: Some(plugin),
+            }));
+        }
+        units
+    }
+
+    /// The name a flat project uses as its implicit plugin: `plugin.name`, else the project name.
+    pub fn implicit_plugin_name(&self) -> &str {
+        self.info
+            .plugin
+            .as_ref()
+            .map_or(self.info.name.as_str(), |p| p.name.as_str())
     }
 }
 
@@ -74,6 +138,34 @@ pub struct ProjectInfo {
     /// Optional plugin identity (C-SOURCE-LAYOUT singleton).
     #[serde(default)]
     pub plugin: Option<PluginIdentity>,
+    /// Raw lint config, validated only by the lint command.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_lint",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub lint: Option<serde_yaml_ng::Value>,
+    /// Raw `plugins_dir:` value; `Some` iff the key exists, `plugins_dir:` (null) included.
+    /// Validated only in collection mode (ADR-0012 item 1), so a flat project never reads it.
+    #[serde(default, deserialize_with = "key_present", skip_serializing)]
+    pub plugins_dir: Option<serde_yaml_ng::Value>,
+    /// Raw `marketplace:` value (ADR-0013 item 11), typed only in collection mode.
+    #[serde(default, deserialize_with = "key_present", skip_serializing)]
+    pub marketplace: Option<serde_yaml_ng::Value>,
+}
+
+/// Record that a key exists, keeping its raw value (an explicit null becomes `Some(Null)`).
+fn key_present<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<serde_yaml_ng::Value>, D::Error> {
+    serde_yaml_ng::Value::deserialize(deserializer).map(Some)
+}
+
+/// Preserve explicit YAML null so lint can distinguish it from an absent block.
+fn deserialize_lint<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<serde_yaml_ng::Value>, D::Error> {
+    serde_yaml_ng::Value::deserialize(deserializer).map(Some)
 }
 
 /// Plugin identity declared in `weaft.yaml`. Validation begins permissive
@@ -193,8 +285,7 @@ pub struct AgentMeta {
     /// Preferred model, e.g. `"inherit"` or a model id.
     #[serde(default)]
     pub model: Option<String>,
-    /// Cursor-style read-only restriction. Hosts without `agent_supports_readonly`
-    /// ignore it.
+    /// Cursor-style read-only restriction. Claude Code maps it to a partial tool denylist.
     #[serde(default)]
     pub readonly: Option<bool>,
     #[serde(default)]
@@ -365,12 +456,12 @@ fn insert_field<T: Serialize>(
 /// Pins the v2 IR types: the kind-tagged [`Artifact`]/`ArtifactMeta` that *retains* the
 /// per-target `Targets` override blocks, the extended [`ProjectInfo`] singletons
 /// (`settings`/`mcp_servers`/`ignore`/`plugin`), `PluginIdentity`, and the
-/// `Project::skills()`/`agents()` kind accessors.
+/// `Unit::skills()`/`agents()` kind accessors.
 #[cfg(test)]
 mod v2_artifact_ir_tests {
     use super::*;
-    use crate::kind::ArtifactKind;
     use std::path::PathBuf;
+    use weaft_hosts::kind::ArtifactKind;
 
     /// Real Claude/Cursor skill frontmatter, copied verbatim from
     /// `examples/quickstart/skills/safe-deleter.md`: `allowed_tools`/`model` live under the
@@ -546,8 +637,8 @@ is_background: false
     }
 
     #[test]
-    fn project_skills_returns_only_skill_kind_artifacts() {
-        // `Project::skills()` filters `artifacts` by kind. Build a mixed-kind project and
+    fn unit_skills_returns_only_skill_kind_artifacts() {
+        // `Unit::skills()` filters the unit's artifacts by kind. Build a mixed-kind project and
         // assert only the Skill-kind artifacts come back (and `agents()` only Subagent-kind).
         let project = Project {
             info: minimal_info(),
@@ -558,22 +649,19 @@ is_background: false
                 artifact(ArtifactKind::Instruction, "house-rules"),
             ],
             root: PathBuf::from("/tmp/proj"),
+            collection: None,
+            warnings: Vec::new(),
         };
 
-        let skill_names: Vec<&str> = project
-            .skills()
-            .map(|s| s.frontmatter.name.as_str())
-            .collect();
+        let unit = project.units()[0];
+        let skill_names: Vec<&str> = unit.skills().map(|s| s.frontmatter.name.as_str()).collect();
         assert_eq!(
             skill_names,
             ["alpha", "beta"],
             "skills() must return only Skill-kind artifacts, in order",
         );
 
-        let agent_names: Vec<&str> = project
-            .agents()
-            .map(|a| a.frontmatter.name.as_str())
-            .collect();
+        let agent_names: Vec<&str> = unit.agents().map(|a| a.frontmatter.name.as_str()).collect();
         assert_eq!(
             agent_names,
             ["reviewer"],
@@ -684,7 +772,7 @@ plugin:
 #[cfg(test)]
 mod v2_singleton_ir_tests {
     use super::*;
-    use crate::kind::ArtifactKind;
+    use weaft_hosts::kind::ArtifactKind;
 
     /// The documented `frontmatter.fields` key under which `from_singleton` packs the opaque
     /// singleton value. If the key ever changes, this constant is the single place to retune the
@@ -763,5 +851,83 @@ mod v2_singleton_ir_tests {
             [SINGLETON_KEY],
             "the only top-level field on a singleton artifact must be the packed `__singleton`",
         );
+    }
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+    use crate::plugin::test_support::collection_project;
+    use std::path::Path;
+    use weaft_hosts::kind::ArtifactKind;
+
+    fn artifact(kind: ArtifactKind, name: &str) -> Artifact {
+        Artifact {
+            kind,
+            frontmatter: serde_yaml_ng::from_str(&format!("name: {name}\ndescription: d\n"))
+                .unwrap(),
+            body: String::new(),
+            source_path: PathBuf::from(format!("{name}.md")),
+        }
+    }
+
+    #[test]
+    fn units_flat_is_one_unit() {
+        let project = Project {
+            info: serde_yaml_ng::from_str("name: flat\nversion: 0.1.0\n").unwrap(),
+            artifacts: vec![
+                artifact(ArtifactKind::Skill, "s"),
+                artifact(ArtifactKind::Subagent, "a"),
+            ],
+            root: PathBuf::from("/tmp/flat"),
+            collection: None,
+            warnings: Vec::new(),
+        };
+        assert!(!project.is_collection());
+        let units = project.units();
+        assert_eq!(units.len(), 1);
+        let unit = units[0];
+        assert!(unit.plugin.is_none() && unit.plugin_name().is_none());
+        assert_eq!(unit.source_dir(), Path::new("/tmp/flat"));
+        assert_eq!(unit.info().name, "flat");
+        assert_eq!(unit.artifacts().len(), 2);
+        assert_eq!(unit.skills().count(), 1);
+        assert_eq!(unit.agents().count(), 1);
+    }
+
+    #[test]
+    fn units_collection_is_project_plus_plugins_sorted() {
+        let root = Path::new("/tmp/coll");
+        let project = collection_project(
+            root,
+            &[
+                ("beta", vec![artifact(ArtifactKind::Subagent, "b")]),
+                ("alpha", vec![artifact(ArtifactKind::Skill, "a")]),
+            ],
+        );
+        assert!(project.is_collection());
+        let units = project.units();
+        let names: Vec<Option<&str>> = units.iter().map(|u| u.plugin_name()).collect();
+        assert_eq!(names, [None, Some("alpha"), Some("beta")]);
+        assert_eq!(units[0].source_dir(), root);
+        assert_eq!(units[1].source_dir(), root.join("plugins/alpha"));
+        assert_eq!(units[1].skills().count(), 1);
+        assert_eq!(units[1].agents().count(), 0);
+        assert_eq!(units[2].agents().count(), 1);
+        assert!(units[0].artifacts().is_empty());
+    }
+
+    #[test]
+    fn implicit_plugin_name_prefers_plugin_block() {
+        let mut project = Project {
+            info: serde_yaml_ng::from_str("name: fx\nversion: 0.1.0\n").unwrap(),
+            artifacts: Vec::new(),
+            root: PathBuf::from("/tmp/n"),
+            collection: None,
+            warnings: Vec::new(),
+        };
+        assert_eq!(project.implicit_plugin_name(), "fx");
+        project.info.plugin = Some(serde_yaml_ng::from_str("name: x\n").unwrap());
+        assert_eq!(project.implicit_plugin_name(), "x");
     }
 }

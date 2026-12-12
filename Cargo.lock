@@ -1097,8 +1097,11 @@ dependencies = [
  "insta",
  "miette",
  "predicates",
+ "serde",
+ "serde_json",
  "tracing-subscriber",
  "weaft-core",
+ "weaft-hosts",
  "weaft-targets",
 ]
 
@@ -1111,8 +1114,33 @@ dependencies = [
  "serde",
  "serde_yaml_ng",
  "thiserror",
- "tiktoken-rs",
  "walkdir",
+ "weaft-hosts",
+]
+
+[[package]]
+name = "weaft-hosts"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "tiktoken-rs",
+]
+
+[[package]]
+name = "weaft-lint"
+version = "0.1.0"
+dependencies = [
+ "assert_cmd",
+ "clap",
+ "insta",
+ "predicates",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "toml",
+ "weaft-hosts",
 ]
 
 [[package]]
@@ -1123,6 +1151,7 @@ dependencies = [
  "serde_yaml_ng",
  "toml",
  "weaft-core",
+ "weaft-hosts",
 ]
 
 [[package]]

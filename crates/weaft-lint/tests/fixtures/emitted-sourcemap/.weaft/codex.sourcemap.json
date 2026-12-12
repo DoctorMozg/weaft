@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "path": ".agents/skills/s/SKILL.md",
+      "fnv1a64": "cf3a45b82d8231bc",
+      "sources": [
+        {
+          "artifact": "s",
+          "kind": "skill",
+          "source_path": "skills/s.md"
+        }
+      ]
+    },
+    {
+      "path": "AGENTS.md",
+      "fnv1a64": "eb0f5a9748916cb1",
+      "sources": [
+        {
+          "artifact": "a",
+          "kind": "instruction",
+          "source_path": "instructions/a.md"
+        },
+        {
+          "artifact": "b",
+          "kind": "instruction",
+          "source_path": "instructions/b.md"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+description: Review helpers for pull requests.
+version: 0.2.0
+author:
+  name: weaft
+  email: weaft@example.com
+  url: https://example.com/weaft
+homepage: https://example.com/weaft/reviewer-kit
+repository: https://example.com/weaft/reviewer-kit.git
+license: MIT
+parameters:
+  strictness:
+    type: string
+    default: high
+    description: How strict the review is.
+mcp_servers: {}

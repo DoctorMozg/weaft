@@ -4,20 +4,25 @@
 //! public; weaft uses `cl100k_base`). Budgets (8000/6000) are weaft **heuristics**, not
 //! host-documented limits. Treat the numbers as guidance, not billing accuracy.
 //!
-//! Per-artifact reporting is gated on the **disposition resolver**: a line is printed
-//! only when `resolve(artifact, host).disposition != Drop`, i.e. only for artifacts the host
+//! Per-artifact reporting is gated on the **placement resolver**: a line is printed
+//! only when `resolved.writes_file()` is true, i.e. only for artifacts the host
 //! actually emits. Reporting a budget for a file that is never produced would be dishonest, so a
 //! skill targeting a host whose Skill cell drops (e.g. antigravity) is omitted. The budget unit is
 //! taken from the resolved cell, so byte budgets are labeled distinctly from token budgets.
 
-use super::build::{resolve_params, select_targets};
+use super::build::{select_targets, validate_flat_params};
+use super::pipeline::{parse_overrides, unit_params};
+use super::plugin_filter::{PluginArgs, PluginFilter};
+use super::report;
 use std::path::Path;
 use std::process::ExitCode;
-use weaft_core::budget::{Budget, BudgetUnit};
-use weaft_core::capability::{Disposition, HostCapabilities};
-use weaft_core::compile;
-use weaft_core::pipeline::resolve::resolve;
-use weaft_core::tokens;
+use weaft_core::compile::{self, RenderCtx};
+use weaft_core::lint;
+use weaft_core::params::ParamValues;
+use weaft_core::pipeline::resolve::{Scope, resolve};
+use weaft_hosts::budget::{Budget, BudgetUnit};
+use weaft_hosts::capability::HostCapabilities;
+use weaft_hosts::tokens;
 
 /// Report token usage per target.
 ///
@@ -31,35 +36,55 @@ pub struct Args {
     /// Override a declared parameter, repeatable: `--param key=value`.
     #[arg(long = "param", value_name = "KEY=VALUE")]
     pub params: Vec<String>,
+    #[command(flatten)]
+    pub plugins: PluginArgs,
 }
 
 pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     let project = super::load(manifest)?;
-    let resolved_params = resolve_params(&project, &args.params)?;
+    let filter = PluginFilter::from_names(&project, args.plugins.names())?;
+    let overrides = parse_overrides(&args.params)?;
+    validate_flat_params(&project, &overrides)?;
     let targets = select_targets(&project, args.target.as_deref())?;
+    report(&project.warnings);
 
     for target in targets {
         let host = target.capabilities();
         println!("{} ({}):", host.display_name, host.id);
 
-        for artifact in &project.artifacts {
-            if !artifact.frontmatter.targets.supports(target.id()) {
+        for unit in project.units() {
+            if !filter.includes(unit.plugin_name()) {
                 continue;
             }
-            // Gate on the disposition resolver, not a host-wide bool: only report budgets for
-            // artifacts the host actually emits (a dropped kind produces no file to budget).
-            let resolved = resolve(artifact, host);
-            if resolved.disposition == Disposition::Drop {
+            if unit.plugin_name().is_some()
+                && !lint::unit_hosts(unit).iter().any(|h| h.id == host.id)
+            {
                 continue;
             }
-            let body = compile::render(
-                artifact,
-                &project.info,
-                host,
-                &resolved_params,
-                &project.root,
-            )?;
-            print_line(&artifact_label(artifact), &body, resolved.cell.budget, host);
+            let scope = Scope::for_unit(unit);
+            let mut params: Option<ParamValues> = None;
+            for artifact in unit.artifacts() {
+                if !artifact.frontmatter.targets.supports(target.id()) {
+                    continue;
+                }
+                // Gate on placement: only report budgets for artifacts that write a file on this
+                // host and scope (Drop, Pending and Inline produce no standalone file).
+                let resolved = resolve(artifact, host, scope);
+                if !resolved.writes_file() {
+                    continue;
+                }
+                let resolved_params = match &params {
+                    Some(p) => p,
+                    None => params.insert(unit_params(unit, &overrides)?),
+                };
+                let ctx = RenderCtx::for_unit(unit, host, resolved_params);
+                let body = compile::render(artifact, &ctx)?;
+                let label = match unit.plugin_name() {
+                    Some(plugin) => format!("[{plugin}] {}", artifact_label(artifact)),
+                    None => artifact_label(artifact),
+                };
+                print_line(&label, &body, resolved.cell.budget, host);
+            }
         }
         println!();
     }
@@ -72,7 +97,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
 /// a mixed-kind report stays readable (e.g. `code-reviewer (subagent)`).
 fn artifact_label(artifact: &weaft_core::ir::Artifact) -> String {
     match artifact.kind {
-        weaft_core::kind::ArtifactKind::Skill => artifact.frontmatter.name.clone(),
+        weaft_hosts::kind::ArtifactKind::Skill => artifact.frontmatter.name.clone(),
         kind => format!("{} ({})", artifact.frontmatter.name, kind.serde_name()),
     }
 }

@@ -9,16 +9,22 @@
 //!   `SKILL.md` — its content is ignored. Always a warning (never escalated under `--strict`).
 
 use crate::diag::Diagnostic;
-use crate::ir::Project;
+use crate::ir::{Project, Unit};
 use std::collections::BTreeMap;
 use std::path::Path;
+use weaft_hosts::kind::ArtifactKind;
+use weaft_hosts::rules;
 
-const DUPLICATE_SKILL: &str = "weaft::lint::duplicate_skill";
-const MISSING_SKILL_MD: &str = "weaft::lint::missing_skill_md";
+pub fn check(project: &Project) -> Vec<Diagnostic> {
+    let flat = !project.is_collection();
+    super::per_unit(project, |unit| check_unit(unit, flat))
+}
 
-pub fn check(project: &Project, strict: bool) -> Vec<Diagnostic> {
+/// Scan one unit's `skills/` directory. `duplicate_skill` is a flat-project warning; in a
+/// collection the same pair is a `weaft::plugin::duplicate` error, so it has one owner.
+fn check_unit(unit: Unit<'_>, flat: bool) -> Vec<Diagnostic> {
     let mut out = Vec::new();
-    let skills_dir = project.root.join("skills");
+    let skills_dir = unit.source_dir().join("skills");
     if !skills_dir.is_dir() {
         return out;
     }
@@ -30,19 +36,15 @@ pub fn check(project: &Project, strict: bool) -> Vec<Diagnostic> {
     // duplicate_skill (ADR §6): both `skills/<name>.md` and `skills/<name>/SKILL.md` exist. The
     // directory form wins at parse time; surface the ambiguity here. Warn-by-default, hard error
     // under `--strict`.
-    for (stem, flat_path) in &flat_stems {
+    for (stem, flat_path) in flat_stems.iter().filter(|_| flat) {
         if subdirs.contains_key(stem.as_str()) {
             let message = format!(
                 "skill `{stem}` exists as both `{flat_path}` and `{stem}/SKILL.md`; \
                  the directory form wins"
             );
-            let diag = if strict {
-                Diagnostic::error(DUPLICATE_SKILL, message)
-            } else {
-                Diagnostic::warning(DUPLICATE_SKILL, message)
-            };
             out.push(
-                diag.with_artifact(stem.clone())
+                Diagnostic::warning(&rules::WLX002, message)
+                    .with_artifact(ArtifactKind::Skill, stem)
                     .with_help("remove one of the two forms to avoid ambiguity"),
             );
         }
@@ -55,10 +57,10 @@ pub fn check(project: &Project, strict: bool) -> Vec<Diagnostic> {
         if !has_skill_md && has_md_files(&skills_dir.join(dir_name)) {
             out.push(
                 Diagnostic::warning(
-                    MISSING_SKILL_MD,
+                    &rules::WLS003,
                     format!("directory `skills/{dir_name}/` has no SKILL.md; ignored"),
                 )
-                .with_artifact(dir_name.clone())
+                .with_artifact(ArtifactKind::Skill, dir_name)
                 .with_help(
                     "rename the file to `SKILL.md` (uppercase) for it to be collected as a skill",
                 ),
@@ -120,7 +122,7 @@ fn is_markdown(path: &Path) -> bool {
 /// ADR-0007: `duplicate_skill` + `missing_skill_md` on-disk layout passes.
 ///
 /// These tests build a `skills/` tree in a temp dir, wrap it in a minimal `Project` whose `root`
-/// points at it, and call `check(&project, strict)` directly. The contract (ADR §6, §7):
+/// points at it, and exercise the layout pass and aggregate strict mode. The contract (ADR §6, §7):
 /// - both `skills/dup.md` and `skills/dup/SKILL.md` present → one `duplicate_skill` diagnostic,
 ///   a warning when `!strict` and an error when `strict`;
 /// - a `skills/x/` with `.md` files but no `SKILL.md` → one `missing_skill_md` warning that stays
@@ -171,15 +173,20 @@ mod tests {
                 mcp_servers: BTreeMap::new(),
                 ignore: Vec::new(),
                 plugin: None,
+                lint: None,
+                plugins_dir: None,
+                marketplace: None,
             },
             artifacts: Vec::new(),
             root,
+            collection: None,
+            warnings: Vec::new(),
         }
     }
 
-    /// The diagnostics carrying `code`.
-    fn with_code<'a>(diags: &'a [Diagnostic], code: &str) -> Vec<&'a Diagnostic> {
-        diags.iter().filter(|d| d.code == code).collect()
+    /// The diagnostics carrying `rule`.
+    fn with_rule<'a>(diags: &'a [Diagnostic], rule: &rules::Rule) -> Vec<&'a Diagnostic> {
+        diags.iter().filter(|d| d.rule() == rule).collect()
     }
 
     #[test]
@@ -198,8 +205,8 @@ mod tests {
         );
         let project = project_at(root.clone());
 
-        let diags = check(&project, false);
-        let dup = with_code(&diags, DUPLICATE_SKILL);
+        let diags = check(&project);
+        let dup = with_rule(&diags, &rules::WLX002);
         assert_eq!(
             dup.len(),
             1,
@@ -230,8 +237,8 @@ mod tests {
         );
         let project = project_at(root.clone());
 
-        let diags = check(&project, true);
-        let dup = with_code(&diags, DUPLICATE_SKILL);
+        let diags = crate::lint::run(&project, true, &|_| true);
+        let dup = with_rule(&diags, &rules::WLX002);
         assert_eq!(
             dup.len(),
             1,
@@ -252,8 +259,8 @@ mod tests {
         write_under(&root, "skills/x/notes.md", "loose notes, not a SKILL.md\n");
         let project = project_at(root.clone());
 
-        let diags = check(&project, false);
-        let missing = with_code(&diags, MISSING_SKILL_MD);
+        let diags = check(&project);
+        let missing = with_rule(&diags, &rules::WLS003);
         assert_eq!(
             missing.len(),
             1,
@@ -276,8 +283,8 @@ mod tests {
         write_under(&root, "skills/x/notes.md", "loose notes, not a SKILL.md\n");
         let project = project_at(root.clone());
 
-        let diags = check(&project, true);
-        let missing = with_code(&diags, MISSING_SKILL_MD);
+        let diags = crate::lint::run(&project, true, &|_| true);
+        let missing = with_rule(&diags, &rules::WLS003);
         assert_eq!(
             missing.len(),
             1,
@@ -303,7 +310,7 @@ mod tests {
         );
         let project = project_at(root.clone());
 
-        let diags = check(&project, false);
+        let diags = check(&project);
         assert!(
             diags.is_empty(),
             "a well-formed directory skill must produce no layout diagnostics; got: {diags:?}",
@@ -319,7 +326,7 @@ mod tests {
         fs::create_dir_all(root.join("skills")).expect("create empty skills dir");
         let project = project_at(root.clone());
 
-        let diags = check(&project, false);
+        let diags = check(&project);
         assert!(
             diags.is_empty(),
             "an empty skills/ dir must produce no layout diagnostics; got: {diags:?}",
@@ -334,12 +341,41 @@ mod tests {
         let root = fresh_root("no-skills");
         let project = project_at(root.clone());
 
-        let diags = check(&project, false);
+        let diags = check(&project);
         assert!(
             diags.is_empty(),
             "a project with no skills/ dir must produce no layout diagnostics; got: {diags:?}",
         );
 
+        drop(fs::remove_dir_all(&root));
+    }
+
+    #[test]
+    fn layout_scans_plugin_skills_dir() {
+        use crate::plugin::test_support::collection_project;
+        let root = std::env::temp_dir().join(format!("weaft-layout-plugin-{}", std::process::id()));
+        drop(fs::remove_dir_all(&root));
+        let skills = root.join("plugins/alpha/skills");
+        write_under(&skills, "dup.md", "---\nname: dup\ndescription: d\n---\n");
+        write_under(
+            &skills,
+            "dup/SKILL.md",
+            "---\nname: dup\ndescription: d\n---\n",
+        );
+        write_under(&skills, "x/notes.md", "notes\n");
+        let project = collection_project(&root, &[("alpha", vec![])]);
+
+        let found = check(&project);
+        assert!(
+            found.iter().all(|d| d.rule() != &rules::WLX002),
+            "collection pairs belong to weaft::plugin::duplicate: {found:?}"
+        );
+        let missing: Vec<_> = found
+            .iter()
+            .filter(|d| d.rule() == &rules::WLS003)
+            .collect();
+        assert_eq!(missing.len(), 1, "{found:?}");
+        assert_eq!(missing[0].plugin.as_deref(), Some("alpha"));
         drop(fs::remove_dir_all(&root));
     }
 }

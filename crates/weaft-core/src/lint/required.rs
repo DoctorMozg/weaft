@@ -8,32 +8,36 @@
 //! per-kind validity, C-OPEN-QUESTIONS).
 
 use crate::diag::Diagnostic;
-use crate::ir::{Artifact, Project};
-use crate::kind::ArtifactKind;
+use crate::ir::{Artifact, Project, Unit};
 use std::collections::HashMap;
-
-const CODE: &str = "weaft::lint::required";
-const DUPLICATE: &str = "weaft::lint::duplicate_name";
-const NAME_FORMAT: &str = "weaft::lint::invalid_name";
+use weaft_hosts::kind::ArtifactKind;
+use weaft_hosts::rules;
 
 pub fn check(project: &Project) -> Vec<Diagnostic> {
     let mut out = Vec::new();
 
     if project.info.name.trim().is_empty() {
         out.push(Diagnostic::error(
-            CODE,
+            &rules::WLS001,
             "project `name` is empty in weaft.yaml",
         ));
     }
     if project.info.version.trim().is_empty() {
         out.push(Diagnostic::error(
-            CODE,
+            &rules::WLS001,
             "project `version` is empty in weaft.yaml",
         ));
     }
 
+    out.extend(super::per_unit(project, check_unit));
+    out
+}
+
+/// Prose and duplicate checks for one unit: a name may repeat across plugins, not within one.
+fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
     let mut seen: HashMap<(ArtifactKind, &str), &str> = HashMap::new();
-    for artifact in &project.artifacts {
+    for artifact in unit.artifacts() {
         if is_prose(artifact.kind) {
             check_prose(artifact, &mut out);
             check_name_format(artifact, &mut out);
@@ -44,14 +48,14 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
         if let Some(first_path) = seen.get(&key) {
             out.push(
                 Diagnostic::error(
-                    DUPLICATE,
+                    &rules::WLX001,
                     format!(
                         "{} `{}` is declared more than once",
                         artifact.kind.serde_name(),
                         artifact.frontmatter.name,
                     ),
                 )
-                .with_artifact(artifact.frontmatter.name.clone())
+                .with_artifact(artifact.kind, &artifact.frontmatter.name)
                 .with_help(format!("first declaration at {first_path}")),
             );
         } else {
@@ -94,13 +98,13 @@ fn check_name_format(artifact: &Artifact, out: &mut Vec<Diagnostic>) {
     if !name.trim().is_empty() && !is_valid_name(name) {
         out.push(
             Diagnostic::error(
-                NAME_FORMAT,
+                &rules::WLS002,
                 format!(
                     "{} name `{name}` is not a valid slug",
                     artifact.kind.serde_name(),
                 ),
             )
-            .with_artifact(artifact.source_path.display().to_string())
+            .with_location(artifact.source_path.display().to_string())
             .with_help(
                 "names must match [a-z0-9][a-z0-9._-]* (lowercase, no spaces or path separators)",
             ),
@@ -114,14 +118,14 @@ fn check_prose(artifact: &Artifact, out: &mut Vec<Diagnostic>) {
     let kind = artifact.kind.serde_name();
     if artifact.frontmatter.name.trim().is_empty() {
         out.push(
-            Diagnostic::error(CODE, format!("{kind} `name` is empty"))
-                .with_artifact(artifact.source_path.display().to_string()),
+            Diagnostic::error(&rules::WLS001, format!("{kind} `name` is empty"))
+                .with_location(artifact.source_path.display().to_string()),
         );
     }
     if artifact.frontmatter.description.trim().is_empty() {
         out.push(
-            Diagnostic::error(CODE, format!("{kind} `description` is empty"))
-                .with_artifact(artifact.frontmatter.name.clone())
+            Diagnostic::error(&rules::WLS001, format!("{kind} `description` is empty"))
+                .with_artifact(artifact.kind, &artifact.frontmatter.name)
                 .with_help("a description is required so hosts can route to the artifact"),
         );
     }
@@ -133,11 +137,11 @@ fn check_prose(artifact: &Artifact, out: &mut Vec<Diagnostic>) {
 /// empty-description skill is still a hard error. Both are asserted on the SAME project.
 #[cfg(test)]
 mod kind_aware_required_tests {
-    use super::{CODE, check};
+    use super::{check, rules};
     use crate::ir::{Artifact, ArtifactMeta, Meta, Project, ProjectInfo, Targets};
-    use crate::kind::ArtifactKind;
     use std::collections::BTreeMap;
     use std::path::PathBuf;
+    use weaft_hosts::kind::ArtifactKind;
 
     /// A file-backed prose artifact of `kind` with the supplied name/description (either may be
     /// empty to exercise the required-field rule).
@@ -169,9 +173,14 @@ mod kind_aware_required_tests {
                 mcp_servers: BTreeMap::new(),
                 ignore: Vec::new(),
                 plugin: None,
+                lint: None,
+                plugins_dir: None,
+                marketplace: None,
             },
             artifacts,
             root: PathBuf::from("/weaft-nonexistent-root"),
+            collection: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -179,9 +188,13 @@ mod kind_aware_required_tests {
     fn required_errors_for<'a>(diags: &'a [crate::diag::Diagnostic], name: &str) -> Vec<&'a str> {
         diags
             .iter()
-            .filter(|d| d.code == CODE && d.is_error())
+            .filter(|d| d.rule() == &rules::WLS001 && d.is_error())
             .filter(|d| {
-                d.artifact.as_deref().is_some_and(|a| a.contains(name)) || d.message.contains(name)
+                d.artifact.as_ref().is_some_and(|a| a.name == name)
+                    || d.location
+                        .as_deref()
+                        .is_some_and(|path| path.contains(name))
+                    || d.message.contains(name)
             })
             .map(|d| d.message.as_str())
             .collect()
@@ -226,7 +239,7 @@ mod kind_aware_required_tests {
         let diags = check(&p);
 
         assert!(
-            diags.iter().all(|d| d.code != CODE),
+            diags.iter().all(|d| d.rule() != &rules::WLS001),
             "a lone config singleton must not trip the required-field lint; got: {diags:?}",
         );
     }
@@ -234,11 +247,11 @@ mod kind_aware_required_tests {
 
 #[cfg(test)]
 mod duplicate_name_tests {
-    use super::{DUPLICATE, check};
+    use super::{check, rules};
     use crate::ir::{Artifact, ArtifactMeta, Meta, Project, ProjectInfo, Targets};
-    use crate::kind::ArtifactKind;
     use std::collections::BTreeMap;
     use std::path::PathBuf;
+    use weaft_hosts::kind::ArtifactKind;
 
     fn named(kind: ArtifactKind, name: &str) -> Artifact {
         Artifact {
@@ -268,9 +281,14 @@ mod duplicate_name_tests {
                 mcp_servers: BTreeMap::new(),
                 ignore: Vec::new(),
                 plugin: None,
+                lint: None,
+                plugins_dir: None,
+                marketplace: None,
             },
             artifacts,
             root: PathBuf::from("/weaft-nonexistent-root"),
+            collection: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -285,8 +303,8 @@ mod duplicate_name_tests {
         assert!(
             diags
                 .iter()
-                .any(|d| d.code == DUPLICATE && d.message.contains("greet")),
-            "two skills with the same name must produce a DUPLICATE error; got: {diags:?}",
+                .any(|d| d.rule() == &rules::WLX001 && d.message.contains("greet")),
+            "two skills with the same name must produce a WLX001 error; got: {diags:?}",
         );
     }
 
@@ -300,7 +318,7 @@ mod duplicate_name_tests {
         let diags = check(&p);
 
         assert!(
-            diags.iter().all(|d| d.code != DUPLICATE),
+            diags.iter().all(|d| d.rule() != &rules::WLX001),
             "a skill and a subagent sharing a name must not be flagged as duplicate; got: {diags:?}",
         );
     }
@@ -314,19 +332,19 @@ mod duplicate_name_tests {
         let diags = check(&p);
 
         assert!(
-            diags.iter().all(|d| d.code != DUPLICATE),
-            "skills with distinct names must not produce a DUPLICATE error; got: {diags:?}",
+            diags.iter().all(|d| d.rule() != &rules::WLX001),
+            "skills with distinct names must not produce a WLX001 error; got: {diags:?}",
         );
     }
 }
 
 #[cfg(test)]
 mod name_format_tests {
-    use super::{NAME_FORMAT, check, is_valid_name};
+    use super::{check, is_valid_name, rules};
     use crate::ir::{Artifact, ArtifactMeta, Meta, Project, ProjectInfo, Targets};
-    use crate::kind::ArtifactKind;
     use std::collections::BTreeMap;
     use std::path::PathBuf;
+    use weaft_hosts::kind::ArtifactKind;
 
     fn skill_named(name: &str) -> Artifact {
         Artifact {
@@ -356,9 +374,14 @@ mod name_format_tests {
                 mcp_servers: BTreeMap::new(),
                 ignore: Vec::new(),
                 plugin: None,
+                lint: None,
+                plugins_dir: None,
+                marketplace: None,
             },
             artifacts,
             root: PathBuf::from("/weaft-nonexistent-root"),
+            collection: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -400,8 +423,8 @@ mod name_format_tests {
         assert!(
             diags
                 .iter()
-                .any(|d| d.code == NAME_FORMAT && d.message.contains("MySkill")),
-            "a skill with an uppercase name must produce NAME_FORMAT error; got: {diags:?}",
+                .any(|d| d.rule() == &rules::WLS002 && d.message.contains("MySkill")),
+            "a skill with an uppercase name must produce WLS002 error; got: {diags:?}",
         );
     }
 
@@ -411,8 +434,35 @@ mod name_format_tests {
         let diags = check(&p);
 
         assert!(
-            diags.iter().all(|d| d.code != NAME_FORMAT),
-            "a skill with a valid slug must not produce NAME_FORMAT error; got: {diags:?}",
+            diags.iter().all(|d| d.rule() != &rules::WLS002),
+            "a skill with a valid slug must not produce WLS002 error; got: {diags:?}",
         );
+    }
+
+    #[test]
+    fn lint_same_name_in_two_plugins_is_not_duplicate() {
+        use crate::plugin::test_support::{collection_project, prose};
+        let skill = || prose(ArtifactKind::Skill, "dup", "", "Body.");
+        let project = collection_project(
+            std::path::Path::new("/tmp/req-two"),
+            &[("alpha", vec![skill()]), ("beta", vec![skill()])],
+        );
+        assert!(check(&project).iter().all(|d| d.rule() != &rules::WLX001));
+    }
+
+    #[test]
+    fn lint_same_name_twice_in_one_plugin_is_duplicate_tagged() {
+        use crate::plugin::test_support::{collection_project, prose};
+        let skill = || prose(ArtifactKind::Skill, "dup", "", "Body.");
+        let project = collection_project(
+            std::path::Path::new("/tmp/req-one"),
+            &[("alpha", vec![skill(), skill()]), ("beta", vec![])],
+        );
+        let dups: Vec<_> = check(&project)
+            .into_iter()
+            .filter(|d| d.rule() == &rules::WLX001)
+            .collect();
+        assert_eq!(dups.len(), 1);
+        assert_eq!(dups[0].plugin.as_deref(), Some("alpha"));
     }
 }

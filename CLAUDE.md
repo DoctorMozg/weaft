@@ -20,7 +20,10 @@ cargo build                                   # build the workspace
 cargo test                                    # unit + snapshot + CLI integration tests
 cargo test -p weaft-cli safe_deleter_cursor   # run a single test by name
 cargo clippy --all-targets -- -D warnings     # lint (CI-equivalent; must be clean)
+cargo clippy --all-targets --features weaft-cli/unstable-plugin-packages -- -D warnings
+cargo test --features weaft-cli/unstable-plugin-packages
 cargo fmt --check                             # formatting gate (run `cargo fmt` to fix)
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps  # docs gate
 
 # Run the CLI
 cargo run -p weaft-cli -- build   --manifest-path examples/quickstart
@@ -28,6 +31,10 @@ cargo run -p weaft-cli -- preview --target cursor --manifest-path examples/quick
 cargo run -p weaft-cli -- lint    --manifest-path examples/quickstart   # --strict to fail on budget
 cargo run -p weaft-cli -- tokens  --manifest-path examples/quickstart
 cargo run -p weaft-cli -- targets                                       # print the capability matrix
+
+# Run the standalone linter and regenerate its rule reference
+cargo run -p weaft-lint -- --root examples --allow-empty  # examples contains compiler sources
+WEAFT_LINT_BLESS=1 cargo test -p weaft-lint rules_reference
 ```
 
 **Snapshot tests** use `insta`. After an intentional output change, regenerate with
@@ -38,6 +45,7 @@ Snapshots live in `crates/weaft-cli/tests/snapshots/`.
 
 ```bash
 cargo run -p weaft-cli -- build --manifest-path examples/quickstart
+cargo run -p weaft-lint -- --emitted claude-code dist/claude-code
 diff dist/claude-code/skills/safe-deleter/SKILL.md dist/cursor/rules/safe-deleter.mdc
 diff dist/claude-code/agents/code-reviewer.md      dist/cursor/agents/code-reviewer.md
 ```
@@ -56,8 +64,10 @@ source and rerender; never edit a `.gif` or lockup `.svg` by hand:
 
 ## Architecture
 
-Three crates; the dependency direction is **cli → targets → core** (core depends on
-nothing internal). A compile is the seven-stage pipeline from ADR-0001:
+The compiler spans four crates with the dependency direction **cli → targets → core → hosts**.
+Both CLI and targets also depend directly on hosts. The standalone linter adds
+**weaft-lint → hosts**. A compile follows the seven-stage
+pipeline from ADR-0001:
 
 ```
 parse → resolve → render → map → serialize → emit → merge
@@ -67,15 +77,20 @@ parse → resolve → render → map → serialize → emit → merge
 `render` is the only stage that runs templates. Every other stage reads the capability
 matrix as data.
 
-- **`weaft-core`**: the library.
+- **`weaft-hosts`**: the host registry and shared types. Every other crate depends on it.
+  It has its own version (0.1.0) and is AGPL-3.0-only with the commercial option.
   - `capability.rs` is **the load-bearing artifact**: one `HostCapabilities` const per host,
     registered in `by_id`/`all`. Each host carries host-wide flags plus a `kinds` table with
     one `KindCapabilities` cell per kind: `disposition` (`Native` / `Fold { into }` /
     `Drop`), `layout` (path template), `format`, `frontmatter_dialect`, `field_map` and
-    `budget`. It lives in core, not targets, to avoid a core↔targets dependency cycle.
+    `budget`.
   - `kind.rs`: the closed `ArtifactKind` set. Five prose kinds come from folders (`skills/`,
     `agents/`, `instructions/`, `commands/`, `hooks/`); `mcp_servers`, `settings`, `plugin`
     and `ignore` are manifest-only singletons in `weaft.yaml`. Adding a kind is an ADR.
+  - `budget.rs` defines token and byte budgets with soft or hard severity (ADR-0005).
+  - `rules.rs` is the `WL` rule registry. It defines IDs, names, and strict-mode escalation.
+  - `tokens.rs` counts tokens. `serfmt.rs` defines serialization formats.
+- **`weaft-core`**: the compiler library.
   - `ir.rs`: `Project { info, artifacts, root }` holds one kind-tagged `Vec<Artifact>`.
     Per-target override blocks stay raw YAML under `targets.<id>`.
   - `parse.rs`: `load_project` reads `weaft.yaml`, walks the kind folders (flat `name.md`
@@ -86,13 +101,17 @@ matrix as data.
     directory skill's loader root is its own directory (`phases/…` includes); `fragments/`
     resolves from the project root. The `ask` macro (`templates/ask.j2`) is auto-imported
     into skills and subagents.
-  - `pipeline/`: `resolve` (disposition per artifact × host), `map` (canonical fields →
-    host-keyed fields via `field_map` + `FieldTransformSet`), and `emit` (path from the
-    layout template).
+  - `pipeline/`: `resolve` (disposition per artifact × host, switched by `Scope::Project` vs
+    `Scope::Package`), `map` (canonical fields → host-keyed fields via `field_map` +
+    `FieldTransformSet`), and `emit` (path from the layout template).
+  - `plugin/`: collection discovery, `plugin.yaml` merge and plugin diagnostics behind
+    `unstable-plugin-packages`; `Unit` borrows project-level or per-plugin state for lint and
+    compilation.
   - `lint/`: passes aggregated by `run()`: `required`, `targets`, `unused`, `budget`,
-    `layout`, `ask_user`.
-  - also `budget.rs` (unit tokens|bytes × severity soft|hard, ADR-0005), `params.rs`,
-    `tokens.rs`, `serfmt.rs`, `diag.rs`, `fs.rs`.
+    `layout`, `ask_user`, `tools`. Findings carry `WL` rule IDs through typed `&'static Rule`
+    handles from `crates/weaft-hosts/src/rules.rs`. `--strict` upgrades warnings according to
+    each rule's `escalates` column.
+  - also `params.rs`, `diag.rs`, `fs.rs`.
 - **`weaft-targets`**: the `Target` trait (`id`, `capabilities`, `field_transforms`,
   `emit_artifact`, `post_emit`) with one backend per host. Backends receive the
   already-rendered body; most are a few lines because layout and fields are matrix data.
@@ -104,13 +123,28 @@ matrix as data.
   (`AGENTS.md`) and enforces hard byte budgets on the final bytes. `build`, `preview` and
   `lint` all go through it. `build` also copies skill `assets/` to the matrix-derived skill
   directory.
+  With `--sourcemap`, `build.rs` writes `<out>/.weaft/<host>.sourcemap.json` for each host
+  that emitted at least one compiled file. Copying just the host directory leaves the
+  sidecar under the output root. Plain builds remove existing sidecars for the hosts they
+  build. `preview` and `weaft lint` leave sidecars untouched. The flag remains unstable
+  until the `weaft-lint` release gate. The version 1 type is in
+  `crates/weaft-hosts/src/sourcemap.rs`. Each entry covers a whole compiled file that
+  survives asset copying. For a merged `AGENTS.md`, the entry lists all contributing
+  sources in section order and includes the emitted bytes' FNV-1a hash so a reader can
+  check whether the map still matches the file.
+- **`weaft-lint`** is a standalone binary for host-native files on disk. Its sole internal
+  dependency is `weaft-hosts`, pinned to `=0.1.0`. `hosts.rs` is the only module that
+  imports the shared crate directly.
 
 ### Extending
 
-- **New host**: add a `HostCapabilities` const with all nine `kinds` cells and its
-  `by_id`/`all` arms in `capability.rs`; implement `Target` in `weaft-targets` and
-  register it at the same position in `target_by_id`/`all_targets`
-  (`tests/registry_consistency.rs` fails on order drift).
+- **New host**: add a `HostCapabilities` const with all nine `kinds` cells (including each
+  kind's plugin-scope cell and `HostCapabilities.package`) and its `by_id`/`all` arms in
+  `crates/weaft-hosts/src/capability.rs`. Implement `Target` (and override `package_files` if the
+  host emits manifests or marketplace indexes) in `weaft-targets` and register it at the same
+  position in `target_by_id`/`all_targets` (`tests/registry_consistency.rs` fails on order drift).
+  Update the linter's discovery table in `crates/weaft-lint/src/discovery.rs` and its
+  selectable host list in `crates/weaft-lint/src/hosts.rs`.
 - **Host format detail**: prefer data (a `field_map` entry or a layout template). Use a
   per-host `FieldTransformSet` only for value rewrites, and `post_emit` only when files
   must change after emission (ADR-0002 escape-hatch tiers).

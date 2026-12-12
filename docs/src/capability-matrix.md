@@ -1,8 +1,8 @@
 # Capability matrix
 
 The capability matrix is weaft's load-bearing artifact. Every target is described by a
-static `HostCapabilities` value (`weaft-core::capability`), serialized into your templates
-as `{{ host.* }}`.
+static `HostCapabilities` value (`weaft_hosts::capability` in the `weaft-hosts` crate),
+serialized into your templates as `{{ host.* }}`.
 
 | capability | claude-code | cursor | agents-md | opencode | codex |
 | --- | --- | --- | --- | --- | --- |
@@ -17,7 +17,34 @@ as `{{ host.* }}`.
 | `max_skill_tokens` | 8000 | 6000 | — | — | — |
 | `skill_layout` | `SKILL.md` | `.mdc` | `AGENTS.md` | `SKILL.md` | `SKILL.md` |
 
+For Claude Code subagents, `readonly: true` emits
+`disallowedTools: [Write, Edit, NotebookEdit]` and `is_background: true` emits
+`background: true`. The editor denylist covers only part of the read-only restriction,
+so `agent_supports_readonly` stays `no` and templates keep their prose fallback.
+
+weaft deliberately omits `is_background` on opencode and codex. The subagent cells
+record this exception in `omitted_on_purpose`. Sources checked 2026-12-10.
+[OpenCode agents](https://opencode.ai/docs/agents/) ·
+[Codex subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents)
+
 Run `weaft targets` to print the live matrix.
+
+## Plugin-scope disposition
+
+In collection mode (`plugins_dir:`, behind `unstable-plugin-packages`), each `(host × kind)` cell
+carries a plugin-scope disposition (`package`, `project`, `pending`, or `drop`) and each host
+declares optional package manifest and marketplace index paths:
+
+| host | instruction | skill | subagent | mcp\_server | settings | manifest / index |
+| --- | --- | --- | --- | --- | --- | --- |
+| `claude-code` | project | package *(namespaced)* | package *(namespaced)* | package *(namespaced)* | project | `.claude-plugin/plugin.json` · `.claude-plugin/marketplace.json` |
+| `cursor` | drop | package | package | drop | drop | `.cursor-plugin/plugin.json` · `.cursor-plugin/marketplace.json` |
+| `codex` | project | package | project | drop | drop | `plugin.json` · `.agents/plugins/marketplace.json` |
+| `agents-md` | project | project | drop | drop | drop | — |
+| `opencode` | drop | pending | pending | drop | drop | *(pending ADR-0013 item 8)* |
+| `antigravity` | drop | drop | drop | drop | drop | — |
+
+See [Plugin packages](./plugin-packages.md) for layout and collision rules.
 
 ## Using it in templates
 

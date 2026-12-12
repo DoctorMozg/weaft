@@ -1,0 +1,261 @@
+//! Plugin-scope capability cells and per-host package metadata (ADR-0013 items 2–3).
+
+use crate::capability::Layout;
+use crate::kind::ArtifactKind;
+
+/// How a host handles an artifact kind inside a plugin package.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginDisposition {
+    /// Emitted inside the plugin package at `PluginCell.layout` (relative to the package root).
+    Native,
+    /// Emitted inside the plugin package using another kind's plugin layout and cell.
+    Fold { into: ArtifactKind },
+    /// Consumed by a host's code-plugin generator rather than written as a standalone file.
+    Inline,
+    /// Written at the host's project-scope layout outside any plugin package.
+    Project,
+    /// Not emitted for this host in package mode.
+    Drop,
+}
+
+/// Plugin-scope capability cell attached to each `(host, kind)` entry.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PluginCell {
+    pub disposition: PluginDisposition,
+    pub layout: Layout,
+    pub namespaced: bool,
+    pub pending: bool,
+}
+
+impl PluginCell {
+    const EMPTY_LAYOUT: Layout = Layout {
+        path_template: "",
+        merge: false,
+    };
+
+    /// Dropped in package mode.
+    pub const DROP: Self = Self {
+        disposition: PluginDisposition::Drop,
+        layout: Self::EMPTY_LAYOUT,
+        namespaced: false,
+        pending: false,
+    };
+
+    /// Written at project scope outside any package.
+    pub const PROJECT: Self = Self {
+        disposition: PluginDisposition::Project,
+        layout: Self::EMPTY_LAYOUT,
+        namespaced: false,
+        pending: false,
+    };
+
+    /// Dropped while the host's plugin API is unshipped (ADR-0013 item 8).
+    pub const PENDING: Self = Self {
+        disposition: PluginDisposition::Drop,
+        layout: Self::EMPTY_LAYOUT,
+        namespaced: false,
+        pending: true,
+    };
+
+    /// Consumed by a code-plugin generator (no standalone file written).
+    pub const INLINE: Self = Self {
+        disposition: PluginDisposition::Inline,
+        layout: Self::EMPTY_LAYOUT,
+        namespaced: false,
+        pending: false,
+    };
+
+    /// Emitted inside the plugin package at `path_template` (relative to the package root).
+    #[must_use]
+    pub const fn native(path_template: &'static str, namespaced: bool) -> Self {
+        Self {
+            disposition: PluginDisposition::Native,
+            layout: Layout {
+                path_template,
+                merge: false,
+            },
+            namespaced,
+            pending: false,
+        }
+    }
+
+    /// Folded into another kind's plugin-scope cell inside the package.
+    #[must_use]
+    pub const fn fold(into: ArtifactKind) -> Self {
+        Self {
+            disposition: PluginDisposition::Fold { into },
+            layout: Self::EMPTY_LAYOUT,
+            namespaced: false,
+            pending: false,
+        }
+    }
+}
+
+/// Host-wide package manifest and marketplace index paths (relative to the host/package roots).
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PackageSpec {
+    pub manifest_path: Option<&'static str>,
+    pub index_path: Option<&'static str>,
+}
+
+impl PackageSpec {
+    #[must_use]
+    pub const fn new(
+        manifest_path: Option<&'static str>,
+        index_path: Option<&'static str>,
+    ) -> Self {
+        Self {
+            manifest_path,
+            index_path,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::capability::{self, Disposition};
+    use std::path::{Component, Path};
+
+    #[test]
+    fn plugin_scope_cells_match_adr_0013_item_3() {
+        let expected_packages: [(&str, Option<PackageSpec>); 6] = [
+            (
+                "claude-code",
+                Some(PackageSpec::new(
+                    Some(".claude-plugin/plugin.json"),
+                    Some(".claude-plugin/marketplace.json"),
+                )),
+            ),
+            (
+                "cursor",
+                Some(PackageSpec::new(
+                    Some(".cursor-plugin/plugin.json"),
+                    Some(".cursor-plugin/marketplace.json"),
+                )),
+            ),
+            ("agents-md", None),
+            ("opencode", Some(PackageSpec::new(None, None))),
+            (
+                "codex",
+                Some(PackageSpec::new(
+                    Some("plugin.json"),
+                    Some(".agents/plugins/marketplace.json"),
+                )),
+            ),
+            ("antigravity", None),
+        ];
+
+        assert_eq!(capability::all().len(), expected_packages.len());
+        for (id, pkg) in expected_packages {
+            let host = capability::by_id(id).unwrap_or_else(|| panic!("missing host {id}"));
+            assert_eq!(host.package, pkg, "{id} package spec mismatch");
+        }
+
+        let expected_cell = |host_id: &str, kind: ArtifactKind| -> PluginCell {
+            use ArtifactKind as K;
+            match (host_id, kind) {
+                ("claude-code", K::Instruction | K::Settings)
+                | ("agents-md", K::Instruction | K::Skill)
+                | ("codex", K::Instruction | K::Subagent) => PluginCell::PROJECT,
+                ("claude-code", K::Skill) => PluginCell::native("skills/{name}/SKILL.md", true),
+                ("claude-code", K::Subagent) => PluginCell::native("agents/{name}.md", true),
+                ("claude-code", K::McpServer) => PluginCell::native(".mcp.json", true),
+                ("cursor", K::Skill) => PluginCell::native("rules/{name}.mdc", false),
+                ("cursor", K::Subagent) => PluginCell::native("agents/{name}.md", false),
+                ("opencode", K::Skill | K::Subagent) => PluginCell::PENDING,
+                ("codex", K::Skill) => PluginCell::native("skills/{name}/SKILL.md", false),
+                _ => PluginCell::DROP,
+            }
+        };
+
+        for host in capability::all() {
+            for kind in ArtifactKind::all() {
+                let actual = host.kinds.get(*kind).plugin;
+                let expected = expected_cell(host.id, *kind);
+                assert_eq!(
+                    actual, expected,
+                    "{} {kind:?} plugin cell mismatch",
+                    host.id
+                );
+            }
+        }
+    }
+
+    fn assert_native_layout(host_id: &str, kind: ArtifactKind, plugin: PluginCell) {
+        let tpl = plugin.layout.path_template;
+        assert!(
+            !tpl.is_empty(),
+            "{host_id} {kind:?}: Native plugin cell needs non-empty path_template"
+        );
+        assert!(
+            !tpl.starts_with('/') && !tpl.starts_with('\\'),
+            "{host_id} {kind:?}: Native path_template `{tpl}` must be relative"
+        );
+        assert!(
+            !Path::new(tpl)
+                .components()
+                .any(|c| matches!(c, Component::ParentDir)),
+            "{host_id} {kind:?}: Native path_template `{tpl}` must not contain `..`"
+        );
+        assert!(
+            !tpl.starts_with("plugins/"),
+            "{host_id} {kind:?}: Native path_template `{tpl}` must not start with `plugins/`"
+        );
+        assert!(
+            !plugin.layout.merge,
+            "{host_id} {kind:?}: Native plugin cell must not merge"
+        );
+    }
+
+    fn is_packaged_disposition(disp: PluginDisposition) -> bool {
+        matches!(
+            disp,
+            PluginDisposition::Native | PluginDisposition::Fold { .. } | PluginDisposition::Inline
+        )
+    }
+
+    #[test]
+    fn plugin_scope_invariants() {
+        for host in capability::all() {
+            for kind in ArtifactKind::all() {
+                let cell = host.kinds.get(*kind);
+                let plugin = cell.plugin;
+
+                if plugin.disposition == PluginDisposition::Project {
+                    assert_eq!(
+                        cell.disposition,
+                        Disposition::Native,
+                        "{} {kind:?}: Project plugin cell requires Native project cell",
+                        host.id
+                    );
+                }
+                if plugin.disposition == PluginDisposition::Native {
+                    assert_native_layout(host.id, *kind, plugin);
+                }
+                if host.package.is_none() {
+                    assert!(
+                        !is_packaged_disposition(plugin.disposition),
+                        "{} {kind:?}: host with package: None cannot have {:?}",
+                        host.id,
+                        plugin.disposition
+                    );
+                }
+                if *kind == ArtifactKind::Plugin {
+                    assert_eq!(plugin.disposition, PluginDisposition::Drop);
+                    assert!(!plugin.pending);
+                }
+                if matches!(kind, ArtifactKind::Settings | ArtifactKind::Ignore) {
+                    assert!(
+                        !is_packaged_disposition(plugin.disposition),
+                        "{} {kind:?}: Settings/Ignore cannot be Native/Fold/Inline",
+                        host.id
+                    );
+                }
+            }
+        }
+    }
+}

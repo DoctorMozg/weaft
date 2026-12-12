@@ -144,12 +144,12 @@ requires an explicit API stability decision as a precondition (see Open Question
 existing escape hatch; removal would be a coordinated semver-major break.
 
 **Blast radius of adopting Option B:**
-- All six host consts in `capability.rs` are unaffected (no new field added — existing fields used).
+- All six host consts in `crates/weaft-hosts/src/capability.rs` are unaffected (no new field added — existing fields used).
 - `compile.rs` render pass gains one auto-prepend step before each body template render.
 - **`lint/ask_user::uses_ask()` at `lint/ask_user.rs:71` is a required co-change.** The probe
   currently checks for `"weaft/ask.j2"` and `"ask_user_primitive"` in the raw body. An importless
   skill body containing only `{{ ask(host, "q") }}` matches neither string, silently suppressing
-  both lint codes (`ask_user_unsupported`, `ask_user_in_subagent`) for the promoted usage pattern.
+  both lint rules (`WLC006 ask-user-unsupported`, `WLC007 ask-user-in-subagent`) for the promoted usage pattern.
   `uses_ask()` must be extended (e.g. also match `{{ ask(` or `ask(host,`) as a co-change shipped
   with Option B, not as a follow-up.
 - Existing snapshot tests (8 files): unaffected. No current skill uses the macro in a way that
@@ -178,11 +178,11 @@ lint, backends, and capability matrix cannot be removed without breaking every p
 references it. This is the strongest commitment in the option space.
 
 **Concrete compile-time barriers to adding this kind:**
-- `KindCapabilitiesTable([KindCapabilities; 9])` in `capability.rs` becomes `[...; 10]` — the
+- `KindCapabilitiesTable([KindCapabilities; 9])` in `crates/weaft-hosts/src/capability.rs` becomes `[...; 10]` — the
   array size literal, `index()` bijection, and all six host const `*_kinds()` builders must update.
 - `ArtifactKind::all()` const and every exhaustive `match` arm across the pipeline breaks at
-  compile time (this is the intentional safety net, per `kind.rs`).
-- The pinned test at `kind.rs:191` (`all_contains_every_named_variant`) fails immediately.
+  compile time (this is the intentional safety net, per `crates/weaft-hosts/src/kind.rs`).
+- The pinned test at `crates/weaft-hosts/src/kind.rs:191` (`all_contains_every_named_variant`) fails immediately.
 - Adding this kind is itself a governance act under C-ARTIFACT-KINDS (RFD-0001), requiring its own
   capability matrix column, lint pass, and all-hosts disposition declaration before it can ship.
 
@@ -197,7 +197,8 @@ any adoption; disproportionate to the ceremony gap this RFD is actually trying t
 
 A lint pass recognizes `<!-- ask-gate: ... -->` comment markers in skill bodies and warns when
 rendered output is likely host-inappropriate. Authors still write the body manually; weaft catches
-common mistakes.
+common mistakes. Any new lint rule gets its ID from the registry in
+[`crates/weaft-hosts/src/rules.rs`](../../crates/weaft-hosts/src/rules.rs).
 
 **Reversibility**: **Two-way door.** Rollback cost = disable a lint pass. An afternoon.
 
@@ -270,7 +271,7 @@ Auto-prepend of `{% from "weaft/ask.j2" import ask %}` MUST be placed in `render
 
 1. **Macro signature + all call sites.** Drop `host` from `templates/ask.j2`; update the `ASK_BODY` / subagent test fixtures in `compile.rs` from `ask(host, ...)` to `ask(...)`. (No production skill currently uses the macro — `safe-deleter` uses `{{ host.ask_user_syntax }}` directly — so the call-site blast radius is the test fixtures only.)
 
-2. **`lint/ask_user::uses_ask()` at `lint/ask_user.rs:71`** must be extended to match the importless form (e.g. `body.contains("{{ ask(")`), plus a unit-test assertion for that form, so `ask_user_unsupported` / `ask_user_in_subagent` still fire for the promoted pattern.
+2. **`lint/ask_user::uses_ask()` at `lint/ask_user.rs:71`** must be extended to match the importless form (e.g. `body.contains("{{ ask(")`), plus a unit-test assertion for that form, so `WLC006 ask-user-unsupported` and `WLC007 ask-user-in-subagent` still fire for the promoted pattern.
 
 3. **Test: double-import coexistence** — assert a body that *still* carries the explicit `{% from "weaft/ask.j2" import ask %}` import renders correctly when the compiler also auto-prepends it (minijinja must tolerate the duplicate import). Must pass before ship.
 

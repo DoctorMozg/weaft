@@ -67,7 +67,7 @@ Implementing any of options B, B′, C, D, or E touches:
 
 | Component | Location | Change |
 |---|---|---|
-| `HostCapabilities` / `KindCapabilities` (Skill cell) | `crates/weaft-core/src/capability.rs` | New `supports_phase_files: bool` on the Skill `KindCapabilities` cell (see §Flag Placement below). **Note**: `KindCapabilities` has no `Default`. Adding a non-`Default` bool forces every cell literal for every kind on every host to be updated — **~20 construction sites** across the 6 host `*_kinds()` constructors, the `native_cell`/`drop_cell` helpers, and test fixtures. Alternative: `pub supports_phase_files: Option<bool>` with `#[serde(default)]` defaults to `None`/`false` and avoids touching all 20 literals. |
+| `HostCapabilities` / `KindCapabilities` (Skill cell) | `crates/weaft-hosts/src/capability.rs` | New `supports_phase_files: bool` on the Skill `KindCapabilities` cell (see §Flag Placement below). **Note**: `KindCapabilities` has no `Default`. Adding a non-`Default` bool forces every cell literal for every kind on every host to be updated — **~20 construction sites** across the 6 host `*_kinds()` constructors, the `native_cell`/`drop_cell` helpers, and test fixtures. Alternative: `pub supports_phase_files: Option<bool>` with `#[serde(default)]` defaults to `None`/`false` and avoids touching all 20 literals. |
 | `compile::render` and its 4 call sites | `crates/weaft-core/src/compile.rs`, `build.rs:158`, `tokens.rs:55`, `lint/budget.rs:53`, compile tests | Render gains a conditional inline/reference fork; affects all four callers |
 | **`lint/budget.rs`** | `crates/weaft-core/src/lint/budget.rs:53` | Counts `compile::render` output — phase tokens silently drop when a reference is emitted instead of inlined. Budget-counting contract must be explicitly decided. |
 | **`tokens.rs` command** | `crates/weaft-cli/src/commands/tokens.rs:55` | Same seam as budget lint — reported token counts change when phase content is referenced. |
@@ -301,7 +301,7 @@ same emit pipeline change required.
 ## Open questions
 
 1. **Does any current host actually support on-demand phase-file loading?** This claim must be
-   validated per-host with a document reference and date (the same discipline `capability.rs`
+   validated per-host with a document reference and date (the same discipline `crates/weaft-hosts/src/capability.rs`
    applies — antigravity is marked "UNRESEARCHED" rather than assumed). Until validated, the
    correct call is to ship A and revisit when a specific host capability is confirmed. (Gate
    condition: if Q1 resolves to "no host, none planned", the choice collapses to A vs. defer,
@@ -340,7 +340,7 @@ same emit pipeline change required.
 ## Reversibility notes
 
 - **`supports_phase_files` flag on Skill `KindCapabilities`** — two-way door, **conditional**.
-  Project-owned field in `capability.rs`, removable in an afternoon while all six hosts set it
+  Project-owned field in `crates/weaft-hosts/src/capability.rs`, removable in an afternoon while all six hosts set it
   `false` and the flag is never projected into the template context. However, if any option
   exposes the flag via `{{ host.* }}` (notably Option C, which requires projecting it through
   `HostView`), the serialized template context changes shape, every committed skill snapshot

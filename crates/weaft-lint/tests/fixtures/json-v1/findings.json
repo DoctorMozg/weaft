@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "findings": [
+    {
+      "rule": "WLS004",
+      "name": "yaml-parse",
+      "severity": "error",
+      "path": ".claude/agents/example.md",
+      "line": 3,
+      "column": 6,
+      "message": "Invalid YAML frontmatter",
+      "help": "Fix the YAML frontmatter.",
+      "host": "claude-code"
+    },
+    {
+      "rule": "WLF003",
+      "name": "config-notice",
+      "severity": "warning",
+      "path": "weaft-lint.toml",
+      "message": "The dotfile config was ignored."
+    }
+  ],
+  "files_checked": [{"path": ".claude/agents/example.md", "kind": "claude-subagent"}],
+  "skipped": [],
+  "summary": {"errors": 1, "warnings": 1}
+}

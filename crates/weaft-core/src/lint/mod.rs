@@ -3,38 +3,70 @@
 
 pub mod ask_user;
 pub mod budget;
+mod config;
 pub mod layout;
+pub mod plugin;
+mod represented;
 pub mod required;
 pub mod targets;
-pub mod tools;
+mod unknown_field;
 pub mod unused;
 
-use crate::capability::{self, HostCapabilities};
-use crate::diag::Diagnostic;
-use crate::ir::{Project, Targets};
+use crate::diag::{Diagnostic, Severity};
+use crate::ir::{Project, ProjectInfo, Targets, Unit};
+use serde_yaml_ng::Value;
+use std::collections::BTreeSet;
+use weaft_hosts::capability::{self, FieldRule, FieldSource, HostCapabilities};
+use weaft_hosts::kind::ArtifactKind;
 
-/// Run every lint pass over a project. `strict` upgrades budget overflows to errors.
-pub fn run(project: &Project, strict: bool) -> Vec<Diagnostic> {
-    let mut out = Vec::new();
+/// Run the lint passes, apply strict escalation, apply the manifest lint configuration, and keep
+/// only diagnostics whose plugin satisfies `include` (`None` for flat/project-level units and
+/// untagged warnings must return `true`). Parse-time warnings (`project.warnings`) come first.
+pub fn run(
+    project: &Project,
+    strict: bool,
+    include: &dyn Fn(Option<&str>) -> bool,
+) -> Vec<Diagnostic> {
+    let mut out = project.warnings.clone();
+    out.extend(plugin::check(project));
     out.extend(required::check(project));
     out.extend(targets::check(project));
-    out.extend(layout::check(project, strict));
+    out.extend(layout::check(project));
     out.extend(ask_user::check(project));
-    out.extend(tools::check(project));
+    out.extend(represented::check(project));
+    out.extend(unknown_field::check(project));
     out.extend(unused::check(project));
-    out.extend(budget::check(project, strict));
+    out.extend(budget::check(project, include));
+    if strict {
+        for diagnostic in &mut out {
+            if diagnostic.severity == Severity::Warning && diagnostic.rule().escalates() {
+                diagnostic.severity = Severity::Error;
+            }
+        }
+    }
+    config::apply(project, &mut out);
+    out.retain(|d| include(d.plugin.as_deref()));
     out
+}
+
+/// Apply manifest `lint.rules` / `lint.allow` overrides to findings emitted outside [`run`]
+/// (such as the CLI's build dry-run) without re-emitting lint-config validation findings.
+pub fn apply_config_rules(project: &Project, findings: &mut Vec<Diagnostic>) {
+    config::apply_rules_only(project, findings);
 }
 
 /// The hosts a project targets: its declared `supported` list, or all known hosts if
 /// the list is empty. Unknown ids are skipped here (reported by [`targets::check`]).
 pub fn project_hosts(project: &Project) -> Vec<&'static HostCapabilities> {
-    if project.info.targets.supported.is_empty() {
+    info_hosts(&project.info)
+}
+
+/// The hosts one `ProjectInfo` targets; an empty `supported` list means every known host.
+pub fn info_hosts(info: &ProjectInfo) -> Vec<&'static HostCapabilities> {
+    if info.targets.supported.is_empty() {
         capability::all().to_vec()
     } else {
-        project
-            .info
-            .targets
+        info.targets
             .supported
             .iter()
             .filter_map(|id| capability::by_id(id))
@@ -42,16 +74,119 @@ pub fn project_hosts(project: &Project) -> Vec<&'static HostCapabilities> {
     }
 }
 
-/// Effective hosts for one artifact: the project hosts intersected with the artifact's
-/// own `targets.supported`.
-pub fn artifact_hosts<'a>(
-    project: &Project,
+/// A unit's effective hosts: the one host list compile, lint, tokens and assets all read.
+pub fn unit_hosts(unit: Unit<'_>) -> Vec<&'static HostCapabilities> {
+    info_hosts(unit.info())
+}
+
+/// Effective hosts for one artifact: the unit's hosts intersected with the artifact's own
+/// `targets.supported`.
+pub fn artifact_hosts(
+    unit: Unit<'_>,
     artifact_targets: &Targets,
-) -> Vec<&'a HostCapabilities> {
-    project_hosts(project)
+) -> Vec<&'static HostCapabilities> {
+    unit_hosts(unit)
         .into_iter()
         .filter(|h| artifact_targets.supports(h.id))
         .collect()
+}
+
+/// Run a unit-scoped pass over every unit, tagging each finding with the unit's plugin.
+fn per_unit(project: &Project, pass: impl Fn(Unit<'_>) -> Vec<Diagnostic>) -> Vec<Diagnostic> {
+    project
+        .units()
+        .into_iter()
+        .flat_map(|unit| {
+            pass(unit)
+                .into_iter()
+                .map(move |d| d.with_plugin(unit.plugin_name()))
+        })
+        .collect()
+}
+
+/// The two positions from which a rule can emit an authored value.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FieldPosition {
+    TopLevel,
+    Override,
+}
+
+/// Constants and transforms supply their own values, even when their keys match.
+fn authored_position(rule: &FieldRule) -> Option<FieldPosition> {
+    if rule.transform || rule.emitted.is_none() {
+        return None;
+    }
+
+    match rule.canonical {
+        FieldSource::TopLevel(_) | FieldSource::TopLevelFlag { .. } => {
+            Some(FieldPosition::TopLevel)
+        },
+        FieldSource::TargetOverride(_) => Some(FieldPosition::Override),
+        FieldSource::Const { .. } => None,
+    }
+}
+
+/// Discover canonical keys from the whole registry, including unselected hosts.
+fn known_fields(kind: ArtifactKind) -> BTreeSet<&'static str> {
+    capability::all()
+        .iter()
+        .flat_map(|host| host.kinds.get(kind).field_map.0)
+        .filter(|rule| authored_position(rule).is_some())
+        .map(|rule| rule.canonical.key())
+        .collect()
+}
+
+/// Empty values and false flags carry no intent for the field lint rules.
+fn is_set(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(false) => false,
+        Value::Sequence(items) => !items.is_empty(),
+        Value::String(text) => !text.is_empty(),
+        _ => true,
+    }
+}
+
+#[cfg(test)]
+mod field_test_support {
+    use super::{Diagnostic, Project, run};
+    use crate::ir::{Artifact, ProjectInfo};
+    use weaft_hosts::kind::ArtifactKind;
+    use weaft_hosts::rules::{WLC003, WLC004, WLC005};
+
+    /// Keep authored values and positions intact, including an absent tools field.
+    pub(super) fn project(kind: ArtifactKind, fields: &str, hosts: &[&str]) -> Project {
+        let frontmatter =
+            serde_yaml_ng::from_str(&format!("name: example\ndescription: Demo.\n{fields}\n"))
+                .expect("valid fixture frontmatter");
+        let root = std::env::temp_dir().join(format!("weaft-field-lint-{}", std::process::id()));
+        Project {
+            info: ProjectInfo {
+                targets: crate::ir::Targets {
+                    supported: hosts.iter().map(ToString::to_string).collect(),
+                    ..Default::default()
+                },
+                ..serde_yaml_ng::from_str("name: demo\nversion: '0.1.0'\n")
+                    .expect("valid fixture manifest")
+            },
+            artifacts: vec![Artifact {
+                kind,
+                frontmatter,
+                body: "Demo body.".to_owned(),
+                source_path: root.join("example.md"),
+            }],
+            root,
+            collection: None,
+            warnings: Vec::new(),
+        }
+    }
+
+    /// Keep unrelated pass results out of the field-rule assertions.
+    pub(super) fn findings(project: &Project, strict: bool) -> Vec<Diagnostic> {
+        run(project, strict, &|_| true)
+            .into_iter()
+            .filter(|finding| [&WLC003, &WLC004, &WLC005].contains(&finding.rule()))
+            .collect()
+    }
 }
 
 /// ADR-0007: `run` aggregates `layout::check`, so `duplicate_skill` / `missing_skill_md` surface
@@ -94,9 +229,14 @@ mod layout_registration_tests {
                 mcp_servers: BTreeMap::new(),
                 ignore: Vec::new(),
                 plugin: None,
+                lint: None,
+                plugins_dir: None,
+                marketplace: None,
             },
             artifacts: Vec::new(),
             root,
+            collection: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -117,15 +257,84 @@ mod layout_registration_tests {
         );
         let project = project_at(root.clone());
 
-        let diags = run(&project, false);
+        let diags = run(&project, false, &|_| true);
         assert!(
             diags
                 .iter()
-                .any(|d| d.code == "weaft::lint::duplicate_skill"),
+                .any(|d| d.rule() == &weaft_hosts::rules::WLX002),
             "lint::run must surface a duplicate_skill diagnostic for a coexistence project \
              (layout pass registered); got: {diags:?}",
         );
 
         drop(fs::remove_dir_all(&root));
+    }
+}
+
+/// Parse-time warnings lead the lint output, ahead of every pass.
+#[cfg(test)]
+mod project_warnings_tests {
+    use super::run;
+    use crate::diag::Diagnostic;
+    use crate::plugin::test_support::collection_project;
+    use weaft_hosts::rules::WLP009;
+
+    #[test]
+    fn run_prepends_project_warnings() {
+        let root = std::env::temp_dir().join(format!("weaft-lint-warn-{}", std::process::id()));
+        let mut project = collection_project(&root, &[("alpha", Vec::new())]);
+        project
+            .warnings
+            .push(Diagnostic::warning(&WLP009, "`plugins/x` is not a plugin"));
+        let out = run(&project, true, &|_| true);
+        assert_eq!(out[0].rule(), &WLP009);
+        assert!(!out[0].is_error(), "strict must not escalate WLP009");
+        assert_eq!(out.iter().filter(|d| d.rule() == &WLP009).count(), 1);
+    }
+
+    #[test]
+    fn run_filters_excluded_plugin_and_skips_its_budget_render() {
+        use crate::plugin::test_support::prose;
+        use weaft_hosts::kind::ArtifactKind;
+        use weaft_hosts::rules::WLT001;
+
+        let root = std::env::temp_dir().join(format!("weaft-lint-filter-{}", std::process::id()));
+        let mut project = collection_project(
+            &root,
+            &[
+                (
+                    "alpha",
+                    vec![prose(ArtifactKind::Skill, "ok", "", "Hello.\n")],
+                ),
+                (
+                    "beta",
+                    vec![prose(
+                        ArtifactKind::Skill,
+                        "broken",
+                        "",
+                        "{% include \"missing.md\" %}\n",
+                    )],
+                ),
+            ],
+        );
+        project
+            .warnings
+            .push(Diagnostic::warning(&WLP009, "`plugins/x` is not a plugin"));
+
+        let filtered = run(&project, false, &|p| p.is_none_or(|name| name == "alpha"));
+        assert!(
+            filtered.iter().all(|d| d.rule() != &WLT001),
+            "excluded plugin must not be rendered by budget::check; got: {filtered:?}"
+        );
+        assert!(
+            filtered.iter().any(|d| d.rule() == &WLP009),
+            "untagged warnings stay under a plugin filter; got: {filtered:?}"
+        );
+
+        let all = run(&project, false, &|_| true);
+        assert!(
+            all.iter()
+                .any(|d| d.rule() == &WLT001 && d.plugin.as_deref() == Some("beta")),
+            "unfiltered run must surface beta's render error; got: {all:?}"
+        );
     }
 }

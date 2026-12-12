@@ -10,14 +10,20 @@
 //! verbatim per C-BUDGET-HONESTY — it is a stated repo invariant, extended here to the byte axis.
 
 use std::process::ExitCode;
-use weaft_core::budget::BudgetUnit;
-use weaft_core::capability::{self, AgentLayout, AskUserSupport, Disposition, KindCapabilities};
-use weaft_core::kind::ArtifactKind;
+use weaft_hosts::budget::BudgetUnit;
+use weaft_hosts::capability::{
+    self, AgentLayout, AskUserSupport, Disposition, KindCapabilities, PluginDisposition,
+};
+use weaft_hosts::kind::ArtifactKind;
 
 pub fn run() -> miette::Result<ExitCode> {
     print_host_features();
     println!();
     print_kind_dispositions();
+    if weaft_core::plugin::PLUGIN_PACKAGES {
+        println!();
+        print_plugin_dispositions();
+    }
     println!(
         "\nbudgets are weaft heuristics; token counts use approximate tokenizers (·tok = token \
          budget, ·byte = hard byte limit)."
@@ -98,6 +104,36 @@ fn disposition_cell(cell: &KindCapabilities) -> String {
         Some(BudgetUnit::Tokens(_)) => format!("{disposition}·tok"),
         Some(BudgetUnit::Bytes) => format!("{disposition}·byte"),
         None => disposition,
+    }
+}
+
+fn print_plugin_dispositions() {
+    println!("plugin-scope disposition (package / project / inline / pending / drop):");
+    print!("{:<12}", "KIND");
+    for host in capability::all() {
+        print!(" {:<13}", host.id);
+    }
+    println!();
+    for kind in ArtifactKind::all() {
+        print!("{:<12}", kind.serde_name());
+        for host in capability::all() {
+            print!(" {:<13}", plugin_disposition_cell(host.kinds.get(*kind)));
+        }
+        println!();
+    }
+}
+
+fn plugin_disposition_cell(cell: &KindCapabilities) -> String {
+    if cell.plugin.pending {
+        return "pending".to_string();
+    }
+    match cell.plugin.disposition {
+        PluginDisposition::Native => "package".to_string(),
+        PluginDisposition::Fold { into } => format!("fold→{}", into.serde_name()),
+        PluginDisposition::Inline => "inline".to_string(),
+        PluginDisposition::Project => "project".to_string(),
+        PluginDisposition::Drop => "drop".to_string(),
+        _ => "other".to_string(),
     }
 }
 

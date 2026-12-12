@@ -12,10 +12,8 @@
 //!
 //! `UndefinedBehavior::Strict` is set — a `{{ host.* }}` typo is a hard error by design.
 
-use crate::capability::{Disposition, HostCapabilities, KindCapabilities};
 use crate::diag::WeftError;
-use crate::ir::{Agent, Artifact, ProjectInfo, Skill};
-use crate::kind::ArtifactKind;
+use crate::ir::{Agent, Artifact, ProjectInfo, Skill, Unit};
 use crate::params::ParamValues;
 use minijinja::{Environment, UndefinedBehavior, context, path_loader};
 use serde::Serialize;
@@ -23,6 +21,8 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::Path;
 use walkdir::WalkDir;
+use weaft_hosts::capability::{Disposition, HostCapabilities, KindCapabilities};
+use weaft_hosts::kind::ArtifactKind;
 
 /// The built-in `ask` macro. Skills and subagents get the import auto-prepended by the
 /// compiler, so their bodies call `{{ ask("...", ...) }}` directly with no manual import.
@@ -41,13 +41,13 @@ const ASK_IMPORT: &str = "{%- from \"weaft/ask.j2\" import ask -%}";
 
 /// The loader root for a skill source. A directory skill (`skills/name/SKILL.md`) resolves its
 /// relative includes against its own directory; any other source (a flat skill, or a kind that
-/// is flat-file-only) resolves against `project_root`. This is the single, per-skill point of
+/// is flat-file-only) resolves against `source_dir`. This is the single, per-skill point of
 /// skill-type detection (ADR-0007 §2).
-fn skill_loader_root<'a>(source_path: &'a Path, project_root: &'a Path) -> &'a Path {
+fn skill_loader_root<'a>(source_path: &'a Path, source_dir: &'a Path) -> &'a Path {
     if source_path.file_name() == Some(OsStr::new("SKILL.md")) {
-        source_path.parent().unwrap_or(project_root)
+        source_path.parent().unwrap_or(source_dir)
     } else {
-        project_root
+        source_dir
     }
 }
 
@@ -165,85 +165,146 @@ fn host_view(host: &HostCapabilities, artifact_kind: ArtifactKind) -> HostView<'
     }
 }
 
+/// Project metadata visible to templates. Lint-only input has no effect on rendering.
+fn project_view(project: &ProjectInfo) -> minijinja::Value {
+    let ProjectInfo {
+        name,
+        version,
+        description,
+        meta,
+        targets,
+        parameters,
+        settings,
+        mcp_servers,
+        ignore,
+        plugin,
+        lint: _,
+        plugins_dir: _,
+        marketplace: _,
+    } = project;
+    context! {
+        name => name,
+        version => version,
+        description => description,
+        meta => meta,
+        targets => targets,
+        parameters => parameters,
+        settings => settings,
+        mcp_servers => mcp_servers,
+        ignore => ignore,
+        plugin => plugin,
+    }
+}
+
+/// Plugin facts visible to templates as `{{ plugin.* }}` inside a plugin unit of a collection.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct PluginView<'a> {
+    pub name: &'a str,
+    pub description: &'a str,
+    pub version: Option<&'a str>,
+}
+
+/// Everything one render needs besides the artifact itself.
+#[derive(Debug, Clone, Copy)]
+pub struct RenderCtx<'a> {
+    /// The whole project's metadata: `{{ project.* }}`.
+    pub project: &'a ProjectInfo,
+    pub host: &'a HostCapabilities,
+    pub params: &'a ParamValues,
+    /// Root of the shared `fragments/` table.
+    pub project_root: &'a Path,
+    /// Loader root for flat sources (directory skills keep their own directory).
+    pub source_dir: &'a Path,
+    pub plugin: Option<PluginView<'a>>,
+}
+
+impl<'a> RenderCtx<'a> {
+    /// The context for rendering `unit`'s artifacts on `host`. A plugin unit loads flat sources
+    /// from its plugin directory and exposes `{{ plugin.* }}`; a flat or project-level unit loads
+    /// from the project root and has no `plugin` variable (plan decision 6).
+    pub fn for_unit(unit: Unit<'a>, host: &'a HostCapabilities, params: &'a ParamValues) -> Self {
+        Self {
+            project: &unit.project.info,
+            host,
+            params,
+            project_root: &unit.project.root,
+            source_dir: unit.source_dir(),
+            plugin: unit.plugin.map(|plugin| PluginView {
+                name: &plugin.name,
+                description: plugin.manifest.description.as_deref().unwrap_or(""),
+                version: plugin.manifest.version.as_deref(),
+            }),
+        }
+    }
+}
+
+/// Add `plugin` to a render context only inside a plugin unit, so a flat project's context is
+/// unchanged and `{{ plugin.* }}` stays a strict-undefined error there.
+fn with_plugin(context: minijinja::Value, plugin: Option<PluginView<'_>>) -> minijinja::Value {
+    match plugin {
+        Some(plugin) => context! { plugin => plugin, ..context },
+        None => context,
+    }
+}
+
 /// Render a skill body. Templates see `skill`, `project`, `host`, and `params`. The `host`
 /// context is the [`HostView`] projection scoped to the `Skill` kind cell.
-pub(crate) fn render_skill(
-    skill: &Skill,
-    project: &ProjectInfo,
-    host: &HostCapabilities,
-    params: &ParamValues,
-    project_root: &Path,
-) -> Result<String, WeftError> {
-    let loader_root = skill_loader_root(&skill.source_path, project_root);
-    let env = environment(loader_root, project_root)?;
-    let ctx = context! {
+pub(crate) fn render_skill(skill: &Skill, ctx: &RenderCtx<'_>) -> Result<String, WeftError> {
+    let loader_root = skill_loader_root(&skill.source_path, ctx.source_dir);
+    let env = environment(loader_root, ctx.project_root)?;
+    let context = context! {
         skill => &skill.frontmatter,
-        project => project,
-        host => host_view(host, ArtifactKind::Skill),
-        params => params,
+        project => project_view(ctx.project),
+        host => host_view(ctx.host, ArtifactKind::Skill),
+        params => ctx.params,
     };
     let body = format!("{ASK_IMPORT}\n{}", skill.body);
-    render_body(&env, &skill.frontmatter.name, &body, ctx)
+    let context = with_plugin(context, ctx.plugin);
+    render_body(&env, &skill.frontmatter.name, &body, context)
 }
 
 /// Render a subagent body. Templates see `agent`, `project`, `host`, and `params`. The `host`
 /// context is the [`HostView`] projection scoped to the `Subagent` kind cell.
-pub(crate) fn render_agent(
-    agent: &Agent,
-    project: &ProjectInfo,
-    host: &HostCapabilities,
-    params: &ParamValues,
-    project_root: &Path,
-) -> Result<String, WeftError> {
-    let env = environment(project_root, project_root)?;
-    let ctx = context! {
+pub(crate) fn render_agent(agent: &Agent, ctx: &RenderCtx<'_>) -> Result<String, WeftError> {
+    let env = environment(ctx.source_dir, ctx.project_root)?;
+    let context = context! {
         agent => &agent.frontmatter,
-        project => project,
-        host => host_view(host, ArtifactKind::Subagent),
-        params => params,
+        project => project_view(ctx.project),
+        host => host_view(ctx.host, ArtifactKind::Subagent),
+        params => ctx.params,
     };
     let body = format!("{ASK_IMPORT}\n{}", agent.body);
-    render_body(&env, &agent.frontmatter.name, &body, ctx)
+    let context = with_plugin(context, ctx.plugin);
+    render_body(&env, &agent.frontmatter.name, &body, context)
 }
 
 /// Render an instruction body. Unlike skills/subagents an instruction carries no kind-specific
 /// frontmatter object, so templates see only `project`, `host`, and `params`. The body is real
 /// prose (parsed from `instructions/*.md`) that the matrix merges into a shared file
 /// (`AGENTS.md` / `CLAUDE.md`), so it must be rendered, not discarded.
-fn render_instruction(
-    artifact: &Artifact,
-    project: &ProjectInfo,
-    host: &HostCapabilities,
-    params: &ParamValues,
-    project_root: &Path,
-) -> Result<String, WeftError> {
-    let env = environment(project_root, project_root)?;
-    let ctx = context! {
-        project => project,
-        host => host_view(host, ArtifactKind::Instruction),
-        params => params,
+fn render_instruction(artifact: &Artifact, ctx: &RenderCtx<'_>) -> Result<String, WeftError> {
+    let env = environment(ctx.source_dir, ctx.project_root)?;
+    let context = context! {
+        project => project_view(ctx.project),
+        host => host_view(ctx.host, ArtifactKind::Instruction),
+        params => ctx.params,
     };
-    render_body(&env, &artifact.frontmatter.name, &artifact.body, ctx)
+    let context = with_plugin(context, ctx.plugin);
+    render_body(&env, &artifact.frontmatter.name, &artifact.body, context)
 }
 
 /// Render any artifact's body, dispatching on its kind to the kind-scoped context.
 ///
 /// The generic pipeline driver renders every artifact regardless of kind, so this is the
-/// single entry the driver calls. `Skill` and `Subagent` delegate to [`render_skill`] /
-/// [`render_agent`] (reconstructing the v1 [`Skill`] / [`Agent`] view via the lossless
+/// single entry the driver calls. `Skill` and `Subagent` delegate to `render_skill` /
+/// `render_agent` (reconstructing the v1 [`Skill`] / [`Agent`] view via the lossless
 /// `to_skill_meta` / `to_agent_meta` round-trip) so their rendered bodies stay byte-identical
 /// to v1 — the contract that keeps the snapshots valid. `Instruction` is also a file-backed
-/// prose kind: its body is rendered via [`render_instruction`] and merged into a shared file
+/// prose kind: its body is rendered via `render_instruction` and merged into a shared file
 /// (`AGENTS.md` / `CLAUDE.md`). The remaining kinds are singleton config whose payload lives
 /// entirely in frontmatter (an empty Jinja body), so rendering yields the empty string without
 /// invoking the template engine.
-pub fn render(
-    artifact: &Artifact,
-    project: &ProjectInfo,
-    host: &HostCapabilities,
-    params: &ParamValues,
-    project_root: &Path,
-) -> Result<String, WeftError> {
+pub fn render(artifact: &Artifact, ctx: &RenderCtx<'_>) -> Result<String, WeftError> {
     match artifact.kind {
         ArtifactKind::Skill => {
             let skill = Skill {
@@ -251,7 +312,7 @@ pub fn render(
                 body: artifact.body.clone(),
                 source_path: artifact.source_path.clone(),
             };
-            render_skill(&skill, project, host, params, project_root)
+            render_skill(&skill, ctx)
         },
         ArtifactKind::Subagent => {
             let agent = Agent {
@@ -259,11 +320,9 @@ pub fn render(
                 body: artifact.body.clone(),
                 source_path: artifact.source_path.clone(),
             };
-            render_agent(&agent, project, host, params, project_root)
+            render_agent(&agent, ctx)
         },
-        ArtifactKind::Instruction => {
-            render_instruction(artifact, project, host, params, project_root)
-        },
+        ArtifactKind::Instruction => render_instruction(artifact, ctx),
         ArtifactKind::Command
         | ArtifactKind::McpServer
         | ArtifactKind::Settings
@@ -273,12 +332,30 @@ pub fn render(
     }
 }
 
+/// A flat-project render context rooted at `root`, for the unit tests below.
+#[cfg(test)]
+fn flat_ctx<'a>(
+    project: &'a ProjectInfo,
+    host: &'a HostCapabilities,
+    params: &'a ParamValues,
+    root: &'a Path,
+) -> RenderCtx<'a> {
+    RenderCtx {
+        project,
+        host,
+        params,
+        project_root: root,
+        source_dir: root,
+        plugin: None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::capability::{AGENTS_MD, CLAUDE_CODE, CURSOR};
     use crate::ir::{Agent, AgentMeta, SkillMeta, Targets};
     use std::collections::BTreeMap;
+    use weaft_hosts::capability::{AGENTS_MD, CLAUDE_CODE, CURSOR, OPENCODE};
 
     fn skill(body: &str) -> Skill {
         Skill {
@@ -304,7 +381,31 @@ mod tests {
             mcp_servers: BTreeMap::new(),
             ignore: Vec::new(),
             plugin: None,
+            lint: None,
+            plugins_dir: None,
+            marketplace: None,
         }
+    }
+
+    #[test]
+    fn project_info_template_context_ignores_new_keys() {
+        let body = "{{ project }}";
+        let plain = render_skill(
+            &skill(body),
+            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
+        )
+        .unwrap();
+        let with_keys = ProjectInfo {
+            plugins_dir: Some(serde_yaml_ng::Value::String("plugins".into())),
+            marketplace: Some(serde_yaml_ng::from_str("{name: m, owner: {name: o}}").unwrap()),
+            ..project()
+        };
+        let keyed = render_skill(
+            &skill(body),
+            &flat_ctx(&with_keys, &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
+        )
+        .unwrap();
+        assert_eq!(plain, keyed);
     }
 
     #[test]
@@ -312,10 +413,7 @@ mod tests {
         let s = skill("# {{ skill.name }} on {{ host.display_name }}");
         let out = render_skill(
             &s,
-            &project(),
-            &CLAUDE_CODE,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
         )
         .unwrap();
         assert_eq!(out, "# demo on Claude Code");
@@ -326,18 +424,12 @@ mod tests {
         let body = "{% if host.permission_model == \"explicit\" %}ASK{% else %}GATE{% endif %}";
         let claude = render_skill(
             &skill(body),
-            &project(),
-            &CLAUDE_CODE,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
         )
         .unwrap();
         let cursor = render_skill(
             &skill(body),
-            &project(),
-            &CURSOR,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&project(), &CURSOR, &BTreeMap::new(), Path::new(".")),
         )
         .unwrap();
         assert_eq!(claude, "ASK");
@@ -350,10 +442,7 @@ mod tests {
         assert!(
             render_skill(
                 &s,
-                &project(),
-                &CLAUDE_CODE,
-                &BTreeMap::new(),
-                Path::new(".")
+                &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new("."))
             )
             .is_err()
         );
@@ -381,10 +470,7 @@ mod tests {
     fn ask_macro_emits_structured_tool_for_claude_skill() {
         let out = render_skill(
             &skill(ASK_BODY),
-            &project(),
-            &CLAUDE_CODE,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
         )
         .unwrap();
         assert!(out.contains("AskUserQuestion"), "got: {out}");
@@ -396,10 +482,7 @@ mod tests {
     fn ask_macro_uses_non_blocking_phrasing_for_cursor() {
         let out = render_skill(
             &skill(ASK_BODY),
-            &project(),
-            &CURSOR,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&project(), &CURSOR, &BTreeMap::new(), Path::new(".")),
         )
         .unwrap();
         assert!(!out.contains("AskUserQuestion"));
@@ -411,10 +494,7 @@ mod tests {
     fn ask_macro_falls_back_to_prose_for_agents_md() {
         let out = render_skill(
             &skill(ASK_BODY),
-            &project(),
-            &AGENTS_MD,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&project(), &AGENTS_MD, &BTreeMap::new(), Path::new(".")),
         )
         .unwrap();
         assert!(!out.contains("AskUserQuestion"));
@@ -432,10 +512,7 @@ mod tests {
         let body = "{{ ask(\"Pick one\", subagent=true) }}";
         let out = render_agent(
             &agent(body),
-            &project(),
-            &CLAUDE_CODE,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
         )
         .unwrap();
         assert!(
@@ -455,10 +532,7 @@ mod tests {
         let body = "{{ ask(\"Pick one\") }}";
         let out = render_agent(
             &agent(body),
-            &project(),
-            &CLAUDE_CODE,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
         )
         .unwrap();
         assert!(
@@ -468,14 +542,45 @@ mod tests {
         assert!(out.contains("Pick one"));
     }
 
+    /// Render a subagent body on `host` with the shared fixtures.
+    fn render_agent_on(body: &str, host: &HostCapabilities) -> Result<String, WeftError> {
+        render_agent(
+            &agent(body),
+            &flat_ctx(&project(), host, &BTreeMap::new(), Path::new(".")),
+        )
+    }
+
+    #[test]
+    fn top_level_flag_rules_serialize_their_key_and_emitted_name_into_field_map() {
+        // ADR-0015 M-a keeps the flag rule as data a template can read; pin the serde shape
+        // `canonical.top_level_flag.key` rather than only the emitted names.
+        let body = "{% for rule in host.kind.field_map %}\
+            {% if rule.canonical.top_level_flag is defined %}\
+            {{ rule.canonical.top_level_flag.key }}={{ rule.emitted }};\
+            {% endif %}{% endfor %}";
+        let out = render_agent_on(body, &CLAUDE_CODE).unwrap();
+        assert_eq!(out, "readonly=disallowedTools;is_background=background;");
+    }
+
+    #[test]
+    fn omitted_on_purpose_is_invisible_to_templates() {
+        // The opencode subagent cell is the one with a non-empty list, so a leak would show
+        // here; the sibling `disposition` render proves `host.kind` itself resolves.
+        assert_eq!(
+            render_agent_on("{{ host.kind.disposition }}", &OPENCODE).unwrap(),
+            "native",
+        );
+        assert!(
+            render_agent_on("{{ host.kind.omitted_on_purpose }}", &OPENCODE).is_err(),
+            "omitted_on_purpose is serde-skipped, so strict undefined must reject it",
+        );
+    }
+
     #[test]
     fn ask_macro_importless_emits_structured_tool() {
         let out = render_skill(
             &skill(ASK_BODY),
-            &project(),
-            &CLAUDE_CODE,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
         )
         .unwrap();
         assert!(out.contains("AskUserQuestion"), "got: {out}");
@@ -487,10 +592,7 @@ mod tests {
     fn ask_macro_importless_uses_non_blocking_phrasing() {
         let out = render_skill(
             &skill(ASK_BODY),
-            &project(),
-            &CURSOR,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&project(), &CURSOR, &BTreeMap::new(), Path::new(".")),
         )
         .unwrap();
         assert!(!out.contains("AskUserQuestion"));
@@ -502,10 +604,7 @@ mod tests {
     fn ask_macro_importless_falls_back_to_prose() {
         let out = render_skill(
             &skill(ASK_BODY),
-            &project(),
-            &AGENTS_MD,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&project(), &AGENTS_MD, &BTreeMap::new(), Path::new(".")),
         )
         .unwrap();
         assert!(!out.contains("AskUserQuestion"));
@@ -522,10 +621,7 @@ mod tests {
         let body = "{% from \"weaft/ask.j2\" import ask %}\n{{ ask(\"Pick one\") }}";
         let out = render_skill(
             &skill(body),
-            &project(),
-            &CLAUDE_CODE,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
         )
         .unwrap();
         assert!(out.contains("AskUserQuestion"), "got: {out}");
@@ -544,9 +640,9 @@ mod tests {
 #[cfg(test)]
 mod v2_kind_scoped_context_tests {
     use super::*;
-    use crate::capability::{AGENTS_MD, CLAUDE_CODE, HostCapabilities};
     use crate::ir::{SkillMeta, Targets};
     use std::collections::BTreeMap;
+    use weaft_hosts::capability::{AGENTS_MD, CLAUDE_CODE, HostCapabilities};
 
     fn skill(body: &str) -> Skill {
         Skill {
@@ -572,6 +668,9 @@ mod v2_kind_scoped_context_tests {
             mcp_servers: BTreeMap::new(),
             ignore: Vec::new(),
             plugin: None,
+            lint: None,
+            plugins_dir: None,
+            marketplace: None,
         }
     }
 
@@ -580,10 +679,7 @@ mod v2_kind_scoped_context_tests {
     fn render(body: &str, host: &HostCapabilities) -> String {
         render_skill(
             &skill(body),
-            &project(),
-            host,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&project(), host, &BTreeMap::new(), Path::new(".")),
         )
         .expect("render must succeed")
     }
@@ -655,10 +751,7 @@ mod v2_kind_scoped_context_tests {
         // meaningful: it can't pass trivially because `host.kind` is wholly undefined.
         let ok = render_skill(
             &skill("{{ host.kind.disposition }}"),
-            &project(),
-            &CLAUDE_CODE,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
         );
         assert!(
             ok.is_ok(),
@@ -667,10 +760,7 @@ mod v2_kind_scoped_context_tests {
 
         let typo = render_skill(
             &skill("{{ host.kind.nonexistent }}"),
-            &project(),
-            &CLAUDE_CODE,
-            &BTreeMap::new(),
-            Path::new("."),
+            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
         );
         assert!(
             typo.is_err(),
@@ -695,11 +785,11 @@ mod v2_kind_scoped_context_tests {
 #[cfg(test)]
 mod skill_dir_loader_tests {
     use super::*;
-    use crate::capability::CLAUDE_CODE;
     use crate::ir::{Skill, SkillMeta, Targets};
     use std::collections::BTreeMap;
     use std::fs;
     use std::path::PathBuf;
+    use weaft_hosts::capability::CLAUDE_CODE;
 
     fn project() -> ProjectInfo {
         ProjectInfo {
@@ -713,6 +803,9 @@ mod skill_dir_loader_tests {
             mcp_servers: BTreeMap::new(),
             ignore: Vec::new(),
             plugin: None,
+            lint: None,
+            plugins_dir: None,
+            marketplace: None,
         }
     }
 
@@ -791,8 +884,11 @@ mod skill_dir_loader_tests {
             "{% include \"fragments/note.md\" %}",
             root.join("skills/greeter/SKILL.md"),
         );
-        let out = render_skill(&skill, &project(), &CLAUDE_CODE, &BTreeMap::new(), &root)
-            .expect("a directory skill including a project-root fragment must render");
+        let out = render_skill(
+            &skill,
+            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), &root),
+        )
+        .expect("a directory skill including a project-root fragment must render");
         assert!(
             out.contains("FRAGMENT"),
             "the project-root fragment must resolve for a directory skill; got: {out:?}",
@@ -818,8 +914,11 @@ mod skill_dir_loader_tests {
             "{% include \"phases/intro.md\" %}",
             root.join("skills/greeter/SKILL.md"),
         );
-        let out = render_skill(&skill, &project(), &CLAUDE_CODE, &BTreeMap::new(), &root)
-            .expect("a directory skill's relative phase include must render");
+        let out = render_skill(
+            &skill,
+            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), &root),
+        )
+        .expect("a directory skill's relative phase include must render");
         assert!(
             out.contains("PHASE_CONTENT"),
             "the relative phase include must resolve from the skill dir; got: {out:?}",
@@ -845,8 +944,11 @@ mod skill_dir_loader_tests {
             "{% include \"fragments/footer.md.j2\" %}",
             root.join("skills/safe.md"),
         );
-        let out = render_skill(&skill, &project(), &CLAUDE_CODE, &BTreeMap::new(), &root)
-            .expect("a flat skill including a project-root fragment must render");
+        let out = render_skill(
+            &skill,
+            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), &root),
+        )
+        .expect("a flat skill including a project-root fragment must render");
         assert_eq!(
             out, fragment,
             "a flat skill's fragment render must be byte-identical to the fragment content",
@@ -872,7 +974,10 @@ mod skill_dir_loader_tests {
             "{% include \"phases/nonexistent.md\" %}",
             root.join("skills/greeter/SKILL.md"),
         );
-        let result = render_skill(&skill, &project(), &CLAUDE_CODE, &BTreeMap::new(), &root);
+        let result = render_skill(
+            &skill,
+            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), &root),
+        );
         assert!(
             matches!(result, Err(WeftError::Render { .. })),
             "a missing include must be a hard WeftError::Render, not silent fallback; got: {result:?}",
@@ -897,10 +1002,110 @@ mod skill_dir_loader_tests {
             "just plain body text",
             root.join("skills/greeter/SKILL.md"),
         );
-        let out = render_skill(&skill, &project(), &CLAUDE_CODE, &BTreeMap::new(), &root)
-            .expect("a project with no fragments/ dir must still render a no-include body");
+        let out = render_skill(
+            &skill,
+            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), &root),
+        )
+        .expect("a project with no fragments/ dir must still render a no-include body");
         assert_eq!(out, "just plain body text");
 
         drop(fs::remove_dir_all(&root));
+    }
+}
+
+/// Per-unit render context: `{{ plugin.* }}` only inside plugin units, `{{ project.* }}` is the
+/// whole project, flat sources load from the plugin directory and fragments from the project root.
+#[cfg(test)]
+mod unit_context_tests {
+    use super::*;
+    use crate::ir::Unit;
+    use crate::plugin::test_support::{Tree, collection_project, prose};
+    use std::path::PathBuf;
+    use weaft_hosts::capability::CLAUDE_CODE;
+
+    fn render_in(unit: Unit<'_>, artifact: &Artifact) -> Result<String, WeftError> {
+        let params = ParamValues::new();
+        render(artifact, &RenderCtx::for_unit(unit, &CLAUDE_CODE, &params))
+    }
+
+    #[test]
+    fn plugin_var_in_plugin_unit() {
+        let skill = prose(
+            ArtifactKind::Skill,
+            "s",
+            "",
+            "{{ plugin.name }}/{{ plugin.version }}/{{ plugin.description }}",
+        );
+        let mut project = collection_project(Path::new("/r"), &[("alpha", vec![skill.clone()])]);
+        let manifest = &mut project.collection.as_mut().unwrap().plugins[0].manifest;
+        manifest.description = Some("Alpha tools.".into());
+        manifest.version = Some("1.0.0".into());
+        let unit = project.units()[1];
+        assert_eq!(render_in(unit, &skill).unwrap(), "alpha/1.0.0/Alpha tools.");
+    }
+
+    #[test]
+    fn plugin_var_absent_in_flat_project() {
+        let tree = Tree::new("flat-plugin-var", "plugin:\n  name: x\n");
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let probe = prose(ArtifactKind::Skill, "s", "", "{{ plugin.name }}");
+        assert!(
+            matches!(render_in(unit, &probe), Err(WeftError::Render { .. })),
+            "a flat project has no `plugin` template variable"
+        );
+        let name = prose(ArtifactKind::Skill, "s", "", "{{ project.name }}");
+        assert_eq!(render_in(unit, &name).unwrap(), "d");
+    }
+
+    #[test]
+    fn project_var_is_whole_project_inside_plugin() {
+        let skill = prose(ArtifactKind::Skill, "s", "", "{{ project.name }}");
+        let project = collection_project(Path::new("/r"), &[("alpha", vec![skill.clone()])]);
+        assert_eq!(render_in(project.units()[1], &skill).unwrap(), "fx");
+    }
+
+    #[test]
+    fn plugin_flat_source_loader_root_is_plugin_dir() {
+        let tree = Tree::collection("loader-root", "");
+        tree.file(
+            "plugins/alpha/agents/a.md",
+            "---\nname: a\ndescription: A.\n---\n{% include \"partials/x.md\" %}\n",
+        )
+        .file("plugins/alpha/partials/x.md", "ALPHA PARTIAL")
+        .file(
+            "plugins/beta/agents/b.md",
+            "---\nname: b\ndescription: B.\n---\n{% include \"partials/y.md\" %}\n",
+        )
+        .file("partials/y.md", "ROOT PARTIAL");
+        let project = tree.load().unwrap();
+        let units = project.units();
+        let (alpha, beta) = (units[1], units[2]);
+        let out = render_in(alpha, &alpha.artifacts()[0]).unwrap();
+        assert!(out.contains("ALPHA PARTIAL"), "got: {out:?}");
+        assert!(
+            matches!(
+                render_in(beta, &beta.artifacts()[0]),
+                Err(WeftError::Render { .. })
+            ),
+            "a plugin's flat sources must not load from the project root"
+        );
+    }
+
+    #[test]
+    fn fragments_resolve_from_project_root_in_plugins() {
+        let tree = Tree::collection("plugin-fragments", "");
+        tree.file("fragments/footer.md.j2", "FOOTER\n").file(
+            "plugins/alpha/skills/s/SKILL.md",
+            "---\nname: s\ndescription: S.\n---\n{% include \"fragments/footer.md.j2\" %}\n",
+        );
+        let project = tree.load().unwrap();
+        let alpha = project.units()[1];
+        let skill = &alpha.artifacts()[0];
+        assert_eq!(
+            skill.source_path,
+            PathBuf::from(tree.root()).join("plugins/alpha/skills/s/SKILL.md")
+        );
+        assert!(render_in(alpha, skill).unwrap().contains("FOOTER"));
     }
 }

@@ -7,6 +7,8 @@
 use miette::SourceSpan;
 use std::path::PathBuf;
 use thiserror::Error;
+use weaft_hosts::kind::ArtifactKind;
+use weaft_hosts::rules::{Owner, Rule};
 
 /// A hard error that aborts the current operation.
 #[derive(Error, Debug, miette::Diagnostic)]
@@ -75,7 +77,7 @@ pub enum WeftError {
     UnknownTarget {
         /// The unrecognized target id the caller passed.
         id: String,
-        /// The "known targets: ..." help, built from [`crate::capability::known_ids`] at
+        /// The "known targets: ..." help, built from [`weaft_hosts::capability::known_ids`] at
         /// construction time so the list follows the registry (C-REGISTRY) rather than a frozen
         /// literal that silently omits later hosts like `antigravity`. miette interpolates it via
         /// the `help("{help}")` attribute.
@@ -104,11 +106,56 @@ pub enum WeftError {
         expected: &'static str,
         got: String,
     },
+
+    #[error("plugin packages are not yet available (`plugins_dir:` in {})", manifest.display())]
+    #[diagnostic(
+        code(weaft::plugin::unavailable),
+        help("this weaft build compiles flat projects only; see ADR-0013 item 13")
+    )]
+    PluginPackagesUnavailable { manifest: PathBuf },
+
+    #[error("invalid plugins_dir `{value}`: {reason}")]
+    #[diagnostic(code(weaft::plugin::plugins_dir))]
+    PluginsDir { value: String, reason: &'static str },
+
+    #[error("invalid plugin name `{name}`: {reason}")]
+    #[diagnostic(code(weaft::plugin::name))]
+    PluginName { name: String, reason: &'static str },
+
+    #[error("unknown plugin `{name}`")]
+    #[diagnostic(code(weaft::plugin::unknown), help("known plugins: {known}"))]
+    UnknownPlugin { name: String, known: String },
+
+    #[error("invalid plugin.yaml for plugin `{plugin}`")]
+    #[diagnostic(code(weaft::plugin::manifest))]
+    PluginManifest {
+        plugin: String,
+        #[source_code]
+        src: String,
+        #[label("{label}")]
+        span: SourceSpan,
+        label: String,
+    },
+
+    #[error("`{folder}/` at the project root is not allowed when `plugins_dir:` is set")]
+    #[diagnostic(
+        code(weaft::plugin::root_sources),
+        help("move sources into a plugin directory under `plugins_dir`")
+    )]
+    RootSources { folder: String },
+
+    #[error("invalid `marketplace:` in weaft.yaml: {message}")]
+    #[diagnostic(code(weaft::plugin::marketplace))]
+    Marketplace { message: String },
+
+    #[error("plugin `{plugin}`: {message}")]
+    #[diagnostic(code(weaft::plugin::config))]
+    PluginConfig { plugin: String, message: String },
 }
 
 impl WeftError {
     /// Build an [`WeftError::UnknownTarget`] whose help lists every registered host id, derived
-    /// from [`crate::capability::known_ids`]. Centralizing construction here keeps the single
+    /// from [`weaft_hosts::capability::known_ids`]. Centralizing construction here keeps the single
     /// source of the id list (C-REGISTRY): callers pass only the offending id.
     #[must_use]
     pub fn unknown_target(id: impl Into<String>) -> Self {
@@ -116,7 +163,7 @@ impl WeftError {
             id: id.into(),
             help: format!(
                 "known targets: {}",
-                crate::capability::known_ids().join(", ")
+                weaft_hosts::capability::known_ids().join(", ")
             ),
         }
     }
@@ -138,36 +185,54 @@ impl Severity {
     }
 }
 
+/// The kind and canonical name of the artifact a finding concerns.
+#[derive(Debug, Clone)]
+pub struct ArtifactRef {
+    pub kind: ArtifactKind,
+    pub name: String,
+}
+
 /// A single lint finding. Collected into a `Vec` and reported together.
 #[derive(Debug, Clone)]
 pub struct Diagnostic {
-    pub code: &'static str,
+    rule: &'static Rule,
     pub severity: Severity,
     pub message: String,
     pub help: Option<String>,
-    /// Which artifact (skill/agent name or file) the finding concerns.
-    pub artifact: Option<String>,
+    pub artifact: Option<ArtifactRef>,
+    pub host: Option<String>,
+    /// File path for a finding whose displayed context is a location.
+    pub location: Option<String>,
+    /// The plugin whose unit raised the finding; `None` for flat and project-level findings.
+    pub plugin: Option<String>,
 }
 
 impl Diagnostic {
-    pub fn error(code: &'static str, message: impl Into<String>) -> Self {
+    pub fn error(rule: &'static Rule, message: impl Into<String>) -> Self {
+        Self::new(rule, Severity::Error, message.into())
+    }
+
+    pub fn warning(rule: &'static Rule, message: impl Into<String>) -> Self {
+        Self::new(rule, Severity::Warning, message.into())
+    }
+
+    /// Only live rules owned by weaft may be emitted by this compiler.
+    fn new(rule: &'static Rule, severity: Severity, message: String) -> Self {
+        debug_assert!(rule.owner() == Owner::Weaft && rule.is_live());
         Self {
-            code,
-            severity: Severity::Error,
-            message: message.into(),
+            rule,
+            severity,
+            message,
             help: None,
             artifact: None,
+            host: None,
+            location: None,
+            plugin: None,
         }
     }
 
-    pub fn warning(code: &'static str, message: impl Into<String>) -> Self {
-        Self {
-            code,
-            severity: Severity::Warning,
-            message: message.into(),
-            help: None,
-            artifact: None,
-        }
+    pub fn rule(&self) -> &'static Rule {
+        self.rule
     }
 
     #[must_use]
@@ -177,12 +242,84 @@ impl Diagnostic {
     }
 
     #[must_use]
-    pub fn with_artifact(mut self, artifact: impl Into<String>) -> Self {
-        self.artifact = Some(artifact.into());
+    pub fn with_artifact(mut self, kind: ArtifactKind, name: impl Into<String>) -> Self {
+        debug_assert!(self.location.is_none());
+        self.artifact = Some(ArtifactRef {
+            kind,
+            name: name.into(),
+        });
         self
+    }
+
+    #[must_use]
+    pub fn with_host(mut self, host: impl Into<String>) -> Self {
+        self.host = Some(host.into());
+        self
+    }
+
+    /// Tag the finding with its plugin; `None` leaves it untagged.
+    #[must_use]
+    pub fn with_plugin(mut self, plugin: Option<&str>) -> Self {
+        self.plugin = plugin.map(str::to_owned);
+        self
+    }
+
+    #[must_use]
+    pub fn with_location(mut self, location: impl Into<String>) -> Self {
+        debug_assert!(self.artifact.is_none());
+        self.location = Some(location.into());
+        self
+    }
+
+    /// The parenthesized context appended to the diagnostic message.
+    pub fn display_context(&self) -> String {
+        debug_assert!(self.artifact.is_none() || self.location.is_none());
+        match (&self.artifact, &self.host, &self.location) {
+            (Some(artifact), Some(host), _) => format!(" ({} → {host})", artifact.name),
+            (Some(artifact), None, _) => format!(" ({})", artifact.name),
+            (None, _, Some(location)) => format!(" ({location})"),
+            (None, _, None) => String::new(),
+        }
     }
 
     pub fn is_error(&self) -> bool {
         self.severity == Severity::Error
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Diagnostic;
+    use weaft_hosts::kind::ArtifactKind;
+    use weaft_hosts::rules::{WLB001, WLB003, WLC001};
+
+    #[test]
+    fn displays_artifact_name() {
+        let diagnostic = Diagnostic::warning(&WLC001, "dropped")
+            .with_artifact(ArtifactKind::Settings, "settings");
+
+        assert_eq!(diagnostic.display_context(), " (settings)");
+        assert!(diagnostic.artifact.as_ref().is_some_and(|artifact| {
+            artifact.kind == ArtifactKind::Settings && artifact.name == "settings"
+        }));
+    }
+
+    #[test]
+    fn displays_artifact_name_and_host() {
+        let diagnostic = Diagnostic::warning(&WLB001, "over budget")
+            .with_artifact(ArtifactKind::Skill, "review")
+            .with_host("claude-code");
+
+        assert_eq!(diagnostic.display_context(), " (review → claude-code)");
+        assert_eq!(diagnostic.host.as_deref(), Some("claude-code"));
+    }
+
+    #[test]
+    fn displays_emitted_location_without_artifact() {
+        let diagnostic = Diagnostic::error(&WLB003, "over byte limit").with_location("AGENTS.md");
+
+        assert_eq!(diagnostic.display_context(), " (AGENTS.md)");
+        assert!(diagnostic.artifact.is_none());
+        assert_eq!(diagnostic.location.as_deref(), Some("AGENTS.md"));
     }
 }

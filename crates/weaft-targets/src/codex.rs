@@ -1,7 +1,7 @@
 //! Codex backend.
 //!
 //! A mostly-thin shell: the host's layout, frontmatter keys, and disposition are matrix data
-//! (`weaft_core::capability::CODEX`), so the generic [`crate::Target::emit_artifact`] default
+//! (`weaft_hosts::capability::CODEX`), so the generic [`crate::Target::emit_artifact`] default
 //! produces the files. For reference, the matrix declares: skills → the Agent Skills standard
 //! `.agents/skills/<name>/SKILL.md` (YAML frontmatter, *not* codex's own `.codex/` tree);
 //! subagents → `.codex/agents/<name>.toml`, a TOML document whose rendered body rides in the
@@ -9,7 +9,7 @@
 //!
 //! Codex is the one host that opens ADR-0002's first seam: it overrides
 //! [`crate::Target::field_transforms`] with [`CodexTransforms`]. The codex subagent field-map
-//! (`weaft_core::capability::CODEX_SUBAGENT_FIELDS`) flags `developer_instructions` with
+//! (`weaft_hosts::capability::CODEX_SUBAGENT_FIELDS`) flags `developer_instructions` with
 //! `transform: true`; the transform forces that field to `None` so the value never comes from
 //! a stray top-level frontmatter field, leaving the rendered body as the single source.
 //!
@@ -25,17 +25,26 @@
 //! double-injection: if the field were present `frame` would skip injection, and if it is absent
 //! (the case the transform guarantees) `frame` injects exactly once.
 
-use crate::Target;
+use crate::package::{ManifestRules, SourceStyle, manifest_and_index};
+use crate::{EmittedFile, PluginPackage, Target};
 use serde_yaml_ng::Value;
-use weaft_core::capability::{self, HostCapabilities};
+use weaft_core::diag::Diagnostic;
 use weaft_core::ir::Artifact;
-use weaft_core::kind::ArtifactKind;
 use weaft_core::pipeline::map::FieldTransformSet;
+use weaft_core::plugin::Marketplace;
+use weaft_hosts::capability::{self, HostCapabilities};
+use weaft_hosts::kind::ArtifactKind;
 
 /// The codex subagent body-carrier field. Kept in sync with
 /// `weaft_targets::serialize::toml_json`'s `TOML_BODY_CARRIER` and the codex subagent field-map:
 /// the transform suppresses this field so the serializer injects the rendered body under it.
 const DEVELOPER_INSTRUCTIONS: &str = "developer_instructions";
+
+const MANIFEST_RULES: ManifestRules = ManifestRules {
+    required: &["version", "description", "author"],
+    author_url: true,
+    source: SourceStyle::CodexLocal,
+};
 
 pub struct Codex;
 
@@ -50,6 +59,14 @@ impl Target for Codex {
 
     fn field_transforms(&self) -> &'static dyn FieldTransformSet {
         &CODEX_TRANSFORMS
+    }
+
+    fn package_files(
+        &self,
+        packages: &[PluginPackage<'_>],
+        marketplace: Option<&Marketplace>,
+    ) -> Result<Vec<EmittedFile>, Vec<Diagnostic>> {
+        manifest_and_index(self.capabilities(), &MANIFEST_RULES, packages, marketplace)
     }
 }
 

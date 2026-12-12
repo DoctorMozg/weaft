@@ -102,7 +102,7 @@ mod tests {
     use std::path::PathBuf;
     use weaft_hosts::capability::{
         self, Disposition, FieldMap, HostCapabilities, KindCapabilities, KindCapabilitiesTable,
-        Layout,
+        Layout, PluginCell,
     };
     use weaft_hosts::kind::ArtifactKind;
     use weaft_hosts::serfmt::SerFormat;
@@ -144,6 +144,7 @@ mod tests {
             field_map: FieldMap(&[]),
             budget: None,
             omitted_on_purpose: &[],
+            plugin: PluginCell::DROP,
         }
     }
 
@@ -161,6 +162,7 @@ mod tests {
             field_map: FieldMap(&[]),
             budget: None,
             omitted_on_purpose: &[],
+            plugin: PluginCell::DROP,
         }
     }
 

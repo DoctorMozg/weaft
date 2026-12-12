@@ -231,6 +231,16 @@ mod default_build {
         assert_rejected("build", &root);
         drop(std::fs::remove_dir_all(&root));
     }
+
+    #[test]
+    fn targets_hides_plugin_scope_column() {
+        Command::cargo_bin("weaft")
+            .unwrap()
+            .arg("targets")
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("plugin-scope").not());
+    }
 }
 
 #[cfg(feature = "unstable-plugin-packages")]
@@ -276,5 +286,15 @@ mod feature_build {
         }
         drop(std::fs::remove_dir_all(&root));
         drop(std::fs::remove_dir_all(&out));
+    }
+
+    #[test]
+    fn targets_prints_plugin_scope_column() {
+        Command::cargo_bin("weaft")
+            .unwrap()
+            .arg("targets")
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("plugin-scope"));
     }
 }

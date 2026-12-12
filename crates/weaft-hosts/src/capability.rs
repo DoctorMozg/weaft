@@ -17,6 +17,10 @@
 //! - `tokenizer = Cl100kBase` is an **approximation**; Claude's real tokenizer is not
 //!   public. Counts are within ~5–10% for typical English+code.
 
+mod plugin_scope;
+
+pub use plugin_scope::{PackageSpec, PluginCell, PluginDisposition};
+
 use serde::Serialize;
 
 use crate::budget::{Budget, BudgetSeverity, BudgetUnit};
@@ -96,6 +100,11 @@ pub struct HostCapabilities {
     /// context byte-identical so existing snapshots stay valid.
     #[serde(skip)]
     pub kinds: KindCapabilitiesTable,
+
+    /// Plugin-package manifest and marketplace index paths (ADR-0013 item 2).
+    /// Skipped from `Serialize` so the `{{ host.* }}` template context stays byte-identical.
+    #[serde(skip)]
+    pub package: Option<PackageSpec>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -208,6 +217,7 @@ const fn drop_cell(kind: ArtifactKind) -> KindCapabilities {
         field_map: FieldMap(&[]),
         budget: None,
         omitted_on_purpose: &[],
+        plugin: PluginCell::DROP,
     }
 }
 
@@ -230,6 +240,7 @@ const fn merged_markdown_cell(
         field_map: FieldMap(&[]),
         budget,
         omitted_on_purpose: &[],
+        plugin: PluginCell::PROJECT,
     }
 }
 
@@ -316,6 +327,7 @@ const fn json_singleton_cell(
     kind: ArtifactKind,
     path_template: &'static str,
     merge: bool,
+    plugin: PluginCell,
 ) -> KindCapabilities {
     KindCapabilities {
         kind,
@@ -329,6 +341,7 @@ const fn json_singleton_cell(
         field_map: FieldMap(&[]),
         budget: None,
         omitted_on_purpose: &[],
+        plugin,
     }
 }
 
@@ -349,6 +362,7 @@ const fn claude_code_kinds() -> KindCapabilitiesTable {
             field_map: FieldMap(CLAUDE_SKILL_FIELDS),
             budget: Some(skill_token_budget(8000)),
             omitted_on_purpose: &[],
+            plugin: PluginCell::native("skills/{name}/SKILL.md", true),
         },
         // 2 Subagent
         KindCapabilities {
@@ -363,15 +377,26 @@ const fn claude_code_kinds() -> KindCapabilitiesTable {
             field_map: FieldMap(CLAUDE_SUBAGENT_FIELDS),
             budget: None,
             omitted_on_purpose: &[],
+            plugin: PluginCell::native("agents/{name}.md", true),
         },
         // 3 Command
         drop_cell(ArtifactKind::Command),
         // 4 McpServer — all declared servers aggregate (in parse) into one `mcpServers`-enveloped
         // document, emitted as a single (merge:false) JSON file at the repo ROOT `.mcp.json` (the
         // host-valid path; NOT `.claude/`).
-        json_singleton_cell(ArtifactKind::McpServer, ".mcp.json", false),
+        json_singleton_cell(
+            ArtifactKind::McpServer,
+            ".mcp.json",
+            false,
+            PluginCell::native(".mcp.json", true),
+        ),
         // 5 Settings — single JSON document.
-        json_singleton_cell(ArtifactKind::Settings, ".claude/settings.json", false),
+        json_singleton_cell(
+            ArtifactKind::Settings,
+            ".claude/settings.json",
+            false,
+            PluginCell::PROJECT,
+        ),
         // 6 Plugin
         drop_cell(ArtifactKind::Plugin),
         // 7 Hook
@@ -445,6 +470,7 @@ const fn cursor_kinds() -> KindCapabilitiesTable {
             field_map: FieldMap(CURSOR_SKILL_FIELDS),
             budget: Some(skill_token_budget(6000)),
             omitted_on_purpose: &[],
+            plugin: PluginCell::native("rules/{name}.mdc", false),
         },
         // 2 Subagent
         KindCapabilities {
@@ -459,6 +485,7 @@ const fn cursor_kinds() -> KindCapabilitiesTable {
             field_map: FieldMap(CURSOR_SUBAGENT_FIELDS),
             budget: None,
             omitted_on_purpose: &[],
+            plugin: PluginCell::native("agents/{name}.md", false),
         },
         drop_cell(ArtifactKind::Command),
         drop_cell(ArtifactKind::McpServer),
@@ -533,6 +560,7 @@ const fn opencode_kinds() -> KindCapabilitiesTable {
             field_map: FieldMap(CLAUDE_SKILL_FIELDS),
             budget: None,
             omitted_on_purpose: &[],
+            plugin: PluginCell::PENDING,
         },
         // 2 Subagent
         KindCapabilities {
@@ -547,6 +575,7 @@ const fn opencode_kinds() -> KindCapabilitiesTable {
             field_map: FieldMap(OPENCODE_SUBAGENT_FIELDS),
             budget: None,
             omitted_on_purpose: OPENCODE_SUBAGENT_OMITTED,
+            plugin: PluginCell::PENDING,
         },
         drop_cell(ArtifactKind::Command),
         drop_cell(ArtifactKind::McpServer),
@@ -611,6 +640,7 @@ const fn codex_kinds() -> KindCapabilitiesTable {
             field_map: FieldMap(CLAUDE_SKILL_FIELDS),
             budget: None,
             omitted_on_purpose: &[],
+            plugin: PluginCell::native("skills/{name}/SKILL.md", false),
         },
         // 2 Subagent — TOML document.
         KindCapabilities {
@@ -625,6 +655,7 @@ const fn codex_kinds() -> KindCapabilitiesTable {
             field_map: FieldMap(CODEX_SUBAGENT_FIELDS),
             budget: None,
             omitted_on_purpose: CODEX_SUBAGENT_OMITTED,
+            plugin: PluginCell::PROJECT,
         },
         drop_cell(ArtifactKind::Command),
         drop_cell(ArtifactKind::McpServer),
@@ -679,6 +710,10 @@ pub const CLAUDE_CODE: HostCapabilities = HostCapabilities {
     skill_layout: SkillLayout::ClaudeStyle,
     frontmatter_dialect: FrontmatterDialect::YamlDashes,
     kinds: claude_code_kinds(),
+    package: Some(PackageSpec::new(
+        Some(".claude-plugin/plugin.json"),
+        Some(".claude-plugin/marketplace.json"),
+    )),
 };
 
 pub const CURSOR: HostCapabilities = HostCapabilities {
@@ -708,6 +743,10 @@ pub const CURSOR: HostCapabilities = HostCapabilities {
     skill_layout: SkillLayout::CursorMdc,
     frontmatter_dialect: FrontmatterDialect::YamlDashes,
     kinds: cursor_kinds(),
+    package: Some(PackageSpec::new(
+        Some(".cursor-plugin/plugin.json"),
+        Some(".cursor-plugin/marketplace.json"),
+    )),
 };
 
 pub const AGENTS_MD: HostCapabilities = HostCapabilities {
@@ -734,6 +773,7 @@ pub const AGENTS_MD: HostCapabilities = HostCapabilities {
     skill_layout: SkillLayout::AgentsMd,
     frontmatter_dialect: FrontmatterDialect::None,
     kinds: agents_md_kinds(),
+    package: None,
 };
 
 pub const OPENCODE: HostCapabilities = HostCapabilities {
@@ -764,6 +804,7 @@ pub const OPENCODE: HostCapabilities = HostCapabilities {
     skill_layout: SkillLayout::OpencodeSkill,
     frontmatter_dialect: FrontmatterDialect::YamlDashes,
     kinds: opencode_kinds(),
+    package: Some(PackageSpec::new(None, None)),
 };
 
 pub const CODEX: HostCapabilities = HostCapabilities {
@@ -797,6 +838,10 @@ pub const CODEX: HostCapabilities = HostCapabilities {
     // the Agent Skills YAML-frontmatter standard; this names the headline subagent dialect.
     frontmatter_dialect: FrontmatterDialect::Toml,
     kinds: codex_kinds(),
+    package: Some(PackageSpec::new(
+        Some("plugin.json"),
+        Some(".agents/plugins/marketplace.json"),
+    )),
 };
 
 /// The conservative sixth host. UNRESEARCHED — every host-wide flag is set to its safest value
@@ -829,6 +874,7 @@ pub const ANTIGRAVITY: HostCapabilities = HostCapabilities {
     skill_layout: SkillLayout::AgentsMd,
     frontmatter_dialect: FrontmatterDialect::None,
     kinds: antigravity_kinds(),
+    package: None,
 };
 
 /// Look up a host by its stable id.
@@ -1058,6 +1104,9 @@ pub struct KindCapabilities {
     /// Fields this cell drops by design (ADR-0014 §1 cond. 4); hidden from templates.
     #[serde(skip)]
     pub omitted_on_purpose: &'static [OmittedField],
+    /// Plugin-scope disposition, layout and namespace rules (ADR-0013 item 2).
+    #[serde(skip)]
+    pub plugin: PluginCell,
 }
 
 /// A host's cells for all nine kinds, keyed by [`ArtifactKind::index`].
@@ -1101,6 +1150,7 @@ mod v2_kind_capability_tests {
             field_map: FieldMap(&[]),
             budget: None,
             omitted_on_purpose: &[],
+            plugin: PluginCell::DROP,
         }
     }
 
@@ -1247,6 +1297,7 @@ mod v2_kind_capability_tests {
                 source: "Codex AGENTS.md ~32 KiB cap (ADR-0005)",
             }),
             omitted_on_purpose: &[],
+            plugin: PluginCell::PROJECT,
         };
         assert_eq!(cell.layout.path_template, "AGENTS.md");
         assert!(cell.layout.merge);

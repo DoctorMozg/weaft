@@ -14,7 +14,8 @@
 //!
 //! [`EmittedSpec`]: the `{ relative_path, contents, merge }` output spec computed below.
 
-use crate::pipeline::resolve::Resolved;
+use crate::pipeline::resolve::{Placement, Resolved};
+use crate::plugin::package_root;
 use std::path::PathBuf;
 
 /// The output spec for one artifact: where it lands, what it contains, and whether it merges.
@@ -35,22 +36,33 @@ pub struct EmittedSpec {
     pub plugin: Option<String>,
 }
 
+/// Compute an artifact's emitted path relative to the target's output root (`dist/<host>/`).
+///
+/// For `Placement::Package` the layout template is rooted under `plugins/<plugin>/` via
+/// [`package_root`]; all other placements use the layout template directly.
+#[must_use]
+pub fn output_path(resolved: &Resolved<'_>, name: &str) -> PathBuf {
+    let rel = PathBuf::from(resolved.layout.path_template.replace("{name}", name));
+    match (resolved.placement, resolved.plugin) {
+        (Placement::Package, Some(plugin)) => package_root(plugin).join(rel),
+        _ => rel,
+    }
+}
+
 /// The pure `emit` stage: compute an artifact's [`EmittedSpec`] from its resolved cell.
 ///
-/// The relative path comes *only* from the cell's
-/// [`weaft_hosts::capability::Layout::path_template`] with `{name}` substituted by `name` — never a
-/// hardcoded `format!` (C-CAPABILITY-MATRIX). The `merge` flag is copied off the layout, and the
-/// `framed` body is carried through unchanged. This function is pure: no I/O and no byte check
-/// (no file has been merged yet, so the final size is unknown — that enforcement lives downstream
-/// in `weaft-cli`'s `merge_and_check`).
+/// The relative path comes *only* from [`output_path`] — never a hardcoded `format!`
+/// (C-CAPABILITY-MATRIX). The `merge` flag is copied off the layout, `plugin` comes from
+/// `resolved.plugin`, and the `framed` body is carried through unchanged. This function is pure:
+/// no I/O and no byte check (no file has been merged yet, so the final size is unknown — that
+/// enforcement lives downstream in `weaft-cli`'s `merge_and_check`).
 #[must_use]
-pub fn emit(resolved: &Resolved, name: &str, framed: String) -> EmittedSpec {
-    let layout = resolved.layout;
+pub fn emit(resolved: &Resolved<'_>, name: &str, framed: String) -> EmittedSpec {
     EmittedSpec {
-        relative_path: PathBuf::from(layout.path_template.replace("{name}", name)),
+        relative_path: output_path(resolved, name),
         contents: framed,
-        merge: layout.merge,
-        plugin: None,
+        merge: resolved.layout.merge,
+        plugin: resolved.plugin.map(str::to_owned),
     }
 }
 
@@ -184,5 +196,37 @@ mod tests {
             !spec.merge,
             "a claude Subagent is its own file (merge=false)"
         );
+    }
+
+    #[test]
+    fn output_path_prefixes_package_root() {
+        let pkg = Scope::Package {
+            plugin: Some("alpha"),
+        };
+
+        let claude = capability::by_id("claude-code").unwrap();
+        let skill = artifact(ArtifactKind::Skill, "x");
+        let r_skill = resolve(&skill, claude, pkg);
+        assert_eq!(
+            super::output_path(&r_skill, "x"),
+            Path::new("plugins/alpha/skills/x/SKILL.md")
+        );
+        let spec_skill = emit(&r_skill, "x", "body".to_string());
+        assert_eq!(
+            spec_skill.relative_path,
+            Path::new("plugins/alpha/skills/x/SKILL.md")
+        );
+        assert_eq!(spec_skill.plugin.as_deref(), Some("alpha"));
+
+        let codex = capability::by_id("codex").unwrap();
+        let agent = artifact(ArtifactKind::Subagent, "x");
+        let r_agent = resolve(&agent, codex, pkg);
+        assert_eq!(
+            super::output_path(&r_agent, "x"),
+            Path::new(".codex/agents/x.toml")
+        );
+        let spec_agent = emit(&r_agent, "x", "body".to_string());
+        assert_eq!(spec_agent.relative_path, Path::new(".codex/agents/x.toml"));
+        assert_eq!(spec_agent.plugin.as_deref(), Some("alpha"));
     }
 }

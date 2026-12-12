@@ -20,14 +20,34 @@
 
 #[cfg(test)]
 use crate::diag::WeftError;
-use crate::ir::Artifact;
-use weaft_hosts::capability::{Disposition, HostCapabilities, KindCapabilities, Layout};
+use crate::ir::{Artifact, Unit};
+use weaft_hosts::capability::{
+    Disposition, HostCapabilities, KindCapabilities, Layout, PluginDisposition,
+};
 use weaft_hosts::kind::ArtifactKind;
 
-/// Resolution scope: flat project layout or (from M15) a collection plugin package.
+/// Resolution scope: flat project layout or a collection's package-mode scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Scope {
+pub enum Scope<'a> {
+    /// Flat project layout (no `plugins_dir:`).
     Project,
+    /// Collection package mode; `plugin: None` for project-level artifacts from `weaft.yaml`.
+    Package { plugin: Option<&'a str> },
+}
+
+impl<'a> Scope<'a> {
+    /// Choose the resolution scope for `unit`: package mode for collections, project scope for
+    /// flat projects.
+    #[must_use]
+    pub fn for_unit(unit: Unit<'a>) -> Self {
+        if unit.project.is_collection() {
+            Self::Package {
+                plugin: unit.plugin_name(),
+            }
+        } else {
+            Self::Project
+        }
+    }
 }
 
 /// Where an artifact lands on a host after resolving its kind and scope.
@@ -69,17 +89,40 @@ pub struct Resolved<'a> {
     pub placement: Placement,
     /// Layout governing the emitted path and merge behavior.
     pub layout: Layout,
+    /// Owning plugin in a collection (`None` for flat projects and project-level artifacts).
+    pub plugin: Option<&'a str>,
+}
+
+impl Resolved<'_> {
+    /// Whether this resolved artifact produces a file on disk (`Project` or `Package` placement).
+    #[must_use]
+    pub fn writes_file(&self) -> bool {
+        matches!(self.placement, Placement::Project | Placement::Package)
+    }
 }
 
 /// Resolve one `(artifact, host, scope)` triple into a [`Resolved`], assuming a well-formed matrix.
 ///
-/// For `Native`/`Drop` the effective kind is the artifact's own kind and the resolved cell is
-/// that kind's cell. For `Fold { into }` the effective kind becomes `into` and the resolved
-/// cell is the fold *target* cell. This is the infallible happy path; the termination invariant
-/// is checked only by `resolve_checked`.
+/// For `Scope::Project`, `Native`/`Drop` keep the artifact's own kind and cell, and `Fold { into }`
+/// remaps to `into`'s cell. For `Scope::Package`, resolution follows the plugin-scope cell
+/// (ADR-0013 items 2–3), downgrading `Native`/`Fold`/`Inline` to `Project` when `plugin` is `None`.
 #[must_use]
-pub fn resolve<'a>(artifact: &Artifact, host: &'a HostCapabilities, scope: Scope) -> Resolved<'a> {
-    let Scope::Project = scope;
+pub fn resolve<'a>(
+    artifact: &Artifact,
+    host: &'a HostCapabilities,
+    scope: Scope<'a>,
+) -> Resolved<'a> {
+    match scope {
+        Scope::Project => resolve_project(artifact, host, None),
+        Scope::Package { plugin } => resolve_package(artifact, host, plugin),
+    }
+}
+
+fn resolve_project<'a>(
+    artifact: &Artifact,
+    host: &'a HostCapabilities,
+    plugin: Option<&'a str>,
+) -> Resolved<'a> {
     let cell = host.kinds.get(artifact.kind);
     match cell.disposition {
         Disposition::Native => Resolved {
@@ -89,6 +132,7 @@ pub fn resolve<'a>(artifact: &Artifact, host: &'a HostCapabilities, scope: Scope
             host_id: host.id,
             placement: Placement::Project,
             layout: cell.layout,
+            plugin,
         },
         Disposition::Drop => Resolved {
             effective_kind: artifact.kind,
@@ -97,6 +141,7 @@ pub fn resolve<'a>(artifact: &Artifact, host: &'a HostCapabilities, scope: Scope
             host_id: host.id,
             placement: Placement::Drop,
             layout: cell.layout,
+            plugin,
         },
         Disposition::Fold { into } => {
             let target = host.kinds.get(into);
@@ -107,7 +152,68 @@ pub fn resolve<'a>(artifact: &Artifact, host: &'a HostCapabilities, scope: Scope
                 host_id: host.id,
                 placement: Placement::Project,
                 layout: target.layout,
+                plugin,
             }
+        },
+    }
+}
+
+fn resolve_package<'a>(
+    artifact: &Artifact,
+    host: &'a HostCapabilities,
+    plugin: Option<&'a str>,
+) -> Resolved<'a> {
+    let cell = host.kinds.get(artifact.kind);
+    let pcell = cell.plugin;
+    match pcell.disposition {
+        PluginDisposition::Native | PluginDisposition::Fold { .. } | PluginDisposition::Inline
+            if plugin.is_none() =>
+        {
+            resolve_project(artifact, host, None)
+        },
+        PluginDisposition::Native => Resolved {
+            effective_kind: artifact.kind,
+            disposition: cell.disposition,
+            cell,
+            host_id: host.id,
+            placement: Placement::Package,
+            layout: pcell.layout,
+            plugin,
+        },
+        PluginDisposition::Fold { into } => {
+            let target = host.kinds.get(into);
+            Resolved {
+                effective_kind: into,
+                disposition: Disposition::Fold { into },
+                cell: target,
+                host_id: host.id,
+                placement: Placement::Package,
+                layout: target.plugin.layout,
+                plugin,
+            }
+        },
+        PluginDisposition::Inline => Resolved {
+            effective_kind: artifact.kind,
+            disposition: cell.disposition,
+            cell,
+            host_id: host.id,
+            placement: Placement::Inline,
+            layout: pcell.layout,
+            plugin,
+        },
+        PluginDisposition::Project => resolve_project(artifact, host, plugin),
+        PluginDisposition::Drop | _ => Resolved {
+            effective_kind: artifact.kind,
+            disposition: cell.disposition,
+            cell,
+            host_id: host.id,
+            placement: if pcell.pending {
+                Placement::Pending
+            } else {
+                Placement::Drop
+            },
+            layout: pcell.layout,
+            plugin,
         },
     }
 }
@@ -121,7 +227,7 @@ pub fn resolve<'a>(artifact: &Artifact, host: &'a HostCapabilities, scope: Scope
 pub fn resolve_checked<'a>(
     artifact: &Artifact,
     host: &'a HostCapabilities,
-    scope: Scope,
+    scope: Scope<'a>,
 ) -> Result<Resolved<'a>, WeftError> {
     let source_cell = host.kinds.get(artifact.kind);
     if let Disposition::Fold { into } = source_cell.disposition {
@@ -375,5 +481,103 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn resolve_package_scope_real_matrix() {
+        let pkg = Scope::Package {
+            plugin: Some("alpha"),
+        };
+
+        let claude = capability::by_id("claude-code").unwrap();
+        let claude_skill = resolve(&artifact(ArtifactKind::Skill, "s"), claude, pkg);
+        assert_eq!(claude_skill.placement, Placement::Package);
+        assert_eq!(claude_skill.layout.path_template, "skills/{name}/SKILL.md");
+        assert_eq!(claude_skill.plugin, Some("alpha"));
+        assert!(claude_skill.writes_file());
+
+        let codex = capability::by_id("codex").unwrap();
+        let codex_skill = resolve(&artifact(ArtifactKind::Skill, "s"), codex, pkg);
+        assert_eq!(codex_skill.placement, Placement::Package);
+        assert_eq!(codex_skill.layout.path_template, "skills/{name}/SKILL.md");
+        assert!(codex_skill.writes_file());
+
+        let codex_agent = resolve(&artifact(ArtifactKind::Subagent, "r"), codex, pkg);
+        assert_eq!(codex_agent.placement, Placement::Project);
+        assert_eq!(
+            codex_agent.layout.path_template,
+            ".codex/agents/{name}.toml"
+        );
+        assert_eq!(codex_agent.plugin, Some("alpha"));
+        assert!(codex_agent.writes_file());
+
+        let opencode = capability::by_id("opencode").unwrap();
+        let oc_skill = resolve(&artifact(ArtifactKind::Skill, "s"), opencode, pkg);
+        assert_eq!(oc_skill.placement, Placement::Pending);
+        assert!(!oc_skill.writes_file());
+
+        let agents_md = capability::by_id("agents-md").unwrap();
+        let am_skill = resolve(&artifact(ArtifactKind::Skill, "s"), agents_md, pkg);
+        assert_eq!(am_skill.placement, Placement::Project);
+        assert_eq!(am_skill.layout.path_template, "AGENTS.md");
+        assert!(am_skill.layout.merge);
+        assert_eq!(am_skill.plugin, Some("alpha"));
+        assert!(am_skill.writes_file());
+
+        let root_pkg = Scope::Package { plugin: None };
+        let settings = resolve(
+            &artifact(ArtifactKind::Settings, "settings"),
+            claude,
+            root_pkg,
+        );
+        assert_eq!(settings.placement, Placement::Project);
+        assert_eq!(settings.layout.path_template, ".claude/settings.json");
+        assert_eq!(settings.plugin, None);
+        assert!(settings.writes_file());
+
+        // Native plugin cell with plugin: None downgrades to Project scope.
+        let root_skill = resolve(&artifact(ArtifactKind::Skill, "s"), claude, root_pkg);
+        assert_eq!(root_skill.placement, Placement::Project);
+        assert_eq!(root_skill.plugin, None);
+    }
+
+    #[test]
+    fn resolve_package_fold_and_inline_synthetic() {
+        let pkg = Scope::Package {
+            plugin: Some("alpha"),
+        };
+        let claude = capability::by_id("claude-code").unwrap();
+
+        let mut instr = *claude.kinds.get(ArtifactKind::Instruction);
+        instr.plugin = PluginCell::fold(ArtifactKind::Skill);
+        let mut sub = *claude.kinds.get(ArtifactKind::Subagent);
+        sub.plugin = PluginCell::INLINE;
+
+        let synth = host_with_cells(claude, &[instr, sub]);
+
+        let folded = resolve(&artifact(ArtifactKind::Instruction, "i"), &synth, pkg);
+        assert_eq!(folded.placement, Placement::Package);
+        assert_eq!(folded.effective_kind, ArtifactKind::Skill);
+        assert_eq!(folded.cell.kind, ArtifactKind::Skill);
+        assert_eq!(
+            folded.layout,
+            claude.kinds.get(ArtifactKind::Skill).plugin.layout
+        );
+        assert_eq!(folded.plugin, Some("alpha"));
+        assert!(folded.writes_file());
+
+        let inline = resolve(&artifact(ArtifactKind::Subagent, "r"), &synth, pkg);
+        assert_eq!(inline.placement, Placement::Inline);
+        assert_eq!(inline.plugin, Some("alpha"));
+        assert!(!inline.writes_file());
+
+        let dropped = resolve(&artifact(ArtifactKind::Command, "c"), &synth, pkg);
+        assert_eq!(dropped.placement, Placement::Drop);
+        assert!(!dropped.writes_file());
+
+        let opencode = capability::by_id("opencode").unwrap();
+        let pending = resolve(&artifact(ArtifactKind::Skill, "s"), opencode, pkg);
+        assert_eq!(pending.placement, Placement::Pending);
+        assert!(!pending.writes_file());
     }
 }

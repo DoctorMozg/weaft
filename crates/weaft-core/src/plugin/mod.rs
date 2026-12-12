@@ -7,6 +7,12 @@
 /// Whether this build accepts `plugins_dir:`. A default build rejects it at parse time.
 pub const PLUGIN_PACKAGES: bool = cfg!(feature = "unstable-plugin-packages");
 
+/// The relative root directory of a plugin's package under `dist/<host>/` (ADR-0013 item 1).
+#[must_use]
+pub fn package_root(plugin: &str) -> PathBuf {
+    PathBuf::from("plugins").join(plugin)
+}
+
 pub mod discover;
 mod merge;
 

@@ -164,37 +164,42 @@ section { margin-bottom: 48px; }
 
 <!-- SECTION 1: Architecture -->
 <section>
-  <h2>🏗️ Architecture — Compiler Crates</h2>
+  <h2>🏗️ Architecture — Workspace Crates</h2>
   <div class="card" style="margin-bottom:16px;">
     <p style="color:var(--muted); margin-bottom:14px;">
       The dependency chain is <code>weaft-cli → weaft-targets → weaft-core → weaft-hosts</code>.
       The CLI and targets also depend directly on <code>weaft-hosts</code>.
+      The standalone <code>weaft-lint</code> binary has one internal dependency, <code>weaft-hosts</code>.
     </p>
-    <svg width="100%" height="220" viewBox="0 0 900 220" role="img" aria-label="The CLI depends on targets, targets depend on core, and all three depend on hosts.">
+    <svg width="100%" height="220" viewBox="0 0 900 220" role="img" aria-label="weaft-cli depends on weaft-targets, and weaft-targets depends on weaft-core. All three and weaft-lint depend on weaft-hosts.">
       <defs>
         <marker id="arr" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
           <polygon points="0 0, 8 3, 0 6" fill="#58a6ff"/>
         </marker>
       </defs>
       <!-- Boxes -->
-      <rect x="10" y="30" width="220" height="60" rx="8" fill="#1c2128" stroke="#58a6ff" stroke-width="2"/>
-      <text x="120" y="55" text-anchor="middle" fill="#58a6ff" font-size="14" font-weight="700">weaft-cli</text>
-      <text x="120" y="74" text-anchor="middle" fill="#c9d1d9" font-size="14">Compiler commands</text>
-      <rect x="340" y="30" width="220" height="60" rx="8" fill="#1c2128" stroke="#bc8cff" stroke-width="2"/>
-      <text x="450" y="55" text-anchor="middle" fill="#bc8cff" font-size="14" font-weight="700">weaft-targets</text>
-      <text x="450" y="74" text-anchor="middle" fill="#c9d1d9" font-size="14">Target trait + 6 host backends</text>
-      <rect x="670" y="30" width="220" height="60" rx="8" fill="#1c2128" stroke="#3fb950" stroke-width="2"/>
-      <text x="780" y="55" text-anchor="middle" fill="#3fb950" font-size="14" font-weight="700">weaft-core</text>
-      <text x="780" y="74" text-anchor="middle" fill="#c9d1d9" font-size="14">IR · parse · compile · lint</text>
+      <rect x="10" y="30" width="190" height="60" rx="8" fill="#1c2128" stroke="#f0883e" stroke-width="2"/>
+      <text x="105" y="55" text-anchor="middle" fill="#f0883e" font-size="14" font-weight="700">weaft-lint</text>
+      <text x="105" y="74" text-anchor="middle" fill="#c9d1d9" font-size="14">Lint host-native files</text>
+      <rect x="240" y="30" width="190" height="60" rx="8" fill="#1c2128" stroke="#58a6ff" stroke-width="2"/>
+      <text x="335" y="55" text-anchor="middle" fill="#58a6ff" font-size="14" font-weight="700">weaft-cli</text>
+      <text x="335" y="74" text-anchor="middle" fill="#c9d1d9" font-size="14">Compiler commands</text>
+      <rect x="470" y="30" width="190" height="60" rx="8" fill="#1c2128" stroke="#bc8cff" stroke-width="2"/>
+      <text x="565" y="55" text-anchor="middle" fill="#bc8cff" font-size="14" font-weight="700">weaft-targets</text>
+      <text x="565" y="74" text-anchor="middle" fill="#c9d1d9" font-size="14">Target trait + 6 host backends</text>
+      <rect x="700" y="30" width="190" height="60" rx="8" fill="#1c2128" stroke="#3fb950" stroke-width="2"/>
+      <text x="795" y="55" text-anchor="middle" fill="#3fb950" font-size="14" font-weight="700">weaft-core</text>
+      <text x="795" y="74" text-anchor="middle" fill="#c9d1d9" font-size="14">IR · parse · compile · lint</text>
       <rect x="10" y="148" width="880" height="60" rx="8" fill="#1c2128" stroke="#d29922" stroke-width="2"/>
       <text x="450" y="173" text-anchor="middle" fill="#d29922" font-size="14" font-weight="700">weaft-hosts</text>
       <text x="450" y="192" text-anchor="middle" fill="#c9d1d9" font-size="14">Host capability registry · artifact kinds · budgets · tokenizer · serialization formats</text>
       <!-- Arrows -->
-      <line x1="230" y1="60" x2="338" y2="60" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
-      <line x1="560" y1="60" x2="668" y2="60" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
-      <line x1="120" y1="90" x2="120" y2="146" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
-      <line x1="450" y1="90" x2="450" y2="146" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
-      <line x1="780" y1="90" x2="780" y2="146" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
+      <line x1="430" y1="60" x2="468" y2="60" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
+      <line x1="660" y1="60" x2="698" y2="60" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
+      <line x1="105" y1="90" x2="105" y2="146" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
+      <line x1="335" y1="90" x2="335" y2="146" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
+      <line x1="565" y1="90" x2="565" y2="146" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
+      <line x1="795" y1="90" x2="795" y2="146" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
     </svg>
   </div>
 

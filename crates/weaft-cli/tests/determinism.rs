@@ -274,7 +274,6 @@ fn sourcemaps_are_byte_identical_for_different_output_directories() {
     drop(std::fs::remove_dir_all(&out_b));
 }
 
-#[cfg(feature = "unstable-plugin-packages")]
 #[test]
 fn two_plugin_build_is_deterministic() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugin-collection");

@@ -4,7 +4,6 @@ use crate::capability::Layout;
 use crate::kind::ArtifactKind;
 
 /// How a host handles an artifact kind inside a plugin package.
-#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PluginDisposition {
     /// Emitted inside the plugin package at `PluginCell.layout` (relative to the package root).
@@ -20,7 +19,6 @@ pub enum PluginDisposition {
 }
 
 /// Plugin-scope capability cell attached to each `(host, kind)` entry.
-#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PluginCell {
     pub disposition: PluginDisposition,
@@ -94,7 +92,6 @@ impl PluginCell {
 }
 
 /// Host-wide package manifest and marketplace index paths (relative to the host/package roots).
-#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PackageSpec {
     pub manifest_path: Option<&'static str>,
@@ -142,7 +139,7 @@ mod tests {
             (
                 "codex",
                 Some(PackageSpec::new(
-                    Some("plugin.json"),
+                    Some(".codex-plugin/plugin.json"),
                     Some(".agents/plugins/marketplace.json"),
                 )),
             ),
@@ -161,13 +158,14 @@ mod tests {
                 ("claude-code", K::Instruction | K::Settings)
                 | ("agents-md", K::Instruction | K::Skill)
                 | ("codex", K::Instruction | K::Subagent) => PluginCell::PROJECT,
-                ("claude-code", K::Skill) => PluginCell::native("skills/{name}/SKILL.md", true),
+                ("claude-code" | "codex", K::Skill) => {
+                    PluginCell::native("skills/{name}/SKILL.md", true)
+                },
                 ("claude-code", K::Subagent) => PluginCell::native("agents/{name}.md", true),
                 ("claude-code", K::McpServer) => PluginCell::native(".mcp.json", true),
                 ("cursor", K::Skill) => PluginCell::native("rules/{name}.mdc", false),
                 ("cursor", K::Subagent) => PluginCell::native("agents/{name}.md", false),
                 ("opencode", K::Skill | K::Subagent) => PluginCell::PENDING,
-                ("codex", K::Skill) => PluginCell::native("skills/{name}/SKILL.md", false),
                 _ => PluginCell::DROP,
             }
         };

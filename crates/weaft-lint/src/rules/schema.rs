@@ -1,6 +1,6 @@
 //! Schema checks for native Claude Code frontmatter.
 
-use serde_yaml_ng::{Mapping, Value};
+use serde_yaml_ng::Mapping;
 
 use crate::context::{CheckedFile, Context};
 use crate::discovery::FileKind;
@@ -9,7 +9,9 @@ use crate::frontmatter::Frontmatter;
 use crate::hosts::rules::{WLS006, WLS007, WLS008, WLS009};
 use crate::spec::{Basis, Example, RuleSpec};
 
-use super::tables::keys::{CHECKED_ON, CLAUDE_SKILLS, CLAUDE_SKIPS, VALUES, ValueRow};
+use super::tables::keys::{
+    CHECKED_ON, CLAUDE_SKILLS, CLAUDE_SKIPS, MODEL_CHECKED_ON, VALUES, ValueRow,
+};
 
 const CLAUDE: &str = "claude-code";
 const NAME_CAP: usize = 256;
@@ -57,7 +59,7 @@ const REQUIRED: RuleSpec = RuleSpec {
     rule: &WLS006,
     basis: Basis::Hard,
     default: Severity::Error,
-    trigger: "A native Claude Code subagent is missing name or description. Claude Code skips the file. Present but blank or non-string values warn because their loading behavior is unverified.",
+    trigger: "A native Claude Code subagent is missing name or description. Claude Code skips the file. Present but blank, null, or other non-string values warn because their loading behavior is unverified.",
     hosts: &[CLAUDE],
     source: CLAUDE_SKIPS,
     checked_on: CHECKED_ON,
@@ -92,10 +94,10 @@ const ENUM_VALUE: RuleSpec = RuleSpec {
     rule: &WLS008,
     basis: Basis::Recommendation,
     default: Severity::Warning,
-    trigger: "A Claude Code skill, command, or subagent field has a value outside its documented set. Model checks are advisory because provider IDs and deployment names can also be valid. [Claude Code agent fields](https://code.claude.com/docs/en/sub-agents#frontmatter-reference), [Claude Code model aliases](https://code.claude.com/docs/en/model-config#model-aliases).",
+    trigger: "A Claude Code skill, command, or subagent field has a value outside its documented set. Model checks are advisory because provider IDs and deployment names can also be valid. [Claude Code agent fields](https://code.claude.com/docs/en/sub-agents#frontmatter-reference), [Claude Code model configuration](https://code.claude.com/docs/en/model-config), [opusplan model setting](https://code.claude.com/docs/en/model-config#opusplan-model-setting).",
     hosts: &[CLAUDE],
     source: CLAUDE_SKILLS,
-    checked_on: CHECKED_ON,
+    checked_on: MODEL_CHECKED_ON,
     counterparts: &[],
     pass: SKILL_PASS,
     fail: Example {
@@ -161,19 +163,28 @@ pub fn check(ctx: &Context, out: &mut Vec<Finding>) {
 fn check_subagent(file: &CheckedFile, frontmatter: Option<&Frontmatter>, out: &mut Vec<Finding>) {
     let mapping = frontmatter.and_then(|block| block.mapping.as_ref());
     for key in ["name", "description"] {
-        let (severity, message) = match mapping.and_then(|fields| fields.get(key)) {
-            None | Some(Value::Null) => (
+        let finding = match mapping.and_then(|fields| fields.get(key)) {
+            None => Finding::new(
+                REQUIRED.rule,
                 REQUIRED.default,
+                &file.rel,
                 format!("Claude Code skips this subagent because it is missing `{key}`"),
             ),
-            Some(value) if value.as_str().is_none_or(|text| text.trim().is_empty()) => (
-                Severity::Warning,
-                format!("Use a non-empty string for the Claude Code subagent's `{key}`"),
-            ),
+            Some(value) if value.as_str().is_none_or(|text| text.trim().is_empty()) => {
+                Finding::new(
+                    REQUIRED.rule,
+                    Severity::Warning,
+                    &file.rel,
+                    format!("Use a non-empty string for the Claude Code subagent's `{key}`"),
+                )
+                .with_help(
+                    "Recommendation. Claude Code does not document how it loads subagents with blank or non-string required fields.",
+                )
+            }
             Some(_) => continue,
         };
         out.push(
-            Finding::new(REQUIRED.rule, severity, &file.rel, message)
+            finding
                 .at(frontmatter.and_then(|block| block.key_line(key)), None)
                 .for_host(CLAUDE),
         );

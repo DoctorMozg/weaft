@@ -12,6 +12,7 @@ pub const CLAUDE_SKIPS: &str =
 const CLAUDE_MODELS: &str = "https://code.claude.com/docs/en/model-config";
 pub const CURSOR_RULES: &str = "https://docs.grok.com/build/agents-window/rules#rule-anatomy";
 pub const CHECKED_ON: &str = "2026-12-10";
+pub const MODEL_CHECKED_ON: &str = "2026-12-12";
 const CLAUDE_RULES: &str = "https://code.claude.com/docs/en/memory#rule-frontmatter-reference";
 const CURSOR_AGENTS: &str =
     "https://docs.grok.com/build/agents-window/subagents#configuration-fields";
@@ -220,6 +221,6 @@ pub static VALUES: &[ValueRow] = &[
             "opusplan[1m]",
         ],
         source: CLAUDE_MODELS,
-        checked_on: "2026-12-12",
+        checked_on: MODEL_CHECKED_ON,
     },
 ];

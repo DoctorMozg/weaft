@@ -334,7 +334,39 @@ fn claude_subagent_warns_about_unusable_required_values() {
             assert_eq!(item["path"], CLAUDE_AGENT);
             assert_location(item, "claude-code", "warning", line);
             assert!(item["message"].as_str().unwrap().contains(key));
+            assert!(
+                item["help"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("Recommendation.")
+            );
         }
+    }
+}
+
+#[test]
+fn claude_subagent_warns_about_present_null_required_values() {
+    let tree = repo();
+    tree.file(
+        CLAUDE_AGENT,
+        "---\nname:\ndescription: null\n---\nRead a file.\n",
+    );
+
+    let scan = lint(&tree, 0);
+    let items = scan["findings"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "{scan}");
+    for (item, key, line) in [(&items[0], "name", 2), (&items[1], "description", 3)] {
+        assert_eq!(item["rule"], "WLS006");
+        assert_eq!(item["path"], CLAUDE_AGENT);
+        assert_location(item, "claude-code", "warning", line);
+        let message = item["message"].as_str().unwrap();
+        assert!(message.contains(key) && message.contains("non-empty string"));
+        assert!(
+            item["help"]
+                .as_str()
+                .unwrap()
+                .starts_with("Recommendation.")
+        );
     }
 }
 

@@ -73,7 +73,7 @@ fn v1_config_baseline_fixture_passes_and_emits_v1_json() {
     );
     let paths = checked_paths(&scan);
     assert!(
-        paths.contains(&".claude/skills/clean-skill/SKILL.md"),
+        paths.contains(&".agents/skills/clean-skill/SKILL.md"),
         "{paths:?}"
     );
     assert!(paths.contains(&".cursor/rules/baseline.mdc"), "{paths:?}");

@@ -719,7 +719,8 @@ byte-identical under ADR-0009.
 ### 2. Live host verification (`claude 2.1.345`, `codex 0.173.0`)
 
 End-to-end verification of `examples/plugin-collection` in isolated environments (`2026-12-12T23:39:46Z`)
-passed on both locally available CLIs:
+passed on the locally testable checks of both available CLIs (three Confirmation checks remain
+unverified and are recorded as formal gate-lift waivers in §3):
 
 - **Claude Code (`claude 2.1.345`):** `claude plugin validate` passed on `greeter`,
   `reviewer-kit`, and the `dist/claude-code` marketplace root. `claude plugin marketplace add`
@@ -745,6 +746,10 @@ passed on both locally available CLIs:
     runtime invocation form **`$<plugin>:<skill>`** (`$alpha:ping` and `$beta:ping` each
     injected only their own plugin's `SKILL.md` body while bare `$ping` injected neither).
     Codex's skill plugin-scope cell is updated from `namespaced: false` to `namespaced: true`.
+    `WLP003` (`bare-reference`, item 7) intentionally continues to scan `/name`, `@name`, and
+    `subagent_type: name` only (excluding `$<name>` to avoid false positives on shell and
+    environment variables), so updating bare `$<skill>` references to `$<plugin>:<skill>` is
+    documented as a manual migration step.
 - **Cursor:** No local `cursor` CLI is installed on the verification host; Cursor
   team-marketplace import (`dist/cursor/.cursor-plugin/marketplace.json`) remains a manual
   per-release checklist step.
@@ -755,6 +760,25 @@ The plugin-package release gate is lifted:
 
 - Removed the `unstable-plugin-packages` Cargo feature across the workspace.
 - Removed the `PLUGIN_PACKAGES` gate constant and `weaft::plugin::unavailable` parse error.
-- Removed `#[non_exhaustive]` from `PluginDisposition`, `PluginCell`, and `PackageSpec`.
-- `opencode` plugin-scope cells remain `Drop` (`weaft::plugin::opencode_pending`) until their
-  separate cell turn-on amendment.
+- Removed `#[non_exhaustive]` from `PluginDisposition` (frozen as exhaustive with its 5 variants:
+  `Native`, `Fold { into: ArtifactKind }`, `Inline`, `Project`, `Drop`), `PluginCell` (including
+  its `pending: bool` flag), and `PackageSpec`.
+- `opencode` plugin-scope cells (`skill` and `subagent`) remain `PluginCell::PENDING`
+  (`disposition: PluginDisposition::Drop`, `pending: true`), emitting `WLP004` (`opencode-pending`)
+  until Track 2 / ADR-0013 item 8 cell turn-on.
+
+#### Gate-lift waivers (requiring `drmozg` sign-off at PR review)
+
+Three ADR-0013 Confirmation checks were not verified live prior to lifting the gate and are
+recorded as formal waivers for PR review sign-off:
+
+1. **Cursor team-marketplace import and live manifest validation:** Neither team-marketplace import
+   nor live validation of `.cursor-plugin/plugin.json` and `.cursor-plugin/marketplace.json` was
+   run (`cursor` CLI is unavailable locally); Cursor import remains a manual release-checklist step.
+2. **Claude Code live MCP server startup:** `claude mcp list` verified `plugin:greeter:fs`
+   registration, but runtime server connection was not verified because it requires an interactive
+   trusted session.
+3. **Codex remote Git-repository marketplace install and `codex plugin marketplace upgrade`:**
+   Local-path marketplace install and version-bump cache replacement were verified, but remote Git
+   URL install and `codex plugin marketplace upgrade` were not tested because `codex` rejects
+   `file://` URLs and treats local git directories as local-path marketplaces.

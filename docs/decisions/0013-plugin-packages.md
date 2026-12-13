@@ -788,3 +788,70 @@ recorded as formal waivers for PR review sign-off:
    Local-path marketplace install and version-bump cache replacement were verified, but remote Git
    URL install and `codex plugin marketplace upgrade` were not tested because `codex` rejects
    `file://` URLs and treats local git directories as local-path marketplaces.
+
+---
+
+## Amendment: Section 8 opencode cell turn-on (2026-12-13)
+
+<!-- mz-gov:agdr-amendment start -->
+agdr_id: agdr-adr-0013-amendment-2026-12-13-opencode
+timestamp: 2026-12-13T03:48:36Z
+agent: orch-unit-U2c_Opencode_Docs_Adr
+model: gemini-4-neon-medium
+trigger: orchestrate-unit (2026_12_13_orchestrate_finalize_adr_gates / U2c_Opencode_Docs_Adr)
+status: proposed
+human_signoff: PENDING — requires drmozg approval at PR review
+<!-- mz-gov:agdr-amendment end -->
+
+> **Human sign-off:** `PENDING — requires drmozg approval at PR review`
+
+### 1. Live `opencode v2.4.4` verification
+
+The ADR-0013 §8 probes ran against the tagged `anomalyco/opencode` release `v2.4.4` on
+`2026-12-12T23:39:47Z`. They used a scratch workspace, isolated configuration directories, and
+a temporary `opencode serve` instance.
+
+| # | Premise | Initial golden | With generator fix | Key finding |
+| --- | --- | --- | --- | --- |
+| 1 | Auto-discovery of `.opencode/plugins/<plugin>/index.ts` without `package.json` or `opencode.json` | PASS | PASS | Both `weaft.greeter` and `weaft.reviewer-kit` auto-discovered and reached `state.status: "active"` without `package.json` or `opencode.json`. |
+| 2 | `setup(ctx)` sync vs `async`/`await` | PASS (race risk) | PASS | `ctx.skill.transform(...)` and `ctx.agent.transform(...)` return `Promise` values. Synchronous `setup(ctx)` leaves transforms unawaited, so `async setup(ctx)` with `await` is required for deterministic registration. |
+| 3 | Skill IDs with `/` (`<plugin>/<name>`) and `skill://` paths with inline `content` | PASS | PASS | `greeter/greet` (`path: "skill://greeter/greet"`) and `reviewer-kit/review-checklist` (`path: "skill://reviewer-kit/review-checklist"`) registered in `GET /api/skill` and activated via `POST /api/experimental/session/{id}/skill` with exit 0. |
+| 4 | Subagent registration (`mode: "subagent"`) and `model: "inherit"` | FAIL | PASS | `Agent.Info.model` requires `Model.Ref \| undefined` (`{ id, providerID, variant? }`). Passing a string caused `GET /api/agent` to fail with HTTP 500. Omitting `model` for `"inherit"` and emitting `Model.Ref` for `<provider>/<model>[#<variant>]` passed cleanly. |
+| 5 | Informational (`U3b_Lint_Sources_Agnix`): `.opencode/agent/*.md` vs `.opencode/agents/*.md` and skill frontmatter keys | PASS (verified) | N/A | Both `.opencode/agent/` and `.opencode/agents/` (and `.opencode/skill/` and `.opencode/skills/`) load cleanly. Skill frontmatter parses `name` and `description` and silently ignores `license`, `compatibility`, `metadata`, `allowed-tools`, and `model`. |
+
+The corrected generator passed the requirements in ADR-0013 §8. OpenCode `v2.4.4` discovered
+plugins without `package.json`, accepted `Plugin.define` and `weaft.<plugin>` plugin IDs, and
+registered `<plugin>/<name>` artifacts with inline skill content and `mode: "subagent"` agents.
+
+### 2. Generator API adjustments and cell enablement
+
+`U2b_Enable_Opencode_Cells` enabled opencode's plugin-scope cells and aligned the generator with
+the `v2.4.4` contract:
+
+- **Capability matrix (`crates/weaft-hosts/src/capability.rs`):** Switched `OPENCODE` `Skill` and
+  `Subagent` plugin-scope cells from `PluginCell::PENDING` to `PluginCell::INLINE`.
+- **Code-plugin generator (`crates/weaft-targets/src/opencode_plugin.rs`):**
+  - Updated the emitted header comment to `// opencode plugin API: v2.4.4 (ADR-0013 item 8)`.
+  - Changed `setup(ctx)` to `async setup(ctx)` and added `await` to every `ctx.skill.transform(...)`
+    and `ctx.agent.transform(...)` call.
+  - Added `parse_model_ref` to convert `<provider>/<model>` and `<provider>/<model>#<variant>`
+    strings into `Model.Ref` JSON objects (`{ id, providerID, variant? }`) and to omit `model`
+    for `"inherit"`, empty or whitespace strings, bare aliases without `/`, and malformed values.
+  - Extended `sanitize_comment` to strip ECMAScript Unicode line terminators (`\u{2028}` and
+    `\u{2029}`) alongside `\r` and `\n`.
+- **Verification suite:** Updated unit tests in `opencode_plugin.rs`, golden snapshots
+  (`opencode_index_greeter`, `opencode_index_reviewer_kit`), package tests, and determinism tests.
+
+### 3. Plugin and artifact ID freeze
+
+Upon human sign-off of this amendment, the opencode plugin ID format `weaft.<plugin>` and the
+inlined skill and subagent ID format `<plugin>/<name>` are frozen for the `v2.4.4` plugin API.
+
+### 4. Rule dispositions (`WLP008` and `WLP004`)
+
+- **No `WLP008` (`shape-changed`) emission:** Opencode's `Inline` cells ship with the first
+  ungated plugin-package release. No prior shipped plugin-package release exists whose users face
+  a post-release shape change under ADR-0013 §12, so weaft does not emit `WLP008` for this
+  turn-on.
+- **`WLP004` (`opencode-pending`) retained:** `WLP004` remains a live rule ID in `weaft-hosts`
+  for hosts whose plugin APIs are unshipped.

@@ -113,7 +113,7 @@ marketplace:
 | `cursor` | `.cursor-plugin/plugin.json` | `.cursor-plugin/marketplace.json` | `skill`, `subagent` | — | no |
 | `codex` | `.codex-plugin/plugin.json` | `.agents/plugins/marketplace.json` | `skill` | `instruction`, `subagent` | yes (`$<plugin>:<skill>`) |
 | `agents-md` | — | — | — | `instruction`, `skill` | — |
-| `opencode` | *(pending)* | — | `skill`, `subagent` *(pending)* | — | — |
+| `opencode` | `plugins/<plugin>/index.ts` (code plugin) | — | `skill`, `subagent` (`inline`, prefixed `<plugin>/<name>`) | — | yes (`<plugin>/<name>`) |
 | `antigravity` | — | — | — | — | — |
 
 A package is non-empty only when it contains at least one package-scoped or inlined artifact. A
@@ -129,8 +129,9 @@ Plugin diagnostics use `WLP` rule IDs (see [Lint rules](./lint-rules.md)):
   and assets in `build` (and prints nothing for that host in `preview`), while clean hosts still
   write and the command exits 1. Within-plugin logical duplicates fail before any host writes.
 - **Placement warnings:** `WLP001` (`outside-package`) flags project-scope files emitted outside
-  packages on package hosts; `WLP004` (`opencode-pending`) flags opencode artifacts held until
-  opencode tags its plugin API; `WLP014` (`inline-assets`) flags assets on an inlined skill.
+  packages on package hosts. `WLP004` (`opencode-pending`) is retained as a live rule ID for hosts
+  with unshipped plugin APIs (opencode's skill and subagent cells are now `inline`). `WLP014`
+  (`inline-assets`) flags assets on an inlined skill.
 - **Lint advisories:** `WLP010` (`unused-identity`) warns when `weaft.yaml` keeps a root `plugin:`
   block alongside `plugins_dir:`; `WLP011` (`missing-plugins-dir`) hints when a flat project has
   no root kind folders but contains a `<dir>/<plugin>/` layout; `WLP003` (`bare-reference`) flags

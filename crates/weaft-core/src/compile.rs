@@ -15,11 +15,11 @@
 use crate::diag::WeftError;
 use crate::ir::{Agent, Artifact, ProjectInfo, Skill, Unit};
 use crate::params::ParamValues;
-use minijinja::{Environment, UndefinedBehavior, context, path_loader};
+use minijinja::{Environment, ErrorKind, UndefinedBehavior, context, path_loader};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 use weaft_hosts::capability::{Disposition, HostCapabilities, KindCapabilities};
 use weaft_hosts::kind::ArtifactKind;
@@ -51,6 +51,208 @@ fn skill_loader_root<'a>(source_path: &'a Path, source_dir: &'a Path) -> &'a Pat
     }
 }
 
+/// Normalize an empty path to `.` before canonicalization.
+fn normalize_root(project_root: &Path) -> &Path {
+    if project_root.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        project_root
+    }
+}
+
+fn canonicalize_root(project_root: &Path) -> Result<PathBuf, WeftError> {
+    let root = normalize_root(project_root);
+    std::fs::canonicalize(root).map_err(|source| WeftError::Read {
+        path: root.to_path_buf(),
+        source,
+    })
+}
+
+/// Match `minijinja::path_loader`'s path join rules without broadening accepted template paths.
+fn safe_join(base: &Path, template: &str) -> Option<PathBuf> {
+    let mut rv = base.to_path_buf();
+    for segment in template.split('/') {
+        if segment.starts_with('.') || segment.contains('\\') {
+            return None;
+        }
+        rv.push(segment);
+    }
+    Some(rv)
+}
+
+/// `path` relative to `root`, with `/` separators.
+fn relative_display(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Refuse a `fragments/` path that resolves outside `canonical_root`.
+fn check_fragment_containment(
+    rel: &str,
+    candidate: &Path,
+    canonical_root: &Path,
+) -> Result<(), WeftError> {
+    let target = std::fs::canonicalize(candidate).map_err(|_| WeftError::Render {
+        artifact: rel.to_owned(),
+        source: Box::new(minijinja::Error::new(
+            ErrorKind::InvalidOperation,
+            format!("`{rel}` is a symlink that cannot be resolved inside the project"),
+        )),
+    })?;
+    if !target.starts_with(canonical_root) {
+        return Err(WeftError::Render {
+            artifact: rel.to_owned(),
+            source: Box::new(minijinja::Error::new(
+                ErrorKind::InvalidOperation,
+                format!("resolves outside the project: `{rel}`"),
+            )),
+        });
+    }
+    Ok(())
+}
+
+fn set_template_loader(
+    env: &mut Environment<'static>,
+    loader_root: &Path,
+    project_root: &Path,
+    enforce_containment: bool,
+) {
+    if !enforce_containment {
+        env.set_loader(path_loader(loader_root));
+        return;
+    }
+    let loader_root_buf = loader_root.to_path_buf();
+    let project_root_buf = normalize_root(project_root).to_path_buf();
+    let inner = path_loader(loader_root);
+    env.set_loader(move |name| {
+        let Some(candidate) = safe_join(&loader_root_buf, name) else {
+            return Ok(None);
+        };
+        let canonical_candidate = match std::fs::canonicalize(&candidate) {
+            Ok(path) => path,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                if std::fs::symlink_metadata(&candidate).is_ok() {
+                    return Err(minijinja::Error::new(
+                        ErrorKind::InvalidOperation,
+                        format!(
+                            "template `{name}` is a symlink that cannot be resolved inside the project"
+                        ),
+                    ));
+                }
+                return Ok(None);
+            },
+            Err(err) => {
+                return Err(minijinja::Error::new(
+                    ErrorKind::InvalidOperation,
+                    format!("template `{name}` cannot be resolved inside the project"),
+                )
+                .with_source(err));
+            },
+        };
+        let canonical_root = std::fs::canonicalize(&project_root_buf).map_err(|err| {
+            minijinja::Error::new(
+                ErrorKind::InvalidOperation,
+                format!(
+                    "project root `{}` cannot be resolved",
+                    project_root_buf.display()
+                ),
+            )
+            .with_source(err)
+        })?;
+        if !canonical_candidate.starts_with(&canonical_root) {
+            return Err(minijinja::Error::new(
+                ErrorKind::InvalidOperation,
+                format!("resolves outside the project: `{name}`"),
+            ));
+        }
+        inner(name)
+    });
+}
+
+fn register_fragment_file(
+    env: &mut Environment<'static>,
+    project_root: &Path,
+    file_path: &Path,
+) -> Result<(), WeftError> {
+    // Project-root-relative, forward-slash name (e.g. "fragments/footer.md.j2"). The
+    // prefix always strips since file_path is under project_root/fragments.
+    let name = relative_display(project_root, file_path);
+    let mut body = std::fs::read_to_string(file_path).map_err(|source| WeftError::Read {
+        path: file_path.to_path_buf(),
+        source,
+    })?;
+    // minijinja strips one trailing newline from every template at lex time. A fragment is
+    // prose included into a larger document, so its final newline is content — double it so
+    // the strip leaves the file's own trailing newline intact.
+    if body.ends_with('\n') {
+        body.push('\n');
+    }
+    env.add_template_owned(name.clone(), body)
+        .map_err(|source| WeftError::Render {
+            artifact: name,
+            source: Box::new(source),
+        })
+}
+
+fn register_fragments(
+    env: &mut Environment<'static>,
+    project_root: &Path,
+    enforce_containment: bool,
+) -> Result<(), WeftError> {
+    let fragments_dir = project_root.join("fragments");
+    let meta = match std::fs::symlink_metadata(&fragments_dir) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(source) => {
+            return Err(WeftError::Read {
+                path: fragments_dir,
+                source,
+            });
+        },
+    };
+    let canonical_root = if enforce_containment {
+        let root = canonicalize_root(project_root)?;
+        if meta.file_type().is_symlink() {
+            check_fragment_containment("fragments", &fragments_dir, &root)?;
+        }
+        Some(root)
+    } else {
+        None
+    };
+    if !fragments_dir.is_dir() {
+        return Ok(());
+    }
+    for entry in WalkDir::new(&fragments_dir).sort_by_file_name() {
+        let entry = entry.map_err(|source| WeftError::Read {
+            path: source
+                .path()
+                .map_or_else(|| fragments_dir.clone(), Path::to_path_buf),
+            source: source.into(),
+        })?;
+        let file_path = entry.path();
+        let is_symlink = entry.file_type().is_symlink();
+        if let Some(canonical_root) = canonical_root.as_deref()
+            && is_symlink
+        {
+            let rel = relative_display(project_root, file_path);
+            check_fragment_containment(&rel, file_path, canonical_root)?;
+        }
+        let is_file = if enforce_containment && is_symlink {
+            file_path.is_file()
+        } else {
+            entry.file_type().is_file()
+        };
+        if is_file {
+            register_fragment_file(env, project_root, file_path)?;
+        }
+    }
+    Ok(())
+}
+
 /// Build a minijinja environment whose loader is rooted at `loader_root` and whose named-template
 /// table is pre-seeded from `project_root/fragments/`.
 ///
@@ -60,55 +262,18 @@ fn skill_loader_root<'a>(source_path: &'a Path, source_dir: &'a Path) -> &'a Pat
 /// `{% include "fragments/..." %}` resolves via the table for both flat and directory skills —
 /// named templates resolve before the loader is consulted. A missing `fragments/` directory is not
 /// an error; a read failure on a file that exists is (ADR-0007 §4).
-fn environment(loader_root: &Path, project_root: &Path) -> Result<Environment<'static>, WeftError> {
+fn environment(
+    loader_root: &Path,
+    project_root: &Path,
+    enforce_containment: bool,
+) -> Result<Environment<'static>, WeftError> {
     let mut env = Environment::new();
     env.set_undefined_behavior(UndefinedBehavior::Strict);
-    env.set_loader(path_loader(loader_root));
+    set_template_loader(&mut env, loader_root, project_root, enforce_containment);
     // A parse error here is a weaft bug, not user input — fail loudly at first render.
     env.add_template("weaft/ask.j2", ASK_J2)
         .expect("built-in weaft/ask.j2 macro template must compile");
-
-    let fragments_dir = project_root.join("fragments");
-    if fragments_dir.is_dir() {
-        for entry in WalkDir::new(&fragments_dir).sort_by_file_name() {
-            let entry = entry.map_err(|source| WeftError::Read {
-                path: source
-                    .path()
-                    .map_or_else(|| fragments_dir.clone(), Path::to_path_buf),
-                source: source.into(),
-            })?;
-            if !entry.file_type().is_file() {
-                continue;
-            }
-            let file_path = entry.path();
-            // Project-root-relative, forward-slash name (e.g. "fragments/footer.md.j2"). The
-            // prefix always strips since file_path is under project_root/fragments.
-            let name = file_path
-                .strip_prefix(project_root)
-                .unwrap()
-                .components()
-                .map(|c| c.as_os_str().to_string_lossy())
-                .collect::<Vec<_>>()
-                .join("/");
-            let mut body =
-                std::fs::read_to_string(file_path).map_err(|source| WeftError::Read {
-                    path: file_path.to_path_buf(),
-                    source,
-                })?;
-            // minijinja strips one trailing newline from every template at lex time. A fragment is
-            // prose included into a larger document, so its final newline is content — double it so
-            // the strip leaves the file's own trailing newline intact.
-            if body.ends_with('\n') {
-                body.push('\n');
-            }
-            env.add_template_owned(name.clone(), body)
-                .map_err(|source| WeftError::Render {
-                    artifact: name,
-                    source: Box::new(source),
-                })?;
-        }
-    }
-
+    register_fragments(&mut env, project_root, enforce_containment)?;
     Ok(env)
 }
 
@@ -251,7 +416,11 @@ fn with_plugin(context: minijinja::Value, plugin: Option<PluginView<'_>>) -> min
 /// context is the [`HostView`] projection scoped to the `Skill` kind cell.
 pub(crate) fn render_skill(skill: &Skill, ctx: &RenderCtx<'_>) -> Result<String, WeftError> {
     let loader_root = skill_loader_root(&skill.source_path, ctx.source_dir);
-    let env = environment(loader_root, ctx.project_root)?;
+    let env = environment(
+        loader_root,
+        ctx.project_root,
+        ctx.project.plugins_dir.is_some(),
+    )?;
     let context = context! {
         skill => &skill.frontmatter,
         project => project_view(ctx.project),
@@ -266,7 +435,11 @@ pub(crate) fn render_skill(skill: &Skill, ctx: &RenderCtx<'_>) -> Result<String,
 /// Render a subagent body. Templates see `agent`, `project`, `host`, and `params`. The `host`
 /// context is the [`HostView`] projection scoped to the `Subagent` kind cell.
 pub(crate) fn render_agent(agent: &Agent, ctx: &RenderCtx<'_>) -> Result<String, WeftError> {
-    let env = environment(ctx.source_dir, ctx.project_root)?;
+    let env = environment(
+        ctx.source_dir,
+        ctx.project_root,
+        ctx.project.plugins_dir.is_some(),
+    )?;
     let context = context! {
         agent => &agent.frontmatter,
         project => project_view(ctx.project),
@@ -283,7 +456,11 @@ pub(crate) fn render_agent(agent: &Agent, ctx: &RenderCtx<'_>) -> Result<String,
 /// prose (parsed from `instructions/*.md`) that the matrix merges into a shared file
 /// (`AGENTS.md` / `CLAUDE.md`), so it must be rendered, not discarded.
 fn render_instruction(artifact: &Artifact, ctx: &RenderCtx<'_>) -> Result<String, WeftError> {
-    let env = environment(ctx.source_dir, ctx.project_root)?;
+    let env = environment(
+        ctx.source_dir,
+        ctx.project_root,
+        ctx.project.plugins_dir.is_some(),
+    )?;
     let context = context! {
         project => project_view(ctx.project),
         host => host_view(ctx.host, ArtifactKind::Instruction),

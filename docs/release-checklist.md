@@ -8,12 +8,15 @@ check. Record the date, the weaft commit and each host version in the release no
 1. `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` pass.
 2. End-to-end plugin-package installs from [ADR-0013](decisions/0013-plugin-packages.md)'s
    Confirmation, using the install fixture (`examples/plugin-collection`), one pushed repository
-   per `dist/<host>/` (or local path where the host CLI accepts one):
+   per `dist/<host>/` (or a local clone of it where the host CLI takes only a path):
    - **Claude:** `claude plugin validate` passes on each package and on `dist/claude-code`;
      after `claude plugin marketplace add` and installing both plugins, every skill and agent
      is listed under its `<plugin>:` prefix, and the greeter's `fs` MCP server
      (`npx -y @modelcontextprotocol/server-filesystem .`) is registered as `plugin:greeter:fs`
      (and shows as connected in an interactive trusted session, with the command recorded).
+     Note: `claude 2.1.345` was verified by local-path install only; the pushed-repository
+     marketplace install from ADR-0013's signed Confirmation remains required unless a human
+     explicitly approves a waiver.
    - **Codex:** `.agents/plugins/marketplace.json` requires no extra `policy` or `category`
      fields (confirmed on `codex 0.173.0`; defaults to `installPolicy: "AVAILABLE"`,
      `authPolicy: "ON_INSTALL"`). After `codex plugin marketplace add` and installing both

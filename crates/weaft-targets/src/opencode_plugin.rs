@@ -153,9 +153,9 @@ fn json_str(value: &str) -> String {
     serde_json::to_string(value).expect("serializing &str to JSON is infallible")
 }
 
-/// Strip line breaks so a header comment line can never break into executable code.
+/// Strip `ECMAScript` line terminators so a header comment line can never break into executable code.
 fn sanitize_comment(value: &str) -> String {
-    value.replace(['\r', '\n'], " ")
+    value.replace(['\r', '\n', '\u{2028}', '\u{2029}'], " ")
 }
 
 #[cfg(test)]
@@ -300,5 +300,31 @@ mod tests {
         let second_line = ts.lines().nth(1).unwrap();
         assert!(second_line.starts_with("// plugin: demo "));
         assert!(!ts.contains("\nconsole.log"));
+    }
+
+    #[test]
+    fn render_index_ts_sanitizes_unicode_line_terminators() {
+        let manifest = PluginManifest {
+            version: Some("1.0.0\u{2028}console.log('ls')\u{2029}console.log('ps')".into()),
+            ..PluginManifest::default()
+        };
+        let pkg = PluginPackage {
+            name: "demo\u{2028}bad\u{2029}name",
+            manifest: &manifest,
+            files: Vec::new(),
+            inline: Vec::new(),
+        };
+        let ts = render_index_ts(&pkg);
+        let second_line = ts.lines().nth(1).unwrap();
+        assert!(
+            second_line.starts_with("// plugin: demo bad name 1.0.0 "),
+            "unexpected header comment: {second_line:?}"
+        );
+        assert!(!second_line.contains('\u{2028}'));
+        assert!(!second_line.contains('\u{2029}'));
+        assert_eq!(
+            ts.lines().nth(2).unwrap(),
+            "// opencode plugin API: v2.4.4 (ADR-0013 item 8)"
+        );
     }
 }

@@ -390,3 +390,24 @@ same emit pipeline change required.
 - **Governed by**: [weaft Development Governance Policy](../../CLAUDE.md#development-governance-policy)
 - **Amends**: [ADR-0007](../decisions/0007-skill-directory-layout.md) §8 and §14 (if any non-A option chosen)
 - **Referenced by**: [ADR-0005](../decisions/0005-budget-honesty-soft-tokens-versus-hard-bytes.md), [RFC-0002](./0002-generalized-ask-gates.md)
+
+---
+
+## ADR-0011 D15 Deferral Determination (2026-12-13)
+
+<!-- mz-gov:agdr start -->
+agdr_id: agdr-2026_12_13_rfd0004_d15_deferral
+timestamp: 2026-12-13T03:13:35Z
+agent: document-worker
+model: gemini-4-neon
+trigger: orchestrate-unit:U3e_Governance_Rfcs_Adrs
+status: proposed
+human_signoff: PENDING — requires drmozg approval
+<!-- mz-gov:agdr end -->
+
+For the [ADR-0011](../decisions/0011-standalone-weaft-lint-cli.md) Decision 15 release gate, this determination selects **Option A (status quo)** for `weaft-hosts 0.1.0`:
+
+- **No `supports_phase_files` field is added to `KindCapabilities`** in `crates/weaft-hosts/src/capability.rs`. `{% include %}` continues to inline phase files at render time, preserving [ADR-0007](../decisions/0007-skill-directory-layout.md) §8 (token counting) and §14 (flat rendered body contract).
+- **Rationale:** No target host currently validates an on-demand phase-file loading contract (Open Questions Q1 and Q2 remain unresolved). Deferring Options B/B′/C/D/E lets `weaft-hosts 0.1.0` freeze without speculative capability fields or cross-crate emit changes.
+- **Re-entry trigger:** Re-open this RFD only when a target host documents and validates on-demand phase-file loading with a round-trip consumption test.
+- **Sign-off:** `human_signoff: PENDING — requires drmozg approval`.

@@ -1,7 +1,7 @@
 ---
 rfd: 0002
 title: Generalized Ask Gates — host-adaptive interactive prompt fragments
-state: discussion
+state: executed
 authors: Stanislav Gonorovskii
 discussion: resolved via govern pipeline panel (sign-off 2026-06-08)
 ---
@@ -291,3 +291,23 @@ Auto-prepend of `{% from "weaft/ask.j2" import ask %}` MUST be placed in `render
 - **Governance task**: `.mz/task/2026_06_07_govern_ask_gate_generalize/` (routing, 3-iteration heavy critic panel, discussion syntheses)
 - **Sign-off**: approved by Stanislav Gonorovskii (drmozg@gmail.com), 2026-06-08
 - **Known-open at sign-off** (panel did not converge within MAX_DISCUSS_ITERATIONS; accepted with the resolutions recorded in Determinations): one-way-door API precondition, `render_instruction` scope, minijinja double-import coexistence — each addressed by a sub-determination or a required pre-ship test above.
+
+---
+
+## ADR-0011 D15 Closure Note (2026-12-13)
+
+<!-- mz-gov:agdr start -->
+agdr_id: agdr-2026_12_13_rfd0002_d15_closure
+timestamp: 2026-12-13T03:13:35Z
+agent: document-worker
+model: gemini-4-neon
+trigger: orchestrate-unit:U3e_Governance_Rfcs_Adrs
+status: proposed
+human_signoff: PENDING — requires drmozg approval
+<!-- mz-gov:agdr end -->
+
+For the [ADR-0011](../decisions/0011-standalone-weaft-lint-cli.md) Decision 15 release gate, RFD-0002 is marked **`state: executed`**:
+
+- **Shipped (Option B):** `weaft/ask.j2` (`crates/weaft-core/src/templates/ask.j2`) is auto-imported into skills and subagents via `render_skill` and `render_agent` (`crates/weaft-core/src/compile.rs`), and the `ask_user` lint pass (`crates/weaft-core/src/lint/ask_user.rs`) checks importless `ask(...)` usage under `WLC006` (`ask-user-unsupported`) and `WLC007` (`ask-user-in-subagent`). Option B required **zero changes to `weaft-hosts`**.
+- **Deferred past `weaft-hosts 0.1.0`:** Option C (`ArtifactKind::AskGate`), cross-skill named gate reuse, and the `blocking=` hint parameter remain deferred and do not block freezing `weaft-hosts 0.1.0`.
+- **Sign-off:** `human_signoff: PENDING — requires drmozg approval`.

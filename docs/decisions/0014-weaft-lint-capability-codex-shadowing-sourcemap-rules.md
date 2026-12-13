@@ -581,3 +581,29 @@ Weighed under Decision Outcome §2.
 - Branch: `claude/weaft-v0-1-spec-pKbqm` at `661efaa` (artifact uncommitted at sign-off)
 - Extends: [ADR-0011](0011-standalone-weaft-lint-cli.md); seam with [ADR-0012](0012-plugin-collections.md) items 9, 10 and 12
 - Pull request: none yet
+
+---
+
+## Codex `0.173.0` Live Parity Confirmation Amendment (2026-12-13)
+
+<!-- mz-gov:agdr start -->
+agdr_id: agdr-2026_12_13_adr0014_codex_parity
+timestamp: 2026-12-13T03:13:35Z
+agent: document-worker
+model: gemini-4-neon
+trigger: orchestrate-unit:U3e_Governance_Rfcs_Adrs
+status: proposed
+human_signoff: PENDING — requires drmozg approval
+<!-- mz-gov:agdr end -->
+
+The Codex config pre-ship checks required by §Confirmation (`:470-476`) were executed live on **`2026-12-12T23:39:42Z`** against **`codex-cli 0.173.0`** in isolated scratch repositories via `codex debug prompt-input "ping"` (`U3a_Probe_Parity_Hosts`) and integrated in `U3c_Lint_Contract_Codex` (`review-0010` PASS):
+
+| Pre-ship Check (ADR-0014 `:470-476`) | Observed `codex-cli 0.173.0` Behavior | Matches `weaft-lint` (`rules/codex.rs`)? |
+| --- | --- | --- |
+| Repo `project_doc_max_bytes` above 32 KiB | `40,955`-byte `AGENTS.md` truncated at 32 KiB without repo config (`len=32,864`, `has_END=False`); loaded in full (`len=41,050`, `has_END=True`) with `.codex/config.toml` setting `project_doc_max_bytes = 65536`. | **Yes** (`WLB004`, `checked_on: "2026-12-12"`). |
+| Nested `.codex/config.toml` fallback list vs ancestor files | (2a) Ancestor `AGENTS.md` beat nested fallback `TEAM.md`. (2b) With no `AGENTS.md` and competing ancestor fallbacks (`ROOT_FB.md`, `NESTED_FB.md`), running from `sub/` loaded `NESTED_FB.md` (effective `cwd` fallback list applied to ancestor directories). | **Yes** (matches endpoint-effective fallback walk). |
+| Fallback filename containing `:` on POSIX | `project_doc_fallback_filenames = ["team:notes.md"]` loaded `team:notes.md`. | **Yes**. |
+| Symlinked `AGENTS.md` | Regular-file symlink loaded its target; dangling `AGENTS.override.md` was skipped in favor of `AGENTS.md`; looping symlink and unreadable (`chmod 000`) targets dropped all project docs (see [ADR-0015](0015-claude-readonly-background-lint-suppression-codex-symlinks.md) amendment). | **Yes** (`WLX005` promoted to `Severity::Error` / `Basis::Hard` in `U3c`, `checked_on: "2026-12-12"`). |
+
+- **Outcome:** No behavioral discrepancies were found across the four Codex checks; no `WLB004` downgrade or discrepancy caveat is needed.
+- **Sign-off:** `human_signoff: PENDING — requires drmozg approval`.

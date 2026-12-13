@@ -507,3 +507,45 @@ a test fails if any other module imports `weaft_hosts`.
 - **PR**: none open at record time
 - **Decision recorded**: 2026-12-09T23:44:33Z
 - **Human sign-off**: drmozg@2026-12-09T23:43:41Z
+
+---
+
+## D15 Release-Gate Closure Amendment (2026-12-13)
+
+<!-- mz-gov:agdr start -->
+agdr_id: agdr-2026_12_13_adr0011_d15_release_gate
+timestamp: 2026-12-13T03:13:35Z
+agent: document-worker
+model: gemini-4-neon
+trigger: orchestrate-unit:U3e_Governance_Rfcs_Adrs
+status: proposed
+human_signoff: PENDING — explicit drmozg publish approval required before cargo publish
+<!-- mz-gov:agdr end -->
+
+This amendment records the status of every Decision 15 release-gate item (including the [ADR-0014](0014-weaft-lint-capability-codex-shadowing-sourcemap-rules.md) §4 freeze-list additions) on `S3_Lint_Release_Gate` (base `9ed29c8`) and documents the prebuilt-binaries decision.
+
+### Decision 15 Checklist Status
+
+| D15 Requirement | Status on `9ed29c8` | Evidence / Notes |
+| --- | --- | --- |
+| Frozen JSON v1 consumer fixture | **Verified** | `crates/weaft-lint/tests/fixtures/json-v1/{clean,emitted-sourcemap,findings,tool-error}.json` checked against strict `deny_unknown_fields` consumer tests (`U3c`, `review-0010` PASS). |
+| Frozen v1 sourcemap fixture | **Verified** | `crates/weaft-lint/tests/fixtures/emitted-sourcemap/.weaft/{claude-code,codex}.sourcemap.json` and `crates/weaft-cli/tests/sourcemap_tests.rs` (`review-0010` PASS). |
+| Committed `weaft-lint.toml` v1 config baseline | **Verified** | `crates/weaft-lint/tests/fixtures/config-baseline/weaft-lint.toml` exercised by `crates/weaft-lint/tests/config_baseline.rs` (including `[codex]`, `hosts`, `profiles`, `exclude`, rule overrides, and path ignores; `U3c`, `review-0010` PASS). |
+| Host-doc URLs on all discovery & key-table entries | **Verified** | Populated on every entry in `crates/weaft-lint/src/discovery.rs` and `crates/weaft-lint/src/rules/keys.rs` (`U3b_Lint_Sources_Agnix`). |
+| v1 rule catalogue + dated `agnix` comparison | **Verified** | Generated reference in `docs/src/lint-rules.md` (`rules_reference` passes) and dated comparison in `docs/src/lint-agnix-comparison.md` (`agnix v0.66.0` baseline; **6-month revisit checkpoint: `2027-06-13`**). |
+| Rule-ID scheme & config filename ADR | **Settled** | [ADR-0016](0016-lint-rule-ids-and-config-name.md) accepted and signed (`drmozg@2026-12-11T04:42:02Z`): `WL*` IDs and `weaft-lint.toml`. |
+| Open RFCs touching `weaft-hosts` (`RFD-0002`, `RFD-0004`) | **Updated (sign-off pending)** | [RFD-0002](../rfcs/0002-generalized-ask-gates.md) marked `executed` (Option B shipped with zero `weaft-hosts` changes; Option C deferred); [RFD-0004](../rfcs/0004-conditional-phase-file-inclusion.md) deferred via Option A (no `supports_phase_files` field added). Both await `drmozg` approval. |
+| Preview / `(unstable)` banners removed | **CLI verified; docs in progress** | `weaft-lint --version` prints `weaft-lint 0.1.0` and `--sourcemap` help drops `(unstable)` in both `weaft-cli` and `weaft-lint` (`U3c`, `review-0010` PASS); README/docs cleanup runs in parallel (`U3f_Stale_Docs_Changelog`). |
+| Prebuilt-binaries decision | **Recorded (sign-off pending)** | Deferred to post-CI; `v0.1.0` ships source via `cargo install weaft-lint` (see below). |
+| Crates.io packaging & local `cargo install` smoke checks | **Pending in parallel (`U3d`)** | Cargo 1.95 on base `9ed29c8` packages and verifies `weaft-hosts` and `weaft-lint` together; metadata-aware packaging (`crates/weaft-hosts/Cargo.toml`, `crates/weaft-lint/Cargo.toml`) and isolated local `cargo install` smoke checks are required release checks executing in parallel (`U3d_Lint_Pkg_And_Smoke`) and have not yet been audited. |
+| Release-gate audit | **Pending (`U3g`)** | Final cross-unit release-gate verification in `U3g_Review_Release_Gate` is required before `cargo publish` and remains pending. |
+| Host parity checks (ADR-0014 / ADR-0015) | **Codex verified; Claude live turns pending** | Codex `0.173.0` live-verified (`U3a` + `U3c`, `WLX005` promoted to `Severity::Error` / `Basis::Hard`). Claude `2.1.345` offline `system:init` and `plugin validate --strict` verified; authenticated live parent→`Task` turns remain pending manual check (see [ADR-0014](0014-weaft-lint-capability-codex-shadowing-sourcemap-rules.md) and [ADR-0015](0015-claude-readonly-background-lint-suppression-codex-symlinks.md)). |
+| Explicit publish approval | **Pending** | `human_signoff: PENDING — explicit drmozg publish approval required before cargo publish`. |
+
+### Prebuilt-Binaries Decision
+
+**Decision:** Defer prebuilt release binaries until GitHub Actions CI is set up. **`weaft-lint 0.1.0` ships as source via `cargo install weaft-lint`** (with `weaft-hosts =0.1.0` published first).
+
+- **Rationale:** `.github/` currently contains only `dependabot.yml` and `pull_request_template.md`, with no GitHub Actions build or release workflow. Building, signing, and hosting cross-platform binaries manually for `0.1.0` would introduce unverified release machinery outside the current gate.
+- **Trade-off accepted:** Non-Rust CI environments require a Rust toolchain (`>= 1.85`) to install `weaft-lint 0.1.0` until a release workflow (e.g. GitHub Actions matrix + `cargo-dist` or equivalent) lands in a follow-up release.
+- **Sign-off:** `human_signoff: PENDING — explicit drmozg publish approval required before cargo publish`.

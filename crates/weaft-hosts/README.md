@@ -12,9 +12,8 @@ This crate provides the core domain definitions shared across the workspace:
 
 ## Stability
 
-`weaft-hosts` is published as a `0.x` support crate for `weaft-lint` (ADR-0011 D15). It carries no
-Rust API stability guarantee across `0.x` releases, and breaking changes may occur in minor or
-patch versions.
+`weaft-hosts` is a `0.x` support crate for `weaft-lint`. Breaking Rust API changes
+bump the minor version. `weaft-lint` pins the exact `weaft-hosts` version (ADR-0011 D15).
 
 The stable user-facing contract is the `weaft-lint` CLI, `weaft-lint.toml` configuration format,
 JSON v1 output schema, and exit codes.

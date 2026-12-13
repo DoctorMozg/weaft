@@ -39,6 +39,8 @@ pub struct Finding {
     /// One-based column, if exact.
     pub column: Option<usize>,
     pub message: String,
+    /// Concrete frontmatter key, when used for compiler deduplication.
+    pub field: Option<String>,
     pub help: Option<String>,
     /// Host whose behavior the finding describes, if applicable.
     pub host: Option<&'static str>,
@@ -65,6 +67,7 @@ impl Finding {
             line: None,
             column: None,
             message: message.into(),
+            field: None,
             help: None,
             host: None,
             sources: Vec::new(),
@@ -72,25 +75,35 @@ impl Finding {
     }
 
     /// Add the known source coordinates.
+    #[must_use]
     pub const fn at(mut self, line: Option<usize>, column: Option<usize>) -> Self {
         self.line = line;
         self.column = column;
         self
     }
 
+    #[must_use]
+    pub(crate) fn with_field(mut self, key: &str) -> Self {
+        self.field = Some(key.to_owned());
+        self
+    }
+
     /// Add guidance for fixing the finding.
+    #[must_use]
     pub fn with_help(mut self, help: impl Into<String>) -> Self {
         self.help = Some(help.into());
         self
     }
 
     /// Associate the finding with the relevant host.
+    #[must_use]
     pub const fn for_host(mut self, host: &'static str) -> Self {
         self.host = Some(host);
         self
     }
 
     /// Attach the contributing artifacts of the emitted file.
+    #[must_use]
     pub fn with_sources(mut self, sources: Vec<Source>) -> Self {
         self.sources = sources;
         self

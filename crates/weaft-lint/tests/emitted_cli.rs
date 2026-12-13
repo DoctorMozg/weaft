@@ -56,6 +56,7 @@ fn claude_layout_checks_only_matrix_paths_and_reports_skips() {
     assert_eq!(
         result["files_checked"],
         json!([
+            {"path": ".claude/settings.json", "kind": "host-settings"},
             {"path": "CLAUDE.md", "kind": "claude-memory"},
             {"path": "agents/review.md", "kind": "claude-subagent"},
             {"path": "skills/review/SKILL.md", "kind": "claude-skill"}
@@ -63,11 +64,7 @@ fn claude_layout_checks_only_matrix_paths_and_reports_skips() {
     );
     assert_eq!(
         skipped_paths(&result),
-        [
-            ".claude/settings.json",
-            ".mcp.json",
-            "plugins/review/skills/review/SKILL.md"
-        ]
+        [".mcp.json", "plugins/review/skills/review/SKILL.md"]
     );
     let findings = result["findings"].as_array().unwrap();
     assert_eq!(findings.len(), 1, "{findings:?}");
@@ -103,6 +100,58 @@ fn cursor_and_agents_md_classify_their_own_output() {
             {"path": "AGENTS.md", "kind": "agents-md"}
         ])
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn invalid_utf8_filenames_cannot_hide_valid_files_or_legacy_errors() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let tree = Tree::new();
+    let valid = ".pi/agents/tool�.md";
+    tree.file(&format!("out/{valid}"), AGENT);
+    std::fs::write(
+        tree.path()
+            .join("out/.pi/agents")
+            .join(OsStr::from_bytes(b"tool\xff.md")),
+        AGENT,
+    )
+    .unwrap();
+    let result = scan(&tree, "pi", 0);
+    assert_eq!(
+        result["files_checked"],
+        json!([{"kind": "pi-agent", "path": valid}])
+    );
+    assert_eq!(skipped_paths(&result), [valid]);
+
+    tree.file("out/agents/tool�.md", AGENT);
+    std::fs::write(
+        tree.path()
+            .join("out/agents")
+            .join(OsStr::from_bytes(b"tool\x80.md")),
+        AGENT,
+    )
+    .unwrap();
+    tree.cmd()
+        .args(["--emitted", "claude-code", "out"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("not valid UTF-8"));
+
+    tree.dir("out/.codex/agents");
+    std::fs::write(
+        tree.path()
+            .join("out/.codex/agents")
+            .join(OsStr::from_bytes(b"tool\x80.toml")),
+        [],
+    )
+    .unwrap();
+    tree.cmd()
+        .args(["--emitted", "codex", "out"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("not valid UTF-8"));
 }
 
 #[test]
@@ -197,17 +246,17 @@ fn selected_codex_endpoint_stays_checked_when_an_ancestor_probe_fails() {
     tree.symlink("out/AGENTS.md", "out/AGENTS.md");
     tree.file("out/nested/AGENTS.md", "local instructions");
 
-    let result = scan(&tree, "codex", 0);
+    let result = scan(&tree, "codex", 1);
     assert_eq!(
         result["files_checked"],
         json!([{"path": "nested/AGENTS.md", "kind": "agents-md"}])
     );
     let findings = result["findings"].as_array().unwrap();
-    assert!(
-        findings.iter().any(|finding| {
-            finding["rule"] == "WLX005" && finding["path"] == "nested/AGENTS.md"
-        })
-    );
+    assert!(findings.iter().any(|finding| {
+        finding["rule"] == "WLX005"
+            && finding["severity"] == "error"
+            && finding["path"] == "nested/AGENTS.md"
+    }));
 }
 
 #[cfg(unix)]
@@ -250,15 +299,14 @@ fn emitted_host_overrides_config_hosts_and_uses_invocation_config_rules() {
 }
 
 #[test]
-fn unknown_or_unavailable_emitted_hosts_report_tool_errors() {
+fn unknown_emitted_hosts_report_tool_errors() {
     let tree = Tree::new();
     tree.dir("out");
 
-    for host in ["not-a-host", "antigravity"] {
-        let result = scan(&tree, host, 2);
-        let message = result["error"]["message"].as_str().unwrap();
-        assert!(message.contains(host), "{message}");
-    }
+    let host = "not-a-host";
+    let result = scan(&tree, host, 2);
+    let message = result["error"]["message"].as_str().unwrap();
+    assert!(message.contains(host), "{message}");
 }
 
 #[test]
@@ -368,7 +416,7 @@ fn unsupported_links_are_skipped_even_when_their_targets_cannot_be_resolved() {
     );
     let descendant = ".codex/agents/nested/notes.md";
     tree.file(&format!("out/{descendant}"), "local instructions");
-    let codex = scan(&tree, "codex", 0);
+    let codex = scan(&tree, "codex", 1);
     assert_eq!(skipped_paths(&codex), [toml]);
     assert_eq!(
         codex["files_checked"],
@@ -377,6 +425,7 @@ fn unsupported_links_are_skipped_even_when_their_targets_cannot_be_resolved() {
     let findings = codex["findings"].as_array().unwrap();
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0]["rule"], "WLX005");
+    assert_eq!(findings[0]["severity"], "error");
     assert_eq!(findings[0]["path"], descendant);
     let message = findings[0]["message"].as_str().unwrap();
     assert!(message.contains(toml), "{message}");

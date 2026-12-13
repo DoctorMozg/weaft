@@ -73,6 +73,11 @@ fn check_host_fields(
         if !known.contains(key)
             || !is_set(value)
             || emits_at(cell, position, key)
+            || (host.id == "pi"
+                && host.agent_supports_tools
+                && artifact.kind == ArtifactKind::Subagent
+                && position == FieldPosition::TopLevel
+                && key == "readonly")
             || cell.omitted_on_purpose.iter().any(|field| field.key == key)
         {
             continue;
@@ -88,7 +93,8 @@ fn check_host_fields(
                 host.id
             ),
         )
-        .with_artifact(artifact.kind, &artifact.frontmatter.name);
+        .with_artifact(artifact.kind, &artifact.frontmatter.name)
+        .with_field(Some(host.id), key);
 
         if artifact.kind == ArtifactKind::Subagent && matches!(key, "readonly" | "tools") {
             finding = finding.with_help(restriction_help(artifact, cell, key));
@@ -158,6 +164,7 @@ fn check_claude_readonly(artifact: &Artifact, findings: &mut Vec<Diagnostic>) {
     let finding = |detail| {
         Diagnostic::warning(&WLC004, detail)
             .with_artifact(artifact.kind, &artifact.frontmatter.name)
+            .with_field(Some(CLAUDE_CODE.id), "readonly")
     };
     let Some(tools) = fields.get("tools").filter(|value| !value.is_null()) else {
         findings.push(finding(
@@ -463,9 +470,10 @@ mod tests {
     }
 
     #[test]
-    fn background_is_represented_or_intentionally_omitted() {
+    fn background_warns_only_for_antigravity_under_default_selection() {
         let actual = subagent_findings("is_background: true", &[]);
-        assert!(actual.is_empty(), "{actual:?}");
+        assert_eq!(actual.len(), 1, "{actual:?}");
+        assert_finding(&actual[0], &WLC003, &["is_background", "antigravity"]);
     }
 
     #[test]
@@ -645,11 +653,17 @@ mod tests {
             .collect();
         assert_eq!(
             found.len(),
-            1,
-            "only codex Project warns; opencode Pending skips: {found:?}"
+            2,
+            "both codex Project and opencode Inline warn: {found:?}"
         );
-        assert_eq!(found[0].plugin.as_deref(), Some("alpha"));
-        assert!(found[0].message.contains("codex"), "{found:?}");
-        assert!(!found[0].message.contains("opencode"), "{found:?}");
+        assert!(found.iter().all(|d| d.plugin.as_deref() == Some("alpha")));
+        assert!(
+            found.iter().any(|d| d.message.contains("codex")),
+            "{found:?}"
+        );
+        assert!(
+            found.iter().any(|d| d.message.contains("opencode")),
+            "{found:?}"
+        );
     }
 }

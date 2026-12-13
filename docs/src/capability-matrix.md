@@ -29,20 +29,54 @@ record this exception in `omitted_on_purpose`. Sources checked 2026-12-10.
 
 Run `weaft targets` to print the live matrix.
 
+## Antigravity and Pi projects
+
+| Host | Instructions | Skills | Subagents |
+| --- | --- | --- | --- |
+| Antigravity | `.agents/rules/<name>.md` with `trigger: always_on` | `.agents/skills/<name>/SKILL.md` with assets | Unrestricted `.agents/agents/<name>.md` dispatched by `invoke_subagent` |
+| Pi | Dropped | `.pi/skills/<name>/SKILL.md` with assets | `.pi/agents/<name>.md` with the pinned extension enabled |
+
+Use the Pi opt-in in the project manifest.
+
+```yaml
+targets:
+  supported: [pi]
+  pi:
+    subagents: pi-subagents-0.90.0
+```
+
+With the option omitted, Pi emits skills and drops subagents. The opt-in changes
+the capability view for build, preview, lint, tokens, and templates. `weaft targets`
+shows the base view. The opt-in declares the expected extension contract for
+the installed runtime.
+
+Antigravity checks a 24,000-byte cap on the framed rule file. `weaft tokens`
+reports rendered body sizes. Antigravity can expand includes and apply an
+aggregate token budget at runtime, so host-side totals can differ. Modular rule
+includes resolve from the emitted rule directory. Keep each rule independently
+readable because cross-file order is unspecified.
+
+Omitted or empty `targets.supported` selects every registered host, including
+Antigravity and Pi. To reproduce the previous emitting set on a fresh output tree,
+pin `[claude-code, cursor, agents-md, opencode, codex]`. `weaft init` still defaults
+to Claude Code and Cursor.
+
 ## Plugin-scope disposition
 
-In collection mode (`plugins_dir:`, behind `unstable-plugin-packages`), each `(host × kind)` cell
-carries a plugin-scope disposition (`package`, `project`, `pending`, or `drop`) and each host
-declares optional package manifest and marketplace index paths:
+In collection mode (`plugins_dir:`), the table shows each `(host × kind)` cell as
+`package`, `project`, `inline`, `pending`, or `drop`. The `pending` label marks a
+dropped cell whose host API is unavailable.
+The last column gives each host's package manifest, marketplace index, or code-plugin entry path.
 
 | host | instruction | skill | subagent | mcp\_server | settings | manifest / index |
 | --- | --- | --- | --- | --- | --- | --- |
 | `claude-code` | project | package *(namespaced)* | package *(namespaced)* | package *(namespaced)* | project | `.claude-plugin/plugin.json` · `.claude-plugin/marketplace.json` |
 | `cursor` | drop | package | package | drop | drop | `.cursor-plugin/plugin.json` · `.cursor-plugin/marketplace.json` |
-| `codex` | project | package | project | drop | drop | `plugin.json` · `.agents/plugins/marketplace.json` |
+| `codex` | project | package *(namespaced)* | project | drop | drop | `.codex-plugin/plugin.json` · `.agents/plugins/marketplace.json` |
 | `agents-md` | project | project | drop | drop | drop | — |
-| `opencode` | drop | pending | pending | drop | drop | *(pending ADR-0013 item 8)* |
+| `opencode` | drop | inline | inline | drop | drop | `plugins/<plugin>/index.ts` |
 | `antigravity` | drop | drop | drop | drop | drop | — |
+| `pi` | drop | drop | drop | drop | drop | — |
 
 See [Plugin packages](./plugin-packages.md) for layout and collision rules.
 

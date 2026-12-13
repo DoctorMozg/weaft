@@ -27,7 +27,8 @@ fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
             }
 
             let mut finding = Diagnostic::warning(&WLC005, format!("unknown field `{key}`"))
-                .with_artifact(artifact.kind, &artifact.frontmatter.name);
+                .with_artifact(artifact.kind, &artifact.frontmatter.name)
+                .with_field(None, key);
             let supplied = host_supplies_field(artifact.kind, key);
             let suggestion = known
                 .iter()

@@ -355,9 +355,15 @@ fn a_replaced_file_maps_only_to_its_last_writer() {
 }
 
 #[test]
-fn antigravity_sourcemap_build_writes_zero_files() {
+fn a_target_with_only_dropped_artifacts_has_no_sourcemap() {
+    let project = TestDir::new();
+    fs::write(
+        project.0.join("weaft.yaml"),
+        "name: empty\nversion: 0.1.0\nsettings: {}\n",
+    )
+    .unwrap();
     let out = TestDir::new();
-    build(&fixture(), &out.0)
+    build(&project.0, &out.0)
         .args(["--target", "antigravity", "--sourcemap"])
         .assert()
         .success()
@@ -435,7 +441,7 @@ fn preview_and_lint_leave_output_untouched() {
 }
 
 #[test]
-fn build_help_marks_sourcemap_unstable() {
+fn build_help_documents_sourcemap_without_unstable_label() {
     let result = Command::cargo_bin("weaft")
         .unwrap()
         .args(["build", "--help"])
@@ -448,9 +454,9 @@ fn build_help_marks_sourcemap_unstable() {
         .expect("build help must list --sourcemap");
     let continuation = lines.take_while(|line| !line.is_empty() && !line.starts_with('-'));
     assert!(
-        std::iter::once(flag_line)
+        !std::iter::once(flag_line)
             .chain(continuation)
             .any(|line| line.to_ascii_lowercase().contains("unstable")),
-        "the --sourcemap help entry must mark the flag unstable:\n{help}"
+        "the --sourcemap help entry must not mark the flag unstable:\n{help}"
     );
 }

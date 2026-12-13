@@ -148,7 +148,6 @@ fn invalid_config_values_exit_two_and_name_the_problem() {
     let tree = checkout(&[("AGENTS.md", "# Instructions\n")]);
     for (config, problem) in [
         ("hosts = [\"nope\"]", "nope"),
-        ("hosts = [\"antigravity\"]", "antigravity"),
         ("profiles = [\"nope\"]", "nope"),
         ("profiles = [\"PORTABLE\"]", "PORTABLE"),
         ("unexpected_key = true", "unexpected_key"),
@@ -381,7 +380,7 @@ fn exclude_prunes_the_walk_even_inside_host_directories() {
             "---\nname: dev\ndescription: Development agent\n---\n# Agent\n",
         ),
         (
-            ".claude/agents/dev-ops/agent.md",
+            ".claude/agents/dev-ops/dev-ops.md",
             "---\nname: dev-ops\ndescription: Operations agent\n---\n# Agent\n",
         ),
     ]);

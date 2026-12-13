@@ -5,8 +5,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What weaft is
 
 weaft is a **capability-aware compiler** for coding-agent configuration. One source
-*project* compiles to host-specific files for six hosts: `claude-code`, `cursor`,
-`agents-md`, `opencode`, `codex` and `antigravity`. It handles nine artifact kinds:
+*project* compiles to host-specific files for seven hosts: `claude-code`, `cursor`,
+`agents-md`, `opencode`, `codex`, `antigravity`, and `pi`. It handles nine artifact kinds:
 instructions, skills, subagents, commands, MCP servers, settings, plugins, hooks and ignore
 files. The compiler branches on a **(host × kind) capability matrix**, so one source
 produces *meaningfully different* output per target (different instructions, different
@@ -20,8 +20,6 @@ cargo build                                   # build the workspace
 cargo test                                    # unit + snapshot + CLI integration tests
 cargo test -p weaft-cli safe_deleter_cursor   # run a single test by name
 cargo clippy --all-targets -- -D warnings     # lint (CI-equivalent; must be clean)
-cargo clippy --all-targets --features weaft-cli/unstable-plugin-packages -- -D warnings
-cargo test --features weaft-cli/unstable-plugin-packages
 cargo fmt --check                             # formatting gate (run `cargo fmt` to fix)
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps  # docs gate
 
@@ -64,9 +62,8 @@ source and rerender; never edit a `.gif` or lockup `.svg` by hand:
 
 ## Architecture
 
-The compiler spans four crates with the dependency direction **cli → targets → core → hosts**.
-Both CLI and targets also depend directly on hosts. The standalone linter adds
-**weaft-lint → hosts**. A compile follows the seven-stage
+The workspace has **cli → targets → core → hosts** and **cli → weaft-lint → hosts**.
+Both CLI and targets also depend directly on hosts. A compile follows the seven-stage
 pipeline from ADR-0001:
 
 ```
@@ -78,7 +75,7 @@ parse → resolve → render → map → serialize → emit → merge
 matrix as data.
 
 - **`weaft-hosts`**: the host registry and shared types. Every other crate depends on it.
-  It has its own version (0.1.0) and is AGPL-3.0-only with the commercial option.
+  It has its own version (0.2.0) and is AGPL-3.0-only with the commercial option.
   - `capability.rs` is **the load-bearing artifact**: one `HostCapabilities` const per host,
     registered in `by_id`/`all`. Each host carries host-wide flags plus a `kinds` table with
     one `KindCapabilities` cell per kind: `disposition` (`Native` / `Fold { into }` /
@@ -104,13 +101,12 @@ matrix as data.
   - `pipeline/`: `resolve` (disposition per artifact × host, switched by `Scope::Project` vs
     `Scope::Package`), `map` (canonical fields → host-keyed fields via `field_map` +
     `FieldTransformSet`), and `emit` (path from the layout template).
-  - `plugin/`: collection discovery, `plugin.yaml` merge and plugin diagnostics behind
-    `unstable-plugin-packages`; `Unit` borrows project-level or per-plugin state for lint and
-    compilation.
-  - `lint/`: passes aggregated by `run()`: `required`, `targets`, `unused`, `budget`,
-    `layout`, `ask_user`, `tools`. Findings carry `WL` rule IDs through typed `&'static Rule`
-    handles from `crates/weaft-hosts/src/rules.rs`. `--strict` upgrades warnings according to
-    each rule's `escalates` column.
+  - `plugin/`: collection discovery, `plugin.yaml` merge and plugin diagnostics. `Unit` borrows
+    project-level or per-plugin state for lint and compilation.
+  - `lint/`: passes aggregated by `run()`: `plugin`, `required`, `targets`, `layout`,
+    `ask_user`, `represented`, `unknown_field`, `unused`, `budget`. Findings carry `WL` rule
+    IDs through typed `&'static Rule` handles from `crates/weaft-hosts/src/rules.rs`.
+    `--strict` upgrades warnings according to each rule's `escalates` column.
   - also `params.rs`, `diag.rs`, `fs.rs`.
 - **`weaft-targets`**: the `Target` trait (`id`, `capabilities`, `field_transforms`,
   `emit_artifact`, `post_emit`) with one backend per host. Backends receive the
@@ -126,15 +122,14 @@ matrix as data.
   With `--sourcemap`, `build.rs` writes `<out>/.weaft/<host>.sourcemap.json` for each host
   that emitted at least one compiled file. Copying just the host directory leaves the
   sidecar under the output root. Plain builds remove existing sidecars for the hosts they
-  build. `preview` and `weaft lint` leave sidecars untouched. The flag remains unstable
-  until the `weaft-lint` release gate. The version 1 type is in
+  build. `preview` and `weaft lint` leave sidecars untouched. The version 1 type is in
   `crates/weaft-hosts/src/sourcemap.rs`. Each entry covers a whole compiled file that
   survives asset copying. For a merged `AGENTS.md`, the entry lists all contributing
   sources in section order and includes the emitted bytes' FNV-1a hash so a reader can
   check whether the map still matches the file.
-- **`weaft-lint`** is a standalone binary for host-native files on disk. Its sole internal
-  dependency is `weaft-hosts`, pinned to `=0.1.0`. `hosts.rs` is the only module that
-  imports the shared crate directly.
+- **`weaft-lint`** has a standalone binary for host-native files and a library used by
+  `weaft lint` on in-memory compiler output. Its sole internal dependency is `weaft-hosts`,
+  pinned to `=0.2.0`. `hosts.rs` is the only module that imports the shared crate directly.
 
 ### Extending
 
@@ -144,7 +139,8 @@ matrix as data.
   host emits manifests or marketplace indexes) in `weaft-targets` and register it at the same
   position in `target_by_id`/`all_targets` (`tests/registry_consistency.rs` fails on order drift).
   Update the linter's discovery table in `crates/weaft-lint/src/discovery.rs` and its
-  selectable host list in `crates/weaft-lint/src/hosts.rs`.
+  selectable host list in `crates/weaft-lint/src/hosts.rs`. Cover new layouts in
+  native, emitted, and embedded lint where the host supports them.
 - **Host format detail**: prefer data (a `field_map` entry or a layout template). Use a
   per-host `FieldTransformSet` only for value rewrites, and `post_emit` only when files
   must change after emission (ADR-0002 escape-hatch tiers).

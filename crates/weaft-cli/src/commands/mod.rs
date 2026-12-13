@@ -5,6 +5,7 @@ mod fence;
 mod gate;
 pub mod init;
 pub mod lint;
+mod lint_embedded;
 mod package;
 pub mod pipeline;
 pub mod plugin_filter;

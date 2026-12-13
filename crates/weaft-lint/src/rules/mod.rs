@@ -5,6 +5,10 @@
 
 mod budget;
 mod codex;
+mod extended_content;
+mod extended_hooks;
+mod extended_plugins;
+pub(crate) use extended_content::{authored, authored_companions};
 mod host_keys;
 mod portable;
 mod prompt;
@@ -18,6 +22,7 @@ use std::path::{Path, PathBuf};
 
 use crate::context::Context;
 use crate::finding::Finding;
+use crate::hosts::rules::{WLA007, WLS004, WLS010};
 use crate::spec::RuleSpec;
 
 /// Collect the specs declared by each rule family.
@@ -38,6 +43,9 @@ pub fn catalogue() -> Vec<&'static RuleSpec> {
         budget::SPECS,
         portable::SPECS,
         prompt::SPECS,
+        extended_content::SPECS,
+        extended_hooks::SPECS,
+        extended_plugins::SPECS,
     ]
     .into_iter()
     .flatten()
@@ -46,6 +54,22 @@ pub fn catalogue() -> Vec<&'static RuleSpec> {
 
 /// Run all rule families over one scan.
 pub fn run(ctx: &Context, cwd: &Path, inputs: &[PathBuf]) -> (Vec<Finding>, BTreeSet<String>) {
+    let mut findings = common(ctx);
+    let fallbacks = codex::check(ctx, cwd, inputs, &mut findings);
+    (findings, fallbacks)
+}
+
+pub(crate) fn run_embedded(ctx: &Context) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    schema::check(ctx, &mut findings);
+    host_keys::check(ctx, &mut findings);
+    portable::check(ctx, &mut findings);
+    extended(ctx, &mut findings);
+    findings.retain(|finding| finding.rule().runs_in_compiler());
+    findings
+}
+
+fn common(ctx: &Context) -> Vec<Finding> {
     let mut findings = Vec::new();
     yaml_parse::check(ctx, &mut findings);
     schema::check(ctx, &mut findings);
@@ -54,6 +78,23 @@ pub fn run(ctx: &Context, cwd: &Path, inputs: &[PathBuf]) -> (Vec<Finding>, BTre
     budget::check(ctx, &mut findings);
     portable::check(ctx, &mut findings);
     prompt::check(ctx, &mut findings);
-    let fallbacks = codex::check(ctx, cwd, inputs, &mut findings);
-    (findings, fallbacks)
+    extended(ctx, &mut findings);
+    findings
+}
+
+fn extended(ctx: &Context, findings: &mut Vec<Finding>) {
+    let first_extended = findings.len();
+    extended_content::check(ctx, findings);
+    let specific: BTreeSet<_> = findings[first_extended..]
+        .iter()
+        .filter(|finding| finding.rule() == &WLS010)
+        .map(|finding| finding.path.clone())
+        .collect();
+    if !specific.is_empty() {
+        findings.retain(|finding| {
+            ![&WLS004, &WLA007].contains(&finding.rule()) || !specific.contains(&finding.path)
+        });
+    }
+    extended_hooks::check(ctx, findings);
+    extended_plugins::check(ctx, findings);
 }

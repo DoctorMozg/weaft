@@ -31,8 +31,9 @@ host, branching on a capability matrix so every target gets output adapted to wh
 actually do — different instructions and different frontmatter, not a renamed file.
 
 > **Status:** v0.1. Targets include `claude-code`, `cursor`, `agents-md`,
-> `opencode` and `codex`. The CLI also lists `antigravity` as a placeholder
-> that emits no artifacts.
+> `opencode`, `codex`, `antigravity`, and `pi`. Antigravity emits project rules,
+> skills, and unrestricted subagents. Pi emits skills and supports subagents
+> through an explicit manifest opt-in.
 
 ## Why weaft
 
@@ -48,7 +49,7 @@ actually do — different instructions and different frontmatter, not a renamed 
   caps, and counts come from an approximate tokenizer — both say so out loud.
 - **Lint before you ship.** `weaft lint` checks required fields, target validity, unused
   parameters, and token budgets; `--strict` turns budget overflow into a CI failure.
-- **Check installed agent files.** The standalone `weaft-lint` preview checks host-native
+- **Check installed agent files.** The standalone `weaft-lint` binary checks host-native
   files such as Claude Code skills, Cursor rules, and `AGENTS.md`.
 
 ## The capability matrix
@@ -73,7 +74,7 @@ for that target with a warning.
 
 ### Build from source
 
-weaft is not yet published to crates.io; build it from the workspace (MSRV 1.85):
+Install `weaft` from the workspace (MSRV 1.85):
 
 ```bash
 git clone https://github.com/DoctorMozg/weaft.git
@@ -84,16 +85,14 @@ weaft --help
 
 Prefer not to install? `cargo build --release` leaves the binary at `target/release/weaft`.
 
-Install the `weaft-lint` preview from Git. Replace `<sha>` with the commit SHA you want
-to install.
+Install the standalone `weaft-lint` binary from the workspace (`cargo install --path crates/weaft-lint`)
+or from Git (replace `<sha>` with the commit SHA you want to install):
 
 ```bash
 cargo install --git https://github.com/DoctorMozg/weaft --rev <sha> weaft-lint
 ```
 
-`weaft-lint --version` identifies the build as a preview. Git is the distribution
-channel until the first crates.io release. The binary carries the same AGPL-3.0-only
-license and commercial option as weaft.
+The binary carries the same AGPL-3.0-only license and commercial option as weaft.
 
 ### Compile the bundled example
 
@@ -193,14 +192,14 @@ Claude Code because it can still write.
 `agents-md` has no subagent format, so weaft **skips it with a warning**.
 
 <!-- markdownlint-disable-next-line MD013 -->
-![code-reviewer compiled three ways: a tool allowlist and an editor denylist on Claude Code, a read-only flag on Cursor, and a dropped-kind warning on agents-md](assets/gifs/weaft-subagent.gif)
+![code-reviewer compiled three ways with lint warnings for tool coverage and broad Bash grants](assets/gifs/weaft-subagent.gif)
 
 ## Commands
 
 | command | what it does |
 | --- | --- |
 | `weaft init <name>` | scaffold a new project (`--target` repeatable, `--minimal`, `--path`) |
-| `weaft build` | compile every skill + subagent for every supported target into `dist/` (`--target`, `--out`). Use `--sourcemap` (unstable) to write source maps alongside the host directories. |
+| `weaft build` | compile every skill + subagent for every supported target into `dist/` (`--target`, `--out`). Use `--sourcemap` to write source maps alongside the host directories. |
 | `weaft preview --target <id>` | render one target to stdout without writing files |
 | `weaft lint` | check required fields, targets, unused parameters, token budgets, and host capabilities (`--strict` fails on overflow). See [lint configuration](docs/src/lint-config.md) to silence advisory findings. |
 | `weaft tokens` | per-target token usage |
@@ -237,7 +236,7 @@ WLS004 = "error"
 
 `[rules]` accepts `WL`, a rule category, or a rule ID and sets it to `off`, `warn`, or
 `error`. Use `exclude` to skip root-relative path prefixes and `[ignore]` to suppress
-selected rules under those prefixes. `profiles` accepts an empty list in this preview.
+selected rules under those prefixes. `profiles` can enable `portable`, `authoring`, or both.
 A lone `.weaft-lint.toml` produces a `WLF003` notice and its contents are ignored.
 
 The exit code is `0` when there are no errors, `1` for error findings, and `2` for tool
@@ -268,19 +267,17 @@ JSON v1 findings carry the rule ID in `rule` and the display name in `name`. Bot
 use the `WL` rule registry. Each rule belongs to one tool. See the
 [generated rule reference](docs/src/lint-rules.md).
 
-## Plugin collections (unstable)
+## Plugin collections
 
 Setting `plugins_dir:` in `weaft.yaml` compiles each subdirectory under it into a per-host plugin
-package (`dist/<host>/plugins/<plugin>/`) with manifests and a marketplace index. The feature is
-gated behind `--features unstable-plugin-packages`; default builds reject `plugins_dir:` so flat
-projects remain unchanged.
+package (`dist/<host>/plugins/<plugin>/`) with manifests and a marketplace index. Flat projects
+without `plugins_dir:` remain unchanged.
 
 ```bash
-cargo run -p weaft-cli --features unstable-plugin-packages -- \
-  build --manifest-path examples/plugin-collection
+cargo run -p weaft-cli -- build --manifest-path examples/plugin-collection
 ```
 
-Feature builds also accept `--plugin <name>` on `build`, `preview`, `tokens`, and `lint`. See
+`build`, `preview`, `tokens`, and `lint` also accept `--plugin <name>`. See
 [Plugin packages](docs/src/plugin-packages.md) for the layout, `plugin.yaml` merge rules, and
 per-host package table.
 
@@ -297,7 +294,7 @@ per-host package table.
 ![A skill that reads host.permision_model fails weaft build with "undefined value" and exit 1, emitting nothing; after fixing the name the build writes 10 files for 3 targets](assets/gifs/weaft-strict.gif)
 
 <!-- markdownlint-disable-next-line MD013 -->
-![weaft lint --strict: required fields, target ids and unused params pass; safe-deleter uses 7293 of Claude Code's 8000-token budget and 7304 of Cursor's 6000, a warning by default and an error with exit 1 under --strict](assets/gifs/weaft-source-lint.gif)
+![weaft lint --strict: safe-deleter uses 7089 of Claude Code's 8000-token budget and 7100 of Cursor's 6000. The Cursor budget error exits 1 and the broad Bash grant stays a warning.](assets/gifs/weaft-source-lint.gif)
 
 ## Documentation
 
@@ -309,8 +306,10 @@ The full guide is an [mdBook](https://rust-lang.github.io/mdBook/) under
 - [The capability matrix](docs/src/capability-matrix.md) — every `{{ host.* }}` field and how
   targets differ.
 - [Subagents](docs/src/subagents.md) — the tool-allowlist vs. read-only dialects.
-- [Plugin packages](docs/src/plugin-packages.md) — multi-plugin collections behind
-  `unstable-plugin-packages`.
+- [Plugin packages](docs/src/plugin-packages.md) — multi-plugin collections and per-host packages.
+- [Lint configuration](docs/src/lint-config.md) — `lint:` blocks, rule selectors, and suppressions.
+- [Lint rules](docs/src/lint-rules.md) — generated reference for every `WL` rule.
+- [Linter comparison (agnix)](docs/src/lint-agnix-comparison.md) — how `weaft-lint` compares with agnix.
 
 Render it locally with `mdbook serve docs`.
 

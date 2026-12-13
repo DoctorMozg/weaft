@@ -19,7 +19,9 @@ is_background: false
 ---
 You are an expert code reviewer for {{ project.name }}.
 
-{% if host.agent_supports_tools -%}
+{% if host.id in ["antigravity", "pi"] -%}
+Inspect files and report findings without making changes.
+{%- elif host.agent_supports_tools -%}
 Use only these tools: {{ agent.tools | join(", ") }}.
 {%- elif host.agent_supports_readonly -%}
 You run in read-only mode; report findings without editing files.
@@ -76,6 +78,35 @@ drops a restriction or keeps only part of it.
 - `WLC005 field-unknown` flags an unknown top-level field and suggests a nearby key when available.
 
 These findings stay warnings under `--strict`.
+
+## Antigravity and Pi
+
+Antigravity emits subagent definitions with `subagent: true` and
+`mainAgent: false`. The compiled skill can reference `invoke_subagent`.
+Builds fail when an Antigravity subagent requests a tool restriction. The
+pinned runtime can add task-management and resource tools to a child, so the
+compiler withholds the restricted variant.
+
+With `targets.pi.subagents: pi-subagents-0.90.0`, Pi emits Markdown definitions
+for the unscoped `nicobailon/pi-subagents` extension. Use
+`subagent({ agent, task })` when the tool is available. A lazy session may first
+need `subagents_enable({})`. Keep a single-agent path for sessions where
+dispatch or the intended judge is unavailable.
+Names ending in `.chain` are reserved for Pi workflow files. The extension
+also reserves `claude-code`, `codex-exec`, and `cursor-agent` for its
+external runners.
+
+For restricted Pi subagents, weaft maps `Read`, `Grep`, `Find`, and `Ls` to
+native tool names and clears the definition's extension fields. An explicit
+empty tool list stays empty. A nonempty list must include `Read` because the
+extension can add it when a launch selects lazy skills. An incompatible tool
+such as Bash fails the target. The runtime can add supervisor messaging,
+and the deployment profile can apply agent overrides or required extensions.
+Verify the effective profile before installing a judge.
+
+`agent.tools` still contains authored tool names. Describe the operations in
+templates targeting Antigravity or Pi. The example above needs a revised tool
+list before building it for either host.
 
 ## Unsupported hosts
 

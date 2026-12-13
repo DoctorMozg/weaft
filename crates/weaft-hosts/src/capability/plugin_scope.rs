@@ -4,7 +4,6 @@ use crate::capability::Layout;
 use crate::kind::ArtifactKind;
 
 /// How a host handles an artifact kind inside a plugin package.
-#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PluginDisposition {
     /// Emitted inside the plugin package at `PluginCell.layout` (relative to the package root).
@@ -20,7 +19,6 @@ pub enum PluginDisposition {
 }
 
 /// Plugin-scope capability cell attached to each `(host, kind)` entry.
-#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PluginCell {
     pub disposition: PluginDisposition,
@@ -94,7 +92,6 @@ impl PluginCell {
 }
 
 /// Host-wide package manifest and marketplace index paths (relative to the host/package roots).
-#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PackageSpec {
     pub manifest_path: Option<&'static str>,
@@ -121,8 +118,8 @@ mod tests {
     use std::path::{Component, Path};
 
     #[test]
-    fn plugin_scope_cells_match_adr_0013_item_3() {
-        let expected_packages: [(&str, Option<PackageSpec>); 6] = [
+    fn package_specs_match_adr_0013() {
+        let expected_packages: [(&str, Option<PackageSpec>); 7] = [
             (
                 "claude-code",
                 Some(PackageSpec::new(
@@ -142,11 +139,12 @@ mod tests {
             (
                 "codex",
                 Some(PackageSpec::new(
-                    Some("plugin.json"),
+                    Some(".codex-plugin/plugin.json"),
                     Some(".agents/plugins/marketplace.json"),
                 )),
             ),
             ("antigravity", None),
+            ("pi", None),
         ];
 
         assert_eq!(capability::all().len(), expected_packages.len());
@@ -154,25 +152,33 @@ mod tests {
             let host = capability::by_id(id).unwrap_or_else(|| panic!("missing host {id}"));
             assert_eq!(host.package, pkg, "{id} package spec mismatch");
         }
+    }
 
+    #[test]
+    fn plugin_scope_cells_match_adr_0013_and_0019() {
         let expected_cell = |host_id: &str, kind: ArtifactKind| -> PluginCell {
             use ArtifactKind as K;
             match (host_id, kind) {
                 ("claude-code", K::Instruction | K::Settings)
                 | ("agents-md", K::Instruction | K::Skill)
                 | ("codex", K::Instruction | K::Subagent) => PluginCell::PROJECT,
-                ("claude-code", K::Skill) => PluginCell::native("skills/{name}/SKILL.md", true),
+                ("claude-code" | "codex", K::Skill) => {
+                    PluginCell::native("skills/{name}/SKILL.md", true)
+                },
                 ("claude-code", K::Subagent) => PluginCell::native("agents/{name}.md", true),
                 ("claude-code", K::McpServer) => PluginCell::native(".mcp.json", true),
                 ("cursor", K::Skill) => PluginCell::native("rules/{name}.mdc", false),
                 ("cursor", K::Subagent) => PluginCell::native("agents/{name}.md", false),
-                ("opencode", K::Skill | K::Subagent) => PluginCell::PENDING,
-                ("codex", K::Skill) => PluginCell::native("skills/{name}/SKILL.md", false),
+                ("opencode", K::Skill | K::Subagent) => PluginCell::INLINE,
                 _ => PluginCell::DROP,
             }
         };
 
-        for host in capability::all() {
+        for host in capability::all()
+            .iter()
+            .copied()
+            .chain([&capability::PI_SUBAGENTS])
+        {
             for kind in ArtifactKind::all() {
                 let actual = host.kinds.get(*kind).plugin;
                 let expected = expected_cell(host.id, *kind);

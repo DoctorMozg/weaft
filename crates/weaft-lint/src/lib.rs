@@ -1,0 +1,40 @@
+//! Shared host-native lint engine for the weaft workspace.
+//! The Rust integration API does not have a stability guarantee.
+
+mod cli;
+mod cli_runner;
+mod config;
+mod context;
+mod discovery;
+mod embedded;
+mod emitted;
+mod finding;
+mod frontmatter;
+mod hosts;
+mod output;
+#[cfg(test)]
+mod reference;
+mod rules;
+mod run;
+mod sourcemap;
+mod spec;
+#[cfg(test)]
+mod spec_tests;
+mod walk;
+
+#[cfg(test)]
+#[path = "../tests/common/mod.rs"]
+#[expect(
+    dead_code,
+    reason = "unit tests share the fixture but cannot invoke its CLI helper"
+)]
+mod test_tree;
+
+#[doc(hidden)]
+pub use cli_runner::main as cli_main;
+
+pub use embedded::{
+    AssetEvidence, CompiledFile, CompilerInput, check_authored, check_authored_companions,
+    lint_compiled,
+};
+pub use finding::{Finding, Severity};

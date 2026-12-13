@@ -53,6 +53,7 @@ pub(crate) enum SourceStyle {
 pub(crate) struct ManifestRules {
     pub required: &'static [&'static str],
     pub author_url: bool,
+    pub dependencies: bool,
     pub source: SourceStyle,
 }
 
@@ -285,32 +286,28 @@ fn build_manifest_json(
     let mut obj = serde_json::Map::new();
     let m = pkg.manifest;
     if let Some(author) = &m.author {
-        let mut a = serde_json::Map::new();
+        let mut entry = serde_json::json!({ "name": author.name });
         if let Some(email) = &author.email {
-            a.insert("email".into(), serde_json::Value::String(email.clone()));
+            entry["email"] = serde_json::json!(email);
         }
-        a.insert(
-            "name".into(),
-            serde_json::Value::String(author.name.clone()),
-        );
-        if manifest_rules.author_url {
-            if let Some(url) = &author.url {
-                a.insert("url".into(), serde_json::Value::String(url.clone()));
-            }
+        if let Some(url) = author.url.as_ref().filter(|_| manifest_rules.author_url) {
+            entry["url"] = serde_json::json!(url);
         }
-        obj.insert("author".into(), serde_json::Value::Object(a));
+        obj.insert("author".into(), entry);
     }
-    if let Some(description) = &m.description {
-        obj.insert(
-            "description".into(),
-            serde_json::Value::String(description.clone()),
-        );
+    if manifest_rules.dependencies && !m.dependencies.is_empty() {
+        obj.insert("dependencies".into(), serde_json::json!(m.dependencies));
     }
-    if let Some(homepage) = &m.homepage {
-        obj.insert(
-            "homepage".into(),
-            serde_json::Value::String(homepage.clone()),
-        );
+    for (key, value) in [
+        ("description", &m.description),
+        ("homepage", &m.homepage),
+        ("license", &m.license),
+        ("repository", &m.repository),
+        ("version", &m.version),
+    ] {
+        if let Some(value) = value {
+            obj.insert(key.into(), serde_json::Value::String(value.clone()));
+        }
     }
     if !m.keywords.is_empty() {
         obj.insert(
@@ -323,22 +320,10 @@ fn build_manifest_json(
             ),
         );
     }
-    if let Some(license) = &m.license {
-        obj.insert("license".into(), serde_json::Value::String(license.clone()));
-    }
     obj.insert(
         "name".into(),
         serde_json::Value::String(pkg.name.to_owned()),
     );
-    if let Some(repository) = &m.repository {
-        obj.insert(
-            "repository".into(),
-            serde_json::Value::String(repository.clone()),
-        );
-    }
-    if let Some(version) = &m.version {
-        obj.insert("version".into(), serde_json::Value::String(version.clone()));
-    }
     serde_json::Value::Object(obj)
 }
 

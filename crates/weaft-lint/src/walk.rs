@@ -1,6 +1,6 @@
 //! Filesystem root selection, traversal and installed file reads.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs::{self, DirEntry, FileType};
 use std::io::{self, ErrorKind};
@@ -8,7 +8,10 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::config::path_prefix_matches;
 use crate::context::CheckedFile;
-use crate::discovery::{Entry, FileKind, TABLE, classify};
+use crate::context::entry_reads_path;
+use crate::discovery::{
+    Discovered, Discovery, EVIDENCE_PATHS, Entry, FileKind, TABLE, classify_installed, is_evidence,
+};
 use crate::run::ToolError;
 
 const HOST_DIRS: &[&str] = &[".claude", ".cursor", ".opencode", ".agents"];
@@ -84,6 +87,8 @@ fn has_git_marker(directory: &Path) -> Result<bool, ToolError> {
 pub struct Collection {
     pub files: Vec<CheckedFile>,
     pub failures: Vec<FileFailure>,
+    pub skipped: Vec<(String, &'static str)>,
+    pub discovery: Discovery,
 }
 
 /// Keep the installed spelling and discovery entry until the host selection is known.
@@ -101,12 +106,14 @@ pub fn collect(
     cwd: &Path,
     inputs: &[PathBuf],
     exclude: &[String],
+    hosts: Option<&[&str]>,
 ) -> Result<Collection, ToolError> {
     let mut scan = Scan {
         root,
         exclude,
         files: BTreeMap::new(),
-        probe_failures: BTreeMap::new(),
+        evidence_roots: BTreeSet::new(),
+        native_links: BTreeSet::new(),
     };
 
     if inputs.is_empty() {
@@ -120,11 +127,14 @@ pub fn collect(
             fs::metadata(&input).map_err(|error| ToolError::io("inspect input", &input, &error))?;
         let path = normalize_input(&input)?;
         if metadata.is_dir() {
-            scan.walk(&root_spelling(root, &path, None, &mut physical_root)?)?;
+            let directory = root_spelling(root, &path, None, &mut physical_root)?;
+            scan.add_evidence_ancestors(&directory)?;
+            scan.walk(&directory)?;
         } else if metadata.is_file() {
             let installed = root_spelling(root, &path, path.file_name(), &mut physical_root)?;
             let directory = installed.parent().unwrap_or(&installed);
             let boundary = checkout_boundary(root, directory)?;
+            scan.add_evidence_ancestors(directory)?;
             scan.add_file(installed.clone(), InputFile::Explicit, boundary)?;
         } else {
             return Err(ToolError::new(format!(
@@ -134,7 +144,7 @@ pub fn collect(
         }
     }
 
-    scan.read_files()
+    scan.read_files(hosts)
 }
 
 /// Resolve directory identity while keeping the installed name of an explicit file.
@@ -203,16 +213,57 @@ fn root_alias_suffix<'a>(
 /// A unique path and its discovery entry, ready to be read.
 struct Candidate {
     abs: PathBuf,
-    entry: Option<&'static Entry>,
+    layout: Option<Discovered>,
+    input: InputFile,
+    relative_utf8: bool,
+    in_checkout: bool,
+    legacy_prompt: bool,
 }
 
 impl Candidate {
+    fn select_layout(
+        &mut self,
+        rel: &str,
+        discovery: &Discovery,
+        hosts: Option<&[&str]>,
+    ) -> Option<bool> {
+        let explicit = matches!(self.input, InputFile::Explicit);
+        if self.layout.as_ref().is_some_and(|layout| !layout.automatic) {
+            return Some(false);
+        }
+        let found = self
+            .layout
+            .take()
+            .or_else(|| self.in_checkout.then(|| discovery.classify(rel)).flatten());
+        if let Some(found) = found.filter(|found| found.automatic) {
+            if hosts.is_some_and(|hosts| {
+                !hosts
+                    .iter()
+                    .any(|host| entry_reads_path(host, found.entry, rel))
+            }) {
+                return explicit.then_some(false);
+            }
+            self.layout = Some(found);
+            self.legacy_prompt = explicit;
+            return Some(!explicit);
+        }
+        explicit.then_some(false)
+    }
+
     fn checked(self, rel: String, contents: String) -> CheckedFile {
+        let entry = self.layout.map(|layout| layout.entry);
+        let kind = entry.map_or(FileKind::Prompt, |entry| entry.kind);
+        let reported_kind = if self.legacy_prompt {
+            FileKind::Prompt
+        } else {
+            kind
+        };
         CheckedFile {
             rel,
             abs: self.abs,
-            kind: self.entry.map_or(FileKind::Prompt, |entry| entry.kind),
-            entry: self.entry,
+            kind,
+            reported_kind,
+            entry,
             contents,
             frontmatter: None,
         }
@@ -222,10 +273,67 @@ impl Candidate {
         FileFailure {
             abs: self.abs,
             rel,
-            entry: self.entry,
+            entry: self.layout.map(|layout| layout.entry),
             regular,
             error,
         }
+    }
+}
+
+impl Collection {
+    fn inspect_link(
+        &mut self,
+        root: &Path,
+        candidate: &Candidate,
+        rel: &str,
+        automatic: bool,
+    ) -> bool {
+        let regular = if automatic {
+            contained_regular_file(root, &candidate.abs)
+        } else {
+            link_to_regular_file(&candidate.abs)
+        };
+        match regular {
+            Ok(regular) => regular,
+            Err(error) if automatic => {
+                self.skipped
+                    .push((rel.to_owned(), skipped_read_reason(&error)));
+                false
+            },
+            Err(error) => {
+                self.failures.push(FileFailure {
+                    abs: candidate.abs.clone(),
+                    rel: rel.to_owned(),
+                    entry: candidate.layout.as_ref().map(|layout| layout.entry),
+                    regular: false,
+                    error: ToolError::io("inspect file link", &candidate.abs, &error),
+                });
+                false
+            },
+        }
+    }
+
+    fn record_read(
+        &mut self,
+        rel: String,
+        candidate: Candidate,
+        read: io::Result<String>,
+        automatic: bool,
+    ) -> Result<(), ToolError> {
+        match read {
+            Ok(contents) => self.files.push(candidate.checked(rel, contents)),
+            Err(error) if automatic => {
+                self.skipped.push((rel, skipped_read_reason(&error)));
+            },
+            Err(error) => {
+                let diagnostic = ToolError::io("read file", &candidate.abs, &error);
+                if error.kind() == ErrorKind::InvalidData {
+                    return Err(diagnostic);
+                }
+                self.failures.push(candidate.failure(rel, true, diagnostic));
+            },
+        }
+        Ok(())
     }
 }
 
@@ -242,7 +350,8 @@ struct Scan<'a> {
     root: &'a Path,
     exclude: &'a [String],
     files: BTreeMap<String, Candidate>,
-    probe_failures: BTreeMap<String, FileFailure>,
+    evidence_roots: BTreeSet<PathBuf>,
+    native_links: BTreeSet<String>,
 }
 
 /// Where a walk interprets installed paths and whether its start is inside a host layout.
@@ -252,23 +361,99 @@ struct WalkScope<'a> {
 }
 
 impl Scan<'_> {
-    /// Report invalid UTF-8 independently of Codex's filesystem failure handling.
-    fn read_files(self) -> Result<Collection, ToolError> {
-        let mut files = Vec::new();
-        let mut failures: Vec<_> = self.probe_failures.into_values().collect();
-        for (rel, candidate) in self.files {
-            match fs::read_to_string(&candidate.abs) {
-                Ok(contents) => files.push(candidate.checked(rel, contents)),
-                Err(error) => {
-                    let diagnostic = ToolError::io("read file", &candidate.abs, &error);
-                    if error.kind() == ErrorKind::InvalidData {
-                        return Err(diagnostic);
-                    }
-                    failures.push(candidate.failure(rel, true, diagnostic));
-                },
+    /// Probe evidence only along the selected path's own checkout ancestry.
+    fn add_evidence_ancestors(&mut self, directory: &Path) -> Result<(), ToolError> {
+        if relative_suffix(directory, self.root).is_none() {
+            return Ok(());
+        }
+        let boundary = checkout_boundary(self.root, directory)?.unwrap_or(self.root);
+        for directory in directory.ancestors() {
+            self.evidence_roots.insert(directory.to_owned());
+            if directory == boundary || directory == self.root {
+                break;
             }
         }
-        Ok(Collection { files, failures })
+        Ok(())
+    }
+
+    fn collect_evidence(&self) -> BTreeMap<String, io::Result<String>> {
+        let mut evidence = BTreeMap::new();
+        for (rel, candidate) in &self.files {
+            if candidate.in_checkout && candidate.relative_utf8 && is_evidence(rel) {
+                if let Some(read) = read_evidence(self.root, &candidate.abs) {
+                    evidence.insert(rel.to_owned(), read);
+                }
+            }
+        }
+        for directory in &self.evidence_roots {
+            for suffix in EVIDENCE_PATHS {
+                let path = directory.join(suffix);
+                let Ok(relative) = relative_path(self.root, &path) else {
+                    continue;
+                };
+                if relative.to_str().is_none() {
+                    continue;
+                }
+                let rel = slash_path(&relative);
+                if evidence.contains_key(&rel)
+                    || self
+                        .exclude
+                        .iter()
+                        .any(|prefix| path_prefix_matches(&rel, prefix))
+                {
+                    continue;
+                }
+                if let Some(read) = read_evidence(self.root, &path) {
+                    evidence.insert(rel, read);
+                }
+            }
+        }
+        evidence
+    }
+
+    fn read_files(mut self, hosts: Option<&[&str]>) -> Result<Collection, ToolError> {
+        let mut evidence = self.collect_evidence();
+        let mut discovery = Discovery::new(
+            evidence
+                .iter()
+                .map(|(path, text)| (path.as_str(), text.as_deref().ok())),
+            None,
+        );
+        discovery.record_symlinks(std::mem::take(&mut self.native_links));
+        let mut collection = Collection {
+            files: Vec::new(),
+            failures: Vec::new(),
+            skipped: Vec::new(),
+            discovery,
+        };
+        for (rel, mut candidate) in std::mem::take(&mut self.files) {
+            let Some(automatic) = candidate.select_layout(&rel, &collection.discovery, hosts)
+            else {
+                continue;
+            };
+            if !candidate.relative_utf8 {
+                if automatic {
+                    collection
+                        .skipped
+                        .push((rel, "file path is not valid UTF-8"));
+                    continue;
+                }
+                return Err(ToolError::new(format!(
+                    "file path {} is not valid UTF-8",
+                    candidate.abs.display()
+                )));
+            }
+            if matches!(candidate.input, InputFile::WalkedLink)
+                && !collection.inspect_link(self.root, &candidate, &rel, automatic)
+            {
+                continue;
+            }
+            let read = evidence
+                .remove(&rel)
+                .unwrap_or_else(|| fs::read_to_string(&candidate.abs));
+            collection.record_read(rel, candidate, read, automatic)?;
+        }
+        Ok(collection)
     }
 
     /// Walk down without opening excluded or nested Git directories.
@@ -343,64 +528,67 @@ impl Scan<'_> {
         {
             return Ok(());
         }
-        let entry = self.classify_file(&abs, &rel, boundary);
-        if entry.is_none() && !matches!(input, InputFile::Explicit) {
-            return Ok(());
-        }
-        let candidate = Candidate { abs, entry };
-        if matches!(input, InputFile::WalkedLink) {
-            match link_to_regular_file(&candidate.abs) {
-                Ok(true) => {},
-                Ok(false) => return Ok(()),
-                Err(error) => {
-                    let diagnostic = ToolError::io("inspect file link", &candidate.abs, &error);
-                    if relative.to_str().is_none() {
-                        return Err(diagnostic);
-                    }
-                    self.probe_failures
-                        .entry(rel.clone())
-                        .or_insert_with(|| candidate.failure(rel, false, diagnostic));
-                    return Ok(());
+        let in_checkout = relative_suffix(&abs, self.root).is_some()
+            && boundary.is_none_or(|boundary| boundary == self.root);
+        let relative_utf8 = relative.to_str().is_some();
+        if in_checkout && relative_utf8 {
+            let link = match input {
+                InputFile::WalkedLink => true,
+                InputFile::WalkedRegular => false,
+                InputFile::Explicit => {
+                    fs::symlink_metadata(&abs).is_ok_and(|metadata| metadata.is_symlink())
                 },
+            };
+            if link {
+                self.native_links.insert(rel.clone());
             }
         }
-        if relative.to_str().is_none() {
-            return Err(ToolError::new(format!(
-                "file path {} is not valid UTF-8",
-                candidate.abs.display()
-            )));
+        let layout = self.classify_file(&abs, &rel, boundary);
+        if layout.is_none()
+            && !matches!(input, InputFile::Explicit)
+            && ![".md", ".mdc", ".markdown", ".txt", ".json"]
+                .iter()
+                .any(|suffix| rel.ends_with(suffix))
+        {
+            return Ok(());
         }
-
-        self.files.entry(rel).or_insert(candidate);
+        let candidate = Candidate {
+            abs,
+            layout,
+            input,
+            relative_utf8,
+            in_checkout,
+            legacy_prompt: false,
+        };
+        if matches!(input, InputFile::Explicit) {
+            self.files.insert(rel, candidate);
+        } else {
+            self.files.entry(rel).or_insert(candidate);
+        }
         Ok(())
     }
 
     /// Classify from the same installed layout regardless of which input reached the file.
-    fn classify_file(
-        &self,
-        file: &Path,
-        rel: &str,
-        boundary: Option<&Path>,
-    ) -> Option<&'static Entry> {
+    fn classify_file(&self, file: &Path, rel: &str, boundary: Option<&Path>) -> Option<Discovered> {
         let inside_root = relative_suffix(file, self.root).is_some();
         let installed_root = boundary
             .filter(|checkout| !inside_root || relative_suffix(self.root, checkout).is_none())
             .unwrap_or(self.root);
         if let Some(path) = relative_suffix(file, installed_root) {
-            return classify(&slash_path(path));
+            return classify_installed(&slash_path(path));
         }
 
         // An inner host directory can be an ordinary folder in a matching outer layout.
         let mut directory = file.parent();
         while let Some(outer) = directory.and_then(markerless_host_root) {
             if let Some(entry) =
-                relative_suffix(file, outer).and_then(|path| classify(&slash_path(path)))
+                relative_suffix(file, outer).and_then(|path| classify_installed(&slash_path(path)))
             {
                 return Some(entry);
             }
             directory = Some(outer);
         }
-        classify(rel)
+        classify_installed(rel)
     }
 }
 
@@ -513,6 +701,31 @@ fn link_to_regular_file(path: &Path) -> io::Result<bool> {
     }
 }
 
+/// Verify a new layout source without accepting a target outside its scan root.
+pub(crate) fn contained_regular_file(root: &Path, path: &Path) -> io::Result<bool> {
+    let resolved = path.canonicalize()?;
+    if !resolved.starts_with(root.canonicalize()?) {
+        return Ok(false);
+    }
+    Ok(fs::metadata(resolved)?.is_file())
+}
+
+/// Evidence with unreadable contents still identifies its installed host by path.
+pub(crate) fn read_evidence(root: &Path, path: &Path) -> Option<io::Result<String>> {
+    match contained_regular_file(root, path) {
+        Ok(true) => Some(fs::read_to_string(path)),
+        Ok(false) | Err(_) => None,
+    }
+}
+
+pub(crate) fn skipped_read_reason(error: &io::Error) -> &'static str {
+    if error.kind() == ErrorKind::InvalidData {
+        "file contents are not valid UTF-8"
+    } else {
+        "file could not be read"
+    }
+}
+
 /// Find the longest common absolute prefix on this volume.
 fn shared_prefix<'a>(root: &'a Path, path: &'a Path) -> Result<(&'a Path, &'a Path), ToolError> {
     for ancestor in root.ancestors().filter(|ancestor| ancestor.is_absolute()) {
@@ -615,7 +828,7 @@ mod tests {
         for (path, kind, _, _) in FIXTURES.iter().rev() {
             let contents = if *kind == FileKind::ClaudeSubagent {
                 concat!(
-                    "---\nname: inventory\ndescription: Inventory fixture\n---\n",
+                    "---\nname: review\ndescription: Inventory fixture\n---\n",
                     "Fixture contents\n"
                 )
             } else {

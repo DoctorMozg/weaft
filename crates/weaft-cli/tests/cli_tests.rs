@@ -357,12 +357,13 @@ fn lint_quickstart_warns_only() {
             "duplicate {id} warnings:\n{stderr}"
         );
     }
+    assert_quickstart_embedded_warnings(&stderr);
     assert_eq!(
         stderr
             .lines()
             .filter(|line| line.starts_with("warning["))
             .count(),
-        8,
+        11,
         "{stderr}"
     );
     assert!(!stderr.contains("WLC005"), "{stderr}");
@@ -372,10 +373,33 @@ fn lint_quickstart_warns_only() {
     // Undeclared config kinds must not appear: no synthetic artifact, no warning.
     for kind in ["plugin", "hook", "ignore", "command"] {
         assert!(
-            !stderr.contains(kind),
+            !stderr
+                .lines()
+                .filter_map(|line| line.strip_prefix("warning[WLC001 dropped]: "))
+                .any(|message| message.split_whitespace().next() == Some(kind)),
             "no warning may mention the undeclared `{kind}` kind; got stderr:\n{stderr}",
         );
     }
+}
+
+fn assert_quickstart_embedded_warnings(stderr: &str) {
+    let broad_grants: Vec<_> = stderr
+        .lines()
+        .filter(|line| line.starts_with("warning[WLC014 unscoped-bash-grant]:"))
+        .collect();
+    assert_eq!(broad_grants.len(), 2, "{stderr}");
+    for artifact in ["code-reviewer", "safe-deleter"] {
+        assert!(
+            broad_grants.iter().any(|line| line.contains(artifact)),
+            "{stderr}"
+        );
+    }
+    assert!(
+        stderr.lines().any(|line| {
+            line.starts_with("warning[WLS008 invalid-enum-value]:") && line.contains("safe-deleter")
+        }),
+        "{stderr}"
+    );
 }
 
 /// The quickstart's MCP entries aggregate into one artifact, and Claude Code drops none.
@@ -440,41 +464,35 @@ fn lint_init_starter_warns_only_for_cursor_tools() {
     );
 }
 
-// --- A build targeting only antigravity emits nothing but drop-warnings ---
-//
-// antigravity is the conservative sixth host: every kind cell is `Drop` (RFD-0001
-// §C-OPEN-QUESTIONS), so a build targeting only antigravity writes ZERO files and raises exactly
-// one drop-warning per *declared* artifact (not per kind), with no errors: a Drop is honest
-// under-claiming, not a failure, so the build exits 0.
-
-/// Build a temp project declaring exactly one skill and one subagent, both supported by `host`.
-/// Returns the project root. The two declared artifacts are what the antigravity build must turn
-/// into exactly two drop-warnings (one per artifact) — a self-contained fixture independent of the
-/// quickstart's evolving artifact set.
+/// Declare both a native skill and a subagent for a single host.
 fn project_with_skill_and_subagent(tag: &str, host: &str) -> PathBuf {
-    let root = tmp_dir(tag);
-    std::fs::create_dir_all(root.join("skills")).unwrap();
+    let root = project_with_one_skill(tag, host);
     std::fs::create_dir_all(root.join("agents")).unwrap();
     std::fs::write(
-        root.join("weaft.yaml"),
-        format!("name: {tag}\nversion: 0.1.0\ntargets:\n  supported:\n    - {host}\n"),
-    )
-    .unwrap();
-    std::fs::write(
-        root.join("skills/cleaner.md"),
-        "---\nname: cleaner\ndescription: a demo skill.\n---\nClean things up.\n",
-    )
-    .unwrap();
-    std::fs::write(
         root.join("agents/reviewer.md"),
-        "---\nname: reviewer\ndescription: a demo subagent.\n---\nReview the diff.\n",
+        "---\nname: reviewer\ndescription: A demo subagent.\n---\nReview the diff.\n",
     )
     .unwrap();
     root
 }
 
-/// Count the files written under an output directory tree (recursively). A antigravity build must
-/// leave this at zero — every artifact drops, so no file is emitted.
+/// Declare two kinds outside the Antigravity target's project support.
+fn project_with_antigravity_drops(tag: &str) -> PathBuf {
+    let root = tmp_dir(tag);
+    std::fs::create_dir_all(root.join("commands")).unwrap();
+    std::fs::write(
+        root.join("weaft.yaml"),
+        "name: drops\nversion: 0.1.0\ntargets: {supported: [antigravity]}\nsettings: {}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("commands/cleanup.md"),
+        "---\nname: cleanup\ndescription: Cleans things up.\n---\nClean up.\n",
+    )
+    .unwrap();
+    root
+}
+
 fn count_files(dir: &std::path::Path) -> usize {
     fn walk(dir: &std::path::Path, count: &mut usize) {
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -495,10 +513,8 @@ fn count_files(dir: &std::path::Path) -> usize {
 }
 
 #[test]
-fn build_antigravity_only_emits_zero_files() {
-    // A build targeting only antigravity (all kind cells Drop) must succeed (warnings, no errors)
-    // and write NO files — honest under-claiming, not a broken emit.
-    let root = project_with_skill_and_subagent("antigravity-zero-files", "antigravity");
+fn build_antigravity_with_only_unsupported_kinds_emits_zero_files() {
+    let root = project_with_antigravity_drops("antigravity-zero-files");
     let out = root.join("dist");
 
     weaft()
@@ -512,7 +528,7 @@ fn build_antigravity_only_emits_zero_files() {
     assert_eq!(
         count_files(&out),
         0,
-        "a antigravity build must emit zero files (every kind cell is Drop)",
+        "a project containing only dropped kinds must emit zero files",
     );
 
     drop(std::fs::remove_dir_all(&root));
@@ -520,11 +536,7 @@ fn build_antigravity_only_emits_zero_files() {
 
 #[test]
 fn build_antigravity_only_warns_once_per_declared_artifact() {
-    // The drop-warnings are scoped per *declared* artifact, not per kind: this project
-    // declares exactly two artifacts (the `cleaner` skill + the `reviewer` subagent), so the build
-    // must emit exactly one drop-warning naming each — two `WLC001 dropped` warnings total,
-    // each naming the artifact, and zero error-level diagnostics.
-    let root = project_with_skill_and_subagent("antigravity-warns-per-artifact", "antigravity");
+    let root = project_with_antigravity_drops("antigravity-warns-per-artifact");
     let out = root.join("dist");
 
     weaft()
@@ -534,11 +546,9 @@ fn build_antigravity_only_warns_once_per_declared_artifact() {
         .arg(&out)
         .assert()
         .success()
-        // One drop-warning per declared artifact, each naming the artifact by name.
-        .stderr(predicate::str::contains("WLC001 dropped"))
-        .stderr(predicate::str::contains("cleaner"))
-        .stderr(predicate::str::contains("reviewer"))
-        // Drops are warnings, never errors — antigravity under-claims honestly, it does not fail.
+        .stderr(predicate::str::contains("WLC001 dropped").count(2))
+        .stderr(predicate::str::contains("cleanup"))
+        .stderr(predicate::str::contains("settings"))
         .stderr(predicate::str::contains("error[").not());
 
     drop(std::fs::remove_dir_all(&root));
@@ -625,7 +635,7 @@ fn init_default_targets_are_registry_derived() {
 }
 
 #[test]
-fn targets_lists_all_six_hosts_with_honesty_footer() {
+fn targets_lists_all_hosts_with_honesty_footer() {
     // The `targets` table must list every registered host id and keep the honesty footer verbatim
     // (C-BUDGET-HONESTY: budgets are weaft heuristics; token counts are approximate).
     let mut cmd = weaft();
@@ -637,6 +647,7 @@ fn targets_lists_all_six_hosts_with_honesty_footer() {
         "opencode",
         "codex",
         "antigravity",
+        "pi",
     ]
     .into_iter()
     .fold(assert, |a, id| a.stdout(predicate::str::contains(id)));
@@ -650,7 +661,7 @@ fn targets_lists_all_six_hosts_with_honesty_footer() {
 
 #[test]
 fn targets_surfaces_per_kind_disposition() {
-    // Several kind cells are `Drop` (agents-md subagents, all of antigravity, cursor config kinds),
+    // Several kind cells are `Drop` (agents-md subagents and Cursor config kinds),
     // so a disposition-aware table must surface "drop" somewhere.
     weaft()
         .arg("targets")
@@ -673,18 +684,16 @@ fn tokens_preserves_honesty_and_reports_a_supported_skill_budget() {
 }
 
 #[test]
-fn tokens_omits_a_skill_whose_host_skill_cell_drops() {
-    // A skill targeting only antigravity (Skill cell `Drop`) is never emitted, so reporting a budget
-    // for it would be dishonest.
-    let root = project_with_one_skill("tokens-antigravity-drop", "antigravity");
+fn tokens_omits_a_subagent_on_base_pi() {
+    let root = project_with_skill_and_subagent("tokens-pi-drop", "pi");
 
     weaft()
         .args(["tokens", "--manifest-path"])
         .arg(&root)
         .assert()
         .success()
-        // The skill is never emitted (Skill cell drops on antigravity) → no budget line for it.
-        .stdout(predicate::str::contains("cleaner").not())
+        .stdout(predicate::str::contains("cleaner"))
+        .stdout(predicate::str::contains("reviewer").not())
         // Honesty disclaimer is preserved regardless of which artifacts report.
         .stdout(predicate::str::contains("approximat"));
 
@@ -928,7 +937,7 @@ fn strict_fixture_rule_ids(root: &std::path::Path, strict: bool) -> Vec<&'static
             assert_eq!(name, rule.name());
             assert_eq!(
                 severity,
-                if strict && rule.escalates() {
+                if strict && rule.owner() == weaft_hosts::rules::Owner::Weaft && rule.escalates() {
                     "error"
                 } else {
                     "warning"
@@ -1195,8 +1204,8 @@ fn lint_config_budget_levels_and_non_configurable_conflicts() {
             "{rules: {WLX: off}}",
             false,
             false,
+            "error[WLX001",
             "warning[WLF004",
-            "error[WLX002",
         ),
     ] {
         let root = strict_lint_project_at("lint-config-budgets");
@@ -1217,23 +1226,23 @@ fn lint_config_budget_levels_and_non_configurable_conflicts() {
         if config.contains("WLX:") {
             assert!(stderr.contains("error[WLX001"), "{stderr}");
             assert!(stderr.contains("warning[WLX002"), "{stderr}");
-            assert_eq!(stderr.matches("warning[WLF004").count(), 1, "{stderr}");
+            assert!(!stderr.contains("warning[WLF004"), "{stderr}");
         }
         std::fs::remove_dir_all(root).unwrap();
     }
 }
 
-/// A host that drops every kind makes suppression observable for each kind independently.
+/// Collection-scope drops make suppression observable for each declared kind.
 fn lint_config_drop_fixture(tag: &str) -> PathBuf {
     let root = tmp_dir(tag);
-    std::fs::create_dir_all(root.join("skills")).unwrap();
-    std::fs::create_dir_all(root.join("agents")).unwrap();
+    std::fs::create_dir_all(root.join("plugins/demo/skills")).unwrap();
+    std::fs::create_dir_all(root.join("plugins/demo/agents")).unwrap();
     std::fs::write(
         root.join("weaft.yaml"),
-        "name: drops\nversion: 0.1.0\ntargets: {supported: [antigravity]}\nsettings: {}\nparameters: {unused: {type: string, default: value}}\n",
+        "name: drops\nversion: 0.1.0\ntargets: {supported: [antigravity]}\nplugins_dir: plugins\nsettings: {}\nparameters: {unused: {type: string, default: value}}\n",
     )
     .unwrap();
-    for path in ["skills/x.md", "agents/x.md"] {
+    for path in ["plugins/demo/skills/x.md", "plugins/demo/agents/x.md"] {
         std::fs::write(
             root.join(path),
             "---\nname: x\ndescription: Example.\n---\nBody.\n",
@@ -1439,9 +1448,9 @@ fn lint_config_duplicate_yaml_keys_are_only_an_error_for_lint() {
 #[test]
 fn lint_config_bare_allowance_requires_one_declaration() {
     let root = lint_config_drop_fixture("lint-config-duplicate-artifact");
-    let source = root.join("agents/x.md");
-    std::fs::copy(source, root.join("agents/second.md")).unwrap();
-    std::fs::remove_dir_all(root.join("skills")).unwrap();
+    let source = root.join("plugins/demo/agents/x.md");
+    std::fs::copy(source, root.join("plugins/demo/agents/second.md")).unwrap();
+    std::fs::remove_dir_all(root.join("plugins/demo/skills")).unwrap();
     add_lint_config(&root, "{allow: {WLC001: [x]}}");
 
     let stderr = lint_with_config(&root, false, false);
@@ -1451,7 +1460,11 @@ fn lint_config_bare_allowance_requires_one_declaration() {
     );
     assert!(stderr.contains("error[WLX001"), "{stderr}");
     assert_eq!(
-        stderr.matches("warning[WLC001 dropped]: subagent").count(),
+        stderr
+            .lines()
+            .filter(|line| line.starts_with("warning[WLC001 dropped]")
+                && line.contains("subagent `x` targets"))
+            .count(),
         2,
         "{stderr}"
     );
@@ -1525,5 +1538,357 @@ fn flat_param_error_precedes_target_selection() {
             "{sub}: target selection must not run before parameter validation; got: {stderr}"
         );
     }
+    drop(std::fs::remove_dir_all(&root));
+}
+
+// --- Plugin collection regressions: bare manifest & project-root containment ---
+
+/// Create a minimal plugin collection fixture targeting `claude-code` with one plugin (`alpha`)
+/// containing one directory skill (`greeter`) whose body is `skill_body`.
+fn collection_fixture(tag: &str, skill_body: &str) -> PathBuf {
+    let root = tmp_dir(tag);
+    std::fs::create_dir_all(root.join("plugins/alpha/skills/greeter")).unwrap();
+    std::fs::write(
+        root.join("weaft.yaml"),
+        format!(
+            "name: {tag}\nversion: 0.1.0\ndescription: Test collection.\n\
+             plugins_dir: plugins\ntargets:\n  supported:\n    - claude-code\n\
+             marketplace:\n  name: test-market\n  owner:\n    name: test-owner\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("plugins/alpha/plugin.yaml"),
+        "description: Plugin alpha.\nversion: 1.0.0\nauthor:\n  name: test-owner\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("plugins/alpha/skills/greeter/SKILL.md"),
+        format!("---\nname: greeter\ndescription: a collection skill.\n---\n{skill_body}"),
+    )
+    .unwrap();
+    root
+}
+
+/// Assert that no file anywhere under `dir` contains `sentinel` (and handle a missing `dir`
+/// cleanly, since a rejected build may emit nothing).
+#[cfg(unix)]
+fn assert_no_file_contains(dir: &std::path::Path, sentinel: &str) {
+    fn walk(dir: &std::path::Path, sentinel: &str) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, sentinel);
+            } else if let Ok(bytes) = std::fs::read(&path) {
+                let text = String::from_utf8_lossy(&bytes);
+                assert!(
+                    !text.contains(sentinel),
+                    "emitted file {} must not contain external sentinel {sentinel:?}",
+                    path.display(),
+                );
+            }
+        }
+    }
+    walk(dir, sentinel);
+}
+
+/// Regression test: bare `weaft.yaml` (without `--manifest-path`) works from a collection root
+/// across `build`, `lint`, `preview`, and `tokens`.
+#[test]
+fn collection_bare_manifest_works_from_collection_root() {
+    let root = collection_fixture("bare-manifest", "Hello from bare manifest.\n");
+    let out = tmp_dir("bare-manifest-out");
+
+    weaft()
+        .current_dir(&root)
+        .args(["build", "--target", "claude-code", "--out"])
+        .arg(&out)
+        .assert()
+        .success();
+
+    let emitted = out.join("claude-code/plugins/alpha/skills/greeter/SKILL.md");
+    assert!(
+        emitted.is_file(),
+        "build from collection root must emit {}",
+        emitted.display(),
+    );
+    let emitted_text = std::fs::read_to_string(&emitted).expect("read emitted SKILL.md");
+    assert!(
+        emitted_text.contains("Hello from bare manifest."),
+        "emitted SKILL.md must contain rendered body; got:\n{emitted_text}",
+    );
+
+    weaft()
+        .current_dir(&root)
+        .arg("lint")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("no issues found"));
+
+    weaft()
+        .current_dir(&root)
+        .args(["preview", "--target", "claude-code"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("greeter"))
+        .stdout(predicate::str::contains("Hello from bare manifest."));
+
+    weaft()
+        .current_dir(&root)
+        .args(["tokens", "--target", "claude-code"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("claude-code"))
+        .stdout(predicate::str::contains("[alpha] greeter:"));
+
+    drop(std::fs::remove_dir_all(&root));
+    drop(std::fs::remove_dir_all(&out));
+}
+
+/// Regression test: collection build rejects a nested skill `SKILL.md` symlink resolving outside
+/// the project root without emitting external content.
+#[cfg(unix)]
+#[test]
+fn collection_rejects_out_of_project_nested_source_symlink() {
+    const SENTINEL: &str = "OUTSIDE_SOURCE_SECRET";
+    let root = collection_fixture("nested-source-symlink", "placeholder\n");
+    let outside = tmp_dir("nested-source-outside");
+    let out = tmp_dir("nested-source-out");
+    std::fs::create_dir_all(&outside).unwrap();
+
+    let outside_skill = outside.join("SKILL.md");
+    std::fs::write(
+        &outside_skill,
+        format!("---\nname: greeter\ndescription: leaked skill.\n---\n{SENTINEL}\n"),
+    )
+    .unwrap();
+    let skill_md = root.join("plugins/alpha/skills/greeter/SKILL.md");
+    std::fs::remove_file(&skill_md).unwrap();
+    std::os::unix::fs::symlink(&outside_skill, &skill_md).unwrap();
+
+    weaft()
+        .args(["build", "--target", "claude-code", "--manifest-path"])
+        .arg(&root)
+        .arg("--out")
+        .arg(&out)
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("skills/greeter/SKILL.md"))
+        .stderr(predicate::str::contains("resolves outside the project"));
+
+    assert_no_file_contains(&out, SENTINEL);
+
+    drop(std::fs::remove_dir_all(&root));
+    drop(std::fs::remove_dir_all(&outside));
+    drop(std::fs::remove_dir_all(&out));
+}
+
+/// Regression test: collection build rejects a nested template symlink inside a skill directory
+/// resolving outside the project root.
+#[cfg(unix)]
+#[test]
+fn collection_rejects_out_of_project_nested_include_symlink() {
+    const SENTINEL: &str = "OUTSIDE_NESTED_INCLUDE_SECRET";
+    let root = collection_fixture(
+        "nested-include-symlink",
+        "{% include \"phases/leak.md\" %}\n",
+    );
+    let outside = tmp_dir("nested-include-outside");
+    let out = tmp_dir("nested-include-out");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::create_dir_all(root.join("plugins/alpha/skills/greeter/phases")).unwrap();
+
+    let outside_phase = outside.join("leak.md");
+    std::fs::write(&outside_phase, format!("{SENTINEL}\n")).unwrap();
+    std::os::unix::fs::symlink(
+        &outside_phase,
+        root.join("plugins/alpha/skills/greeter/phases/leak.md"),
+    )
+    .unwrap();
+
+    weaft()
+        .args(["build", "--target", "claude-code", "--manifest-path"])
+        .arg(&root)
+        .arg("--out")
+        .arg(&out)
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("phases/leak.md"))
+        .stderr(predicate::str::contains("resolves outside the project"));
+
+    assert_no_file_contains(&out, SENTINEL);
+
+    drop(std::fs::remove_dir_all(&root));
+    drop(std::fs::remove_dir_all(&outside));
+    drop(std::fs::remove_dir_all(&out));
+}
+
+/// Regression test: collection build rejects an out-of-project template reached through an
+/// in-project symlinked subdirectory, exercising the template loader containment check directly.
+#[cfg(unix)]
+#[test]
+fn collection_rejects_out_of_project_include_via_in_project_dir_symlink() {
+    const SENTINEL: &str = "OUTSIDE_LOADER_INCLUDE_SECRET";
+    let root = collection_fixture(
+        "nested-include-via-dir",
+        "{% include \"phases/leak.md\" %}\n",
+    );
+    let outside = tmp_dir("nested-include-via-dir-outside");
+    let out = tmp_dir("nested-include-via-dir-out");
+    std::fs::create_dir_all(&outside).unwrap();
+    let shared_phases = root.join("shared-phases");
+    std::fs::create_dir_all(&shared_phases).unwrap();
+
+    let outside_phase = outside.join("leak.md");
+    std::fs::write(&outside_phase, format!("{SENTINEL}\n")).unwrap();
+    std::os::unix::fs::symlink(&outside_phase, shared_phases.join("leak.md")).unwrap();
+    std::os::unix::fs::symlink(
+        &shared_phases,
+        root.join("plugins/alpha/skills/greeter/phases"),
+    )
+    .unwrap();
+
+    weaft()
+        .args(["build", "--target", "claude-code", "--manifest-path"])
+        .arg(&root)
+        .arg("--out")
+        .arg(&out)
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("phases/leak.md"))
+        .stderr(predicate::str::contains("resolves outside the project"));
+
+    assert_no_file_contains(&out, SENTINEL);
+
+    drop(std::fs::remove_dir_all(&root));
+    drop(std::fs::remove_dir_all(&outside));
+    drop(std::fs::remove_dir_all(&out));
+}
+
+/// Regression test: collection build rejects a shared `fragments/` directory symlink resolving
+/// outside the project root.
+#[cfg(unix)]
+#[test]
+fn collection_rejects_shared_fragments_dir_outside_project() {
+    const SENTINEL: &str = "OUTSIDE_FRAGMENT_SECRET";
+    let root = collection_fixture(
+        "external-fragments-dir",
+        "{% include \"fragments/leak.md\" %}\n",
+    );
+    let outside = tmp_dir("external-fragments-outside");
+    let out = tmp_dir("external-fragments-out");
+    let outside_fragments = outside.join("fragments");
+    std::fs::create_dir_all(&outside_fragments).unwrap();
+    std::fs::write(outside_fragments.join("leak.md"), format!("{SENTINEL}\n")).unwrap();
+
+    std::os::unix::fs::symlink(&outside_fragments, root.join("fragments")).unwrap();
+
+    weaft()
+        .args(["build", "--target", "claude-code", "--manifest-path"])
+        .arg(&root)
+        .arg("--out")
+        .arg(&out)
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("fragments"))
+        .stderr(predicate::str::contains("resolves outside the project"));
+
+    assert_no_file_contains(&out, SENTINEL);
+
+    drop(std::fs::remove_dir_all(&root));
+    drop(std::fs::remove_dir_all(&outside));
+    drop(std::fs::remove_dir_all(&out));
+}
+
+/// Regression test: collection build allows legitimate in-project `fragments/` and nested phase
+/// includes and emits their rendered content.
+#[test]
+fn collection_allows_in_project_fragment_and_nested_phase_includes() {
+    let root = collection_fixture(
+        "in-project-includes",
+        "{% include \"fragments/shared.md\" %}\n{% include \"phases/intro.md\" %}\n",
+    );
+    let out = tmp_dir("in-project-includes-out");
+
+    std::fs::create_dir_all(root.join("fragments")).unwrap();
+    std::fs::write(
+        root.join("fragments/shared.md"),
+        "SHARED_IN_PROJECT_FRAGMENT\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("plugins/alpha/skills/greeter/phases")).unwrap();
+    std::fs::write(
+        root.join("plugins/alpha/skills/greeter/phases/intro.md"),
+        "NESTED_IN_PROJECT_PHASE\n",
+    )
+    .unwrap();
+
+    weaft()
+        .args(["build", "--target", "claude-code", "--manifest-path"])
+        .arg(&root)
+        .arg("--out")
+        .arg(&out)
+        .assert()
+        .success();
+
+    let emitted = out.join("claude-code/plugins/alpha/skills/greeter/SKILL.md");
+    assert!(emitted.is_file(), "expected emitted {}", emitted.display());
+    let text = std::fs::read_to_string(&emitted).expect("read emitted SKILL.md");
+    assert!(
+        text.contains("SHARED_IN_PROJECT_FRAGMENT"),
+        "emitted SKILL.md must include the shared fragment; got:\n{text}",
+    );
+    assert!(
+        text.contains("NESTED_IN_PROJECT_PHASE"),
+        "emitted SKILL.md must include the nested phase; got:\n{text}",
+    );
+
+    drop(std::fs::remove_dir_all(&root));
+    drop(std::fs::remove_dir_all(&out));
+}
+
+#[cfg(unix)]
+#[test]
+fn collection_ignores_unrelated_optional_docs_link() {
+    let root = collection_fixture("unused-docs-link", "Hello from the collection.\n");
+    let docs = root.join("plugins/alpha/docs");
+    std::fs::create_dir(&docs).unwrap();
+    std::os::unix::fs::symlink("optional-notes.md", docs.join("notes.md")).unwrap();
+
+    weaft()
+        .current_dir(&root)
+        .args(["preview", "--target", "claude-code"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Hello from the collection."));
+
+    drop(std::fs::remove_dir_all(&root));
+}
+
+#[cfg(unix)]
+#[test]
+fn collection_keeps_local_template_precedence_over_shared_fragment_links() {
+    let root = collection_fixture(
+        "shared-fragment-link",
+        "{% include \"fragments/note.md\" %}\n",
+    );
+    let shared = root.join("fragments");
+    let local = root.join("plugins/alpha/skills/greeter/fragments");
+    std::fs::create_dir(&shared).unwrap();
+    std::fs::create_dir(&local).unwrap();
+    std::fs::write(shared.join("shared.md"), "A shared note.").unwrap();
+    std::fs::write(local.join("note.md"), "A local note.").unwrap();
+    std::os::unix::fs::symlink("shared.md", shared.join("note.md")).unwrap();
+
+    weaft()
+        .current_dir(&root)
+        .args(["preview", "--target", "claude-code"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("A local note."));
+
     drop(std::fs::remove_dir_all(&root));
 }

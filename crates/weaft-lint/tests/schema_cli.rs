@@ -276,7 +276,10 @@ fn required_claude_subagent_fields_apply_only_to_a_claude_reader() {
         no_name,
         "---\ndescription: Reads files\n---\nRead a file.\n",
     );
-    tree.file(no_description, "---\nname: example\n---\nRead a file.\n");
+    tree.file(
+        no_description,
+        "---\nname: no-description\n---\nRead a file.\n",
+    );
 
     select_hosts(&tree, &["cursor"]);
     assert_clean(&lint(&tree, 0), &[no_description, no_name]);
@@ -386,7 +389,14 @@ fn claude_subagent_name_checks_length_colons_and_leading_hyphens() {
         );
         let scan = lint(&tree, i32::from(!valid));
         if valid {
-            assert_clean(&scan, &[CLAUDE_AGENT]);
+            assert_eq!(scan["files_checked"][0]["path"], CLAUDE_AGENT);
+            assert_eq!(scan["findings"].as_array().unwrap().len(), 1, "{scan}");
+            assert_location(
+                finding(&scan, "WLS012", CLAUDE_AGENT),
+                "claude-code",
+                "warning",
+                2,
+            );
         } else {
             assert_location(
                 finding(&scan, "WLS007", CLAUDE_AGENT),

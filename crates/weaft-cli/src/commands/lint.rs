@@ -7,14 +7,16 @@
 //! and `build` agree on the byte cap because they exercise one code path, not two.
 
 use super::build::project_targets;
+use super::lint_embedded::{self, AuthoredEvidence};
 use super::package::logical_duplicates;
 use super::pipeline::{COMPILE_OWNED, CompileInput, compile_target, finish_target, unit_params};
 use super::plugin_filter::{PluginArgs, PluginFilter};
 use super::report;
 use std::path::Path;
 use std::process::ExitCode;
-use weaft_core::diag::Diagnostic;
+use weaft_core::diag::{Diagnostic, WeftError};
 use weaft_core::lint;
+use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules;
 
 #[derive(clap::Args)]
@@ -27,14 +29,21 @@ pub struct Args {
 }
 
 pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
-    let project = super::load(manifest)?;
+    let mut authored = AuthoredEvidence::default();
+    let project = weaft_core::parse::load_project_observing(manifest, &mut |artifact, text| {
+        authored.observe(artifact, text);
+    })?;
     let filter = PluginFilter::from_names(&project, args.plugins.names())?;
 
-    let mut diags = lint::run(&project, args.strict, &|p| filter.includes(p));
+    let mut diags = lint::collect(&project, args.strict, &|p| filter.includes(p));
+    let profiles = lint::profiles(&project);
     if project.is_collection() {
         diags.extend(logical_duplicates(&project));
     }
-    let mut dry = hard_byte_dry_run(&project, &filter, &diags);
+    let mut dry = dry_run(&project, &filter, &diags, &profiles);
+    dry.extend(authored.findings(&project, &filter, &profiles));
+
+    lint::apply_config(&project, &mut diags);
     lint::apply_config_rules(&project, &mut dry);
     diags.extend(dry);
 
@@ -66,10 +75,11 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
 /// core passes reported none — the core budget lint already render-checks budgeted skill cells, so
 /// this avoids double-reporting while still catching render failures in the kinds it does not
 /// budget (subagents, instructions). A param-resolution failure is likewise left to that lint.
-fn hard_byte_dry_run(
+fn dry_run(
     project: &weaft_core::ir::Project,
     filter: &PluginFilter,
     existing: &[Diagnostic],
+    profiles: &[&'static str],
 ) -> Vec<Diagnostic> {
     // Lint has no `--param`, so render with declared defaults (matches the core budget lint). A
     // failure here is already reported by that lint; swallow it rather than abort the whole report.
@@ -88,7 +98,14 @@ fn hard_byte_dry_run(
     for target in project_targets(project) {
         match compile_target(&input, target) {
             Ok(compiled) => {
-                let (_, target_diags) = finish_target(compiled, filter);
+                let prepared = lint_embedded::TargetEvidence::new(project, &compiled, filter);
+                let (merged, target_diags) = finish_target(compiled, filter);
+                out.extend(
+                    prepared
+                        .findings(project, merged, profiles, existing)
+                        .into_iter()
+                        .filter(|finding| filter.keeps(finding)),
+                );
                 out.extend(
                     target_diags
                         .into_iter()
@@ -98,7 +115,15 @@ fn hard_byte_dry_run(
             // Collect at most one render error (the core budget lint owns precise per-cell
             // reporting); the point here is only to not let a render failure swallow the report.
             Err(e) => {
-                if !render_reported {
+                if let Some(WeftError::SubagentRestriction { host, artifact, .. }) =
+                    e.downcast_ref()
+                {
+                    out.push(
+                        Diagnostic::error(&rules::WLC003, e.to_string())
+                            .with_artifact(ArtifactKind::Subagent, artifact)
+                            .with_host(*host),
+                    );
+                } else if !render_reported {
                     render_reported = true;
                     out.push(
                         Diagnostic::error(&rules::WLT001, e.to_string())

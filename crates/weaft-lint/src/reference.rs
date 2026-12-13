@@ -10,8 +10,10 @@ use crate::spec::{Basis, RuleSpec};
 
 const INTRO: &str = "# Lint rules\n\n\
     The registry lists permanent rule IDs for `weaft` and `weaft-lint`. \
-    `Escalates` indicates whether `--strict` promotes a warning to an error.\n\n\
-    `WLS` covers schema checks. Portable Agent Skills checks use the `WLA` category.\n\n\
+    `Escalates` applies to `--strict` in the owning command. \
+    Embedded checks start at warning level in `weaft lint` and do not escalate under compiler strict mode.\n\n\
+    `WLS` covers schema checks, `WLH` covers hooks, and `WLG` covers the opt-in `authoring` profile. \
+    The `portable` profile uses the `WLA` category.\n\n\
     Regenerate this page with `WEAFT_LINT_BLESS=1 cargo test -p weaft-lint rules_reference`.\n\n\
     | ID | Name | Owner | Category | Configurable | Escalates | Status |\n\
     | --- | --- | --- | --- | --- | --- | --- |\n";
@@ -58,6 +60,7 @@ fn write_spec(page: &mut String, spec: &RuleSpec) {
         Basis::Hard => "hard",
         Basis::Recommendation => "recommendation",
         Basis::Heuristic => "heuristic",
+        Basis::Convention => "convention",
     };
     writeln!(
         page,

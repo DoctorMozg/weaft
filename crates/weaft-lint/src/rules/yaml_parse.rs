@@ -15,7 +15,15 @@ const SPEC: RuleSpec = RuleSpec {
               Recommendation/warning for Claude Code skills, commands and rules, which load \
               degraded, and for Cursor, OpenCode and other discovered host files. \
               Explicit prompt files are outside this rule's scope.",
-    hosts: &["agents-md", "claude-code", "codex", "cursor", "opencode"],
+    hosts: &[
+        "agents-md",
+        "antigravity",
+        "claude-code",
+        "codex",
+        "cursor",
+        "opencode",
+        "pi",
+    ],
     source: "https://code.claude.com/docs/en/sub-agents#subagent-files-claude-code-skips",
     checked_on: "2026-12-12",
     counterparts: &[],
@@ -42,7 +50,7 @@ pub fn check(ctx: &Context, out: &mut Vec<Finding>) {
     for file in ctx
         .files
         .iter()
-        .filter(|file| file.kind != FileKind::Prompt)
+        .filter(|file| file.reported_kind != FileKind::Prompt)
     {
         let Some(error) = file
             .frontmatter

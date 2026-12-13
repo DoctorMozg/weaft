@@ -43,6 +43,7 @@ const DEVELOPER_INSTRUCTIONS: &str = "developer_instructions";
 const MANIFEST_RULES: ManifestRules = ManifestRules {
     required: &["version", "description", "author"],
     author_url: true,
+    dependencies: false,
     source: SourceStyle::CodexLocal,
 };
 

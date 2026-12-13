@@ -11,7 +11,7 @@ use crate::cli::Args;
 use crate::context::{
     CheckedFile, Context, PendingFallback, UnreadableCandidates, codex_doc_kind, entry_reads,
 };
-use crate::discovery::{FileKind, infer_hosts};
+use crate::discovery::{Discovery, FileKind, additional_target_layout, infer_hosts};
 use crate::finding::{Finding, Severity};
 use crate::hosts::resolve_host;
 use crate::hosts::rules::{Level, WLB004, WLX005};
@@ -115,17 +115,20 @@ fn build_context_for(
     let (config, config_notices) = config::load(&config_root)?;
     let Inventory {
         root,
-        collection: walk::Collection {
-            mut files,
-            failures,
-        },
+        collection:
+            walk::Collection {
+                mut files,
+                failures,
+                skipped,
+                discovery,
+            },
         emitted,
-    } = match discover(selection, config_root, &cwd, &opts.paths, &config.exclude) {
+    } = match discover(selection, config_root, &cwd, &opts.paths, &config) {
         Ok(inventory) => inventory,
         Err(error) => return Err(with_notices(error, config_notices)),
     };
     let hosts = selection.map_or_else(
-        || native_hosts(&config, &files, &failures),
+        || native_hosts(&config, &files, &failures, &discovery),
         |(host, _)| BTreeSet::from([host]),
     );
     let unreadable_candidates = match resolve_file_failures(failures, &hosts) {
@@ -133,7 +136,9 @@ fn build_context_for(
         Err(error) => return Err(with_notices(error, config_notices)),
     };
     for file in &mut files {
-        file.frontmatter = frontmatter::parse(&file.contents);
+        if !file.kind.is_json() || file.reported_kind == FileKind::Prompt {
+            file.frontmatter = frontmatter::parse(&file.contents);
+        }
     }
     let profiles = config
         .profiles
@@ -141,6 +146,8 @@ fn build_context_for(
         .copied()
         .chain(cli_profiles)
         .collect();
+    let mut config_notices = config_notices;
+    config_notices.extend(config.profile_notices(&profiles));
 
     Ok(Context {
         cwd,
@@ -149,6 +156,12 @@ fn build_context_for(
         profiles,
         files,
         unreadable_candidates,
+        discovery,
+        skipped,
+        virtual_paths: BTreeSet::new(),
+        virtual_assets: None,
+        compiler_plugins: BTreeMap::new(),
+        compiler_marketplace: None,
         emitted,
         config,
         config_notices,
@@ -168,14 +181,14 @@ fn discover(
     config_root: PathBuf,
     cwd: &Path,
     inputs: &[PathBuf],
-    exclude: &[String],
+    config: &config::Config,
 ) -> Result<Inventory, ToolError> {
     if let Some((host, dir)) = selection {
         let root = walk::resolve_root(cwd, Some(dir))?;
         let root = root
             .canonicalize()
             .map_err(|error| ToolError::io("resolve emitted root", &root, &error))?;
-        let collected = emitted::collect(&root, host, exclude)?;
+        let collected = emitted::collect(&root, host, &config.exclude)?;
         return Ok(Inventory {
             root,
             collection: collected.inventory,
@@ -183,7 +196,13 @@ fn discover(
         });
     }
     Ok(Inventory {
-        collection: walk::collect(&config_root, cwd, inputs, exclude)?,
+        collection: walk::collect(
+            &config_root,
+            cwd,
+            inputs,
+            &config.exclude,
+            config.hosts.as_deref(),
+        )?,
         root: config_root,
         emitted: None,
     })
@@ -194,11 +213,28 @@ fn native_hosts(
     config: &config::Config,
     files: &[CheckedFile],
     failures: &[walk::FileFailure],
+    discovery: &Discovery,
 ) -> BTreeSet<&'static str> {
     if let Some(ids) = &config.hosts {
         return ids.iter().copied().collect();
     }
     let mut inferred = infer_hosts(files);
+    inferred.extend(
+        files
+            .iter()
+            .filter_map(|file| additional_target_layout(file)?.primary),
+    );
+    inferred.extend(
+        files
+            .iter()
+            .filter_map(|file| {
+                let found = discovery.classify(&file.rel)?;
+                // An Antigravity agent file alone does not establish Pi's extension is active.
+                (found.automatic && found.entry.kind != FileKind::AntigravityAgent)
+                    .then_some(found.entry)
+            })
+            .flat_map(|entry| entry.readers.iter().map(|reader| reader.host)),
+    );
     inferred.extend(
         failures
             .iter()
@@ -290,10 +326,13 @@ fn execute_context(
     let checked_chain = findings
         .iter()
         .any(|finding| finding.rule() == &WLB004 || finding.rule() == &WLX005);
+    warn_on_new_layouts(&context, &mut findings);
     apply_config(&context, &mut findings);
 
     let emitted = context.emitted.is_some();
-    let skipped = context.emitted.map_or_else(Vec::new, |scope| scope.skipped);
+    let skipped = context
+        .emitted
+        .map_or(context.skipped, |scope| scope.skipped);
     if context.files.is_empty()
         && skipped.is_empty()
         && context.unreadable_candidates.paths.is_empty()
@@ -321,7 +360,7 @@ fn execute_context(
     let mut files_checked: BTreeMap<_, _> = context
         .files
         .into_iter()
-        .map(|file| (file.rel, file.kind))
+        .map(|file| (file.rel, file.reported_kind))
         .collect();
     for path in chain_files {
         let kind = if emitted {
@@ -337,6 +376,20 @@ fn execute_context(
         skipped,
         sourcemap,
     })
+}
+
+/// Existing error defaults stay advisory for newly discovered layouts until reviewed.
+fn warn_on_new_layouts(context: &Context, findings: &mut [Finding]) {
+    for finding in findings {
+        if finding.severity == Severity::Error
+            && context
+                .discovery
+                .classify(&finding.path)
+                .is_some_and(|found| found.automatic)
+        {
+            finding.severity = Severity::Warning;
+        }
+    }
 }
 
 /// Apply rule levels before checking root-relative ignore prefixes.

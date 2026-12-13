@@ -206,8 +206,7 @@ does not regress it to a comma-string.
 
 ## Provenance / Links
 
-- **Status**: implementation pending — the decision is accepted; the opencode field-map change is
-  the next build step. No implementing commit or PR linked yet.
+- **Status**: implemented — `OPENCODE_SUBAGENT_FIELDS` and `FieldSource::Const` (`mode: subagent`) are implemented in `crates/weaft-hosts/src/capability.rs` and `crates/weaft-core/src/pipeline/map.rs`, and Cursor `globs` YAML array formatting is pinned by `crates/weaft-cli/tests/snapshots/compile_tests__safe_deleter_cursor.snap` (alongside `compile_tests__code_reviewer_opencode.snap`).
 - **Branch at record time**: `claude/weaft-v0-1-spec-pKbqm` (commit `108c652`); no open PR.
 - **Decision recorded**: 2026-06-12
 - **Human sign-off**: drmozg@2026-06-12T00:00:00Z

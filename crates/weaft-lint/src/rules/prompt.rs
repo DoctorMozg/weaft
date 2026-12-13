@@ -77,7 +77,7 @@ pub fn check(ctx: &Context, out: &mut Vec<Finding>) {
     for file in ctx
         .files
         .iter()
-        .filter(|file| file.kind == FileKind::Prompt)
+        .filter(|file| file.reported_kind == FileKind::Prompt)
     {
         check_frontmatter(file, out);
 

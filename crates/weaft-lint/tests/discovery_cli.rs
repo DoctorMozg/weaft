@@ -273,7 +273,7 @@ fn invalid_utf8_discovered_file_is_reported_even_with_allow_empty() {
 }
 
 #[test]
-fn version_declares_the_preview_contract() {
+fn version_prints_package_version() {
     let tree = Tree::new();
     tree.git_dir(".");
 
@@ -281,10 +281,7 @@ fn version_declares_the_preview_contract() {
         .arg("--version")
         .assert()
         .success()
-        .stdout(concat!(
-            "weaft-lint 0.1.0 ",
-            "(preview: every contract may change before the first crates.io release)\n",
-        ));
+        .stdout(concat!("weaft-lint ", env!("CARGO_PKG_VERSION"), "\n"));
 }
 
 #[cfg(unix)]

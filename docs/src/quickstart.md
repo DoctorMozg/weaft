@@ -7,14 +7,14 @@ weaft init my-project
 cd my-project
 ```
 
-This creates `weaft.yaml`, a `skills/hello.md`, an `agents/reviewer.md`, and a
-`fragments/footer.md.j2`. Pass `--target claude-code --target cursor` to prefill the
-supported targets, or `--minimal` for just a manifest and one skill.
+This creates `weaft.yaml`, `skills/hello.md`, `agents/reviewer.md`, and
+`fragments/footer.md.j2`. Claude Code and Cursor are the default targets. Use
+`--target` to choose the supported hosts or `--minimal` for just a manifest and one skill.
 
 ## Build
 
 ```bash
-weaft build --manifest-path my-project
+weaft build --manifest-path .
 ```
 
 Output lands under `dist/<target-id>/`:
@@ -24,27 +24,35 @@ dist/
 ├── claude-code/
 │   ├── skills/hello/SKILL.md
 │   └── agents/reviewer.md
-├── cursor/
-│   ├── rules/hello.mdc
-│   └── agents/reviewer.md
-└── agents-md/
-    └── AGENTS.md
+└── cursor/
+    ├── rules/hello.mdc
+    └── agents/reviewer.md
 ```
 
 ## Inspect without writing
 
 ```bash
-weaft preview --target cursor --manifest-path my-project
-weaft tokens  --manifest-path my-project
-weaft lint    --manifest-path my-project
+weaft preview --target cursor --manifest-path .
+weaft tokens  --manifest-path .
+weaft lint    --manifest-path .
 weaft targets
 ```
 
-`weaft lint` checks your `weaft.yaml` source project. Use the standalone `weaft-lint`
-preview to check host-native files already on disk, such as `AGENTS.md` or a Claude Code
-skill. It works in repositories without a `weaft.yaml`. See [Lint rules](./lint-rules.md).
+`weaft lint` checks your `weaft.yaml` source project. Install the standalone
+`weaft-lint` from the root of your weaft checkout with
+`cargo install --path crates/weaft-lint`. To check the Claude Code files from the
+build above, run this from your scaffolded project:
+
+```bash
+weaft-lint --emitted claude-code dist/claude-code
+```
+
+Run `weaft-lint` without `--emitted` in a repository with installed host-native files
+such as `AGENTS.md` or Claude Code skills. See [Lint rules](./lint-rules.md).
 
 ## Try the bundled example
+
+From the root of a weaft source checkout, run:
 
 ```bash
 weaft build --manifest-path examples/quickstart

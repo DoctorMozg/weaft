@@ -118,7 +118,7 @@ pub struct ProjectInfo {
     pub description: String,
     #[serde(default)]
     pub meta: Meta,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_project_targets")]
     pub targets: Targets,
     #[serde(default)]
     pub parameters: BTreeMap<String, Parameter>,
@@ -207,11 +207,79 @@ impl Targets {
         self.overrides.get(target_id)
     }
 
+    /// Resolve a registered host using the project profile, when one is declared.
+    pub fn host(&self, id: &str) -> Option<&'static weaft_hosts::capability::HostCapabilities> {
+        use weaft_hosts::capability::{self, PI_SUBAGENTS, PI_SUBAGENTS_VERSION};
+
+        if id == "pi"
+            && self
+                .override_for(id)
+                .and_then(|options| options.get("subagents"))
+                .and_then(serde_yaml_ng::Value::as_str)
+                == Some(PI_SUBAGENTS_VERSION)
+        {
+            return Some(&PI_SUBAGENTS);
+        }
+        capability::by_id(id)
+    }
+
     /// Is this artifact compiled for `target_id`? If `supported` is empty, the artifact
     /// is considered to support every target the project supports.
     pub fn supports(&self, target_id: &str) -> bool {
         self.supported.is_empty() || self.supported.iter().any(|t| t == target_id)
     }
+}
+
+fn deserialize_project_targets<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Targets, D::Error> {
+    // Treat Pi as a named field so Serde rejects repeated profile declarations.
+    #[derive(Deserialize)]
+    struct ProjectTargets {
+        #[serde(default)]
+        supported: Vec<String>,
+        #[serde(default, deserialize_with = "deserialize_pi_options")]
+        pi: Option<serde_yaml_ng::Value>,
+        #[serde(flatten)]
+        overrides: BTreeMap<String, serde_yaml_ng::Value>,
+    }
+    let ProjectTargets {
+        supported,
+        pi,
+        mut overrides,
+    } = ProjectTargets::deserialize(d)?;
+    if let Some(pi) = pi {
+        overrides.insert("pi".to_owned(), pi);
+    }
+    Ok(Targets {
+        supported,
+        overrides,
+    })
+}
+
+fn deserialize_pi_options<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<serde_yaml_ng::Value>, D::Error> {
+    use serde::de::Error as _;
+    use weaft_hosts::capability::PI_SUBAGENTS_VERSION;
+
+    let pi = serde_yaml_ng::Value::deserialize(d)?;
+    let options = pi.as_mapping().ok_or_else(|| {
+        D::Error::custom("targets.pi expects a map with an optional subagents profile")
+    })?;
+    for (key, value) in options {
+        if key.as_str() != Some("subagents") {
+            return Err(D::Error::custom(format!(
+                "unknown targets.pi option {key:?}"
+            )));
+        }
+        if value.as_str() != Some(PI_SUBAGENTS_VERSION) {
+            return Err(D::Error::custom(format!(
+                "targets.pi.subagents expects `{PI_SUBAGENTS_VERSION}`, got {value:?}"
+            )));
+        }
+    }
+    Ok(Some(pi))
 }
 
 /// A user-settable parameter declared in `weaft.yaml`, surfaced to templates as

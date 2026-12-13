@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-/// Tool that emits a rule and accepts its configuration.
+/// Tool that owns a rule ID.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Owner {
     Weaft,
@@ -20,6 +20,48 @@ impl Owner {
     }
 }
 
+/// Profiles shared by both lint invocations.
+pub const PROFILES: &[&str] = &["portable", "authoring"];
+
+/// Find a profile required by an exact or category selector that cannot run yet.
+pub fn inactive_profile(selector: &str, active: &[&str]) -> Option<&'static str> {
+    let profile =
+        match Category::from_prefix(selector).or_else(|| by_code(selector).map(Rule::category)) {
+            Some(Category::Guidelines) => "authoring",
+            Some(Category::AgentSkills) => "portable",
+            _ => return None,
+        };
+    (!active.contains(&profile)).then_some(profile)
+}
+
+/// Tool invocation for which configuration selects rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    /// Select rules owned by one tool.
+    Owner(Owner),
+    /// Select compiler rules and eligible rules from the embedded native linter.
+    EmbeddedCompiler,
+}
+
+impl Scope {
+    fn includes(self, rule: &Rule) -> bool {
+        match self {
+            Self::Owner(owner) => rule.owner() == owner,
+            Self::EmbeddedCompiler => rule.runs_in_compiler(),
+        }
+    }
+
+    fn accepts_legacy_aliases(self) -> bool {
+        matches!(self, Self::Owner(Owner::Weaft) | Self::EmbeddedCompiler)
+    }
+}
+
+impl From<Owner> for Scope {
+    fn from(owner: Owner) -> Self {
+        Self::Owner(owner)
+    }
+}
+
 /// Group of related rules, selected by an uppercase prefix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Category {
@@ -32,6 +74,8 @@ pub enum Category {
     Plugin,
     AgentSkills,
     Prompt,
+    Hooks,
+    Guidelines,
 }
 
 impl Category {
@@ -47,6 +91,8 @@ impl Category {
             Self::Plugin => "WLP",
             Self::AgentSkills => "WLA",
             Self::Prompt => "WLM",
+            Self::Hooks => "WLH",
+            Self::Guidelines => "WLG",
         }
     }
 
@@ -62,6 +108,8 @@ impl Category {
             Self::Plugin,
             Self::AgentSkills,
             Self::Prompt,
+            Self::Hooks,
+            Self::Guidelines,
         ]
         .into_iter()
         .find(|category| category.prefix() == prefix)
@@ -92,6 +140,7 @@ pub enum Status {
 ///     status: Status::Live,
 ///     configurable: true,
 ///     escalates: false,
+///     embedded: false,
 /// };
 /// ```
 #[derive(Debug)]
@@ -104,6 +153,7 @@ pub struct Rule {
     status: Status,
     configurable: bool,
     escalates: bool,
+    embedded: bool,
 }
 
 impl Rule {
@@ -125,6 +175,11 @@ impl Rule {
     /// Returns the tool that owns this ID.
     pub const fn owner(&self) -> Owner {
         self.owner
+    }
+
+    /// Returns whether the rule is in scope for compiler lint.
+    pub const fn runs_in_compiler(&self) -> bool {
+        matches!(self.owner, Owner::Weaft) || self.embedded
     }
 
     /// Returns the lifecycle of this ID.
@@ -164,10 +219,12 @@ impl fmt::Display for Rule {
 
 /// Emits typed handles and their table from the same rows.
 macro_rules! declare_rules {
+    (@embedded) => { false };
+    (@embedded embedded) => { true };
     (
         $table:ident;
         $($code:ident, $name:literal, $category:ident, $owner:ident, $status:expr,
-            $configurable:literal, $escalates:literal;)+
+            $configurable:literal, $escalates:literal $(, $scope:ident)?;)+
     ) => {
         $(
             #[doc = $name]
@@ -179,6 +236,7 @@ macro_rules! declare_rules {
                 status: $status,
                 configurable: $configurable,
                 escalates: $escalates,
+                embedded: declare_rules!(@embedded $($scope)?),
             };
         )+
 
@@ -204,22 +262,33 @@ declare_rules! {
     WLC005, "field-unknown", Capability, Weaft, Status::Live, true, false;
     WLC006, "ask-user-unsupported", Capability, Weaft, Status::Live, true, false;
     WLC007, "ask-user-in-subagent", Capability, Weaft, Status::Live, true, false;
-    WLC008, "key-ignored-by-host", Capability, WeaftLint, Status::Live, true, true;
-    WLC009, "key-rejected-by-host", Capability, WeaftLint, Status::Live, true, true;
+    WLC008, "key-ignored-by-host", Capability, WeaftLint, Status::Live, true, true, embedded;
+    WLC009, "key-rejected-by-host", Capability, WeaftLint, Status::Live, true, true, embedded;
+    WLC010, "plugin-agent-key-ignored", Capability, WeaftLint, Status::Live, true, false, embedded;
+    WLC011, "deprecated-host-key", Capability, WeaftLint, Status::Live, true, false, embedded;
+    WLC012, "unknown-or-stripped-tool", Capability, WeaftLint, Status::Live, true, false, embedded;
+    WLC013, "ungranted-tool-reference", Capability, WeaftLint, Status::Live, true, false, embedded;
+    WLC014, "unscoped-bash-grant", Capability, WeaftLint, Status::Live, true, false, embedded;
     WLS001, "required-field", Schema, Weaft, Status::Live, false, false;
     WLS002, "invalid-name", Schema, Weaft, Status::Live, false, false;
     WLS003, "missing-skill-md", Schema, Weaft, Status::Live, false, false;
     WLS004, "yaml-parse", Schema, WeaftLint, Status::Live, true, true;
     WLS005, "codex-config-invalid", Schema, WeaftLint, Status::Live, true, true;
     WLS006, "required-frontmatter", Schema, WeaftLint, Status::Live, true, true;
-    WLS007, "agent-name-format", Schema, WeaftLint, Status::Live, true, true;
-    WLS008, "invalid-enum-value", Schema, WeaftLint, Status::Live, true, true;
-    WLS009, "description-listing-cap", Schema, WeaftLint, Status::Live, true, true;
+    WLS007, "agent-name-format", Schema, WeaftLint, Status::Live, true, true, embedded;
+    WLS008, "invalid-enum-value", Schema, WeaftLint, Status::Live, true, true, embedded;
+    WLS009, "description-listing-cap", Schema, WeaftLint, Status::Live, true, true, embedded;
+    WLS010, "duplicate-yaml-key", Schema, WeaftLint, Status::Live, true, false, embedded;
+    WLS011, "invalid-field-type", Schema, WeaftLint, Status::Live, true, false, embedded;
+    WLS012, "agent-name-filename-mismatch", Schema, WeaftLint, Status::Live, true, false, embedded;
+    WLS014, "unclosed-code-fence", Schema, WeaftLint, Status::Live, true, false, embedded;
     WLX001, "duplicate-name", Conflict, Weaft, Status::Live, false, false;
     WLX002, "duplicate-skill", Conflict, Weaft, Status::Live, false, true;
     WLX003, "same-name-subagent", Conflict, WeaftLint, Status::Live, true, true;
     WLX004, "instruction-shadowed", Conflict, WeaftLint, Status::Live, true, true;
     WLX005, "codex-doc-unreadable", Conflict, WeaftLint, Status::Live, true, true;
+    WLX006, "broken-artifact-path", Conflict, WeaftLint, Status::Live, true, false, embedded;
+    WLX007, "unknown-dispatched-agent", Conflict, WeaftLint, Status::Live, true, false, embedded;
     WLT001, "render", Template, Weaft, Status::Live, false, false;
     WLT002, "unused-parameter", Template, Weaft, Status::Live, true, false;
     WLF001, "lint-config", Config, Weaft, Status::Live, false, false;
@@ -241,15 +310,29 @@ declare_rules! {
     WLP013, "index-skipped", Plugin, Weaft, Status::Live, true, false;
     WLP014, "inline-assets", Plugin, Weaft, Status::Live, true, false;
     WLP015, "duplicate", Plugin, Weaft, Status::Live, false, false;
-    WLA001, "portable-unknown-key", AgentSkills, WeaftLint, Status::Live, true, true;
-    WLA002, "portable-required", AgentSkills, WeaftLint, Status::Live, true, true;
-    WLA003, "portable-name-format", AgentSkills, WeaftLint, Status::Live, true, true;
-    WLA004, "portable-name-dir-mismatch", AgentSkills, WeaftLint, Status::Live, true, true;
-    WLA005, "portable-description-length", AgentSkills, WeaftLint, Status::Live, true, true;
-    WLA006, "portable-compatibility-length", AgentSkills, WeaftLint, Status::Live, true, true;
-    WLA007, "portable-yaml-parse", AgentSkills, WeaftLint, Status::Live, true, true;
+    WLP016, "undeclared-plugin-dependency", Plugin, WeaftLint, Status::Live, true, false, embedded;
+    WLP017, "plugin-symlink", Plugin, WeaftLint, Status::Live, true, false, embedded;
+    WLP018, "version-drift", Plugin, WeaftLint, Status::Live, true, false, embedded;
+    WLA001, "portable-unknown-key", AgentSkills, WeaftLint, Status::Live, true, true, embedded;
+    WLA002, "portable-required", AgentSkills, WeaftLint, Status::Live, true, true, embedded;
+    WLA003, "portable-name-format", AgentSkills, WeaftLint, Status::Live, true, true, embedded;
+    WLA004, "portable-name-dir-mismatch", AgentSkills, WeaftLint, Status::Live, true, true, embedded;
+    WLA005, "portable-description-length", AgentSkills, WeaftLint, Status::Live, true, true, embedded;
+    WLA006, "portable-compatibility-length", AgentSkills, WeaftLint, Status::Live, true, true, embedded;
+    WLA007, "portable-yaml-parse", AgentSkills, WeaftLint, Status::Live, true, true, embedded;
     WLM001, "prompt-frontmatter-parse", Prompt, WeaftLint, Status::Live, true, true;
     WLM002, "prompt-size", Prompt, WeaftLint, Status::Live, true, true;
+    WLH001, "hook-schema-invalid", Hooks, WeaftLint, Status::Live, true, false, embedded;
+    WLH002, "hook-script-missing-or-not-exec", Hooks, WeaftLint, Status::Live, true, false, embedded;
+    WLH003, "hook-computed-or-inline-command", Hooks, WeaftLint, Status::Live, true, false, embedded;
+    WLH004, "hook-shell-safety", Hooks, WeaftLint, Status::Live, true, false, embedded;
+    WLG001, "all-caps-emphasis", Guidelines, WeaftLint, Status::Live, true, false, embedded;
+    WLG002, "explicit-agent-contract", Guidelines, WeaftLint, Status::Live, true, false, embedded;
+    WLG003, "description-hygiene", Guidelines, WeaftLint, Status::Live, true, false, embedded;
+    WLG004, "ask-header-length", Guidelines, WeaftLint, Status::Live, true, false, embedded;
+    WLG005, "skill-file-structure", Guidelines, WeaftLint, Status::Live, true, false, embedded;
+    WLG006, "guideline-number-citation", Guidelines, WeaftLint, Status::Live, true, false, embedded;
+    WLG007, "skill-description-xml", Guidelines, WeaftLint, Status::Live, true, false, embedded;
 }
 
 /// Looks up an exact ID, including retired IDs and redirects.
@@ -366,7 +449,7 @@ enum Specificity {
 /// Selector lookup shared by level maps and ignore sets.
 struct Resolver<'a> {
     table: &'a [&'static Rule],
-    owner: Owner,
+    scope: Scope,
     aliases: &'a [Alias],
     issues: Vec<ConfigIssue>,
 }
@@ -388,7 +471,7 @@ impl Resolver<'_> {
         } else if let Some(alias) = self
             .aliases
             .iter()
-            .find(|alias| self.owner == Owner::Weaft && alias.name == key)
+            .find(|alias| self.scope.accepts_legacy_aliases() && alias.name == key)
         {
             self.issues.push(ConfigIssue::Alias {
                 key: key.into(),
@@ -414,7 +497,7 @@ impl Resolver<'_> {
             .iter()
             .copied()
             .filter(|rule| {
-                rule.owner() == self.owner
+                self.scope.includes(rule)
                     && rule.is_live()
                     && rule.configurable()
                     && category.is_none_or(|category| rule.category() == category)
@@ -435,7 +518,7 @@ impl Resolver<'_> {
             self.issues.push(ConfigIssue::Unknown { key: key.into() });
             return None;
         };
-        if rule.owner() != self.owner {
+        if !self.scope.includes(rule) {
             self.issues.push(ConfigIssue::OtherOwner {
                 key: key.into(),
                 owner: rule.owner(),
@@ -453,8 +536,11 @@ impl Resolver<'_> {
                     key: key.into(),
                     to,
                 });
-                let target = find_rule(self.table, to)
-                    .filter(|target| target.owner() == self.owner && target.is_live());
+                let target = find_rule(self.table, to).filter(|target| {
+                    target.owner() == rule.owner()
+                        && target.is_live()
+                        && self.scope.includes(target)
+                });
                 let Some(target) = target else {
                     self.issues.push(ConfigIssue::Unknown { key: to.into() });
                     return None;
@@ -494,13 +580,13 @@ impl LevelResolution {
 /// Resolves severity overrides. Exact IDs take precedence over categories and `WL`.
 pub fn resolve_levels(
     table: &[&'static Rule],
-    owner: Owner,
+    scope: impl Into<Scope>,
     aliases: &[Alias],
     entries: &[(String, Level)],
 ) -> LevelResolution {
     let mut resolver = Resolver {
         table,
-        owner,
+        scope: scope.into(),
         aliases,
         issues: Vec::new(),
     };
@@ -554,13 +640,13 @@ impl SetResolution {
 /// Resolves a set of selectors by taking the union of their matches.
 pub fn resolve_set(
     table: &[&'static Rule],
-    owner: Owner,
+    scope: impl Into<Scope>,
     aliases: &[Alias],
     keys: &[String],
 ) -> SetResolution {
     let mut resolver = Resolver {
         table,
-        owner,
+        scope: scope.into(),
         aliases,
         issues: Vec::new(),
     };
@@ -595,12 +681,45 @@ mod tests {
         codes: &["WLB001", "WLB002"],
     }];
 
-    fn configure(owner: Owner, entries: &[(&str, Level)]) -> LevelResolution {
+    declare_rules! {
+        retired_embedded;
+        WLX999, "retired-embedded-conflict", Conflict, WeaftLint, Status::Retired, true, false, embedded;
+    }
+
+    #[test]
+    fn retired_embedded_selectors_are_recognized_by_both_invocations() {
+        for scope in [Scope::EmbeddedCompiler, Scope::Owner(WeaftLint)] {
+            let configured = resolve_levels(
+                &retired_embedded()
+                    .iter()
+                    .copied()
+                    .chain([&WLX006])
+                    .collect::<Vec<_>>(),
+                scope,
+                &[],
+                &[("WLX999".into(), Off), ("WLX".into(), Error)],
+            );
+            assert!(matches!(
+                configured.issues(),
+                [ConfigIssue::Retired { key }] if key == "WLX999"
+            ));
+            assert_eq!(configured.level_for(&WLX999), None);
+            assert_eq!(configured.level_for(&WLX006), Some(Error));
+        }
+    }
+
+    const EXTENDED_RULES: &[&str] = &[
+        "WLC010", "WLC011", "WLC012", "WLC013", "WLC014", "WLS010", "WLS011", "WLS012", "WLS014",
+        "WLX006", "WLX007", "WLP016", "WLP017", "WLP018", "WLH001", "WLH002", "WLH003", "WLH004",
+        "WLG001", "WLG002", "WLG003", "WLG004", "WLG005", "WLG006", "WLG007",
+    ];
+
+    fn configure(scope: impl Into<Scope>, entries: &[(&str, Level)]) -> LevelResolution {
         let entries: Vec<_> = entries
             .iter()
             .map(|(key, level)| ((*key).into(), *level))
             .collect();
-        resolve_levels(all(), owner, ALIASES, &entries)
+        resolve_levels(all(), scope, ALIASES, &entries)
     }
 
     #[test]
@@ -611,9 +730,13 @@ mod tests {
             let code = rule.code().as_bytes();
             assert_eq!(code.len(), 6);
             assert!(code.starts_with(b"WL"));
-            assert!(b"BCSXTFPAM".contains(&code[2]));
+            assert!(b"BCSXTFPAMHG".contains(&code[2]));
             assert!(code[3..].iter().all(u8::is_ascii_digit));
             assert!(rule.code().starts_with(rule.category().prefix()));
+            assert_eq!(
+                Category::from_prefix(rule.category().prefix()),
+                Some(rule.category())
+            );
             assert!(codes.insert(rule.code()), "duplicate code {}", rule.code());
             assert!(names.insert(rule.name()), "duplicate name {}", rule.name());
             assert!(rule.name().split('-').all(|part| {
@@ -625,7 +748,7 @@ mod tests {
             assert_eq!(by_code(rule.code()), Some(*rule));
             assert!(rule.is_live());
         }
-        assert_eq!(all().len(), 58);
+        assert_eq!(all().len(), 83);
         assert_eq!(WLC003.to_string(), "WLC003 field-not-represented");
         assert!(!names.contains("asset-unsupported-by-target"));
         assert!(!names.contains("subagent-unsupported-by-target"));
@@ -641,10 +764,73 @@ mod tests {
         for rule in all() {
             let escalates = match rule.owner() {
                 Weaft => matches!(rule.code(), "WLB001" | "WLX002"),
-                WeaftLint => rule.code() != "WLF003",
+                WeaftLint => rule.code() != "WLF003" && !EXTENDED_RULES.contains(&rule.code()),
             };
             assert_eq!(rule.escalates(), escalates, "{rule}");
         }
+    }
+
+    #[test]
+    fn compiler_scope_matches_the_signed_embedded_rules() {
+        let prior_embedded = [
+            "WLC008", "WLC009", "WLS007", "WLS008", "WLS009", "WLA001", "WLA002", "WLA003",
+            "WLA004", "WLA005", "WLA006", "WLA007",
+        ];
+        for code in EXTENDED_RULES {
+            let rule = by_code(code).unwrap();
+            assert_eq!(rule.owner(), WeaftLint, "{rule}");
+            assert!(rule.configurable(), "{rule}");
+        }
+        for rule in all() {
+            assert_eq!(
+                rule.runs_in_compiler(),
+                rule.owner() == Weaft
+                    || EXTENDED_RULES.contains(&rule.code())
+                    || prior_embedded.contains(&rule.code()),
+                "{rule}"
+            );
+        }
+    }
+
+    #[test]
+    fn embedded_configuration_respects_scope_and_selector_specificity() {
+        let resolution = configure(
+            Scope::EmbeddedCompiler,
+            &[
+                ("WL", Off),
+                ("WLX", Warn),
+                ("WLX006", Error),
+                ("WLM001", Error),
+            ],
+        );
+        assert_eq!(resolution.level_for(&WLC001), Some(Off));
+        assert_eq!(resolution.level_for(&WLX006), Some(Error));
+        assert_eq!(resolution.level_for(&WLX007), Some(Warn));
+        assert_eq!(resolution.level_for(&WLX003), None);
+        assert_eq!(resolution.level_for(&WLM001), None);
+        assert!(matches!(
+            resolution.issues(),
+            [ConfigIssue::OtherOwner { key, owner: WeaftLint }] if key == "WLM001"
+        ));
+
+        let set = resolve_set(
+            all(),
+            Scope::EmbeddedCompiler,
+            ALIASES,
+            &[
+                "WLH".into(),
+                "WLG".into(),
+                "token_budget".into(),
+                "WLM".into(),
+            ],
+        );
+        assert!(set.contains(&WLH001) && set.contains(&WLG007));
+        assert!(set.contains(&WLB001) && set.contains(&WLB002));
+        assert!(!set.contains(&WLM001));
+        assert!(matches!(
+            set.issues(),
+            [ConfigIssue::Alias { .. }, ConfigIssue::NoOpSelector { key, .. }] if key == "WLM"
+        ));
     }
 
     #[test]
@@ -737,15 +923,17 @@ mod tests {
             ("WLB102".into(), Error),
             ("WLC101".into(), Off),
         ];
-        let resolution = resolve_levels(fixture(), Weaft, &[], &entries);
-        assert_eq!(resolution.level_for(&WLB101), Some(Off));
-        assert_eq!(resolution.level_for(&WLB102), None);
-        assert_eq!(resolution.level_for(&WLC101), None);
-        assert!(matches!(
-            resolution.issues(),
-            [ConfigIssue::Retired { key: retired }, ConfigIssue::Redirected { key: redirected, to: "WLB101" }]
-                if retired == "WLB102" && redirected == "WLC101"
-        ));
+        for scope in [Weaft.into(), Scope::EmbeddedCompiler] {
+            let resolution = resolve_levels(fixture(), scope, &[], &entries);
+            assert_eq!(resolution.level_for(&WLB101), Some(Off));
+            assert_eq!(resolution.level_for(&WLB102), None);
+            assert_eq!(resolution.level_for(&WLC101), None);
+            assert!(matches!(
+                resolution.issues(),
+                [ConfigIssue::Retired { key: retired }, ConfigIssue::Redirected { key: redirected, to: "WLB101" }]
+                    if retired == "WLB102" && redirected == "WLC101"
+            ));
+        }
 
         let entries = [("WLB101".into(), Warn), ("WLC101".into(), Error)];
         assert!(matches!(

@@ -21,16 +21,18 @@ pub mod cursor;
 pub mod opencode;
 pub mod opencode_plugin;
 pub mod package;
+pub mod pi;
 pub mod serialize;
 
 pub use package::{InlineArtifact, PluginPackage};
 
-use weaft_core::diag::Diagnostic;
+use weaft_core::diag::{Diagnostic, WeftError};
+use weaft_core::ir::Artifact;
 use weaft_core::pipeline::emit::emit;
-use weaft_core::pipeline::map::{FieldTransformSet, NoTransforms};
+use weaft_core::pipeline::map::{FieldTransformSet, MappedFields, NoTransforms};
 use weaft_core::pipeline::resolve::Resolved;
 use weaft_core::plugin::Marketplace;
-use weaft_hosts::capability::HostCapabilities;
+use weaft_hosts::capability::{self, HostCapabilities};
 use weaft_hosts::sourcemap::SourceEntry;
 
 /// A file produced by a target backend.
@@ -81,18 +83,27 @@ static NO_TRANSFORMS: NoTransforms = NoTransforms;
 ///
 /// A backend is intentionally thin: it names the host and exposes the host's capability
 /// matrix. Everything format-specific — layout, frontmatter keys, disposition — is driven
-/// by the matrix and the pure pipeline stages (resolve → map → serialize → emit). The two
-/// default-provided seams below let a host opt into the rare exceptions.
+/// by the matrix and the pure pipeline stages (resolve → map → serialize → emit).
+/// Backends can validate authored values and adapt host-specific framing.
 pub trait Target {
     fn id(&self) -> &'static str;
     fn capabilities(&self) -> &'static HostCapabilities;
 
+    /// Reject declarations the selected host cannot represent before rendering.
+    fn validate_artifact(&self, _artifact: &Artifact) -> Result<(), WeftError> {
+        Ok(())
+    }
+
     /// The host's field-value transform set (ADR-0002's first seam). The default is a shared
     /// no-op: a field flagged `transform: true` in the matrix flows through the generic map
-    /// unchanged. Only a host that needs value surgery (codex's TOML body field)
-    /// overrides this.
+    /// unchanged unless the backend adapts its value.
     fn field_transforms(&self) -> &'static dyn FieldTransformSet {
         &NO_TRANSFORMS
+    }
+
+    /// Frame mapped fields and a rendered body for the host's reader.
+    fn frame_artifact(&self, resolved: &Resolved<'_>, fields: MappedFields, body: &str) -> String {
+        serialize::frame(resolved.cell.format, &fields, body)
     }
 
     /// Emit one resolved artifact into an [`EmittedFile`] from its already-framed body.
@@ -128,12 +139,64 @@ pub trait Target {
     }
 }
 
+/// Reject unsupported configuration that can alter an agent's callable tool boundary.
+fn reject_agent_overrides(host: &'static str, artifact: &Artifact) -> Result<(), WeftError> {
+    let overrides = artifact.frontmatter.targets.override_for(host);
+    let extra_key = [
+        "allowedTools",
+        "allowed_tools",
+        "allowed-tools",
+        "disabledTools",
+        "disallowedTools",
+        "disallowed_tools",
+        "disallowed-tools",
+        "inheritMcp",
+        "inheritCustomizations",
+        "mcpServers",
+        "mcp_servers",
+        "mcpDirectTools",
+        "excludeTools",
+        "allowNestedSubagents",
+        "allowedAgents",
+        "maxSubagentDepth",
+        "permission",
+        "permissions",
+        "toolBudget",
+        "mutationTools",
+        "disabled",
+        "commandExecutionPolicy",
+        "extensions",
+        "subagentOnlyExtensions",
+    ]
+    .into_iter()
+    .find(|key| artifact.frontmatter.fields.contains_key(*key));
+    let reason = match extra_key {
+        Some(key) => format!("cannot represent the authored `{key}` restriction"),
+        None if overrides.is_some_and(|value| {
+            !value
+                .as_mapping()
+                .is_some_and(serde_yaml_ng::Mapping::is_empty)
+        }) =>
+        {
+            format!("cannot represent authored `targets.{host}` subagent overrides")
+        },
+        None => return Ok(()),
+    };
+    Err(WeftError::SubagentRestriction {
+        host,
+        artifact: artifact.frontmatter.name.clone(),
+        reason,
+    })
+}
+
 static CLAUDE_CODE: claude_code::ClaudeCode = claude_code::ClaudeCode;
 static CURSOR: cursor::Cursor = cursor::Cursor;
 static AGENTS_MD: agents_md::AgentsMd = agents_md::AgentsMd;
 static OPENCODE: opencode::Opencode = opencode::Opencode;
 static CODEX: codex::Codex = codex::Codex;
 static ANTIGRAVITY: antigravity::Antigravity = antigravity::Antigravity;
+static PI: pi::Pi = pi::Pi::new(false);
+static PI_SUBAGENTS: pi::Pi = pi::Pi::new(true);
 
 /// Resolve a target backend by its id.
 pub fn target_by_id(id: &str) -> Option<&'static dyn Target> {
@@ -144,12 +207,21 @@ pub fn target_by_id(id: &str) -> Option<&'static dyn Target> {
         "opencode" => Some(&OPENCODE),
         "codex" => Some(&CODEX),
         "antigravity" => Some(&ANTIGRAVITY),
+        "pi" => Some(&PI),
         _ => None,
     }
 }
 
+/// Resolve the backend for the project's effective capability view.
+pub fn target_for_host(host: &HostCapabilities) -> Option<&'static dyn Target> {
+    if host.id == capability::PI.id && host.supports_subagents {
+        return Some(&PI_SUBAGENTS);
+    }
+    target_by_id(host.id)
+}
+
 /// All target backends, in display order — the same order as [`weaft_hosts::capability::all`]
-/// (ADR-0003 parallel slices, joined by id). antigravity is appended last.
+/// (ADR-0003 parallel slices, joined by id).
 pub fn all_targets() -> Vec<&'static dyn Target> {
     vec![
         &CLAUDE_CODE,
@@ -158,6 +230,7 @@ pub fn all_targets() -> Vec<&'static dyn Target> {
         &OPENCODE,
         &CODEX,
         &ANTIGRAVITY,
+        &PI,
     ]
 }
 
@@ -165,7 +238,7 @@ pub fn all_targets() -> Vec<&'static dyn Target> {
 ///
 /// These tests pin the `opencode` and `codex` [`Target`] impls and their entries in [`target_by_id`] / [`all_targets`]. They
 /// drive the *real* pipeline through the backend a host id resolves to — `resolve` →
-/// [`map_fields`] → [`serialize::frame`] → [`Target::emit_artifact`] — so each one exercises the
+/// [`map_fields`] → [`Target::frame_artifact`] → [`Target::emit_artifact`] — so each one exercises the
 /// backend's id, its `capabilities()` matrix cell, its `field_transforms()`, and the matrix-driven
 /// emit path.
 ///
@@ -177,7 +250,6 @@ pub fn all_targets() -> Vec<&'static dyn Target> {
 #[cfg(test)]
 mod new_backend_tests {
     use super::{all_targets, target_by_id};
-    use crate::serialize::frame;
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
     use weaft_core::ir::{Artifact, ArtifactMeta, Targets};
@@ -214,7 +286,7 @@ mod new_backend_tests {
         let host = backend.capabilities();
         let resolved = resolve(art, host, Scope::Project);
         let mapped = map_fields(&resolved, art, backend.field_transforms());
-        let framed = frame(resolved.cell.format, &mapped, &art.body);
+        let framed = backend.frame_artifact(&resolved, mapped, &art.body);
         backend.emit_artifact(&resolved, &art.frontmatter.name, framed)
     }
 
@@ -386,59 +458,29 @@ mod new_backend_tests {
     }
 }
 
-/// The antigravity backend + its registration in the parallel targets slice.
-///
-/// antigravity is the conservative sixth host (all kind cells `Drop` — see the matrix tests in
-/// `weaft-hosts::capability`). On the targets side it still needs a registered [`Target`] backend
-/// so the core slice ([`weaft_hosts::capability::all`]) and the targets slice ([`all_targets`])
-/// stay equal id-for-id and in order (ADR-0003) — that parity is what the consistency test
-/// in `weaft-cli` guards. The backend must be registered at the END of both registration
-/// functions (after opencode/codex).
 #[cfg(test)]
-mod antigravity_backend_tests {
-    use super::{all_targets, target_by_id};
+mod workspace_backend_tests {
+    use super::{all_targets, target_by_id, target_for_host};
     use weaft_hosts::capability;
 
     #[test]
-    fn target_by_id_resolves_antigravity_backend() {
-        // `target_by_id("antigravity")` must return the antigravity backend, the
-        // backend must report id == "antigravity", and it must carry the antigravity capability matrix
-        // (the registry key joins the two parallel slices by id — ADR-0003).
-        let backend = target_by_id("antigravity")
-            .expect("target_by_id(\"antigravity\") must resolve to a backend");
-        assert_eq!(
-            backend.id(),
-            "antigravity",
-            "the antigravity backend must report id == \"antigravity\"",
-        );
-        assert_eq!(
-            backend.capabilities().id,
-            "antigravity",
-            "the antigravity backend must carry the antigravity capability matrix",
-        );
+    fn target_by_id_resolves_antigravity_and_base_pi() {
+        for id in ["antigravity", "pi"] {
+            let backend = target_by_id(id).unwrap_or_else(|| panic!("missing target {id}"));
+            assert_eq!(backend.id(), id);
+            assert_eq!(backend.capabilities().id, id);
+        }
+        let base = target_by_id("pi").expect("base Pi target");
+        assert!(!base.capabilities().supports_subagents);
+        let enabled = target_for_host(&capability::PI_SUBAGENTS).expect("Pi extension target");
+        assert_eq!(enabled.id(), base.id());
+        assert!(enabled.capabilities().supports_subagents);
     }
 
     #[test]
-    fn all_targets_appends_antigravity_last_in_parallel_with_capability_all() {
-        // ADR-0003 parallel-slice ordering, extended to the sixth host: both the
-        // targets slice (`all_targets`) and the core slice (`capability::all`) must read
-        // [claude-code, cursor, agents-md, opencode, codex, antigravity] — same ids, same order, with
-        // antigravity last. An exact id-sequence equality pins both the membership and the ordering;
-        // the explicit trailing-position assertion makes a "registered but mis-ordered" regression
-        // unambiguous. (This is the targets-side half of what the cli consistency test checks across crates.)
-        let target_ids: Vec<&'static str> = all_targets().iter().map(|t| t.id()).collect();
-        let capability_ids: Vec<&'static str> = capability::all().iter().map(|h| h.id).collect();
-
-        assert_eq!(
-            target_ids, capability_ids,
-            "all_targets() must list backend ids in the same order as capability::all() \
-             (ADR-0003 parallel slices); antigravity is missing or mis-ordered",
-        );
-        assert_eq!(
-            target_ids.last().copied(),
-            Some("antigravity"),
-            "antigravity must be the LAST backend in all_targets() (appended after opencode/codex); \
-             got {target_ids:?}",
-        );
+    fn all_targets_has_registry_order_with_pi_appended() {
+        let target_ids: Vec<_> = all_targets().iter().map(|target| target.id()).collect();
+        assert_eq!(target_ids, capability::known_ids());
+        assert!(target_ids.ends_with(&["antigravity", "pi"]));
     }
 }

@@ -5,7 +5,7 @@ use crate::ir::{Artifact, Project};
 use crate::parse::INVALID_LINT_TAG;
 use serde_yaml_ng::{Mapping, Value};
 use weaft_hosts::kind::ArtifactKind;
-use weaft_hosts::rules::{self, Alias, ConfigIssue, Level, Owner, SetResolution};
+use weaft_hosts::rules::{self, Alias, ConfigIssue, Level, Scope, SetResolution};
 
 /// Legacy names accepted by weaft until 1.0, including names of protected rules.
 const ALIASES: &[Alias] = &[
@@ -122,22 +122,20 @@ fn apply_inner(project: &Project, findings: &mut Vec<Diagnostic>, emit_config_fi
         }
         return;
     };
-    for key in block.keys() {
-        if !matches!(key.as_str(), Some("rules" | "allow")) {
-            config_findings.push(Diagnostic::error(
-                &rules::WLF001,
-                format!("unknown lint config key {key:?}; expected `rules` or `allow`"),
-            ));
-        }
-    }
-
+    validate_keys(block, &mut config_findings);
+    let profiles = parse_profiles(block, &mut config_findings);
     let entries = named_entries(block, "rules", &mut config_findings)
         .into_iter()
         .filter_map(|(key, value)| parse_level(key, value, &mut config_findings))
         .collect::<Vec<_>>();
-    let levels = rules::resolve_levels(rules::all(), Owner::Weaft, ALIASES, &entries);
+    note_inactive(
+        entries.iter().map(|(key, _)| key.as_str()),
+        &profiles,
+        &mut config_findings,
+    );
+    let levels = rules::resolve_levels(rules::all(), Scope::EmbeddedCompiler, ALIASES, &entries);
     config_findings.extend(levels.issues().iter().map(issue_diagnostic));
-    let allowances = resolve_allowances(block, project, &mut config_findings);
+    let allowances = resolve_allowances(block, project, &profiles, &mut config_findings);
 
     findings.retain_mut(|finding| {
         let rule = finding.rule();
@@ -159,6 +157,70 @@ fn apply_inner(project: &Project, findings: &mut Vec<Diagnostic>, emit_config_fi
     });
     if emit_config_findings {
         findings.extend(config_findings);
+    }
+}
+
+fn validate_keys(block: &Mapping, diagnostics: &mut Vec<Diagnostic>) {
+    for key in block.keys() {
+        if !matches!(key.as_str(), Some("rules" | "allow" | "profiles")) {
+            diagnostics.push(Diagnostic::error(
+                &rules::WLF001,
+                format!("unknown lint config key {key:?}; expected `rules`, `allow` or `profiles`"),
+            ));
+        }
+    }
+}
+
+pub(super) fn profiles(project: &Project) -> Vec<&'static str> {
+    project
+        .info
+        .lint
+        .as_ref()
+        .and_then(Value::as_mapping)
+        .map_or_else(Vec::new, |block| parse_profiles(block, &mut Vec::new()))
+}
+
+fn parse_profiles(block: &Mapping, diagnostics: &mut Vec<Diagnostic>) -> Vec<&'static str> {
+    let Some(value) = block.get("profiles") else {
+        return Vec::new();
+    };
+    let Some(items) = value.as_sequence() else {
+        diagnostics.push(Diagnostic::error(
+            &rules::WLF001,
+            "lint.profiles expects a list",
+        ));
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let profile = rules::PROFILES
+                .iter()
+                .copied()
+                .find(|profile| item.as_str() == Some(profile));
+            if profile.is_none() {
+                diagnostics.push(Diagnostic::error(
+                    &rules::WLF001,
+                    format!("unknown lint.profiles entry {item:?}"),
+                ));
+            }
+            profile
+        })
+        .collect()
+}
+
+fn note_inactive<'a>(
+    selectors: impl Iterator<Item = &'a str>,
+    profiles: &[&str],
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for key in selectors {
+        if let Some(profile) = rules::inactive_profile(key, profiles) {
+            diagnostics.push(Diagnostic::warning(
+                &rules::WLF004,
+                format!("Lint selector `{key}` requires the `{profile}` profile"),
+            ));
+        }
     }
 }
 
@@ -248,15 +310,17 @@ fn issue_diagnostic(issue: &ConfigIssue) -> Diagnostic {
 fn resolve_allowances<'a>(
     block: &Mapping,
     project: &'a Project,
+    profiles: &[&str],
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Vec<Allowance<'a>> {
     let entries = named_entries(block, "allow", diagnostics);
+    note_inactive(entries.iter().map(|(key, _)| *key), profiles, diagnostics);
     // Level resolution detects ID/alias collisions; set resolution combines overlapping selectors.
     let keys: Vec<_> = entries
         .iter()
         .map(|(key, _)| ((*key).to_owned(), Level::Off))
         .collect();
-    let validation = rules::resolve_levels(rules::all(), Owner::Weaft, ALIASES, &keys);
+    let validation = rules::resolve_levels(rules::all(), Scope::EmbeddedCompiler, ALIASES, &keys);
     diagnostics.extend(validation.issues().iter().map(issue_diagnostic));
 
     keys.into_iter()
@@ -264,7 +328,7 @@ fn resolve_allowances<'a>(
         .map(|((key, _), (_, value))| Allowance {
             rules: rules::resolve_set(
                 rules::all(),
-                Owner::Weaft,
+                Scope::EmbeddedCompiler,
                 ALIASES,
                 std::slice::from_ref(&key),
             ),

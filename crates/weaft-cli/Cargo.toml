@@ -18,6 +18,7 @@ path = "src/main.rs"
 weaft-hosts = { workspace = true }
 weaft-core = { workspace = true }
 weaft-targets = { workspace = true }
+weaft-lint = { workspace = true }
 miette = { workspace = true }
 clap = { workspace = true }
 tracing-subscriber = { workspace = true }
@@ -28,6 +29,3 @@ predicates = { workspace = true }
 insta = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-
-[features]
-unstable-plugin-packages = ["weaft-core/unstable-plugin-packages", "weaft-targets/unstable-plugin-packages"]

@@ -14,7 +14,7 @@ supported targets, or `--minimal` for just a manifest and one skill.
 ## Build
 
 ```bash
-weaft build --manifest-path my-project
+weaft build --manifest-path .
 ```
 
 Output lands under `dist/<target-id>/`:
@@ -34,9 +34,9 @@ dist/
 ## Inspect without writing
 
 ```bash
-weaft preview --target cursor --manifest-path my-project
-weaft tokens  --manifest-path my-project
-weaft lint    --manifest-path my-project
+weaft preview --target cursor --manifest-path .
+weaft tokens  --manifest-path .
+weaft lint    --manifest-path .
 weaft targets
 ```
 
@@ -54,6 +54,8 @@ Run `weaft-lint` without `--emitted` in a repository with installed host-native 
 such as `AGENTS.md` or Claude Code skills. See [Lint rules](./lint-rules.md).
 
 ## Try the bundled example
+
+From the root of a weaft source checkout, run:
 
 ```bash
 weaft build --manifest-path examples/quickstart

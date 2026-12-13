@@ -1,96 +1,102 @@
 # Lint rules
 
-The registry lists permanent rule IDs for `weaft` and `weaft-lint`. `Escalates` applies to `--strict` in the owning command. Embedded checks start at warning level in `weaft lint` and do not escalate under compiler strict mode.
+<!-- Regenerate with WEAFT_LINT_BLESS=1 cargo test -p weaft-lint rules_reference. -->
 
-`WLS` covers schema checks, `WLH` covers hooks, and `WLG` covers the opt-in `authoring` profile. The `portable` profile uses the `WLA` category.
+Find the ID from your diagnostic to see what it checks and how to address it.
+`weaft lint` checks source projects and runs selected checks on compiled files.
+`weaft-lint` checks host files and explicit prompts.
 
-Regenerate this page with `WEAFT_LINT_BLESS=1 cargo test -p weaft-lint rules_reference`.
+`Compiler lint` indicates which rules are in scope for `weaft lint`.
+`Escalates` applies to `--strict` in the owning command. Embedded checks start
+as warnings and keep that level under compiler strict mode.
+The `portable` profile uses `WLA` and the `authoring` profile uses `WLG`.
+See [Lint configuration](lint-config.md) for source project settings.
 
-| ID | Name | Owner | Category | Configurable | Escalates | Status |
-| --- | --- | --- | --- | --- | --- | --- |
-| `WLB001` | token-budget | `weaft` | `WLB` | true | true | live |
-| `WLB002` | token-budget-near | `weaft` | `WLB` | true | false | live |
-| `WLB003` | hard-bytes | `weaft` | `WLB` | false | false | live |
-| `WLB004` | codex-chain-size | `weaft-lint` | `WLB` | true | true | live |
-| `WLB005` | host-token-budget | `weaft-lint` | `WLB` | true | true | live |
-| `WLC001` | dropped | `weaft` | `WLC` | true | false | live |
-| `WLC002` | empty-intersection | `weaft` | `WLC` | true | false | live |
-| `WLC003` | field-not-represented | `weaft` | `WLC` | true | false | live |
-| `WLC004` | field-partly-represented | `weaft` | `WLC` | true | false | live |
-| `WLC005` | field-unknown | `weaft` | `WLC` | true | false | live |
-| `WLC006` | ask-user-unsupported | `weaft` | `WLC` | true | false | live |
-| `WLC007` | ask-user-in-subagent | `weaft` | `WLC` | true | false | live |
-| `WLC008` | key-ignored-by-host | `weaft-lint` | `WLC` | true | true | live |
-| `WLC009` | key-rejected-by-host | `weaft-lint` | `WLC` | true | true | live |
-| `WLC010` | plugin-agent-key-ignored | `weaft-lint` | `WLC` | true | false | live |
-| `WLC011` | deprecated-host-key | `weaft-lint` | `WLC` | true | false | live |
-| `WLC012` | unknown-or-stripped-tool | `weaft-lint` | `WLC` | true | false | live |
-| `WLC013` | ungranted-tool-reference | `weaft-lint` | `WLC` | true | false | live |
-| `WLC014` | unscoped-bash-grant | `weaft-lint` | `WLC` | true | false | live |
-| `WLS001` | required-field | `weaft` | `WLS` | false | false | live |
-| `WLS002` | invalid-name | `weaft` | `WLS` | false | false | live |
-| `WLS003` | missing-skill-md | `weaft` | `WLS` | false | false | live |
-| `WLS004` | yaml-parse | `weaft-lint` | `WLS` | true | true | live |
-| `WLS005` | codex-config-invalid | `weaft-lint` | `WLS` | true | true | live |
-| `WLS006` | required-frontmatter | `weaft-lint` | `WLS` | true | true | live |
-| `WLS007` | agent-name-format | `weaft-lint` | `WLS` | true | true | live |
-| `WLS008` | invalid-enum-value | `weaft-lint` | `WLS` | true | true | live |
-| `WLS009` | description-listing-cap | `weaft-lint` | `WLS` | true | true | live |
-| `WLS010` | duplicate-yaml-key | `weaft-lint` | `WLS` | true | false | live |
-| `WLS011` | invalid-field-type | `weaft-lint` | `WLS` | true | false | live |
-| `WLS012` | agent-name-filename-mismatch | `weaft-lint` | `WLS` | true | false | live |
-| `WLS014` | unclosed-code-fence | `weaft-lint` | `WLS` | true | false | live |
-| `WLX001` | duplicate-name | `weaft` | `WLX` | false | false | live |
-| `WLX002` | duplicate-skill | `weaft` | `WLX` | false | true | live |
-| `WLX003` | same-name-subagent | `weaft-lint` | `WLX` | true | true | live |
-| `WLX004` | instruction-shadowed | `weaft-lint` | `WLX` | true | true | live |
-| `WLX005` | codex-doc-unreadable | `weaft-lint` | `WLX` | true | true | live |
-| `WLX006` | broken-artifact-path | `weaft-lint` | `WLX` | true | false | live |
-| `WLX007` | unknown-dispatched-agent | `weaft-lint` | `WLX` | true | false | live |
-| `WLT001` | render | `weaft` | `WLT` | false | false | live |
-| `WLT002` | unused-parameter | `weaft` | `WLT` | true | false | live |
-| `WLF001` | lint-config | `weaft` | `WLF` | false | false | live |
-| `WLF002` | invalid-target-id | `weaft` | `WLF` | false | false | live |
-| `WLF003` | config-notice | `weaft-lint` | `WLF` | false | false | live |
-| `WLF004` | lint-config-notice | `weaft` | `WLF` | false | false | live |
-| `WLP001` | outside-package | `weaft` | `WLP` | true | false | live |
-| `WLP002` | clash | `weaft` | `WLP` | false | false | live |
-| `WLP003` | bare-reference | `weaft` | `WLP` | true | false | live |
-| `WLP004` | opencode-pending | `weaft` | `WLP` | true | false | live |
-| `WLP005` | manifest-field | `weaft` | `WLP` | false | false | live |
-| `WLP006` | manifest-value | `weaft` | `WLP` | false | false | live |
-| `WLP007` | marketplace | `weaft` | `WLP` | false | false | live |
-| `WLP008` | shape-changed | `weaft` | `WLP` | true | false | live |
-| `WLP009` | skipped-dir | `weaft` | `WLP` | true | false | live |
-| `WLP010` | unused-identity | `weaft` | `WLP` | true | false | live |
-| `WLP011` | missing-plugins-dir | `weaft` | `WLP` | true | false | live |
-| `WLP012` | target-skipped | `weaft` | `WLP` | true | false | live |
-| `WLP013` | index-skipped | `weaft` | `WLP` | true | false | live |
-| `WLP014` | inline-assets | `weaft` | `WLP` | true | false | live |
-| `WLP015` | duplicate | `weaft` | `WLP` | false | false | live |
-| `WLP016` | undeclared-plugin-dependency | `weaft-lint` | `WLP` | true | false | live |
-| `WLP017` | plugin-symlink | `weaft-lint` | `WLP` | true | false | live |
-| `WLP018` | version-drift | `weaft-lint` | `WLP` | true | false | live |
-| `WLA001` | portable-unknown-key | `weaft-lint` | `WLA` | true | true | live |
-| `WLA002` | portable-required | `weaft-lint` | `WLA` | true | true | live |
-| `WLA003` | portable-name-format | `weaft-lint` | `WLA` | true | true | live |
-| `WLA004` | portable-name-dir-mismatch | `weaft-lint` | `WLA` | true | true | live |
-| `WLA005` | portable-description-length | `weaft-lint` | `WLA` | true | true | live |
-| `WLA006` | portable-compatibility-length | `weaft-lint` | `WLA` | true | true | live |
-| `WLA007` | portable-yaml-parse | `weaft-lint` | `WLA` | true | true | live |
-| `WLM001` | prompt-frontmatter-parse | `weaft-lint` | `WLM` | true | true | live |
-| `WLM002` | prompt-size | `weaft-lint` | `WLM` | true | true | live |
-| `WLH001` | hook-schema-invalid | `weaft-lint` | `WLH` | true | false | live |
-| `WLH002` | hook-script-missing-or-not-exec | `weaft-lint` | `WLH` | true | false | live |
-| `WLH003` | hook-computed-or-inline-command | `weaft-lint` | `WLH` | true | false | live |
-| `WLH004` | hook-shell-safety | `weaft-lint` | `WLH` | true | false | live |
-| `WLG001` | all-caps-emphasis | `weaft-lint` | `WLG` | true | false | live |
-| `WLG002` | explicit-agent-contract | `weaft-lint` | `WLG` | true | false | live |
-| `WLG003` | description-hygiene | `weaft-lint` | `WLG` | true | false | live |
-| `WLG004` | ask-header-length | `weaft-lint` | `WLG` | true | false | live |
-| `WLG005` | skill-file-structure | `weaft-lint` | `WLG` | true | false | live |
-| `WLG006` | guideline-number-citation | `weaft-lint` | `WLG` | true | false | live |
-| `WLG007` | skill-description-xml | `weaft-lint` | `WLG` | true | false | live |
+| ID | Name | Owner | Category | Compiler lint | Configurable | Escalates | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| [`WLB001`](rules/wlb001.md) | token-budget | `weaft` | `WLB` | true | true | true | live |
+| [`WLB002`](rules/wlb002.md) | token-budget-near | `weaft` | `WLB` | true | true | false | live |
+| [`WLB003`](rules/wlb003.md) | hard-bytes | `weaft` | `WLB` | true | false | false | live |
+| [`WLB004`](rules/wlb004.md) | codex-chain-size | `weaft-lint` | `WLB` | false | true | true | live |
+| [`WLB005`](rules/wlb005.md) | host-token-budget | `weaft-lint` | `WLB` | false | true | true | live |
+| [`WLC001`](rules/wlc001.md) | dropped | `weaft` | `WLC` | true | true | false | live |
+| [`WLC002`](rules/wlc002.md) | empty-intersection | `weaft` | `WLC` | true | true | false | live |
+| [`WLC003`](rules/wlc003.md) | field-not-represented | `weaft` | `WLC` | true | true | false | live |
+| [`WLC004`](rules/wlc004.md) | field-partly-represented | `weaft` | `WLC` | true | true | false | live |
+| [`WLC005`](rules/wlc005.md) | field-unknown | `weaft` | `WLC` | true | true | false | live |
+| [`WLC006`](rules/wlc006.md) | ask-user-unsupported | `weaft` | `WLC` | true | true | false | live |
+| [`WLC007`](rules/wlc007.md) | ask-user-in-subagent | `weaft` | `WLC` | true | true | false | live |
+| [`WLC008`](rules/wlc008.md) | key-ignored-by-host | `weaft-lint` | `WLC` | true | true | true | live |
+| [`WLC009`](rules/wlc009.md) | key-rejected-by-host | `weaft-lint` | `WLC` | true | true | true | live |
+| [`WLC010`](rules/wlc010.md) | plugin-agent-key-ignored | `weaft-lint` | `WLC` | true | true | false | live |
+| [`WLC011`](rules/wlc011.md) | deprecated-host-key | `weaft-lint` | `WLC` | true | true | false | live |
+| [`WLC012`](rules/wlc012.md) | unknown-or-stripped-tool | `weaft-lint` | `WLC` | true | true | false | live |
+| [`WLC013`](rules/wlc013.md) | ungranted-tool-reference | `weaft-lint` | `WLC` | true | true | false | live |
+| [`WLC014`](rules/wlc014.md) | unscoped-bash-grant | `weaft-lint` | `WLC` | true | true | false | live |
+| [`WLS001`](rules/wls001.md) | required-field | `weaft` | `WLS` | true | false | false | live |
+| [`WLS002`](rules/wls002.md) | invalid-name | `weaft` | `WLS` | true | false | false | live |
+| [`WLS003`](rules/wls003.md) | missing-skill-md | `weaft` | `WLS` | true | false | false | live |
+| [`WLS004`](rules/wls004.md) | yaml-parse | `weaft-lint` | `WLS` | false | true | true | live |
+| [`WLS005`](rules/wls005.md) | codex-config-invalid | `weaft-lint` | `WLS` | false | true | true | live |
+| [`WLS006`](rules/wls006.md) | required-frontmatter | `weaft-lint` | `WLS` | false | true | true | live |
+| [`WLS007`](rules/wls007.md) | agent-name-format | `weaft-lint` | `WLS` | true | true | true | live |
+| [`WLS008`](rules/wls008.md) | invalid-enum-value | `weaft-lint` | `WLS` | true | true | true | live |
+| [`WLS009`](rules/wls009.md) | description-listing-cap | `weaft-lint` | `WLS` | true | true | true | live |
+| [`WLS010`](rules/wls010.md) | duplicate-yaml-key | `weaft-lint` | `WLS` | true | true | false | live |
+| [`WLS011`](rules/wls011.md) | invalid-field-type | `weaft-lint` | `WLS` | true | true | false | live |
+| [`WLS012`](rules/wls012.md) | agent-name-filename-mismatch | `weaft-lint` | `WLS` | true | true | false | live |
+| [`WLS014`](rules/wls014.md) | unclosed-code-fence | `weaft-lint` | `WLS` | true | true | false | live |
+| [`WLX001`](rules/wlx001.md) | duplicate-name | `weaft` | `WLX` | true | false | false | live |
+| [`WLX002`](rules/wlx002.md) | duplicate-skill | `weaft` | `WLX` | true | false | true | live |
+| [`WLX003`](rules/wlx003.md) | same-name-subagent | `weaft-lint` | `WLX` | false | true | true | live |
+| [`WLX004`](rules/wlx004.md) | instruction-shadowed | `weaft-lint` | `WLX` | false | true | true | live |
+| [`WLX005`](rules/wlx005.md) | codex-doc-unreadable | `weaft-lint` | `WLX` | false | true | true | live |
+| [`WLX006`](rules/wlx006.md) | broken-artifact-path | `weaft-lint` | `WLX` | true | true | false | live |
+| [`WLX007`](rules/wlx007.md) | unknown-dispatched-agent | `weaft-lint` | `WLX` | true | true | false | live |
+| [`WLT001`](rules/wlt001.md) | render | `weaft` | `WLT` | true | false | false | live |
+| [`WLT002`](rules/wlt002.md) | unused-parameter | `weaft` | `WLT` | true | true | false | live |
+| [`WLF001`](rules/wlf001.md) | lint-config | `weaft` | `WLF` | true | false | false | live |
+| [`WLF002`](rules/wlf002.md) | invalid-target-id | `weaft` | `WLF` | true | false | false | live |
+| [`WLF003`](rules/wlf003.md) | config-notice | `weaft-lint` | `WLF` | false | false | false | live |
+| [`WLF004`](rules/wlf004.md) | lint-config-notice | `weaft` | `WLF` | true | false | false | live |
+| [`WLP001`](rules/wlp001.md) | outside-package | `weaft` | `WLP` | true | true | false | live |
+| [`WLP002`](rules/wlp002.md) | clash | `weaft` | `WLP` | true | false | false | live |
+| [`WLP003`](rules/wlp003.md) | bare-reference | `weaft` | `WLP` | true | true | false | live |
+| [`WLP004`](rules/wlp004.md) | opencode-pending | `weaft` | `WLP` | true | true | false | live |
+| [`WLP005`](rules/wlp005.md) | manifest-field | `weaft` | `WLP` | true | false | false | live |
+| [`WLP006`](rules/wlp006.md) | manifest-value | `weaft` | `WLP` | true | false | false | live |
+| [`WLP007`](rules/wlp007.md) | marketplace | `weaft` | `WLP` | true | false | false | live |
+| [`WLP008`](rules/wlp008.md) | shape-changed | `weaft` | `WLP` | true | true | false | live |
+| [`WLP009`](rules/wlp009.md) | skipped-dir | `weaft` | `WLP` | true | true | false | live |
+| [`WLP010`](rules/wlp010.md) | unused-identity | `weaft` | `WLP` | true | true | false | live |
+| [`WLP011`](rules/wlp011.md) | missing-plugins-dir | `weaft` | `WLP` | true | true | false | live |
+| [`WLP012`](rules/wlp012.md) | target-skipped | `weaft` | `WLP` | true | true | false | live |
+| [`WLP013`](rules/wlp013.md) | index-skipped | `weaft` | `WLP` | true | true | false | live |
+| [`WLP014`](rules/wlp014.md) | inline-assets | `weaft` | `WLP` | true | true | false | live |
+| [`WLP015`](rules/wlp015.md) | duplicate | `weaft` | `WLP` | true | false | false | live |
+| [`WLP016`](rules/wlp016.md) | undeclared-plugin-dependency | `weaft-lint` | `WLP` | true | true | false | live |
+| [`WLP017`](rules/wlp017.md) | plugin-symlink | `weaft-lint` | `WLP` | true | true | false | live |
+| [`WLP018`](rules/wlp018.md) | version-drift | `weaft-lint` | `WLP` | true | true | false | live |
+| [`WLA001`](rules/wla001.md) | portable-unknown-key | `weaft-lint` | `WLA` | true | true | true | live |
+| [`WLA002`](rules/wla002.md) | portable-required | `weaft-lint` | `WLA` | true | true | true | live |
+| [`WLA003`](rules/wla003.md) | portable-name-format | `weaft-lint` | `WLA` | true | true | true | live |
+| [`WLA004`](rules/wla004.md) | portable-name-dir-mismatch | `weaft-lint` | `WLA` | true | true | true | live |
+| [`WLA005`](rules/wla005.md) | portable-description-length | `weaft-lint` | `WLA` | true | true | true | live |
+| [`WLA006`](rules/wla006.md) | portable-compatibility-length | `weaft-lint` | `WLA` | true | true | true | live |
+| [`WLA007`](rules/wla007.md) | portable-yaml-parse | `weaft-lint` | `WLA` | true | true | true | live |
+| [`WLM001`](rules/wlm001.md) | prompt-frontmatter-parse | `weaft-lint` | `WLM` | false | true | true | live |
+| [`WLM002`](rules/wlm002.md) | prompt-size | `weaft-lint` | `WLM` | false | true | true | live |
+| [`WLH001`](rules/wlh001.md) | hook-schema-invalid | `weaft-lint` | `WLH` | true | true | false | live |
+| [`WLH002`](rules/wlh002.md) | hook-script-missing-or-not-exec | `weaft-lint` | `WLH` | true | true | false | live |
+| [`WLH003`](rules/wlh003.md) | hook-computed-or-inline-command | `weaft-lint` | `WLH` | true | true | false | live |
+| [`WLH004`](rules/wlh004.md) | hook-shell-safety | `weaft-lint` | `WLH` | true | true | false | live |
+| [`WLG001`](rules/wlg001.md) | all-caps-emphasis | `weaft-lint` | `WLG` | true | true | false | live |
+| [`WLG002`](rules/wlg002.md) | explicit-agent-contract | `weaft-lint` | `WLG` | true | true | false | live |
+| [`WLG003`](rules/wlg003.md) | description-hygiene | `weaft-lint` | `WLG` | true | true | false | live |
+| [`WLG004`](rules/wlg004.md) | ask-header-length | `weaft-lint` | `WLG` | true | true | false | live |
+| [`WLG005`](rules/wlg005.md) | skill-file-structure | `weaft-lint` | `WLG` | true | true | false | live |
+| [`WLG006`](rules/wlg006.md) | guideline-number-citation | `weaft-lint` | `WLG` | true | true | false | live |
+| [`WLG007`](rules/wlg007.md) | skill-description-xml | `weaft-lint` | `WLG` | true | true | false | live |
 
 ## weaft-lint rule specs
 

@@ -79,11 +79,15 @@ const CURSOR_RULES: &str = "https://docs.grok.com/build/agents-window/rules";
 const CURSOR_AGENTS: &str = "https://docs.grok.com/build/agents-window/subagents";
 const OPENCODE_RULES: &str = "https://opencode.ai/docs/rules/";
 const OPENCODE_INSTRUCTIONS: &str = "https://opencode.ai/docs/instructions/#claudemd-fallback";
-const OPENCODE_LAYOUT: &str =
-    "crates/weaft-hosts/src/capability.rs (weaft templates; ADR-0011 Assumptions)";
+const OPENCODE_SKILLS: &str = "https://opencode.ai/docs/skills#discovery";
+const OPENCODE_AGENTS: &str = "https://opencode.ai/docs/migrate-v1/#agent-files";
+const AGENT_SKILLS_SPEC: &str =
+    "https://agentskills.io/client-implementation/adding-skills-support#where-to-scan";
 const CODEX_AGENTS: &str = "https://learn.chatgpt.com/docs/agent-configuration/agents-md";
 const CHECKED_ON: &str = "2026-12-10";
 const SHARED_SKILL_READERS_CHECKED_ON: &str = "2026-12-11";
+const OPENCODE_CHECKED_ON: &str = "2026-12-13";
+const AGENT_SKILLS_CHECKED_ON: &str = "2026-12-13";
 
 /// The boundary within which a host chooses between installed layouts.
 pub enum PrecedenceScope {
@@ -275,24 +279,24 @@ pub static TABLE: &[Entry] = &[
         kind: FileKind::OpencodeSkill,
         primary: Some("opencode"),
         readers: &[],
-        source: OPENCODE_LAYOUT,
-        checked_on: CHECKED_ON,
+        source: OPENCODE_SKILLS,
+        checked_on: OPENCODE_CHECKED_ON,
     },
     Entry {
         pattern: ".opencode/agent/*.md",
         kind: FileKind::OpencodeAgent,
         primary: Some("opencode"),
         readers: &[],
-        source: OPENCODE_LAYOUT,
-        checked_on: CHECKED_ON,
+        source: OPENCODE_AGENTS,
+        checked_on: OPENCODE_CHECKED_ON,
     },
     Entry {
         pattern: ".agents/skills/*/SKILL.md",
         kind: FileKind::AgentSkill,
         primary: Some("agents-md"),
         readers: SHARED_SKILL_READERS,
-        source: "crates/weaft-hosts/src/capability.rs (shared Agent Skills layout; ADR-0011 Assumptions)",
-        checked_on: CHECKED_ON,
+        source: AGENT_SKILLS_SPEC,
+        checked_on: AGENT_SKILLS_CHECKED_ON,
     },
 ];
 

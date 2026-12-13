@@ -15,13 +15,7 @@ pub enum Format {
 
 /// Discover and check host-native coding-agent files.
 #[derive(Parser)]
-#[command(
-    name = "weaft-lint",
-    version = concat!(
-        env!("CARGO_PKG_VERSION"),
-        " (preview: every contract may change before the first crates.io release)"
-    )
-)]
+#[command(name = "weaft-lint", version)]
 pub struct Args {
     /// Files or directories to check. With no paths, scan the repository.
     pub paths: Vec<PathBuf>,
@@ -30,7 +24,7 @@ pub struct Args {
     #[arg(long, value_names = ["HOST", "DIR"], num_args = 2, action = clap::ArgAction::Set, conflicts_with = "paths")]
     pub emitted: Option<Vec<OsString>>,
 
-    /// Attribute findings using an explicit compiler sidecar (unstable).
+    /// Attribute findings using an explicit compiler sidecar.
     #[arg(long, value_name = "FILE", requires = "emitted")]
     pub sourcemap: Option<PathBuf>,
 

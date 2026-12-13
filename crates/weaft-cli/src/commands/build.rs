@@ -35,7 +35,7 @@ pub struct Args {
     /// Override a declared parameter, repeatable: `--param key=value`.
     #[arg(long = "param", value_name = "KEY=VALUE")]
     pub params: Vec<String>,
-    /// Write source maps alongside host directories (unstable).
+    /// Write source maps alongside host directories.
     #[arg(long)]
     pub sourcemap: bool,
     #[command(flatten)]

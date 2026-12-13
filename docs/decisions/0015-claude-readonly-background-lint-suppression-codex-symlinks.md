@@ -547,3 +547,44 @@ The chain rule follows symlinks, as Codex does:
 - Branch: `claude/weaft-v0-1-spec-pKbqm` at `89e7f4e` (artifact uncommitted at sign-off)
 - Amends: [ADR-0014](0014-weaft-lint-capability-codex-shadowing-sourcemap-rules.md)
 - Pull request: none yet
+
+---
+
+## Pre-Ship Host Parity Confirmation Amendment (2026-12-13)
+
+<!-- mz-gov:agdr start -->
+agdr_id: agdr-2026_12_13_adr0015_host_parity
+timestamp: 2026-12-13T03:13:35Z
+agent: document-worker
+model: gemini-4-neon-medium
+trigger: orchestrate-unit:U3e_Governance_Rfcs_Adrs
+status: proposed
+human_signoff: PENDING — requires drmozg approval
+<!-- mz-gov:agdr end -->
+
+Pre-ship host parity probes required by §Confirmation (`:417-427`) were executed on **`2026-12-12T23:39:42Z`** in `U3a_Probe_Parity_Hosts` against **`codex-cli 0.173.0`** and **`claude 2.1.345 (Claude Code)`**, with Codex rule updates landed in `U3c_Lint_Contract_Codex` (`review-0010` PASS).
+
+### 1. Codex `0.173.0` Symlink & Readability Parity (Live Verified)
+
+Executed offline against real `codex-cli 0.173.0` via `codex debug prompt-input "ping"` in isolated scratch repositories:
+
+- **Regular-file symlink (4a):** `AGENTS.md -> real_target.md` loaded target contents.
+- **Dangling `AGENTS.override.md` (4e):** Skipped; sibling `AGENTS.md` loaded.
+- **Looping symlink `AGENTS.md` (4b):** Dropped **all** project docs (`agents_texts = []`), including valid ancestor `AGENTS.md`, both with remaining budget and when budget was already spent (`project_doc_max_bytes = 10`, root 19 bytes).
+- **Unreadable (`chmod 000`) symlink target (4c) & direct regular file (4d):** Dropped **all** project docs (`agents_texts = []`) when budget remained; when budget was already spent before reaching the file, Codex loaded the truncated ancestor and did not open the unreadable file.
+- **Final `WLX005` outcome:** A looping symlink encountered during probing drops the chain even after Codex exhausts a nonzero budget. An unreadable regular file drops the chain only when Codex needs to open it with budget remaining. These findings support promoting `WLX005` (`codex-doc-unreadable`) to `Severity::Error` / `Basis::Hard` in `crates/weaft-lint/src/rules/codex.rs` (`checked_on: "2026-12-12"`, verified by `U3c_Lint_Contract_Codex` / `review-0010` PASS).
+
+### 2. Claude Code `2.1.345` Parity — Verified Offline vs. Pending Live Turns
+
+In isolated `HOME` (`--setting-sources project`), Claude Code has no API login (`Not logged in · Please run /login`), so offline validation (`claude plugin validate --strict --json`) and startup tool-pool resolution (`system:init` via `claude --print --output-format stream-json --verbose`) ran live, while authenticated parent→`Task` LLM turns remain pending.
+
+- **Verified offline (`claude 2.1.345` `system:init` & `plugin validate --strict --json`; `claude_compiler_fix_required: false`):**
+  - **YAML list `disallowedTools`:** Block-list and flow-list YAML `disallowedTools: [Write, Edit, NotebookEdit]` parsed identically to comma-separated strings, reducing `tools: [Read, Edit]` to `tools: ["Read"]` (control without `disallowedTools` retained `["Read", "Edit"]`), and passed `claude plugin validate --strict --json`.
+  - **Permission modes (`default`, `acceptEdits`, `bypassPermissions`, `auto`):** `--agent ro-yaml-list` resolved `tools: ["Read"]` and `--agent allowlist-only` (`tools: [Read, Grep]`) resolved `tools: ["Read", "Grep"]` across all four `--permission-mode` values; no mode lifted `disallowedTools` or `tools`.
+  - **Plugin subagents (`--plugin-dir`):** `claude plugin validate --strict --json` passed (`rc=0, success=true, errors=[], warnings=[]`); `--agent parity-probe-plugin:ro-plugin` resolved `tools: ["Read"]` across all four modes, while control `parity-probe-plugin:ctrl-plugin` retained `["Read", "Edit"]`.
+  - **`background: true` frontmatter loading:** Loaded cleanly in `system:init` and passed `plugin validate --strict`; explicit `tools: [Read, Grep]` resolved `["Read", "Grep"]`, and default-tools `background: true` resolved the same 23-tool default pool as foreground at `system:init`.
+- **Deferred to manual pre-ship check (pending authenticated Claude API session / API quota):**
+  1. Live parent→`Task` delegation turns invoking `ro-yaml-list`, `ctrl-editable`, `allowlist-only`, and `parity-probe-plugin:ro-plugin` under parent modes `default`, `acceptEdits`, `bypassPermissions`, and `auto` to confirm `Task` dispatch enforces the same tool pool observed at `--agent` `system:init`.
+  2. Live parent→`Task` invocation of a `background: true` subagent in a configuration that would otherwise wait, to confirm non-blocking wait behavior and record whether `Task`-dispatched background execution trims interactive tools from the child tool pool.
+
+- **Sign-off:** `human_signoff: PENDING — requires drmozg approval`.

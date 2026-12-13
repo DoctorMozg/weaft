@@ -6,6 +6,10 @@ rust-version.workspace = true
 license = "AGPL-3.0-only"
 repository.workspace = true
 description = "Host capability registry shared by weaft and weaft-lint."
+readme = "README.md"
+homepage = "https://github.com/doctormozg/weaft"
+keywords = [ "ai", "coding-agent", "llm", "config", "lint" ]
+categories = [ "development-tools", "config" ]
 
 [lints]
 workspace = true

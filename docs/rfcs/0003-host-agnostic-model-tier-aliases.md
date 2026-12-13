@@ -30,7 +30,7 @@ weaft compiles a single source skill or subagent to multiple host targets. The r
 |---|---|---|
 | `claude-code` | Emitted (via `TargetOverride("model")` in `capability.rs:253`) | Emitted (via `TopLevel("model")` in `capability.rs:276`) |
 | `cursor` | **Dropped** — `CURSOR_SKILL_FIELDS` has no `model` rule | Emitted (via `TopLevel("model")` in `capability.rs:380`) |
-| `opencode` | Emitted (inherits `CLAUDE_SKILL_FIELDS`) | Emitted (inherits `CLAUDE_SUBAGENT_FIELDS`) |
+| `opencode` | Emitted (inherits `CLAUDE_SKILL_FIELDS`) | Emitted (inherits `CLAUDE_SUBAGENT_FIELDS` — *superseded by [ADR-0008](../decisions/0008-host-wire-format-fidelity.md), which forked `OPENCODE_SUBAGENT_FIELDS` emitting `mode: subagent`, `description`, and `model`*) |
 | `codex` | Emitted (inherits `CLAUDE_SKILL_FIELDS`) | **Dropped** (`CODEX_SUBAGENT_FIELDS` at `capability.rs:492` has no `model` rule) |
 | `agents-md` | **Dropped** — merged-markdown cell with no frontmatter | **Not supported** — subagents skipped entirely |
 | `antigravity` | **Dropped** — all cells `Drop` (UNRESEARCHED target) | **Dropped** |

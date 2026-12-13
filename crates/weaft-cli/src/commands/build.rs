@@ -22,7 +22,7 @@ use weaft_hosts::rules;
 use weaft_hosts::sourcemap::{
     SourceEntry, SourceMap, SourceMapFile, VERSION, fnv1a64_hex, sidecar_path,
 };
-use weaft_targets::{Target, target_by_id};
+use weaft_targets::{Target, target_for_host};
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -174,7 +174,12 @@ pub(crate) fn select_targets(
     explicit: Option<&str>,
 ) -> miette::Result<Vec<&'static dyn Target>> {
     if let Some(id) = explicit {
-        let t = target_by_id(id).ok_or_else(|| WeftError::unknown_target(id))?;
+        let t = project
+            .info
+            .targets
+            .host(id)
+            .and_then(target_for_host)
+            .ok_or_else(|| WeftError::unknown_target(id))?;
         return Ok(vec![t]);
     }
     if let Some(unknown) = project
@@ -196,14 +201,14 @@ pub(crate) fn select_targets(
 pub(crate) fn project_targets(project: &Project) -> Vec<&'static dyn Target> {
     lint::project_hosts(project)
         .into_iter()
-        .filter_map(|h| target_by_id(h.id))
+        .filter_map(target_for_host)
         .collect()
 }
 
 /// The bytes build writes and the sources that contributed to those bytes.
 pub(crate) struct MergedFile {
     pub(crate) contents: Vec<u8>,
-    sources: Vec<SourceEntry>,
+    pub(crate) sources: Vec<SourceEntry>,
 }
 
 /// The merge stage — deterministic concatenation + hard-byte enforcement.
@@ -366,16 +371,23 @@ fn copy_assets(
     merged: &mut BTreeMap<PathBuf, MergedFile>,
 ) -> miette::Result<usize> {
     let mut count = 0;
-    for asset in assets {
-        if !filter.includes(asset.plugin.as_deref()) {
-            continue;
-        }
+    for (path, asset) in selected_assets(assets, filter) {
         let bytes = fs::read_bytes(&asset.source)?;
         write_file(target_dir, &asset.dest, &bytes)?;
-        merged.remove(&PathBuf::from(normalize_separators(&asset.dest)));
+        merged.remove(Path::new(&path));
         count += 1;
     }
     Ok(count)
+}
+
+pub(crate) fn selected_assets<'a>(
+    assets: &'a [AssetCopy],
+    filter: &'a PluginFilter,
+) -> impl Iterator<Item = (String, &'a AssetCopy)> {
+    assets
+        .iter()
+        .filter(|asset| filter.includes(asset.plugin.as_deref()))
+        .map(|asset| (normalize_separators(&asset.dest), asset))
 }
 
 /// `merge_and_check`: deterministic merge + hard-byte enforcement.

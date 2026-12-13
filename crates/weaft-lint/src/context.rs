@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::config::Config;
-use crate::discovery::{Entry, FileKind};
+use crate::discovery::{Discovery, Entry, FileKind};
+use crate::embedded::AssetEvidence;
 use crate::emitted;
 use crate::finding::Finding;
 use crate::frontmatter::Frontmatter;
@@ -43,8 +44,10 @@ pub struct CheckedFile {
     pub rel: String,
     /// Absolute installed path, including a symlink's own name.
     pub abs: PathBuf,
-    /// Kind reported for this file.
+    /// Kind used for host-specific checks.
     pub kind: FileKind,
+    /// Stable JSON inventory label, including explicit legacy prompts.
+    pub reported_kind: FileKind,
     /// Discovery entry, absent for an explicitly named prompt.
     pub entry: Option<&'static Entry>,
     /// UTF-8 input supplied to the rule engine.
@@ -63,6 +66,12 @@ pub struct Context {
     pub hosts: BTreeSet<&'static str>,
     /// Selected profile IDs.
     pub profiles: BTreeSet<&'static str>,
+    pub(crate) discovery: Discovery,
+    pub(crate) virtual_paths: BTreeSet<String>,
+    pub(crate) virtual_assets: Option<BTreeMap<String, AssetEvidence>>,
+    pub(crate) skipped: Vec<(String, &'static str)>,
+    pub(crate) compiler_marketplace: Option<String>,
+    pub(crate) compiler_plugins: BTreeMap<String, Option<bool>>,
     /// Checked files in report order.
     pub files: Vec<CheckedFile>,
     /// I/O failures that need the Codex chain's candidate and budget decisions.
@@ -78,8 +87,16 @@ pub struct Context {
 impl Context {
     /// Whether the selected host reads this installed file.
     pub fn host_reads(&self, host: &str, file: &CheckedFile) -> bool {
-        self.hosts.contains(host) && file.entry.is_some_and(|entry| entry_reads(host, entry))
+        self.hosts.contains(host)
+            && file
+                .entry
+                .is_some_and(|entry| entry_reads_path(host, entry, &file.rel))
     }
+}
+
+pub(crate) fn entry_reads_path(host: &str, entry: &Entry, rel: &str) -> bool {
+    entry_reads(host, entry)
+        && !(host == "pi" && entry.kind == FileKind::AntigravityAgent && rel.ends_with(".chain.md"))
 }
 
 /// A primary and an additional documented reader both need independent read errors.

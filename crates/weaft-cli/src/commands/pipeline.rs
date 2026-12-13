@@ -21,7 +21,7 @@ use weaft_hosts::capability::HostCapabilities;
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::{self, Rule};
 use weaft_hosts::sourcemap::SourceEntry;
-use weaft_targets::{ArtifactEmission, InlineArtifact, Target, serialize};
+use weaft_targets::{ArtifactEmission, InlineArtifact, Target};
 
 /// An emitted spec with its optional source (None for generated manifests/indexes, alignment A10)
 /// and the budget assigned to its output path.
@@ -80,7 +80,7 @@ pub(crate) struct CompileOutput {
 /// - `resolve` decides the disposition. A `Drop` raises one warning naming the artifact and the
 ///   host (the matrix-driven drop that replaces v1's hardcoded backend skips) and emits no file.
 /// - `Native`/`Fold` flow through `render` (core, with the unit's [`RenderCtx`] and parameters) →
-///   `map_fields` (core, with the host's transform set) → `serialize::frame` (targets) →
+///   `map_fields` (core, with the host's transform set) → `Target::frame_artifact` (targets) →
 ///   `Target::emit_artifact` (targets, path from the matrix layout). Each emitted file is tagged
 ///   with its cell's budget + host id for the byte check.
 ///
@@ -216,6 +216,7 @@ fn compile_unit(
             }
             continue;
         }
+        target.validate_artifact(artifact)?;
         let resolved_params = match &params {
             Some(p) => p,
             None => params.insert(unit_params(unit, input.overrides)?),
@@ -252,7 +253,7 @@ impl TargetAcc {
             return Ok(());
         }
 
-        let framed = serialize::frame(resolved.cell.format, &mapped, &body);
+        let framed = target.frame_artifact(resolved, mapped, &body);
         let file = target.emit_artifact(resolved, &artifact.frontmatter.name, framed);
         if resolved.placement == Placement::Package {
             if let Some(plugin) = resolved.plugin {

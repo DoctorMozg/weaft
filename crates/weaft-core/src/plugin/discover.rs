@@ -5,8 +5,8 @@ use super::{Collection, Marketplace, Plugin, PluginManifest};
 use crate::diag::{Diagnostic, WeftError};
 use crate::ir::ProjectInfo;
 use crate::parse::{
-    load_artifacts_with_shadowed, parse_yaml, plugin_singletons, read, subdirectories, yaml_label,
-    yaml_span,
+    ArtifactObserver, load_artifacts_with_shadowed, parse_yaml, plugin_singletons, read,
+    subdirectories, yaml_label, yaml_span,
 };
 use serde_yaml_ng::Value;
 use std::path::{Component, Path, PathBuf};
@@ -100,6 +100,7 @@ fn skipped_dir(root: &Path, dir: &Path, symlink: bool) -> Option<Diagnostic> {
 pub(crate) fn load_collection(
     root: &Path,
     info: &ProjectInfo,
+    observe: &mut ArtifactObserver<'_>,
 ) -> Result<(Collection, Vec<Diagnostic>), WeftError> {
     let raw = info.plugins_dir.as_ref().unwrap_or(&Value::Null);
     let plugins_dir = resolve_plugins_dir(root, raw)?;
@@ -139,7 +140,12 @@ pub(crate) fn load_collection(
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
         validate_plugin_name(&name)?;
-        plugins.push(load_plugin(name, dir, info, &canonical_root)?);
+        plugins.push(load_plugin(
+            (name, dir),
+            info,
+            (canonical_root.as_path(), marketplace.as_ref()),
+            observe,
+        )?);
     }
     if plugins.is_empty() {
         return Err(WeftError::PluginsDir {
@@ -215,16 +221,16 @@ pub(crate) fn is_plugin_dir(dir: &Path) -> bool {
 /// Load one plugin: its `plugin.yaml`, its effective info, its file-backed artifacts and its
 /// `McpServer` singleton.
 fn load_plugin(
-    name: String,
-    dir: PathBuf,
+    (name, dir): (String, PathBuf),
     project: &ProjectInfo,
-    canonical_root: &Path,
+    (canonical_root, marketplace): (&Path, Option<&Marketplace>),
+    observe: &mut ArtifactObserver<'_>,
 ) -> Result<Plugin, WeftError> {
     check_plugin_symlinks(&name, &dir, canonical_root)?;
-    let manifest = read_manifest(&name, &dir)?;
+    let manifest = read_manifest(&name, &dir, marketplace.map(|market| market.name.as_str()))?;
     let info = effective_info(project, &name, &manifest)?;
     let (mut artifacts, shadowed) =
-        load_artifacts_with_shadowed(&dir, Some((&name, canonical_root)))?;
+        load_artifacts_with_shadowed(&dir, Some((&name, canonical_root)), observe)?;
     // Plan decision 17: a manifest-only kind (reachable through a `kind:` override) belongs in
     // weaft.yaml, never in a plugin's Markdown.
     if let Some(artifact) = artifacts
@@ -256,7 +262,11 @@ fn load_plugin(
 }
 
 /// Parse `plugin.yaml`; an absent or empty file means all defaults.
-fn read_manifest(plugin: &str, dir: &Path) -> Result<PluginManifest, WeftError> {
+fn read_manifest(
+    plugin: &str,
+    dir: &Path,
+    home_marketplace: Option<&str>,
+) -> Result<PluginManifest, WeftError> {
     let path = dir.join("plugin.yaml");
     if !path.is_file() {
         return Ok(PluginManifest::default());
@@ -266,12 +276,35 @@ fn read_manifest(plugin: &str, dir: &Path) -> Result<PluginManifest, WeftError> 
     if matches!(parse_yaml::<Value>(text), Ok(Value::Null)) {
         return Ok(PluginManifest::default());
     }
-    parse_yaml(text).map_err(|e| WeftError::PluginManifest {
+    let manifest: PluginManifest = parse_yaml(text).map_err(|e| WeftError::PluginManifest {
         plugin: plugin.to_owned(),
         label: yaml_label(&e),
         span: yaml_span(&e, text),
         src: text.to_owned(),
-    })
+    })?;
+    let mut identities = std::collections::BTreeSet::new();
+    for reference in &manifest.dependencies {
+        let (name, marketplace) = reference
+            .split_once('@')
+            .map_or((reference.as_str(), None), |(name, marketplace)| {
+                (name, Some(marketplace))
+            });
+        if !is_kebab_name(name) || marketplace.is_some_and(|market| !is_kebab_name(market)) {
+            return Err(WeftError::PluginConfig {
+                plugin: plugin.to_owned(),
+                message: format!(
+                    "invalid dependency `{reference}`: expected a kebab-case name or name@marketplace"
+                ),
+            });
+        }
+        if !identities.insert((name, marketplace.or(home_marketplace))) {
+            return Err(WeftError::PluginConfig {
+                plugin: plugin.to_owned(),
+                message: format!("duplicate dependency `{reference}`"),
+            });
+        }
+    }
+    Ok(manifest)
 }
 
 /// Refuse a path inside a plugin that cannot be resolved inside `canonical_root`.

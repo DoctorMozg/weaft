@@ -1,5 +1,7 @@
 //! YAML frontmatter and file-relative source locations.
 
+use std::cell::OnceCell;
+
 use serde_yaml_ng::{Mapping, Value};
 
 /// The contents and parse result of a leading YAML block.
@@ -12,6 +14,7 @@ pub struct Frontmatter {
     pub mapping: Option<Mapping>,
     /// YAML parse failure, if any.
     pub error: Option<ParseError>,
+    duplicates: OnceCell<Vec<DuplicateKey>>,
 }
 
 /// YAML diagnostic with coordinates relative to the containing file.
@@ -134,6 +137,7 @@ fn parse_block(source: &str, raw: &str) -> Frontmatter {
         raw: raw.to_owned(),
         mapping,
         error,
+        duplicates: OnceCell::new(),
     }
 }
 
@@ -226,4 +230,215 @@ mod flow_key_regression {
         assert_eq!(shorthand.key_line("name"), Some(5));
         assert_eq!(shorthand.key_line("other"), Some(6));
     }
+}
+
+/// A repeated YAML mapping key with its mapping path and repeated occurrence.
+pub(crate) struct DuplicateKey {
+    pub path: String,
+    pub line: Option<usize>,
+    pub column: Option<usize>,
+}
+
+struct KeyOccurrence {
+    address: Vec<usize>,
+    path: String,
+    key: Value,
+    repeated: bool,
+}
+
+/// Keep mapping keys in encounter order even when the host YAML value decoder rejects them.
+struct KeyReader<'a> {
+    keys: &'a mut Vec<KeyOccurrence>,
+    address: Vec<usize>,
+    path: String,
+}
+
+impl<'de> serde::de::DeserializeSeed<'de> for KeyReader<'_> {
+    type Value = ();
+
+    fn deserialize<D: serde::Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'de> serde::de::Visitor<'de> for KeyReader<'_> {
+    type Value = ();
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("a YAML value")
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        let mut seen = std::collections::HashSet::new();
+        let mut index = 0;
+        while let Some(key) = map.next_key::<Value>()? {
+            let mut address = self.address.clone();
+            address.push(index);
+            index += 1;
+            let path = mapping_key_path(&self.path, &key);
+            self.keys.push(KeyOccurrence {
+                address: address.clone(),
+                path: path.clone(),
+                repeated: !seen.insert(key.clone()),
+                key,
+            });
+            map.next_value_seed(KeyReader {
+                keys: self.keys,
+                address,
+                path,
+            })?;
+        }
+        Ok(())
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+        for index in 0.. {
+            let mut address = self.address.clone();
+            address.push(index);
+            let path = format!("{}[{index}]", self.path);
+            if seq
+                .next_element_seed(KeyReader {
+                    keys: self.keys,
+                    address,
+                    path,
+                })?
+                .is_none()
+            {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn visit_enum<A: serde::de::EnumAccess<'de>>(self, data: A) -> Result<(), A::Error> {
+        use serde::de::VariantAccess as _;
+        let (_, variant) = data.variant::<serde::de::IgnoredAny>()?;
+        variant.newtype_variant_seed(self)
+    }
+
+    fn visit_unit<E: serde::de::Error>(self) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<(), E> {
+        Ok(())
+    }
+}
+
+fn mapping_key_path(parent: &str, key: &Value) -> String {
+    let name = match key {
+        Value::String(value) => value.clone(),
+        Value::Bool(value) => value.to_string(),
+        Value::Number(value) => value.to_string(),
+        Value::Null => "null".to_owned(),
+        _ => "[complex key]".to_owned(),
+    };
+    if parent.is_empty() {
+        name
+    } else {
+        format!("{parent}.{name}")
+    }
+}
+
+fn read_keys(raw: &str) -> Result<Vec<KeyOccurrence>, serde_yaml_ng::Error> {
+    use serde::de::DeserializeSeed as _;
+
+    let mut keys = Vec::new();
+    KeyReader {
+        keys: &mut keys,
+        address: Vec::new(),
+        path: String::new(),
+    }
+    .deserialize(serde_yaml_ng::Deserializer::from_str(raw))?;
+    Ok(keys)
+}
+
+impl Frontmatter {
+    /// Locate actual duplicate YAML keys without treating quoted or block-scalar text as syntax.
+    pub(crate) fn duplicate_keys(&self) -> &[DuplicateKey] {
+        self.duplicates.get_or_init(|| self.find_duplicate_keys())
+    }
+
+    fn find_duplicate_keys(&self) -> Vec<DuplicateKey> {
+        if self.error.is_none() {
+            return Vec::new();
+        }
+        let Ok(keys) = read_keys(&self.raw) else {
+            return Vec::new();
+        };
+        let mut marker = "__weaft_lint_duplicate_location__".to_owned();
+        while self.raw.contains(&marker) {
+            marker.push('_');
+        }
+        let mut reported = std::collections::HashSet::new();
+        keys.into_iter()
+            .filter(|key| key.repeated)
+            .filter_map(|key| {
+                let location = self.repeated_key_location(&key, &marker);
+                if location.is_some_and(|location| !reported.insert(location)) {
+                    return None;
+                }
+                Some(DuplicateKey {
+                    path: key.path,
+                    line: location.map(|(line, _)| line),
+                    column: location.map(|(_, column)| column),
+                })
+            })
+            .collect()
+    }
+
+    fn repeated_key_location(&self, key: &KeyOccurrence, marker: &str) -> Option<(usize, usize)> {
+        let replacement = format!("\"{marker}\"");
+        let mut offset = 0;
+        for (index, line) in self.raw.split_inclusive('\n').enumerate() {
+            let line_offset = offset;
+            offset += line.len();
+            let text = line.trim_end_matches(['\r', '\n']);
+            let starts = std::iter::once(0).chain(
+                text.match_indices(['{', ',', '-', '?'])
+                    .map(|(separator, _)| separator + 1),
+            );
+            for start in starts {
+                let tail = text[start..].trim_start_matches([' ', '\t']);
+                let Some(token) = duplicate_key_token(tail, &key.key) else {
+                    continue;
+                };
+                let column = text.len() - tail.len();
+                let start = line_offset + column;
+                let mut source = self.raw.clone();
+                source.replace_range(start..start + token.len(), &replacement);
+                if read_keys(&source).is_ok_and(|keys| {
+                    keys.iter().any(|candidate| {
+                        candidate.address == key.address && candidate.key.as_str() == Some(marker)
+                    })
+                }) {
+                    return Some((self.start_line + index, text[..column].chars().count() + 1));
+                }
+            }
+        }
+        None
+    }
+}
+
+fn duplicate_key_token<'a>(tail: &'a str, key: &Value) -> Option<&'a str> {
+    if let Some(text) = key.as_str() {
+        return key_token(tail, text);
+    }
+    tail.match_indices([':', ',', '}', '#'])
+        .map(|(index, _)| index)
+        .chain(std::iter::once(tail.len()))
+        .map(|end| tail[..end].trim_end_matches([' ', '\t']))
+        .filter(|token| !token.is_empty())
+        .find(|token| serde_yaml_ng::from_str::<Value>(token).is_ok_and(|parsed| &parsed == key))
 }

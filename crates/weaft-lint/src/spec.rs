@@ -8,6 +8,7 @@ pub enum Basis {
     Hard,
     Recommendation,
     Heuristic,
+    Convention,
 }
 
 /// Files and optional config for a standalone lint run.

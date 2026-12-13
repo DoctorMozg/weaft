@@ -357,12 +357,13 @@ fn lint_quickstart_warns_only() {
             "duplicate {id} warnings:\n{stderr}"
         );
     }
+    assert_quickstart_embedded_warnings(&stderr);
     assert_eq!(
         stderr
             .lines()
             .filter(|line| line.starts_with("warning["))
             .count(),
-        8,
+        11,
         "{stderr}"
     );
     assert!(!stderr.contains("WLC005"), "{stderr}");
@@ -372,10 +373,33 @@ fn lint_quickstart_warns_only() {
     // Undeclared config kinds must not appear: no synthetic artifact, no warning.
     for kind in ["plugin", "hook", "ignore", "command"] {
         assert!(
-            !stderr.contains(kind),
+            !stderr
+                .lines()
+                .filter_map(|line| line.strip_prefix("warning[WLC001 dropped]: "))
+                .any(|message| message.split_whitespace().next() == Some(kind)),
             "no warning may mention the undeclared `{kind}` kind; got stderr:\n{stderr}",
         );
     }
+}
+
+fn assert_quickstart_embedded_warnings(stderr: &str) {
+    let broad_grants: Vec<_> = stderr
+        .lines()
+        .filter(|line| line.starts_with("warning[WLC014 unscoped-bash-grant]:"))
+        .collect();
+    assert_eq!(broad_grants.len(), 2, "{stderr}");
+    for artifact in ["code-reviewer", "safe-deleter"] {
+        assert!(
+            broad_grants.iter().any(|line| line.contains(artifact)),
+            "{stderr}"
+        );
+    }
+    assert!(
+        stderr.lines().any(|line| {
+            line.starts_with("warning[WLS008 invalid-enum-value]:") && line.contains("safe-deleter")
+        }),
+        "{stderr}"
+    );
 }
 
 /// The quickstart's MCP entries aggregate into one artifact, and Claude Code drops none.
@@ -440,41 +464,35 @@ fn lint_init_starter_warns_only_for_cursor_tools() {
     );
 }
 
-// --- A build targeting only antigravity emits nothing but drop-warnings ---
-//
-// antigravity is the conservative sixth host: every kind cell is `Drop` (RFD-0001
-// §C-OPEN-QUESTIONS), so a build targeting only antigravity writes ZERO files and raises exactly
-// one drop-warning per *declared* artifact (not per kind), with no errors: a Drop is honest
-// under-claiming, not a failure, so the build exits 0.
-
-/// Build a temp project declaring exactly one skill and one subagent, both supported by `host`.
-/// Returns the project root. The two declared artifacts are what the antigravity build must turn
-/// into exactly two drop-warnings (one per artifact) — a self-contained fixture independent of the
-/// quickstart's evolving artifact set.
+/// Declare both a native skill and a subagent for a single host.
 fn project_with_skill_and_subagent(tag: &str, host: &str) -> PathBuf {
-    let root = tmp_dir(tag);
-    std::fs::create_dir_all(root.join("skills")).unwrap();
+    let root = project_with_one_skill(tag, host);
     std::fs::create_dir_all(root.join("agents")).unwrap();
     std::fs::write(
-        root.join("weaft.yaml"),
-        format!("name: {tag}\nversion: 0.1.0\ntargets:\n  supported:\n    - {host}\n"),
-    )
-    .unwrap();
-    std::fs::write(
-        root.join("skills/cleaner.md"),
-        "---\nname: cleaner\ndescription: a demo skill.\n---\nClean things up.\n",
-    )
-    .unwrap();
-    std::fs::write(
         root.join("agents/reviewer.md"),
-        "---\nname: reviewer\ndescription: a demo subagent.\n---\nReview the diff.\n",
+        "---\nname: reviewer\ndescription: A demo subagent.\n---\nReview the diff.\n",
     )
     .unwrap();
     root
 }
 
-/// Count the files written under an output directory tree (recursively). A antigravity build must
-/// leave this at zero — every artifact drops, so no file is emitted.
+/// Declare two kinds outside the Antigravity target's project support.
+fn project_with_antigravity_drops(tag: &str) -> PathBuf {
+    let root = tmp_dir(tag);
+    std::fs::create_dir_all(root.join("commands")).unwrap();
+    std::fs::write(
+        root.join("weaft.yaml"),
+        "name: drops\nversion: 0.1.0\ntargets: {supported: [antigravity]}\nsettings: {}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("commands/cleanup.md"),
+        "---\nname: cleanup\ndescription: Cleans things up.\n---\nClean up.\n",
+    )
+    .unwrap();
+    root
+}
+
 fn count_files(dir: &std::path::Path) -> usize {
     fn walk(dir: &std::path::Path, count: &mut usize) {
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -495,10 +513,8 @@ fn count_files(dir: &std::path::Path) -> usize {
 }
 
 #[test]
-fn build_antigravity_only_emits_zero_files() {
-    // A build targeting only antigravity (all kind cells Drop) must succeed (warnings, no errors)
-    // and write NO files — honest under-claiming, not a broken emit.
-    let root = project_with_skill_and_subagent("antigravity-zero-files", "antigravity");
+fn build_antigravity_with_only_unsupported_kinds_emits_zero_files() {
+    let root = project_with_antigravity_drops("antigravity-zero-files");
     let out = root.join("dist");
 
     weaft()
@@ -512,7 +528,7 @@ fn build_antigravity_only_emits_zero_files() {
     assert_eq!(
         count_files(&out),
         0,
-        "a antigravity build must emit zero files (every kind cell is Drop)",
+        "a project containing only dropped kinds must emit zero files",
     );
 
     drop(std::fs::remove_dir_all(&root));
@@ -520,11 +536,7 @@ fn build_antigravity_only_emits_zero_files() {
 
 #[test]
 fn build_antigravity_only_warns_once_per_declared_artifact() {
-    // The drop-warnings are scoped per *declared* artifact, not per kind: this project
-    // declares exactly two artifacts (the `cleaner` skill + the `reviewer` subagent), so the build
-    // must emit exactly one drop-warning naming each — two `WLC001 dropped` warnings total,
-    // each naming the artifact, and zero error-level diagnostics.
-    let root = project_with_skill_and_subagent("antigravity-warns-per-artifact", "antigravity");
+    let root = project_with_antigravity_drops("antigravity-warns-per-artifact");
     let out = root.join("dist");
 
     weaft()
@@ -534,11 +546,9 @@ fn build_antigravity_only_warns_once_per_declared_artifact() {
         .arg(&out)
         .assert()
         .success()
-        // One drop-warning per declared artifact, each naming the artifact by name.
-        .stderr(predicate::str::contains("WLC001 dropped"))
-        .stderr(predicate::str::contains("cleaner"))
-        .stderr(predicate::str::contains("reviewer"))
-        // Drops are warnings, never errors — antigravity under-claims honestly, it does not fail.
+        .stderr(predicate::str::contains("WLC001 dropped").count(2))
+        .stderr(predicate::str::contains("cleanup"))
+        .stderr(predicate::str::contains("settings"))
         .stderr(predicate::str::contains("error[").not());
 
     drop(std::fs::remove_dir_all(&root));
@@ -625,7 +635,7 @@ fn init_default_targets_are_registry_derived() {
 }
 
 #[test]
-fn targets_lists_all_six_hosts_with_honesty_footer() {
+fn targets_lists_all_hosts_with_honesty_footer() {
     // The `targets` table must list every registered host id and keep the honesty footer verbatim
     // (C-BUDGET-HONESTY: budgets are weaft heuristics; token counts are approximate).
     let mut cmd = weaft();
@@ -637,6 +647,7 @@ fn targets_lists_all_six_hosts_with_honesty_footer() {
         "opencode",
         "codex",
         "antigravity",
+        "pi",
     ]
     .into_iter()
     .fold(assert, |a, id| a.stdout(predicate::str::contains(id)));
@@ -650,7 +661,7 @@ fn targets_lists_all_six_hosts_with_honesty_footer() {
 
 #[test]
 fn targets_surfaces_per_kind_disposition() {
-    // Several kind cells are `Drop` (agents-md subagents, all of antigravity, cursor config kinds),
+    // Several kind cells are `Drop` (agents-md subagents and Cursor config kinds),
     // so a disposition-aware table must surface "drop" somewhere.
     weaft()
         .arg("targets")
@@ -673,18 +684,16 @@ fn tokens_preserves_honesty_and_reports_a_supported_skill_budget() {
 }
 
 #[test]
-fn tokens_omits_a_skill_whose_host_skill_cell_drops() {
-    // A skill targeting only antigravity (Skill cell `Drop`) is never emitted, so reporting a budget
-    // for it would be dishonest.
-    let root = project_with_one_skill("tokens-antigravity-drop", "antigravity");
+fn tokens_omits_a_subagent_on_base_pi() {
+    let root = project_with_skill_and_subagent("tokens-pi-drop", "pi");
 
     weaft()
         .args(["tokens", "--manifest-path"])
         .arg(&root)
         .assert()
         .success()
-        // The skill is never emitted (Skill cell drops on antigravity) → no budget line for it.
-        .stdout(predicate::str::contains("cleaner").not())
+        .stdout(predicate::str::contains("cleaner"))
+        .stdout(predicate::str::contains("reviewer").not())
         // Honesty disclaimer is preserved regardless of which artifacts report.
         .stdout(predicate::str::contains("approximat"));
 
@@ -928,7 +937,7 @@ fn strict_fixture_rule_ids(root: &std::path::Path, strict: bool) -> Vec<&'static
             assert_eq!(name, rule.name());
             assert_eq!(
                 severity,
-                if strict && rule.escalates() {
+                if strict && rule.owner() == weaft_hosts::rules::Owner::Weaft && rule.escalates() {
                     "error"
                 } else {
                     "warning"
@@ -1195,8 +1204,8 @@ fn lint_config_budget_levels_and_non_configurable_conflicts() {
             "{rules: {WLX: off}}",
             false,
             false,
+            "error[WLX001",
             "warning[WLF004",
-            "error[WLX002",
         ),
     ] {
         let root = strict_lint_project_at("lint-config-budgets");
@@ -1217,23 +1226,23 @@ fn lint_config_budget_levels_and_non_configurable_conflicts() {
         if config.contains("WLX:") {
             assert!(stderr.contains("error[WLX001"), "{stderr}");
             assert!(stderr.contains("warning[WLX002"), "{stderr}");
-            assert_eq!(stderr.matches("warning[WLF004").count(), 1, "{stderr}");
+            assert!(!stderr.contains("warning[WLF004"), "{stderr}");
         }
         std::fs::remove_dir_all(root).unwrap();
     }
 }
 
-/// A host that drops every kind makes suppression observable for each kind independently.
+/// Collection-scope drops make suppression observable for each declared kind.
 fn lint_config_drop_fixture(tag: &str) -> PathBuf {
     let root = tmp_dir(tag);
-    std::fs::create_dir_all(root.join("skills")).unwrap();
-    std::fs::create_dir_all(root.join("agents")).unwrap();
+    std::fs::create_dir_all(root.join("plugins/demo/skills")).unwrap();
+    std::fs::create_dir_all(root.join("plugins/demo/agents")).unwrap();
     std::fs::write(
         root.join("weaft.yaml"),
-        "name: drops\nversion: 0.1.0\ntargets: {supported: [antigravity]}\nsettings: {}\nparameters: {unused: {type: string, default: value}}\n",
+        "name: drops\nversion: 0.1.0\ntargets: {supported: [antigravity]}\nplugins_dir: plugins\nsettings: {}\nparameters: {unused: {type: string, default: value}}\n",
     )
     .unwrap();
-    for path in ["skills/x.md", "agents/x.md"] {
+    for path in ["plugins/demo/skills/x.md", "plugins/demo/agents/x.md"] {
         std::fs::write(
             root.join(path),
             "---\nname: x\ndescription: Example.\n---\nBody.\n",
@@ -1439,9 +1448,9 @@ fn lint_config_duplicate_yaml_keys_are_only_an_error_for_lint() {
 #[test]
 fn lint_config_bare_allowance_requires_one_declaration() {
     let root = lint_config_drop_fixture("lint-config-duplicate-artifact");
-    let source = root.join("agents/x.md");
-    std::fs::copy(source, root.join("agents/second.md")).unwrap();
-    std::fs::remove_dir_all(root.join("skills")).unwrap();
+    let source = root.join("plugins/demo/agents/x.md");
+    std::fs::copy(source, root.join("plugins/demo/agents/second.md")).unwrap();
+    std::fs::remove_dir_all(root.join("plugins/demo/skills")).unwrap();
     add_lint_config(&root, "{allow: {WLC001: [x]}}");
 
     let stderr = lint_with_config(&root, false, false);
@@ -1451,7 +1460,11 @@ fn lint_config_bare_allowance_requires_one_declaration() {
     );
     assert!(stderr.contains("error[WLX001"), "{stderr}");
     assert_eq!(
-        stderr.matches("warning[WLC001 dropped]: subagent").count(),
+        stderr
+            .lines()
+            .filter(|line| line.starts_with("warning[WLC001 dropped]")
+                && line.contains("subagent `x` targets"))
+            .count(),
         2,
         "{stderr}"
     );

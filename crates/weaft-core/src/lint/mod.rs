@@ -27,6 +27,18 @@ pub fn run(
     strict: bool,
     include: &dyn Fn(Option<&str>) -> bool,
 ) -> Vec<Diagnostic> {
+    let mut out = collect(project, strict, include);
+    apply_config(project, &mut out);
+    out.retain(|d| include(d.plugin.as_deref()));
+    out
+}
+
+/// Collect core findings before selector overrides are applied.
+pub fn collect(
+    project: &Project,
+    strict: bool,
+    include: &dyn Fn(Option<&str>) -> bool,
+) -> Vec<Diagnostic> {
     let mut out = project.warnings.clone();
     out.extend(plugin::check(project));
     out.extend(required::check(project));
@@ -44,9 +56,18 @@ pub fn run(
             }
         }
     }
-    config::apply(project, &mut out);
     out.retain(|d| include(d.plugin.as_deref()));
     out
+}
+
+/// Apply configured levels and report config validation findings.
+pub fn apply_config(project: &Project, findings: &mut Vec<Diagnostic>) {
+    config::apply(project, findings);
+}
+
+/// Profiles selected in the compiler manifest.
+pub fn profiles(project: &Project) -> Vec<&'static str> {
+    config::profiles(project)
 }
 
 /// Apply manifest `lint.rules` / `lint.allow` overrides to findings emitted outside [`run`]
@@ -64,12 +85,15 @@ pub fn project_hosts(project: &Project) -> Vec<&'static HostCapabilities> {
 /// The hosts one `ProjectInfo` targets; an empty `supported` list means every known host.
 pub fn info_hosts(info: &ProjectInfo) -> Vec<&'static HostCapabilities> {
     if info.targets.supported.is_empty() {
-        capability::all().to_vec()
+        capability::all()
+            .iter()
+            .filter_map(|host| info.targets.host(host.id))
+            .collect()
     } else {
         info.targets
             .supported
             .iter()
-            .filter_map(|id| capability::by_id(id))
+            .filter_map(|id| info.targets.host(id))
             .collect()
     }
 }
@@ -113,7 +137,9 @@ enum FieldPosition {
 
 /// Constants and transforms supply their own values, even when their keys match.
 fn authored_position(rule: &FieldRule) -> Option<FieldPosition> {
-    if rule.transform || rule.emitted.is_none() {
+    if rule.emitted.is_none()
+        || (rule.transform && rule.canonical != FieldSource::TopLevel("tools"))
+    {
         return None;
     }
 
@@ -130,6 +156,8 @@ fn authored_position(rule: &FieldRule) -> Option<FieldPosition> {
 fn known_fields(kind: ArtifactKind) -> BTreeSet<&'static str> {
     capability::all()
         .iter()
+        .copied()
+        .chain([&capability::PI_SUBAGENTS])
         .flat_map(|host| host.kinds.get(kind).field_map.0)
         .filter(|rule| authored_position(rule).is_some())
         .map(|rule| rule.canonical.key())

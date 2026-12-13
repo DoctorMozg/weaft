@@ -7,7 +7,7 @@
 //! Per-artifact reporting is gated on the **placement resolver**: a line is printed
 //! only when `resolved.writes_file()` is true, i.e. only for artifacts the host
 //! actually emits. Reporting a budget for a file that is never produced would be dishonest, so a
-//! skill targeting a host whose Skill cell drops (e.g. antigravity) is omitted. The budget unit is
+//! artifact targeting a dropped cell is omitted. The budget unit is
 //! taken from the resolved cell, so byte budgets are labeled distinctly from token budgets.
 
 use super::build::{select_targets, validate_flat_params};
@@ -73,6 +73,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
                 if !resolved.writes_file() {
                     continue;
                 }
+                target.validate_artifact(artifact)?;
                 let resolved_params = match &params {
                     Some(p) => p,
                     None => params.insert(unit_params(unit, &overrides)?),
@@ -89,7 +90,9 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
         println!();
     }
 
-    println!("note: counts are tokenizer approximations; budgets are weaft heuristics.");
+    println!(
+        "note: token counts are tokenizer approximations and token budgets are weaft heuristics. Byte counts measure rendered bodies."
+    );
     Ok(ExitCode::SUCCESS)
 }
 

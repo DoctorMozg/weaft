@@ -168,10 +168,15 @@ pub fn check(ctx: &Context, out: &mut Vec<Finding>) {
         return;
     }
     for file in &ctx.files {
-        if !matches!(
-            file.kind,
-            FileKind::ClaudeSkill | FileKind::OpencodeSkill | FileKind::AgentSkill
-        ) {
+        if file.reported_kind == FileKind::Prompt
+            || !matches!(
+                file.kind,
+                FileKind::ClaudeSkill
+                    | FileKind::OpencodeSkill
+                    | FileKind::AgentSkill
+                    | FileKind::PiSkill
+            )
+        {
             continue;
         }
         let frontmatter = file.frontmatter.as_ref();

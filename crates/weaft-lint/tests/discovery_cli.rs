@@ -281,7 +281,7 @@ fn version_prints_package_version() {
         .arg("--version")
         .assert()
         .success()
-        .stdout("weaft-lint 0.1.0\n");
+        .stdout(concat!("weaft-lint ", env!("CARGO_PKG_VERSION"), "\n"));
 }
 
 #[cfg(unix)]

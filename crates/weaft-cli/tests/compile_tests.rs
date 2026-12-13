@@ -2,7 +2,7 @@
 //! two targets must differ *meaningfully* (the launch demo and the subagent demo).
 //!
 //! These helpers drive the generic v2 pipeline directly — find the kind-tagged
-//! artifact, then `resolve → render → map_fields → serialize::frame → emit_artifact` — exactly
+//! artifact, then `resolve → render → map_fields → frame_artifact → emit_artifact` — exactly
 //! as the build driver does. The `.snap` files are the byte oracle: the v2 path must reproduce
 //! the v1 bytes they pin.
 
@@ -14,7 +14,7 @@ use weaft_core::parse;
 use weaft_core::pipeline::map::map_fields;
 use weaft_core::pipeline::resolve::{Scope, resolve};
 use weaft_hosts::kind::ArtifactKind;
-use weaft_targets::{serialize, target_by_id};
+use weaft_targets::target_by_id;
 
 fn example_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/quickstart")
@@ -43,7 +43,7 @@ fn find_artifact<'a>(
 }
 
 /// Drive the generic pipeline for one artifact on one target and return the emitted file's text.
-/// Mirrors the build driver: resolve → render → `map_fields` → `serialize::frame` →
+/// Mirrors the build driver: resolve → render → `map_fields` → `frame_artifact` →
 /// `emit_artifact`.
 fn compile_artifact(target_id: &str, kind: ArtifactKind, name: &str) -> String {
     let project = project();
@@ -63,7 +63,7 @@ fn compile_artifact(target_id: &str, kind: ArtifactKind, name: &str) -> String {
     };
     let body = compile::render(artifact, &ctx).unwrap();
     let mapped = map_fields(&resolved, artifact, target.field_transforms());
-    let framed = serialize::frame(resolved.cell.format, &mapped, &body);
+    let framed = target.frame_artifact(&resolved, mapped, &body);
     let file = target.emit_artifact(&resolved, &artifact.frontmatter.name, framed);
     String::from_utf8(file.contents).unwrap()
 }

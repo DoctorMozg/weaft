@@ -5,8 +5,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What weaft is
 
 weaft is a **capability-aware compiler** for coding-agent configuration. One source
-*project* compiles to host-specific files for six hosts: `claude-code`, `cursor`,
-`agents-md`, `opencode`, `codex` and `antigravity`. It handles nine artifact kinds:
+*project* compiles to host-specific files for seven hosts: `claude-code`, `cursor`,
+`agents-md`, `opencode`, `codex`, `antigravity`, and `pi`. It handles nine artifact kinds:
 instructions, skills, subagents, commands, MCP servers, settings, plugins, hooks and ignore
 files. The compiler branches on a **(host × kind) capability matrix**, so one source
 produces *meaningfully different* output per target (different instructions, different
@@ -62,9 +62,8 @@ source and rerender; never edit a `.gif` or lockup `.svg` by hand:
 
 ## Architecture
 
-The compiler spans four crates with the dependency direction **cli → targets → core → hosts**.
-Both CLI and targets also depend directly on hosts. The standalone linter adds
-**weaft-lint → hosts**. A compile follows the seven-stage
+The workspace has **cli → targets → core → hosts** and **cli → weaft-lint → hosts**.
+Both CLI and targets also depend directly on hosts. A compile follows the seven-stage
 pipeline from ADR-0001:
 
 ```
@@ -76,7 +75,7 @@ parse → resolve → render → map → serialize → emit → merge
 matrix as data.
 
 - **`weaft-hosts`**: the host registry and shared types. Every other crate depends on it.
-  It has its own version (0.1.0) and is AGPL-3.0-only with the commercial option.
+  It has its own version (0.2.0) and is AGPL-3.0-only with the commercial option.
   - `capability.rs` is **the load-bearing artifact**: one `HostCapabilities` const per host,
     registered in `by_id`/`all`. Each host carries host-wide flags plus a `kinds` table with
     one `KindCapabilities` cell per kind: `disposition` (`Native` / `Fold { into }` /
@@ -128,9 +127,9 @@ matrix as data.
   survives asset copying. For a merged `AGENTS.md`, the entry lists all contributing
   sources in section order and includes the emitted bytes' FNV-1a hash so a reader can
   check whether the map still matches the file.
-- **`weaft-lint`** is a standalone binary for host-native files on disk. Its sole internal
-  dependency is `weaft-hosts`, pinned to `=0.1.0`. `hosts.rs` is the only module that
-  imports the shared crate directly.
+- **`weaft-lint`** has a standalone binary for host-native files and a library used by
+  `weaft lint` on in-memory compiler output. Its sole internal dependency is `weaft-hosts`,
+  pinned to `=0.2.0`. `hosts.rs` is the only module that imports the shared crate directly.
 
 ### Extending
 
@@ -140,7 +139,8 @@ matrix as data.
   host emits manifests or marketplace indexes) in `weaft-targets` and register it at the same
   position in `target_by_id`/`all_targets` (`tests/registry_consistency.rs` fails on order drift).
   Update the linter's discovery table in `crates/weaft-lint/src/discovery.rs` and its
-  selectable host list in `crates/weaft-lint/src/hosts.rs`.
+  selectable host list in `crates/weaft-lint/src/hosts.rs`. Cover new layouts in
+  native, emitted, and embedded lint where the host supports them.
 - **Host format detail**: prefer data (a `field_map` entry or a layout template). Use a
   per-host `FieldTransformSet` only for value rewrites, and `post_emit` only when files
   must change after emission (ADR-0002 escape-hatch tiers).

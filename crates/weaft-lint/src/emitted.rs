@@ -1,13 +1,14 @@
 //! Discover files by the compiler's root-relative output layout.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use crate::config::path_prefix_matches;
-use crate::context::{CheckedFile, entry_reads};
-use crate::discovery::{Entry, FileKind, TABLE};
-use crate::hosts::{ArtifactKind, SerFormat, emitted_layouts};
+use crate::context::CheckedFile;
+use crate::discovery::{Discovered, Discovery, is_evidence};
+use crate::hosts::emitted_project_kind;
 use crate::run::ToolError;
 use crate::walk::{self, FileFailure};
 
@@ -30,14 +31,64 @@ pub fn collect(root: &Path, host: &str, exclude: &[String]) -> Result<Collection
         inventory: walk::Collection {
             files: Vec::new(),
             failures: Vec::new(),
+            skipped: Vec::new(),
+            discovery: Discovery::default(),
         },
         scope: Scope::default(),
     };
+    let files = collect_paths(root, exclude, &mut scan.scope)?;
+    let mut evidence: BTreeMap<_, _> = files
+        .keys()
+        .filter(|path| path.to_str().is_some())
+        .filter_map(|path| {
+            let rel = walk::slash_path(path);
+            if !is_evidence(&rel) {
+                return None;
+            }
+            walk::read_evidence(root, &root.join(path)).map(|read| (rel, read))
+        })
+        .collect();
+    scan.inventory.discovery = Discovery::new(
+        evidence
+            .iter()
+            .map(|(path, text)| (path.as_str(), text.as_deref().ok())),
+        Some(host),
+    );
+    scan.inventory.discovery.record_symlinks(
+        files
+            .iter()
+            .filter(|(path, link)| **link && path.to_str().is_some())
+            .map(|(path, _)| walk::slash_path(path))
+            .collect(),
+    );
+    for (path, link) in files {
+        let Some((rel, found)) = scan.classify_input(root, host, &path)? else {
+            continue;
+        };
+        let abs = root.join(&path);
+        if link && !scan.inspect_link(root, &abs, &rel, &found) {
+            continue;
+        }
+        let read = evidence
+            .remove(&rel)
+            .unwrap_or_else(|| fs::read_to_string(&abs));
+        scan.read_file(abs, rel, &found, read)?;
+    }
+    scan.scope.skipped.sort_unstable();
+    Ok(scan)
+}
+
+fn collect_paths(
+    root: &Path,
+    exclude: &[String],
+    scope: &mut Scope,
+) -> Result<BTreeMap<PathBuf, bool>, ToolError> {
+    let mut files = BTreeMap::new();
     let mut pending = vec![root.to_owned()];
     while let Some(directory) = pending.pop() {
         let relative = walk::relative_path(root, &directory)?;
         if !relative.starts_with("plugins") {
-            scan.scope.directories.push(directory.clone());
+            scope.directories.push(directory.clone());
         }
         let children = fs::read_dir(&directory)
             .map_err(|error| ToolError::io("open directory", &directory, &error))?;
@@ -57,12 +108,11 @@ pub fn collect(root: &Path, host: &str, exclude: &[String]) -> Result<Collection
             if kind.is_dir() && child.file_name() != ".git" {
                 pending.push(path);
             } else if kind.is_file() || kind.is_symlink() {
-                scan.add_file(path, &relative, host, kind.is_symlink())?;
+                files.insert(relative, kind.is_symlink());
             }
         }
     }
-    scan.scope.skipped.sort_unstable();
-    Ok(scan)
+    Ok(files)
 }
 
 /// A directory prefix excludes the emitted files below it.
@@ -76,73 +126,101 @@ fn excluded(relative: &Path, directory: bool, exclude: &[String]) -> bool {
         .any(|pattern| path_prefix_matches(&prefix, pattern))
 }
 
+fn unsupported_reason(host: &str, rel: &str) -> Option<&'static str> {
+    if let Some(Err(reason)) = emitted_project_kind(host, rel) {
+        return Some(reason);
+    }
+    rel.strip_prefix("plugins/")
+        .is_some_and(|path| path.contains('/'))
+        .then_some("unrecognized plugin collection file")
+}
+
 impl Collection {
-    /// Resolve regular file links without changing their installed or reported names.
-    fn add_file(
+    fn classify_input(
         &mut self,
-        abs: PathBuf,
-        relative: &Path,
+        root: &Path,
         host: &str,
-        link: bool,
-    ) -> Result<(), ToolError> {
-        let rel = walk::slash_path(relative);
-        let Some(classification) = classify(host, &rel) else {
-            return Ok(());
-        };
-        if relative.to_str().is_none() {
-            return Err(ToolError::new(format!(
-                "file path {} is not valid UTF-8",
-                abs.display()
-            )));
-        }
-        let kind = match classification {
-            Ok(kind) => kind,
-            Err(reason) => {
-                self.scope.skipped.push((rel, reason));
-                return Ok(());
-            },
-        };
-        let entry = TABLE
-            .iter()
-            .find(|entry| entry.kind == kind && entry_reads(host, entry));
-        if link {
-            match fs::metadata(&abs) {
-                Ok(metadata) if metadata.is_file() => {},
-                Ok(_) => return Ok(()),
-                Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
-                Err(error) => {
-                    let error = ToolError::io("inspect file link", &abs, &error);
-                    self.inventory.failures.push(FileFailure {
-                        abs,
-                        rel,
-                        entry,
-                        regular: false,
-                        error,
-                    });
-                    return Ok(());
-                },
+        path: &Path,
+    ) -> Result<Option<(String, Discovered)>, ToolError> {
+        let rel = walk::slash_path(path);
+        let found = self.inventory.discovery.classify(&rel);
+        let unsupported = found
+            .is_none()
+            .then(|| unsupported_reason(host, &rel))
+            .flatten();
+        if path.to_str().is_none() {
+            if found.as_ref().is_some_and(|found| found.automatic) {
+                self.scope
+                    .skipped
+                    .push((rel, "file path is not valid UTF-8"));
+                return Ok(None);
+            }
+            if found.is_some() || unsupported.is_some() {
+                return Err(ToolError::new(format!(
+                    "file path {} is not valid UTF-8",
+                    root.join(path).display()
+                )));
             }
         }
-        self.read_file(abs, rel, kind, entry)
+        if let Some(reason) = unsupported {
+            self.scope.skipped.push((rel, reason));
+            return Ok(None);
+        }
+        Ok(found.map(|found| (rel, found)))
     }
 
-    /// Defer read errors to the same host-specific handling as native files.
+    /// Resolve links without changing their installed or reported names.
+    fn inspect_link(&mut self, root: &Path, abs: &Path, rel: &str, found: &Discovered) -> bool {
+        let regular = if found.automatic {
+            walk::contained_regular_file(root, abs)
+        } else {
+            fs::metadata(abs).map(|metadata| metadata.is_file())
+        };
+        match regular {
+            Ok(regular) => regular,
+            Err(error) if found.automatic => {
+                self.scope
+                    .skipped
+                    .push((rel.to_owned(), walk::skipped_read_reason(&error)));
+                false
+            },
+            Err(error) if error.kind() == ErrorKind::NotFound => false,
+            Err(error) => {
+                self.inventory.failures.push(FileFailure {
+                    abs: abs.to_owned(),
+                    rel: rel.to_owned(),
+                    entry: Some(found.entry),
+                    regular: false,
+                    error: ToolError::io("inspect file link", abs, &error),
+                });
+                false
+            },
+        }
+    }
+
+    /// Newly discovered files report read failures in the inventory.
     fn read_file(
         &mut self,
         abs: PathBuf,
         rel: String,
-        kind: FileKind,
-        entry: Option<&'static Entry>,
+        found: &Discovered,
+        read: io::Result<String>,
     ) -> Result<(), ToolError> {
-        match fs::read_to_string(&abs) {
+        match read {
             Ok(contents) => self.inventory.files.push(CheckedFile {
                 abs,
                 rel,
-                kind,
-                entry,
+                kind: found.entry.kind,
+                reported_kind: found.entry.kind,
+                entry: Some(found.entry),
                 contents,
                 frontmatter: None,
             }),
+            Err(error) if found.automatic => {
+                self.scope
+                    .skipped
+                    .push((rel, walk::skipped_read_reason(&error)));
+            },
             Err(error) => {
                 let diagnostic = ToolError::io("read file", &abs, &error);
                 if error.kind() == ErrorKind::InvalidData {
@@ -151,7 +229,7 @@ impl Collection {
                 self.inventory.failures.push(FileFailure {
                     abs,
                     rel,
-                    entry,
+                    entry: Some(found.entry),
                     regular: true,
                     error: diagnostic,
                 });
@@ -159,65 +237,4 @@ impl Collection {
         }
         Ok(())
     }
-}
-
-/// Read only output paths from the matrix. The instruction cell comes before folded skills.
-fn classify(host: &str, rel: &str) -> Option<Result<FileKind, &'static str>> {
-    if rel
-        .strip_prefix("plugins/")
-        .is_some_and(|path| path.contains('/'))
-    {
-        return Some(Err("plugin collection files are not checked"));
-    }
-    emitted_layouts(host).find_map(|layout| {
-        matches_path(layout.path_template, rel)
-            .then(|| classify_format(host, layout.kind, layout.format))
-            .flatten()
-    })
-}
-
-/// A placeholder can replace a whole component or the name within an extension.
-fn matches_path(template: &str, path: &str) -> bool {
-    let mut segments = path.split('/');
-    template.split('/').all(|pattern| {
-        segments.next().is_some_and(|segment| {
-            pattern
-                .split_once("{name}")
-                .map_or(segment == pattern, |(prefix, suffix)| {
-                    segment
-                        .strip_prefix(prefix)
-                        .and_then(|name| name.strip_suffix(suffix))
-                        .is_some_and(|name| !name.is_empty())
-                })
-        })
-    }) && segments.next().is_none()
-}
-
-/// Map formats to the existing rules for the host's installed file kind.
-fn classify_format(
-    host: &str,
-    kind: ArtifactKind,
-    format: SerFormat,
-) -> Option<Result<FileKind, &'static str>> {
-    use ArtifactKind::{Instruction, Skill, Subagent};
-    use FileKind::{
-        AgentSkill, AgentsMd, ClaudeMemory, ClaudeSkill, ClaudeSubagent, CursorAgent, CursorRule,
-        OpencodeAgent, OpencodeSkill,
-    };
-    use SerFormat::{Json, Mdc, PlainMarkdown, Toml, YamlFrontmatterMarkdown};
-
-    Some(Ok(match (host, kind, format) {
-        (_, _, Toml) => return Some(Err("TOML agent lint is unsupported")),
-        (_, _, Json) => return Some(Err("JSON configuration lint is unsupported")),
-        ("claude-code", Instruction, PlainMarkdown) => ClaudeMemory,
-        ("agents-md" | "codex", Instruction, PlainMarkdown) => AgentsMd,
-        ("claude-code", Skill, YamlFrontmatterMarkdown) => ClaudeSkill,
-        ("codex", Skill, YamlFrontmatterMarkdown) => AgentSkill,
-        ("opencode", Skill, YamlFrontmatterMarkdown) => OpencodeSkill,
-        ("cursor", Skill, Mdc) => CursorRule,
-        ("claude-code", Subagent, YamlFrontmatterMarkdown) => ClaudeSubagent,
-        ("cursor", Subagent, YamlFrontmatterMarkdown) => CursorAgent,
-        ("opencode", Subagent, YamlFrontmatterMarkdown) => OpencodeAgent,
-        _ => return None,
-    }))
 }

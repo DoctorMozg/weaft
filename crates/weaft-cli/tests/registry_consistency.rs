@@ -137,7 +137,7 @@ fn package_hosts_override_package_files() {
         }
     }
 
-    for id in ["agents-md", "antigravity"] {
+    for id in ["agents-md", "antigravity", "pi"] {
         let backend = target_by_id(id).unwrap();
         let files = backend
             .package_files(std::slice::from_ref(&pkg), None)

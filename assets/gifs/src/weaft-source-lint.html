@@ -41,11 +41,12 @@
     <span class="num" id="n1" style="top:192px"></span>
 
     <div class="g-box out is-fail abs" id="out" style="top:300px">
-      <div class="ln">error[WLB001 token-budget]: 7304/6000 tokens (122%) — over the cursor budget (safe-deleter → cursor)</div>
+      <div class="ln">error[WLB001 token-budget]: 7100/6000 tokens (118%) — over the cursor budget (safe-deleter → cursor)</div>
       <div class="ln">  help: trim the body or move detail into assets/ (Claude) or fragments</div>
+      <div class="ln">warning[WLC014 unscoped-bash-grant]: `Bash` grants a broad Bash command scope</div>
     </div>
 
-    <div class="g-verdict abs" id="verdict" style="left:0;top:560px">1 error: exit 1, CI fails</div>
+    <div class="g-verdict abs" id="verdict" style="left:0;top:560px">1 error, 3 warnings · exit 1</div>
     <span class="g-text abs" id="note" style="left:0;top:660px">Budgets are weaft heuristics, not host limits; counts approximate.</span>
   </div>
 </div>
@@ -57,8 +58,8 @@ const $ = (id) => document.getElementById(id);
 // Track width stands for 125% of each host's budget, so the budget line sits at 80% of it.
 const TRACK = 720;
 const ROWS = [
-  { bar: "b0", num: "n0", used: 7293, budget: 8000, t0: 4.0 },
-  { bar: "b1", num: "n1", used: 7304, budget: 6000, t0: 5.6 },
+  { bar: "b0", num: "n0", used: 7089, budget: 8000, t0: 4.0 },
+  { bar: "b1", num: "n1", used: 7100, budget: 6000, t0: 5.6 },
 ];
 G.start({
   cmd: "weaft lint --strict --manifest-path big-skill",

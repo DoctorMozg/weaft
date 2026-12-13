@@ -118,8 +118,8 @@ mod tests {
     use std::path::{Component, Path};
 
     #[test]
-    fn plugin_scope_cells_match_adr_0013_item_3() {
-        let expected_packages: [(&str, Option<PackageSpec>); 6] = [
+    fn package_specs_match_adr_0013() {
+        let expected_packages: [(&str, Option<PackageSpec>); 7] = [
             (
                 "claude-code",
                 Some(PackageSpec::new(
@@ -144,6 +144,7 @@ mod tests {
                 )),
             ),
             ("antigravity", None),
+            ("pi", None),
         ];
 
         assert_eq!(capability::all().len(), expected_packages.len());
@@ -151,7 +152,10 @@ mod tests {
             let host = capability::by_id(id).unwrap_or_else(|| panic!("missing host {id}"));
             assert_eq!(host.package, pkg, "{id} package spec mismatch");
         }
+    }
 
+    #[test]
+    fn plugin_scope_cells_match_adr_0013_and_0019() {
         let expected_cell = |host_id: &str, kind: ArtifactKind| -> PluginCell {
             use ArtifactKind as K;
             match (host_id, kind) {
@@ -170,7 +174,11 @@ mod tests {
             }
         };
 
-        for host in capability::all() {
+        for host in capability::all()
+            .iter()
+            .copied()
+            .chain([&capability::PI_SUBAGENTS])
+        {
             for kind in ArtifactKind::all() {
                 let actual = host.kinds.get(*kind).plugin;
                 let expected = expected_cell(host.id, *kind);

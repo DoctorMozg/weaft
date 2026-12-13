@@ -155,8 +155,10 @@ pub enum SkillLayout {
     AgentsMd,
     /// `.opencode/skills/<name>/SKILL.md`.
     OpencodeSkill,
-    /// `.agents/skills/<name>/SKILL.md` (Agent Skills standard; read by Codex).
+    /// Shared `.agents/skills/<name>/SKILL.md` layout.
     CodexSkill,
+    /// `.pi/skills/<name>/SKILL.md`.
+    PiSkill,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -170,6 +172,10 @@ pub enum AgentLayout {
     OpencodeAgents,
     /// `.codex/agents/<name>.toml` (TOML document, not markdown).
     CodexAgents,
+    /// `.agents/agents/<name>.md`.
+    AntigravityAgents,
+    /// `.pi/agents/<name>.md` with pi-subagents enabled.
+    PiAgents,
     /// Host has no subagent concept.
     None,
 }
@@ -666,17 +672,143 @@ const fn codex_kinds() -> KindCapabilitiesTable {
     ])
 }
 
-// antigravity is the conservative sixth host. It is UNRESEARCHED: until its real layout,
-// frontmatter dialect, and per-kind support are validated, RFD-0001 §C-OPEN-QUESTIONS mandates
-// the safest possible matrix so weaft never over-claims — every one of the nine kind cells is
-// `Drop` (no file is ever emitted; a build targeting only antigravity raises a drop-warning per
-// declared artifact and writes nothing). Promoting any cell to `Native`/`Fold` is a deliberate,
-// reviewable edit gated on research, not a default. Validation date: pending (no source yet).
+const HOST_NAME: FieldRule = FieldRule {
+    canonical: FieldSource::TopLevel("name"),
+    emitted: Some("name"),
+    transform: false,
+};
+const HOST_DESCRIPTION: FieldRule = FieldRule {
+    canonical: FieldSource::TopLevel("description"),
+    emitted: Some("description"),
+    transform: false,
+};
+const PORTABLE_SKILL_FIELDS: &[FieldRule] = &[HOST_NAME, HOST_DESCRIPTION];
+
+const ANTIGRAVITY_RULE_FIELDS: &[FieldRule] = &[FieldRule {
+    canonical: FieldSource::Const {
+        field: "trigger",
+        value: "always_on",
+    },
+    emitted: Some("trigger"),
+    transform: false,
+}];
+const ANTIGRAVITY_AGENT_FIELDS: &[FieldRule] = &[
+    HOST_NAME,
+    HOST_DESCRIPTION,
+    FieldRule {
+        canonical: FieldSource::Const {
+            field: "subagent",
+            value: "true",
+        },
+        emitted: Some("subagent"),
+        transform: true,
+    },
+    FieldRule {
+        canonical: FieldSource::Const {
+            field: "mainAgent",
+            value: "false",
+        },
+        emitted: Some("mainAgent"),
+        transform: true,
+    },
+];
+
+const PI_AGENT_FIELDS: &[FieldRule] = &[
+    HOST_NAME,
+    HOST_DESCRIPTION,
+    FieldRule {
+        canonical: FieldSource::TopLevel("tools"),
+        emitted: Some("tools"),
+        transform: true,
+    },
+    FieldRule {
+        canonical: FieldSource::Const {
+            field: "extensions",
+            value: "",
+        },
+        emitted: Some("extensions"),
+        transform: true,
+    },
+    FieldRule {
+        canonical: FieldSource::Const {
+            field: "subagentOnlyExtensions",
+            value: "",
+        },
+        emitted: Some("subagentOnlyExtensions"),
+        transform: true,
+    },
+];
+
+const fn project_yaml(
+    kind: ArtifactKind,
+    path_template: &'static str,
+    fields: &'static [FieldRule],
+) -> KindCapabilities {
+    KindCapabilities {
+        kind,
+        disposition: Disposition::Native,
+        layout: Layout {
+            path_template,
+            merge: false,
+        },
+        format: SerFormat::YamlFrontmatterMarkdown,
+        frontmatter_dialect: Some(FrontmatterDialect::YamlDashes),
+        field_map: FieldMap(fields),
+        ..drop_cell(kind)
+    }
+}
+
 const fn antigravity_kinds() -> KindCapabilitiesTable {
     KindCapabilitiesTable([
+        KindCapabilities {
+            budget: Some(Budget {
+                limit: 24_000,
+                unit: BudgetUnit::Bytes,
+                severity: BudgetSeverity::Hard,
+                source: "https://antigravity.google/docs/rules/#size-limits-and-token-budgets",
+            }),
+            ..project_yaml(
+                ArtifactKind::Instruction,
+                ".agents/rules/{name}.md",
+                ANTIGRAVITY_RULE_FIELDS,
+            )
+        },
+        project_yaml(
+            ArtifactKind::Skill,
+            ".agents/skills/{name}/SKILL.md",
+            PORTABLE_SKILL_FIELDS,
+        ),
+        project_yaml(
+            ArtifactKind::Subagent,
+            ".agents/agents/{name}.md",
+            ANTIGRAVITY_AGENT_FIELDS,
+        ),
+        drop_cell(ArtifactKind::Command),
+        drop_cell(ArtifactKind::McpServer),
+        drop_cell(ArtifactKind::Settings),
+        drop_cell(ArtifactKind::Plugin),
+        drop_cell(ArtifactKind::Hook),
+        drop_cell(ArtifactKind::Ignore),
+    ])
+}
+
+const fn pi_kinds(subagents: bool) -> KindCapabilitiesTable {
+    KindCapabilitiesTable([
         drop_cell(ArtifactKind::Instruction),
-        drop_cell(ArtifactKind::Skill),
-        drop_cell(ArtifactKind::Subagent),
+        project_yaml(
+            ArtifactKind::Skill,
+            ".pi/skills/{name}/SKILL.md",
+            PORTABLE_SKILL_FIELDS,
+        ),
+        if subagents {
+            project_yaml(
+                ArtifactKind::Subagent,
+                ".pi/agents/{name}.md",
+                PI_AGENT_FIELDS,
+            )
+        } else {
+            drop_cell(ArtifactKind::Subagent)
+        },
         drop_cell(ArtifactKind::Command),
         drop_cell(ArtifactKind::McpServer),
         drop_cell(ArtifactKind::Settings),
@@ -844,19 +976,43 @@ pub const CODEX: HostCapabilities = HostCapabilities {
     )),
 };
 
-/// The conservative sixth host. UNRESEARCHED — every host-wide flag is set to its safest value
-/// (all features off, no ask primitive, no budget) to match the all-`Drop` kind table in
-/// `antigravity_kinds`. RFD-0001 §C-OPEN-QUESTIONS: weaft must under-claim a host it has not
-/// validated rather than emit something that may be wrong. Each field flips from this default
-/// only when a real Antigravity source is consulted (validation date: pending).
+/// Antigravity workspace customizations (ADR 0019).
 pub const ANTIGRAVITY: HostCapabilities = HostCapabilities {
     id: "antigravity",
     display_name: "Antigravity",
     init_default: false,
     supports_tool_allowlist: false,
     supports_per_skill_model: false,
-    supports_assets: false,
-    supports_slash_commands: false,
+    supports_assets: true,
+    supports_slash_commands: true,
+    supports_mcp: false,
+    supports_subagents: true,
+    subagent_tool: Some("invoke_subagent"),
+    agent_layout: AgentLayout::AntigravityAgents,
+    agent_supports_tools: false,
+    agent_supports_readonly: false,
+    permission_model: PermissionModel::Explicit,
+    ask_user_syntax: "Ask the user explicitly before any destructive action.",
+    ask_user_support: AskUserSupport::None,
+    ask_user_primitive: None,
+    ask_user_in_subagents: false,
+    max_skill_tokens: None,
+    tokenizer: Tokenizer::GeminiApprox,
+    skill_layout: SkillLayout::CodexSkill,
+    frontmatter_dialect: FrontmatterDialect::YamlDashes,
+    kinds: antigravity_kinds(),
+    package: None,
+};
+
+/// Pi's built-in project skill layout (ADR 0019).
+pub const PI: HostCapabilities = HostCapabilities {
+    id: "pi",
+    display_name: "Pi",
+    init_default: false,
+    supports_tool_allowlist: false,
+    supports_per_skill_model: false,
+    supports_assets: true,
+    supports_slash_commands: true,
     supports_mcp: false,
     supports_subagents: false,
     subagent_tool: None,
@@ -869,12 +1025,24 @@ pub const ANTIGRAVITY: HostCapabilities = HostCapabilities {
     ask_user_primitive: None,
     ask_user_in_subagents: false,
     max_skill_tokens: None,
-    // Antigravity defaults to Gemini models, so token budgets (none today) would count with this approx.
-    tokenizer: Tokenizer::GeminiApprox,
-    skill_layout: SkillLayout::AgentsMd,
-    frontmatter_dialect: FrontmatterDialect::None,
-    kinds: antigravity_kinds(),
+    tokenizer: Tokenizer::Cl100kBase,
+    skill_layout: SkillLayout::PiSkill,
+    frontmatter_dialect: FrontmatterDialect::YamlDashes,
+    kinds: pi_kinds(false),
     package: None,
+};
+
+/// Manifest value for the pinned unscoped nicobailon/pi-subagents extension.
+pub const PI_SUBAGENTS_VERSION: &str = "pi-subagents-0.90.0";
+
+/// The opt-in Pi capability view, with the same public target ID as base Pi.
+pub const PI_SUBAGENTS: HostCapabilities = HostCapabilities {
+    supports_subagents: true,
+    subagent_tool: Some("subagent"),
+    agent_layout: AgentLayout::PiAgents,
+    agent_supports_tools: true,
+    kinds: pi_kinds(true),
+    ..PI
 };
 
 /// Look up a host by its stable id.
@@ -886,6 +1054,7 @@ pub fn by_id(id: &str) -> Option<&'static HostCapabilities> {
         "opencode" => Some(&OPENCODE),
         "codex" => Some(&CODEX),
         "antigravity" => Some(&ANTIGRAVITY),
+        "pi" => Some(&PI),
         _ => None,
     }
 }
@@ -899,6 +1068,7 @@ pub fn all() -> &'static [&'static HostCapabilities] {
         &OPENCODE,
         &CODEX,
         &ANTIGRAVITY,
+        &PI,
     ]
 }
 
@@ -1605,8 +1775,7 @@ mod v2_matrix_tests {
 /// registry-derived helpers `known_ids()` / `init_default_ids()` that replace the hardcoded id
 /// literals in `diag.rs` and `lint/targets.rs`.
 ///
-/// `known_ids` lists all six hosts including `antigravity`; the `init_default` set is unaffected
-/// because antigravity is not an init default.
+/// `known_ids` lists all registered hosts. Antigravity and Pi are outside the init defaults.
 #[cfg(test)]
 mod v2_registry_tests {
     use super::*;
@@ -1623,28 +1792,19 @@ mod v2_registry_tests {
     }
 
     #[test]
-    fn known_ids_contains_the_six_current_hosts() {
+    fn known_ids_contains_the_seven_current_hosts() {
         // The registry-derived id list that backs the `UnknownTarget` help and lint help strings.
-        // antigravity is a registry host, so it must appear here too.
-        let ids = known_ids_helper_known();
-        for expected in [
-            "claude-code",
-            "cursor",
-            "agents-md",
-            "opencode",
-            "codex",
-            "antigravity",
-        ] {
-            assert!(
-                ids.contains(&expected),
-                "known_ids() must contain {expected:?}; got {ids:?}",
-            );
-        }
-        // Pin the count too: exactly the six current hosts, no accidental extras.
         assert_eq!(
-            ids.len(),
-            6,
-            "known_ids() must list exactly the six current hosts; got {ids:?}",
+            known_ids_helper_known(),
+            [
+                "claude-code",
+                "cursor",
+                "agents-md",
+                "opencode",
+                "codex",
+                "antigravity",
+                "pi"
+            ]
         );
     }
 
@@ -1663,13 +1823,14 @@ mod v2_registry_tests {
     #[test]
     fn init_default_flag_matches_expectation_per_host() {
         // The data flag on each const: claude-code + cursor are the CLI init defaults (true);
-        // agents-md / opencode / codex are not scaffolded by default (false).
-        let expected: [(&str, bool); 5] = [
+        let expected = [
             ("claude-code", true),
             ("cursor", true),
             ("agents-md", false),
             ("opencode", false),
             ("codex", false),
+            ("antigravity", false),
+            ("pi", false),
         ];
         for (id, want) in expected {
             let host = by_id(id).unwrap_or_else(|| panic!("host {id} must exist"));
@@ -1707,19 +1868,9 @@ mod v2_registry_tests {
     }
 }
 
-/// The sixth host `antigravity`, defined with the most conservative disposition.
-///
-/// RFD-0001 §C-OPEN-QUESTIONS mandates that, until antigravity is researched, **every**
-/// capability defaults to the safest value so weaft never over-claims support: all nine kind
-/// cells `Drop`, no budgets, `init_default: false`, and the `GeminiApprox` tokenizer. These
-/// tests pin that conservative `ANTIGRAVITY` const, driven through the runtime registry
-/// ([`by_id`] / [`all`]).
-///
-/// Note: the `unknown_id_is_none` test asserts `by_id("gemini")` stays `None`: Gemini is a model
-/// family, not a host id.
 #[cfg(test)]
-mod antigravity_tests {
-    use super::{Disposition, Tokenizer, all, by_id};
+mod workspace_host_tests {
+    use super::{BudgetSeverity, BudgetUnit, Disposition, PI_SUBAGENTS, Tokenizer, all, by_id};
     use crate::kind::ArtifactKind;
 
     #[test]
@@ -1736,8 +1887,6 @@ mod antigravity_tests {
 
     #[test]
     fn antigravity_is_not_an_init_default() {
-        // antigravity is not scaffolded by `weaft init` (only claude-code + cursor are). Its
-        // `init_default` flag must be false (the conservative default for a new, unresearched host).
         let host = by_id("antigravity").expect("antigravity host must exist");
         assert!(
             !host.init_default,
@@ -1758,40 +1907,74 @@ mod antigravity_tests {
     }
 
     #[test]
-    fn every_antigravity_kind_cell_is_drop() {
-        // The C-OPEN-QUESTIONS conservative default in full: antigravity cannot be claimed to
-        // represent ANY kind until researched, so every one of the nine kind cells must be `Drop`
-        // (no Native, no Fold). Looping over `ArtifactKind::all()` proves all nine, not just a
-        // sampled few, so a future "promote one kind to Native" change is a deliberate, visible edit.
+    fn antigravity_compiles_only_confirmed_workspace_kinds() {
+        use ArtifactKind::{Instruction, Skill, Subagent};
+
         let host = by_id("antigravity").expect("antigravity host must exist");
         for kind in ArtifactKind::all() {
             let cell = host.kinds.get(*kind);
-            assert_eq!(
-                cell.disposition,
-                Disposition::Drop,
-                "antigravity {kind:?} cell must be Drop (conservative default until researched)",
-            );
-            assert!(
-                cell.budget.is_none(),
-                "antigravity {kind:?} cell must carry no budget (nothing is emitted, so nothing is budgeted)",
-            );
+            let expected = match kind {
+                Instruction => Some(".agents/rules/{name}.md"),
+                Skill => Some(".agents/skills/{name}/SKILL.md"),
+                Subagent => Some(".agents/agents/{name}.md"),
+                _ => None,
+            };
+            if let Some(path) = expected {
+                assert_eq!(cell.disposition, Disposition::Native, "{kind:?}");
+                assert_eq!(cell.layout.path_template, path);
+                assert!(!cell.layout.merge);
+            } else {
+                assert_eq!(cell.disposition, Disposition::Drop, "{kind:?}");
+            }
+            if *kind == Instruction {
+                let budget = cell.budget.expect("Antigravity's documented rule limit");
+                assert_eq!(budget.limit, 24_000);
+                assert_eq!(budget.unit, BudgetUnit::Bytes);
+                assert_eq!(budget.severity, BudgetSeverity::Hard);
+            } else {
+                assert!(cell.budget.is_none(), "{kind:?}");
+            }
         }
+
+        assert_eq!(host.subagent_tool, Some("invoke_subagent"));
+        assert!(!host.agent_supports_tools);
+        assert!(!host.agent_supports_readonly);
     }
 
     #[test]
-    fn all_slice_includes_antigravity_last() {
-        // The registry slice must include antigravity, appended AFTER the five existing hosts
-        // (the end of `all()` keeps the declared order stable and matches the
-        // targets slice order — ADR-0003). Pin both membership and the trailing position.
-        let ids: Vec<&'static str> = all().iter().map(|h| h.id).collect();
-        assert!(
-            ids.contains(&"antigravity"),
-            "all() must include the antigravity host; got {ids:?}",
-        );
+    fn pi_exposes_a_separate_opt_in_capability_view() {
+        let base = by_id("pi").expect("Pi host must exist");
+        let extension = &PI_SUBAGENTS;
+        assert_eq!(all().last().map(|host| host.id), Some("pi"));
+        assert_eq!(base.id, extension.id);
+        assert!(!base.supports_subagents);
+        assert!(extension.supports_subagents);
+        assert!(extension.agent_supports_tools);
+        assert!(!extension.agent_supports_readonly);
+        assert_eq!(extension.subagent_tool, Some("subagent"));
+        for kind in ArtifactKind::all() {
+            let base_cell = base.kinds.get(*kind);
+            let extension_cell = extension.kinds.get(*kind);
+            let expected = if *kind == ArtifactKind::Skill {
+                Disposition::Native
+            } else {
+                Disposition::Drop
+            };
+            assert_eq!(base_cell.disposition, expected, "{kind:?}");
+            if *kind == ArtifactKind::Subagent {
+                assert_eq!(extension_cell.disposition, Disposition::Native);
+                assert_eq!(extension_cell.layout.path_template, ".pi/agents/{name}.md");
+            } else {
+                assert_eq!(
+                    base_cell.disposition, extension_cell.disposition,
+                    "{kind:?}"
+                );
+                assert_eq!(base_cell.layout, extension_cell.layout);
+            }
+        }
         assert_eq!(
-            ids.last().copied(),
-            Some("antigravity"),
-            "antigravity must be the LAST host in all() (appended after the five existing hosts); got {ids:?}",
+            base.kinds.get(ArtifactKind::Skill).layout.path_template,
+            ".pi/skills/{name}/SKILL.md",
         );
     }
 }

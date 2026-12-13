@@ -1,14 +1,14 @@
 //! Check rule contracts against the actual lint pipeline.
 
 use crate::finding::{Finding, Severity};
-use crate::hosts::rules::{Category, WLS004};
+use crate::hosts::rules::{Category, Rule, WLP017, WLS004};
 use crate::rules::catalogue;
 use crate::run::{Options, execute};
 use crate::spec::{Basis, Example};
 use crate::test_tree::Tree;
 
 /// Run one spec example independently from the other fixtures.
-fn run_example(example: &Example, explicit_paths: bool) -> Vec<Finding> {
+fn run_example(example: &Example, rule: &Rule) -> Vec<Finding> {
     let tree = Tree::new();
     tree.git_dir(".");
     for (path, contents) in example.files {
@@ -17,8 +17,12 @@ fn run_example(example: &Example, explicit_paths: bool) -> Vec<Finding> {
     if !example.config.is_empty() {
         tree.file("weaft-lint.toml", example.config);
     }
+    #[cfg(unix)]
+    if rule == &WLP017 {
+        tree.symlink("plugins/sample/references/link.md", "shared/note.md");
+    }
     let options = Options {
-        paths: if explicit_paths {
+        paths: if rule.category() == Category::Prompt {
             example
                 .files
                 .iter()
@@ -51,16 +55,18 @@ fn yaml_parse_spec_has_hard_basis_and_error_default() {
 #[test]
 fn rule_examples_match_their_documented_outcomes() {
     for spec in catalogue() {
-        let explicit_paths = spec.rule.category() == Category::Prompt;
+        if !cfg!(unix) && spec.rule == &WLP017 {
+            continue;
+        }
         assert!(
-            run_example(&spec.pass, explicit_paths)
+            run_example(&spec.pass, spec.rule)
                 .iter()
                 .all(|finding| finding.rule() != spec.rule),
             "{} emitted a finding for its passing example",
             spec.rule,
         );
         assert!(
-            run_example(&spec.fail, explicit_paths)
+            run_example(&spec.fail, spec.rule)
                 .iter()
                 .any(|finding| finding.rule() == spec.rule),
             "{} emitted no finding for its failing example",

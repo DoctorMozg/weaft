@@ -26,6 +26,10 @@ pub fn run() -> miette::Result<ExitCode> {
         "\nbudgets are weaft heuristics; token counts use approximate tokenizers (·tok = token \
          budget, ·byte = hard byte limit)."
     );
+    println!(
+        "Pi shows its base profile. Set targets.pi.subagents: {} in weaft.yaml to enable Pi subagents.",
+        capability::PI_SUBAGENTS_VERSION
+    );
     Ok(ExitCode::SUCCESS)
 }
 

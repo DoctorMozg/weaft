@@ -1,6 +1,6 @@
 //! Load the root configuration and resolve its selectors.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
@@ -19,7 +19,7 @@ const FILE_NAME: &str = "weaft-lint.toml";
 const DOTFILE_NAME: &str = ".weaft-lint.toml";
 const VERSION: u32 = 1;
 pub(crate) const PORTABLE: &str = "portable";
-const KNOWN_PROFILES: &[&str] = &[PORTABLE];
+pub(crate) const AUTHORING: &str = "authoring";
 
 /// Codex settings supplied by the linter or by one project config layer.
 #[derive(Default, Deserialize)]
@@ -96,6 +96,22 @@ pub struct Config {
     pub levels: LevelResolution,
     /// Rule suppressions by root-relative prefix.
     pub ignores: Vec<(String, SetResolution)>,
+    profile_selectors: BTreeSet<String>,
+}
+
+impl Config {
+    pub(crate) fn profile_notices(&self, profiles: &BTreeSet<&str>) -> Vec<Finding> {
+        let active: Vec<_> = profiles.iter().copied().collect();
+        self.profile_selectors
+            .iter()
+            .filter_map(|selector| {
+                let profile = rules::inactive_profile(selector, &active)?;
+                Some(notice(format!(
+                    "Lint selector `{selector}` requires the `{profile}` profile"
+                )))
+            })
+            .collect()
+    }
 }
 
 impl Default for Config {
@@ -108,6 +124,7 @@ impl Default for Config {
             codex: CodexConfig::default(),
             levels: rules::resolve_levels(rules::all(), Owner::WeaftLint, &[], &[]),
             ignores: Vec::new(),
+            profile_selectors: BTreeSet::new(),
         }
     }
 }
@@ -188,12 +205,24 @@ impl ConfigFile {
             .hosts
             .map(|ids| resolve_hosts(&ids, &mut notices))
             .transpose()?;
+        config.profile_selectors.extend(
+            self.rules
+                .keys()
+                .filter(|key| rules::inactive_profile(key, &[]).is_some())
+                .cloned(),
+        );
         config.levels = resolve_levels(self.rules)?;
         record_issues(config.levels.issues(), &mut notices)?;
         for (prefix, selectors) in self.ignore {
             if prefix.is_empty() {
                 return Err(invalid_config("ignore contains an empty path prefix"));
             }
+            config.profile_selectors.extend(
+                selectors
+                    .iter()
+                    .filter(|key| rules::inactive_profile(key, &[]).is_some())
+                    .cloned(),
+            );
             let set = rules::resolve_set(rules::all(), Owner::WeaftLint, &[], &selectors);
             record_issues(set.issues(), &mut notices)?;
             config.ignores.push((prefix, set));
@@ -239,7 +268,7 @@ pub(crate) fn resolve_profiles(
 ) -> Result<Vec<&'static str>, ToolError> {
     ids.iter()
         .map(|id| {
-            KNOWN_PROFILES
+            rules::PROFILES
                 .iter()
                 .copied()
                 .find(|profile| profile == id)

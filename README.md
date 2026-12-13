@@ -31,8 +31,9 @@ host, branching on a capability matrix so every target gets output adapted to wh
 actually do — different instructions and different frontmatter, not a renamed file.
 
 > **Status:** v0.1. Targets include `claude-code`, `cursor`, `agents-md`,
-> `opencode` and `codex`. The CLI also lists `antigravity` as a placeholder
-> that emits no artifacts.
+> `opencode`, `codex`, `antigravity`, and `pi`. Antigravity emits project rules,
+> skills, and unrestricted subagents. Pi emits skills and supports subagents
+> through an explicit manifest opt-in.
 
 ## Why weaft
 
@@ -191,7 +192,7 @@ Claude Code because it can still write.
 `agents-md` has no subagent format, so weaft **skips it with a warning**.
 
 <!-- markdownlint-disable-next-line MD013 -->
-![code-reviewer compiled three ways: a tool allowlist and an editor denylist on Claude Code, a read-only flag on Cursor, and a dropped-kind warning on agents-md](assets/gifs/weaft-subagent.gif)
+![code-reviewer compiled three ways with lint warnings for tool coverage and broad Bash grants](assets/gifs/weaft-subagent.gif)
 
 ## Commands
 
@@ -235,7 +236,7 @@ WLS004 = "error"
 
 `[rules]` accepts `WL`, a rule category, or a rule ID and sets it to `off`, `warn`, or
 `error`. Use `exclude` to skip root-relative path prefixes and `[ignore]` to suppress
-selected rules under those prefixes. `profiles` accepts `[]` or `["portable"]`.
+selected rules under those prefixes. `profiles` can enable `portable`, `authoring`, or both.
 A lone `.weaft-lint.toml` produces a `WLF003` notice and its contents are ignored.
 
 The exit code is `0` when there are no errors, `1` for error findings, and `2` for tool
@@ -293,7 +294,7 @@ per-host package table.
 ![A skill that reads host.permision_model fails weaft build with "undefined value" and exit 1, emitting nothing; after fixing the name the build writes 10 files for 3 targets](assets/gifs/weaft-strict.gif)
 
 <!-- markdownlint-disable-next-line MD013 -->
-![weaft lint --strict: required fields, target ids and unused params pass; safe-deleter uses 7293 of Claude Code's 8000-token budget and 7304 of Cursor's 6000, a warning by default and an error with exit 1 under --strict](assets/gifs/weaft-source-lint.gif)
+![weaft lint --strict: safe-deleter uses 7089 of Claude Code's 8000-token budget and 7100 of Cursor's 6000. The Cursor budget error exits 1 and the broad Bash grant stays a warning.](assets/gifs/weaft-source-lint.gif)
 
 ## Documentation
 

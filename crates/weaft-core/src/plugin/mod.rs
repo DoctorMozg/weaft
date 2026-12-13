@@ -72,6 +72,9 @@ pub struct PluginManifest {
     pub license: Option<String>,
     #[serde(default)]
     pub keywords: Vec<String>,
+    /// Optional Claude runtime dependencies, as names or qualified names.
+    #[serde(default)]
+    pub dependencies: Vec<String>,
 }
 
 /// `targets:` in `plugin.yaml`: a non-empty list narrows the project's hosts.

@@ -355,9 +355,15 @@ fn a_replaced_file_maps_only_to_its_last_writer() {
 }
 
 #[test]
-fn antigravity_sourcemap_build_writes_zero_files() {
+fn a_target_with_only_dropped_artifacts_has_no_sourcemap() {
+    let project = TestDir::new();
+    fs::write(
+        project.0.join("weaft.yaml"),
+        "name: empty\nversion: 0.1.0\nsettings: {}\n",
+    )
+    .unwrap();
     let out = TestDir::new();
-    build(&fixture(), &out.0)
+    build(&project.0, &out.0)
         .args(["--target", "antigravity", "--sourcemap"])
         .assert()
         .success()

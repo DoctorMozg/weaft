@@ -137,6 +137,7 @@ fn check_key(
     Some(
         Finding::new(rule, severity, &file.rel, message)
             .at(frontmatter.key_line(key), None)
+            .with_field(key)
             .with_help(format!(
                 "{help} Source: {} (checked {}).",
                 row.source, row.checked_on
@@ -175,6 +176,7 @@ mod tests {
             rel: path.into(),
             abs: PathBuf::from(path),
             kind: FileKind::ClaudeSubagent,
+            reported_kind: FileKind::ClaudeSubagent,
             entry: None,
             contents: contents.into(),
             frontmatter: parse(contents),

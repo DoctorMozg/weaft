@@ -16,6 +16,7 @@ use weaft_hosts::capability::{self, HostCapabilities};
 const MANIFEST_RULES: ManifestRules = ManifestRules {
     required: &[],
     author_url: true,
+    dependencies: true,
     source: SourceStyle::RelativePath,
 };
 

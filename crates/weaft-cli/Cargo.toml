@@ -18,6 +18,7 @@ path = "src/main.rs"
 weaft-hosts = { workspace = true }
 weaft-core = { workspace = true }
 weaft-targets = { workspace = true }
+weaft-lint = { workspace = true }
 miette = { workspace = true }
 clap = { workspace = true }
 tracing-subscriber = { workspace = true }

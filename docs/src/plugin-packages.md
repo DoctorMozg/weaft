@@ -65,6 +65,7 @@ All keys are optional; unknown keys (including `name` and `settings`) are reject
 | `repository` | string | URL with scheme |
 | `license` | string | License identifier |
 | `keywords` | list of strings | Omitted from emitted manifests when empty |
+| `dependencies` | list of strings | Runtime dependencies emitted in Claude Code plugin manifests |
 | `targets` | `{ supported: [...] }` | Narrows the project's effective hosts |
 | `parameters` | map | Extends or narrows project parameters |
 | `mcp_servers` | map | Replaces project `mcp_servers` wholesale when present |
@@ -115,10 +116,25 @@ marketplace:
 | `agents-md` | — | — | — | `instruction`, `skill` | — |
 | `opencode` | `plugins/<plugin>/index.ts` (code plugin) | — | `skill`, `subagent` (`inline`, prefixed `<plugin>/<name>`) | — | yes (`<plugin>/<name>`) |
 | `antigravity` | — | — | — | — | — |
+| `pi` | — | — | — | — | — |
 
 A package is non-empty only when it contains at least one package-scoped or inlined artifact. A
 plugin that emits only project-scope files on a host (for example a Codex subagent-only plugin)
-gets no manifest, no index entry, and no manifest metadata validation on that host.
+gets no manifest, no index entry, and no host manifest metadata validation on that host.
+
+## Claude Code dependencies
+
+In a collection, `plugin.yaml` accepts a list such as
+`dependencies: [review, shared-tools@team-marketplace]`. A bare name resolves in
+the plugin's own marketplace. A qualified name identifies another marketplace.
+Users must install and enable a qualified dependency at the same scope, or an
+administrator can configure `allowCrossMarketplaceDependenciesOn` independently.
+weaft emits nonempty lists only to Claude Code plugin manifests. A list alone
+does not create a package for a plugin with no package artifacts.
+
+Older compilers reject `dependencies` as an unknown manifest key. The [Claude
+Code dependency documentation](https://code.claude.com/docs/en/plugins/dependencies)
+describes installation and scope rules.
 
 ## Warnings and errors
 

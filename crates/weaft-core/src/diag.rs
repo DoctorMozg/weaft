@@ -72,6 +72,14 @@ pub enum WeftError {
         source: Box<minijinja::Error>,
     },
 
+    #[error("{host} subagent `{artifact}`: {reason}")]
+    #[diagnostic(code(weaft::target::subagent))]
+    SubagentRestriction {
+        host: &'static str,
+        artifact: String,
+        reason: String,
+    },
+
     #[error("unknown target: {id}")]
     #[diagnostic(code(weaft::target::unknown), help("{help}"))]
     UnknownTarget {
@@ -189,6 +197,7 @@ pub struct ArtifactRef {
 #[derive(Debug, Clone)]
 pub struct Diagnostic {
     rule: &'static Rule,
+    field: Option<(Option<&'static str>, String)>,
     pub severity: Severity,
     pub message: String,
     pub help: Option<String>,
@@ -212,8 +221,21 @@ impl Diagnostic {
     /// Only live rules owned by weaft may be emitted by this compiler.
     fn new(rule: &'static Rule, severity: Severity, message: String) -> Self {
         debug_assert!(rule.owner() == Owner::Weaft && rule.is_live());
+        Self::from_rule(rule, severity, message)
+    }
+
+    /// Present an eligible native-linter diagnostic in compiler lint.
+    pub fn embedded_warning(rule: &'static Rule, message: String) -> Self {
+        debug_assert!(
+            rule.owner() == Owner::WeaftLint && rule.is_live() && rule.runs_in_compiler()
+        );
+        Self::from_rule(rule, Severity::Warning, message)
+    }
+
+    fn from_rule(rule: &'static Rule, severity: Severity, message: String) -> Self {
         Self {
             rule,
+            field: None,
             severity,
             message,
             help: None,
@@ -222,6 +244,18 @@ impl Diagnostic {
             location: None,
             plugin: None,
         }
+    }
+
+    #[must_use]
+    pub(crate) fn with_field(mut self, host: Option<&'static str>, key: &str) -> Self {
+        self.field = Some((host, key.to_owned()));
+        self
+    }
+
+    pub fn field_covers(&self, host: Option<&str>, key: &str) -> bool {
+        self.field
+            .as_ref()
+            .is_some_and(|(target, field)| field == key && (target.is_none() || *target == host))
     }
 
     pub fn rule(&self) -> &'static Rule {
@@ -264,10 +298,24 @@ impl Diagnostic {
         self
     }
 
+    /// Preserve source attribution for both display and artifact allowances.
+    #[must_use]
+    pub fn with_source_location(mut self, location: impl Into<String>) -> Self {
+        debug_assert!(self.rule.owner() == Owner::WeaftLint);
+        self.location = Some(location.into());
+        self
+    }
+
     /// The parenthesized context appended to the diagnostic message.
     pub fn display_context(&self) -> String {
-        debug_assert!(self.artifact.is_none() || self.location.is_none());
         match (&self.artifact, &self.host, &self.location) {
+            (Some(artifact), Some(host), Some(location)) => {
+                format!(" ({} → {host}, {location})", artifact.name)
+            },
+            (Some(artifact), None, Some(location)) => format!(" ({}, {location})", artifact.name),
+            (None, Some(host), Some(location)) if self.rule.owner() == Owner::WeaftLint => {
+                format!(" ({location} → {host})")
+            },
             (Some(artifact), Some(host), _) => format!(" ({} → {host})", artifact.name),
             (Some(artifact), None, _) => format!(" ({})", artifact.name),
             (None, _, Some(location)) => format!(" ({location})"),

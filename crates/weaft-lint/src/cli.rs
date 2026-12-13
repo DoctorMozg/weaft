@@ -32,7 +32,7 @@ pub struct Args {
     #[arg(long, value_name = "DIR")]
     pub root: Option<PathBuf>,
 
-    /// Enable a lint profile (portable). May be repeated.
+    /// Enable a lint profile (portable or authoring). May be repeated.
     #[arg(long = "profile", value_name = "ID")]
     pub profiles: Vec<String>,
 

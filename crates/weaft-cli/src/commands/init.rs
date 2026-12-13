@@ -95,7 +95,7 @@ fn hello_skill(minimal: bool) -> String {
 
 fn reviewer_agent() -> String {
     // Claude emits `tools:` and `disallowedTools:`. Cursor emits `readonly:`.
-    "---\nname: reviewer\ndescription: Reviews code changes for correctness and clarity. Use after writing code.\ntools:\n  - Read\n  - Grep\nmodel: inherit\nreadonly: true\n---\nYou are a meticulous code reviewer for {{ project.name }}.\n\n{% if host.agent_supports_tools %}You may use only these tools: {{ agent.tools | join(\", \") }}.{% else %}You operate in read-only mode and never modify files.{% endif %}\n\n## Example\nGiven a diff, list issues grouped by severity (critical, high, medium).\n"
+    "---\nname: reviewer\ndescription: Reviews code changes for correctness and clarity. Use after writing code.\ntools:\n  - Read\n  - Grep\nmodel: inherit\nreadonly: true\n---\nYou are a meticulous code reviewer for {{ project.name }}.\n\n{% if host.id == \"antigravity\" or host.id == \"pi\" %}Inspect files and report findings without making changes.{% elif host.agent_supports_tools %}You may use only these tools: {{ agent.tools | join(\", \") }}.{% else %}You operate in read-only mode and never modify files.{% endif %}\n\n## Example\nGiven a diff, list issues grouped by severity (critical, high, medium).\n"
         .to_string()
 }
 

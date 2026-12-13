@@ -45,14 +45,14 @@ fn findings<'a>(scan: &'a Value, rule: &str) -> Vec<&'a Value> {
         .collect()
 }
 
-/// A failed environment returns a single Codex warning and no partial budget finding.
+/// A failed environment returns a single Codex error and no partial budget finding.
 fn assert_unreadable(scan: &Value, path: &str) {
     let matches = findings(scan, UNREADABLE);
     let [finding] = matches.as_slice() else {
         panic!("expected one {UNREADABLE} finding, got {scan}");
     };
     assert_eq!(finding["path"], path);
-    assert_eq!(finding["severity"], "warning");
+    assert_eq!(finding["severity"], "error");
     assert_eq!(finding["host"], "codex");
     assert!(
         finding["message"]
@@ -203,18 +203,18 @@ fn assert_nested_loop(root_contents: &str) {
     tree.file("AGENTS.md", root_contents);
     tree.symlink("sub/AGENTS.md", "sub/AGENTS.md");
 
-    let scan = lint(&tree, &[], 0);
+    let scan = lint(&tree, &[], 1);
 
     assert_unreadable(&scan, "sub/AGENTS.md");
 }
 
 #[test]
-fn nested_loop_warns_with_budget_left() {
+fn nested_loop_errors_with_budget_left() {
     assert_nested_loop("abc");
 }
 
 #[test]
-fn nested_loop_warns_after_the_budget_is_spent() {
+fn nested_loop_errors_after_the_budget_is_spent() {
     assert_nested_loop("abcd");
 }
 
@@ -235,7 +235,7 @@ fn native_fallback_probe_error_respects_codex_precedence() {
     let tree = codex_repo(fallback_settings);
     tree.symlink("CLAUDE.md", "CLAUDE.md");
 
-    let active = lint(&tree, &[], 0);
+    let active = lint(&tree, &[], 1);
     assert_unreadable(&active, "CLAUDE.md");
 
     tree.file("AGENTS.override.md", "");
@@ -389,7 +389,7 @@ fn descendant_fallback_settings_require_an_in_scope_chain() {
     );
 
     tree.file("child/AGENTS.md", "child instructions");
-    let inherited = lint(&tree, &["prompt.md", "child/AGENTS.md"], 0);
+    let inherited = lint(&tree, &["prompt.md", "child/AGENTS.md"], 1);
     assert_unreadable(&inherited, "child/AGENTS.md");
 }
 
@@ -399,13 +399,13 @@ fn explicitly_named_fallback_surfaces_a_higher_priority_probe_error() {
     tree.file("TEAM.md", "instructions");
     tree.symlink("AGENTS.override.md", "AGENTS.override.md");
 
-    let readable = lint(&tree, &["TEAM.md"], 0);
+    let readable = lint(&tree, &["TEAM.md"], 1);
     assert_unreadable(&readable, "AGENTS.override.md");
 
     let Some(_permissions) = deny_read(&tree.path().join("TEAM.md")) else {
         return;
     };
-    let unreadable = lint(&tree, &["TEAM.md"], 0);
+    let unreadable = lint(&tree, &["TEAM.md"], 1);
     assert_unreadable(&unreadable, "AGENTS.override.md");
 }
 
@@ -419,7 +419,7 @@ fn explicitly_named_fallback_surfaces_a_higher_priority_read_error() {
         return;
     };
 
-    let scan = lint(&tree, &["TEAM.md"], 0);
+    let scan = lint(&tree, &["TEAM.md"], 1);
     assert_unreadable(&scan, "AGENTS.override.md");
 }
 
@@ -475,13 +475,13 @@ fn unreadable_empty_regular_target_keeps_an_exhausted_scan_nonempty() {
 }
 
 #[test]
-fn a_loop_as_the_only_endpoint_is_a_warning_even_without_allow_empty() {
+fn a_loop_as_the_only_endpoint_is_an_error_even_without_allow_empty() {
     let tree = Tree::new();
     tree.git_file(".");
     tree.file("weaft-lint.toml", CODEX);
     tree.symlink("sub/AGENTS.md", "sub/AGENTS.md");
 
-    let scan = lint(&tree, &[], 0);
+    let scan = lint(&tree, &[], 1);
     assert_unreadable(&scan, "sub/AGENTS.md");
 
     tree.file(
@@ -493,7 +493,7 @@ fn a_loop_as_the_only_endpoint_is_a_warning_even_without_allow_empty() {
 }
 
 #[test]
-fn unreadable_regular_target_warns_when_reached_and_discards_partial_budget_results() {
+fn unreadable_regular_target_errors_when_reached_and_discards_partial_budget_results() {
     let tree = codex_repo("[codex]\nproject_doc_max_bytes = 4\n");
     tree.file("AGENTS.md", "    X");
     tree.file("linked-target.md", "instructions");
@@ -502,7 +502,7 @@ fn unreadable_regular_target_warns_when_reached_and_discards_partial_budget_resu
         return;
     };
 
-    let reached = lint(&tree, &["sub"], 0);
+    let reached = lint(&tree, &["sub"], 1);
     assert_unreadable(&reached, "sub/AGENTS.md");
 }
 
@@ -539,7 +539,7 @@ fn unsearchable_link_target_fails_during_probing_even_after_budget_exhaustion() 
         return;
     }
 
-    let scan = lint(&tree, &[], 0);
+    let scan = lint(&tree, &[], 1);
 
     assert_unreadable(&scan, "sub/AGENTS.md");
 }
@@ -554,7 +554,7 @@ fn a_probe_failure_takes_precedence_over_an_earlier_read_failure() {
         return;
     };
 
-    let scan = lint(&tree, &["sub"], 0);
+    let scan = lint(&tree, &["sub"], 1);
 
     assert_unreadable(&scan, "sub/AGENTS.md");
 }
@@ -568,7 +568,7 @@ fn explicit_unreadable_fallback_uses_codex_handling() {
         return;
     };
 
-    let fallback = lint(&tree, &["TEAM.md"], 0);
+    let fallback = lint(&tree, &["TEAM.md"], 1);
     assert_unreadable(&fallback, "TEAM.md");
 }
 

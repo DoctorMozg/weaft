@@ -33,7 +33,7 @@ const CHAIN_SIZE: RuleSpec = RuleSpec {
     trigger: "The selected repo instruction chain loses bytes to Codex's cumulative project document cap.",
     hosts: &[HOST],
     source: LOADER_SOURCE,
-    checked_on: "2026-12-10",
+    checked_on: "2026-12-12",
     counterparts: &["WLB003"],
     pass: Example {
         files: &[("AGENTS.md", "keep"), (CONFIG, "project_doc_max_bytes = 4")],
@@ -55,7 +55,7 @@ const INVALID_CONFIG: RuleSpec = RuleSpec {
     trigger: "A repo .codex/config.toml cannot be read, is invalid TOML, or has an invalid project document cap or fallback list.",
     hosts: &[HOST],
     source: "https://github.com/openai/codex/pull/8359 (project config layers, ADR-0014 section 2)",
-    checked_on: "2026-12-10",
+    checked_on: "2026-12-12",
     counterparts: &[],
     pass: Example {
         files: &[("AGENTS.md", "keep"), (CONFIG, "project_doc_max_bytes = 4")],
@@ -72,12 +72,12 @@ const INVALID_CONFIG: RuleSpec = RuleSpec {
 
 const UNREADABLE_DOC: RuleSpec = RuleSpec {
     rule: &WLX005,
-    basis: Basis::Recommendation,
-    default: Severity::Warning,
-    trigger: "A Codex project document probe fails, or a selected document cannot be read while budget remains.",
+    basis: Basis::Hard,
+    default: Severity::Error,
+    trigger: "A Codex project document probe fails (e.g. a looping symlink), or a selected document cannot be read while budget remains; Codex 0.173.0 drops the entire project instruction chain.",
     hosts: &[HOST],
     source: LOADER_SOURCE,
-    checked_on: "2026-12-10",
+    checked_on: "2026-12-12",
     counterparts: &[],
     pass: Example {
         files: &[("AGENTS.md", "keep")],
@@ -552,7 +552,7 @@ impl DocumentError {
                 ),
             )
             .for_host(HOST)
-            .with_help("Recommendation. Assumes a trusted project. Check the link target and its permissions."),
+            .with_help("Assumes a trusted project. Codex 0.173.0 drops the entire project instruction chain on a looping symlink probe failure or an unreadable selected doc while budget remains. Check the link target and its permissions."),
         )
     }
 }

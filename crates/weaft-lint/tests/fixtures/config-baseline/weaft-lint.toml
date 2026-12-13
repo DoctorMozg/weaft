@@ -1,0 +1,16 @@
+version = 1
+hosts = ["claude-code", "cursor", "codex"]
+profiles = ["portable"]
+exclude = ["vendor/"]
+
+[rules]
+WLB = "off"
+WLB004 = "error"
+WLC008 = "warn"
+
+[ignore]
+"legacy/" = ["WLS", "WLX003"]
+
+[codex]
+project_doc_max_bytes = 16384
+project_doc_fallback_filenames = ["TEAM.md"]

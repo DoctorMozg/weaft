@@ -147,8 +147,8 @@ section { margin-bottom: 48px; }
     <span class="badge badge-green">6 hosts</span>
     <span class="badge badge-blue">9 artifact kinds</span>
     <span class="badge badge-purple">7 pipeline stages</span>
-    <span class="badge badge-orange">6 lint passes</span>
-    <span class="badge badge-yellow">4 compiler crates</span>
+    <span class="badge badge-orange">9 lint passes</span>
+    <span class="badge badge-yellow">5 workspace crates</span>
   </div>
 </header>
 
@@ -157,9 +157,9 @@ section { margin-bottom: 48px; }
   <div class="stat"><div class="stat-num">6</div><div class="stat-label">Target hosts</div></div>
   <div class="stat"><div class="stat-num">9</div><div class="stat-label">Artifact kinds</div></div>
   <div class="stat"><div class="stat-num">7</div><div class="stat-label">Pipeline stages</div></div>
-  <div class="stat"><div class="stat-num">4</div><div class="stat-label">Compiler crates</div></div>
-  <div class="stat"><div class="stat-num">6</div><div class="stat-label">Lint passes</div></div>
-  <div class="stat"><div class="stat-num">249</div><div class="stat-label">Tests</div></div>
+  <div class="stat"><div class="stat-num">5</div><div class="stat-label">Workspace crates</div></div>
+  <div class="stat"><div class="stat-num">9</div><div class="stat-label">Lint passes</div></div>
+  <div class="stat"><div class="stat-num">702</div><div class="stat-label">Tests</div></div>
 </div>
 
 <!-- SECTION 1: Architecture -->
@@ -192,7 +192,7 @@ section { margin-bottom: 48px; }
       <text x="795" y="74" text-anchor="middle" fill="#c9d1d9" font-size="14">IR · parse · compile · lint</text>
       <rect x="10" y="148" width="880" height="60" rx="8" fill="#1c2128" stroke="#d29922" stroke-width="2"/>
       <text x="450" y="173" text-anchor="middle" fill="#d29922" font-size="14" font-weight="700">weaft-hosts</text>
-      <text x="450" y="192" text-anchor="middle" fill="#c9d1d9" font-size="14">Host capability registry · artifact kinds · budgets · tokenizer · serialization formats</text>
+      <text x="450" y="192" text-anchor="middle" fill="#c9d1d9" font-size="14">Host capability registry · artifact kinds · budgets · rules · sourcemaps · tokenizer · formats</text>
       <!-- Arrows -->
       <line x1="430" y1="60" x2="468" y2="60" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
       <line x1="660" y1="60" x2="698" y2="60" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
@@ -211,7 +211,7 @@ section { margin-bottom: 48px; }
         <div><code>parse.rs</code> — disk → IR (flat + directory skill forms)</div>
         <div><code>compile.rs</code> — minijinja render w/ strict mode</div>
         <div><code>pipeline/</code> — resolve, map, emit stages</div>
-        <div><code>lint/</code> — 6 lint passes</div>
+        <div><code>lint/</code> — 9 lint passes</div>
         <div><code>diag.rs, params.rs</code></div>
       </div>
     </div>
@@ -230,7 +230,7 @@ section { margin-bottom: 48px; }
     <div class="card">
       <h3 style="color:#f0883e;">weaft-cli (binary)</h3>
       <div style="font-size:12px; color:var(--muted); line-height:1.8;">
-        <div><code>commands/build.rs</code> — compile_target, asset copy</div>
+        <div><code>commands/build.rs</code> — compile_target, asset copy, --sourcemap</div>
         <div><code>commands/lint.rs</code> — aggregate lint runner</div>
         <div><code>commands/preview.rs</code> — stdout render</div>
         <div><code>commands/tokens.rs</code> — token usage report</div>
@@ -238,14 +238,29 @@ section { margin-bottom: 48px; }
         <div><code>commands/init.rs</code> — project scaffold</div>
       </div>
     </div>
-    <div class="card" style="grid-column:1 / -1;">
+  </div>
+  <div class="grid2" style="margin-top:16px;">
+    <div class="card">
       <h3 style="color:#d29922;">weaft-hosts (shared library)</h3>
-      <div style="font-size:14px; color:var(--text); line-height:1.8;">
+      <div style="font-size:12px; color:var(--muted); line-height:1.8;">
         <div><code>capability.rs</code> — host capability registry and matrix</div>
         <div><code>kind.rs</code> — closed 9-variant ArtifactKind</div>
         <div><code>budget.rs</code> — token and byte budgets</div>
+        <div><code>rules.rs</code> — shared WL rule registry</div>
+        <div><code>sourcemap.rs</code> — v1 source-map schema</div>
         <div><code>tokens.rs</code> — token counting</div>
         <div><code>serfmt.rs</code> — serialization formats</div>
+      </div>
+    </div>
+    <div class="card">
+      <h3 style="color:#f0883e;">weaft-lint (standalone binary)</h3>
+      <div style="font-size:12px; color:var(--muted); line-height:1.8;">
+        <div><code>cli.rs</code> — CLI args (--emitted, --sourcemap, --profile, --strict)</div>
+        <div><code>discovery.rs</code> — host-native file discovery</div>
+        <div><code>config.rs</code> — weaft-lint.toml rules, exclude, ignore, profiles</div>
+        <div><code>rules/</code> — schema, capability, budget, conflict, codex, portable rules</div>
+        <div><code>emitted.rs, sourcemap.rs</code> — emitted scans and source attribution</div>
+        <div><code>reference.rs</code> — generated docs/src/lint-rules.md</div>
       </div>
     </div>
   </div>
@@ -420,10 +435,10 @@ section { margin-bottom: 48px; }
 
     </div>
 
-    <!-- Lint loop label underneath -->
-    <div style="display:flex; align-items:center; gap:8px; margin-top:12px; padding: 6px 12px; background:rgba(248,81,73,.07); border: 1px solid rgba(248,81,73,.2); border-radius:6px; font-size:11px; color:var(--red);">
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M14 2 L14 6 L10 6" stroke="#f85149" stroke-width="1.5" fill="none" stroke-linecap="round"/><path d="M14 6 A6 6 0 1 1 2 8" stroke="#f85149" stroke-width="1.5" fill="none" stroke-linecap="round"/></svg>
-      <strong>Pre-build lint gate</strong> — <span style="color:var(--muted);">lint::run() runs before compile: required · targets · layout · ask_user · unused · budget. Fails fast on errors; --strict escalates warnings.</span>
+    <!-- Source lint note underneath -->
+    <div style="display:flex; align-items:center; gap:8px; margin-top:12px; padding: 6px 12px; background:rgba(210,153,34,.07); border: 1px solid rgba(210,153,34,.2); border-radius:6px; font-size:11px; color:var(--yellow);">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M14 2 L14 6 L10 6" stroke="#d29922" stroke-width="1.5" fill="none" stroke-linecap="round"/><path d="M14 6 A6 6 0 1 1 2 8" stroke="#d29922" stroke-width="1.5" fill="none" stroke-linecap="round"/></svg>
+      <strong>Source lint (<code>weaft lint</code>)</strong> — <span style="color:var(--muted);">lint::run() runs 9 passes (plugin · required · targets · layout · ask_user · represented · unknown_field · unused · budget). <code>weaft build</code> does not run <code>lint::run()</code>; it reports drop warnings and hard byte-budget errors directly.</span>
     </div>
 
     <!-- Capability matrix label -->
@@ -445,7 +460,7 @@ section { margin-bottom: 48px; }
     <div class="pl-crate-seg" style="background:rgba(210,153,34,.12); color:#d29922; flex:1;">weaft-cli (emit · merge · write)</div>
   </div>
   <div class="pl-crate-bar" style="margin-top:4px; margin-bottom:16px;">
-    <div class="pl-crate-seg" style="background:rgba(210,153,34,.08); color:#d29922; font-size:14px;">weaft-hosts (shared capability registry · budgets · tokenizer)</div>
+    <div class="pl-crate-seg" style="background:rgba(210,153,34,.08); color:#d29922; font-size:14px;">weaft-hosts (shared capability registry · budgets · rules · sourcemaps · tokenizer)</div>
   </div>
 
   <!-- Detail + Trace tabs -->
@@ -555,21 +570,21 @@ const STAGE_DATA = {
       ['Fragment scan', 'WalkDir::new(project_root/fragments/) scanned at env setup. Each file registered via env.add_template_owned("fragments/...", body + extra_newline).'],
       ['Newline compensation', 'minijinja strips one trailing \\n at lex time. Fragment bodies ending in \\n get an extra \\n appended before registration so {% include %} output is byte-identical.'],
       ['UndefinedBehavior::Strict', 'Any {{ host.unknown_field }} is a hard build error, not a silent empty string. Protects against capability typos.'],
-      ['env.add_template("__ask__", ASK_J2)', 'The built-in ask macro is a const &\'static str registered via add_template (not add_template_owned) because it\'s \'static.'],
+      ['env.add_template("weaft/ask.j2", ASK_J2)', 'The built-in ask macro is a const &\'static str registered via add_template (not add_template_owned) because it\'s \'static.'],
     ],
     invariants: [
-      { label: 'Resolution priority', text: 'Named templates (fragments/, __ask__) resolve before the path_loader. So {% include "fragments/x.md" %} always hits the table, never the filesystem loader.' },
+      { label: 'Resolution priority', text: 'Named templates (fragments/, weaft/ask.j2) resolve before the path_loader. So {% include "fragments/x.md" %} always hits the table, never the filesystem loader.' },
       { label: 'Strict mode', text: 'A typo in {{ host.* }} fails the build — never silently emits nothing. This is the "fails loud" guarantee.' },
     ],
   },
   map: {
     num: '⑤', name: 'Map', file: 'crates/weaft-core/src/pipeline/map.rs',
     color: '#3fb950',
-    io: `// Input: (Resolved, Artifact, &dyn FieldTransformSet)\n// Output:\ntype MappedFields = Vec<(String, Value)>;\n// ordered (emitted_key, value) pairs — deterministic C-DETERMINISM\n\n// FieldRule anatomy:\nFieldRule {\n  canonical: FieldSource,  // WHERE to read the value:\n    TargetOverride("key"), //   → targets.<host_id>["key"]\n    TopLevel("key"),       //   → frontmatter.name/description\n                           //     or frontmatter.fields["key"]\n    TopLevelFlag { key, emit }, // fixed value when the top-level field is YAML true\n  emitted: Option<&str>,   // WHAT key to emit (None = drop)\n  transform: bool,         // true → delegate to FieldTransformSet hook\n}\n\n// Recasing examples:\n// allowed_tools  →  "allowed-tools"   (hyphen, Claude)\n// always_apply   →  "alwaysApply"     (camelCase, Cursor)\n// Cursor Skill omits "name" entirely  (emitted: None on that rule)`,
+    io: `// Input: (Resolved, Artifact, &dyn FieldTransformSet)\n// Output:\ntype MappedFields = Vec<(String, Value)>;\n// ordered (emitted_key, value) pairs — deterministic C-DETERMINISM\n\n// FieldRule anatomy:\nFieldRule {\n  canonical: FieldSource,  // WHERE to read the value:\n    TargetOverride("key"), //   → targets.<host_id>["key"]\n    TopLevel("key"),       //   → frontmatter.name/description\n                           //     or frontmatter.fields["key"]\n    TopLevelFlag { key, emit }, // fixed value when the top-level field is YAML true\n    Const { field, value },     // constant string value (e.g. opencode mode: subagent)\n  emitted: Option<&str>,   // WHAT key to emit (None = drop)\n  transform: bool,         // true → delegate to FieldTransformSet hook\n}\n\n// Recasing examples:\n// allowed_tools  →  "allowed-tools"   (hyphen, Claude)\n// always_apply   →  "alwaysApply"     (camelCase, Cursor)\n// Cursor Skill omits "name" entirely  (emitted: None on that rule)`,
     algo: [
       ['Singleton fast-path', 'If cell.field_map is empty (Settings/McpServer cells) → expand_singleton(): reads artifact.frontmatter.fields["__singleton"] mapping pairs verbatim.'],
       ['FieldRule iteration', 'Walk field_map in declaration order (= emission order, C-DETERMINISM). Skip rules with emitted: None (drop tier of ADR-0002).'],
-      ['read_canonical()', 'TargetOverride → artifact.frontmatter.targets.override_for(host_id)? then get key. TopLevel("name"/"description") → structural fields. TopLevel(other) → fields map. TopLevelFlag emits a fixed value only for YAML true.'],
+      ['read_canonical()', 'TargetOverride → artifact.frontmatter.targets.override_for(host_id)? then get key. TopLevel("name"/"description") → structural fields. TopLevel(other) → fields map. TopLevelFlag emits a fixed value only for YAML true. Const emits its constant string value.'],
       ['Transform hook', 'If rule.transform == true: pass current value to FieldTransformSet::transform(). The hook may override, pass through, or drop. Default NoTransforms passes through.'],
       ['Absent values omitted', 'None values are silently dropped (matching v1 frontmatter() behavior). Present values emitted under the recased emitted key.'],
     ],
@@ -604,7 +619,7 @@ const STAGE_DATA = {
       ['merge_and_check()', 'Collects all EmittedSpecs per host. Non-merge: written directly. Merge: specs grouped by path, contents concatenated, then hard byte budget applied.'],
       ['Hard byte budget', 'Only Codex AGENTS.md carries a hard Budget(32768 bytes). Checked after merge so the full merged size is known. Fails the build if exceeded.'],
       ['Asset copy', 'If host.supports_assets (claude-code, codex): assets/ directory is copied into dist/<host>/skills/<skill-name>/ for each skill that has assets.'],
-      ['dist/ structure', 'Each host writes to dist/<host-id>/. Relative paths from EmittedSpec are resolved against this root. Existing files overwritten on each build.'],
+      ['dist/ structure', 'Each host writes to dist/<host-id>/. Relative paths from EmittedSpec are resolved against this root. Existing files overwritten on each build. With --sourcemap, build writes <out>/.weaft/<host>.sourcemap.json.'],
     ],
     invariants: [
       { label: 'C-CAPABILITY-MATRIX', text: 'Paths come from matrix data (path_template). Backend files must never contain format!("skills/{}/SKILL.md", name) — that would duplicate the matrix.' },
@@ -1143,11 +1158,15 @@ setTimeout(() => selectStage('source'), 100);
             <div style="color:var(--muted);">Emits a fixed value only when a top-level field is YAML <code>true</code>. Claude Code uses it to map <code>readonly</code> to <code>disallowedTools</code> and <code>is_background</code> to <code>background</code>.</div>
           </div>
           <div style="padding:8px; background:var(--bg3); border-radius:6px; margin-bottom:8px;">
+            <div style="color:var(--purple); font-weight:700; margin-bottom:4px;">Const { field, value }</div>
+            <div style="color:var(--muted);">Emits a constant string value independent of source frontmatter. opencode subagents use it to emit <code>mode: subagent</code> (ADR-0008).</div>
+          </div>
+          <div style="padding:8px; background:var(--bg3); border-radius:6px; margin-bottom:8px;">
             <div style="color:var(--muted);">Capability lint reads the cell's <code>omitted_on_purpose</code> list and skips dropped-field warnings for those keys.</div>
           </div>
           <div style="padding:8px; background:var(--bg3); border-radius:6px;">
-            <div style="color:var(--yellow); font-weight:700; margin-bottom:4px;">Notable key casing rules</div>
-            <div style="color:var(--muted);"><code>allowed_tools</code> → emitted as <code>allowed-tools</code> (hyphen, Claude)<br><code>always_apply</code> → emitted as <code>alwaysApply</code> (camelCase, Cursor)<br>Cursor Skill omits <code>name</code> key entirely</div>
+            <div style="color:var(--yellow); font-weight:700; margin-bottom:4px;">Notable key casing &amp; host rules</div>
+            <div style="color:var(--muted);"><code>allowed_tools</code> → emitted as <code>allowed-tools</code> (hyphen, Claude)<br><code>always_apply</code> → emitted as <code>alwaysApply</code> (camelCase, Cursor)<br>Cursor Skill omits <code>name</code> key entirely<br>opencode Subagent uses <code>OPENCODE_SUBAGENT_FIELDS</code> (<code>description</code>, <code>mode: subagent</code>, <code>model</code>; ADR-0008)</div>
           </div>
         </div>
       </div>
@@ -1252,6 +1271,19 @@ setTimeout(() => selectStage('source'), 100);
     <code>--strict</code> upgrades <code>WLB001 token-budget</code> and <code>WLX002 duplicate-skill</code> to errors.
   </p>
   <div class="lint-list">
+    <div class="lint-item">
+      <div>
+        <div class="lint-code">plugin</div>
+        <div style="font-size:11px; color:var(--muted);">lint/plugin.rs</div>
+      </div>
+      <div>
+        <div class="lint-desc">
+          <code>WLP003 bare-reference</code> flags bare sibling references inside plugin artifacts.
+          <code>WLP010 unused-identity</code> warns when a root <code>plugin:</code> block is declared alongside <code>plugins_dir:</code>.
+          <code>WLP011 missing-plugins-dir</code> hints when a subdirectory layout looks like a plugin collection without <code>plugins_dir:</code>.
+        </div>
+      </div>
+    </div>
     <div class="lint-item">
       <div>
         <div class="lint-code">required</div>
@@ -1370,7 +1402,7 @@ setTimeout(() => selectStage('source'), 100);
         <tr>
           <td>weaft build</td>
           <td>Compile all skills + subagents for every supported target into <code>dist/</code></td>
-          <td><code>--target &lt;id&gt;</code>, <code>--out &lt;dir&gt;</code>, <code>--param key=val</code>, <code>--manifest-path</code></td>
+          <td><code>--target &lt;id&gt;</code>, <code>--out &lt;dir&gt;</code>, <code>--param key=val</code>, <code>--sourcemap</code>, <code>--manifest-path</code></td>
         </tr>
         <tr>
           <td>weaft preview</td>
@@ -1379,7 +1411,7 @@ setTimeout(() => selectStage('source'), 100);
         </tr>
         <tr>
           <td>weaft lint</td>
-          <td>Run all lint passes: required, targets, layout, ask_user, unused, budget</td>
+          <td>Run all 9 lint passes: plugin, required, targets, layout, ask_user, represented, unknown_field, unused, budget</td>
           <td><code>--strict</code> (budget + layout overflows become errors)</td>
         </tr>
         <tr>
@@ -1396,6 +1428,11 @@ setTimeout(() => selectStage('source'), 100);
           <td>weaft init &lt;name&gt;</td>
           <td>Scaffold a new weaft project (weaft.yaml + skills/ + agents/)</td>
           <td><code>--target</code> (repeatable), <code>--minimal</code>, <code>--path</code></td>
+        </tr>
+        <tr>
+          <td>weaft-lint</td>
+          <td>Standalone linter for host-native files on disk and <code>--emitted</code> compiler output</td>
+          <td><code>[PATHS...]</code>, <code>--root</code>, <code>--emitted HOST DIR</code>, <code>--sourcemap FILE</code>, <code>--profile portable</code>, <code>--strict</code>, <code>--format text|json|github</code>, <code>--allow-empty</code></td>
         </tr>
       </tbody>
     </table>
@@ -1422,7 +1459,7 @@ setTimeout(() => selectStage('source'), 100);
         <div class="indent2"><span class="file">house-rules.md</span></div>
         <div class="indent"><span class="dir">fragments/</span> <span class="comment">← shared Jinja partials (pre-registered)</span></div>
         <div class="indent2"><span class="file">footer.md.j2</span></div>
-        <div class="indent"><span class="dir">assets/</span> <span class="comment">← copied to claude skill dirs only</span></div>
+        <div class="indent"><span class="dir">assets/</span> <span class="comment">← copied to hosts with supports_assets (claude-code, codex)</span></div>
       </div>
     </div>
     <div class="card">
@@ -1631,7 +1668,8 @@ const HOSTS = {
       'Token budget': 'None',
       'Tool allowlist': '✗ (per-tool permission map)',
       'MCP': '✅',
-      'Field shape': 'Same as claude-code (CLAUDE_SKILL_FIELDS)',
+      'Skill fields': 'CLAUDE_SKILL_FIELDS',
+      'Subagent fields': 'OPENCODE_SUBAGENT_FIELDS (description, mode: subagent, model; ADR-0008)',
     },
     kinds: [
       {name:'Instruction', cls:'drop-c', disp:'DROP'},

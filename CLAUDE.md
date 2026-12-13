@@ -107,8 +107,8 @@ matrix as data.
   - `plugin/`: collection discovery, `plugin.yaml` merge and plugin diagnostics behind
     `unstable-plugin-packages`; `Unit` borrows project-level or per-plugin state for lint and
     compilation.
-  - `lint/`: passes aggregated by `run()`: `required`, `targets`, `unused`, `budget`,
-    `layout`, `ask_user`, `tools`. Findings carry `WL` rule IDs through typed `&'static Rule`
+  - `lint/`: passes aggregated by `run()`: `plugin`, `required`, `targets`, `layout`,
+    `ask_user`, `represented`, `unknown_field`, `unused`, `budget`. Findings carry `WL` rule IDs through typed `&'static Rule`
     handles from `crates/weaft-hosts/src/rules.rs`. `--strict` upgrades warnings according to
     each rule's `escalates` column.
   - also `params.rs`, `diag.rs`, `fs.rs`.
@@ -126,8 +126,7 @@ matrix as data.
   With `--sourcemap`, `build.rs` writes `<out>/.weaft/<host>.sourcemap.json` for each host
   that emitted at least one compiled file. Copying just the host directory leaves the
   sidecar under the output root. Plain builds remove existing sidecars for the hosts they
-  build. `preview` and `weaft lint` leave sidecars untouched. The flag remains unstable
-  until the `weaft-lint` release gate. The version 1 type is in
+  build. `preview` and `weaft lint` leave sidecars untouched. The version 1 type is in
   `crates/weaft-hosts/src/sourcemap.rs`. Each entry covers a whole compiled file that
   survives asset copying. For a merged `AGENTS.md`, the entry lists all contributing
   sources in section order and includes the emitted bytes' FNV-1a hash so a reader can

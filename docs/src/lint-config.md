@@ -68,13 +68,14 @@ artifact. An ambiguous name produces a `WLF001` error.
 | `WLC007` | Target's question tool is unavailable to subagents |
 | `WLT002` | Unused parameter |
 
-The plugin IDs `WLP001`, `WLP003`, `WLP004`, and `WLP008` are accepted in
-config and reserved for plugin findings.
+The plugin IDs `WLP001`, `WLP003`, `WLP004`, `WLP008`, `WLP009`, `WLP010`,
+`WLP011`, `WLP012`, `WLP013`, and `WLP014` are configurable in `lint:` blocks.
 
 The hard byte cap (`WLB003`), schema checks (`WLS001`–`WLS003`), conflicts
-(`WLX001`, `WLX002`), render errors (`WLT001`), and config diagnostics
-(`WLF001`, `WLF002`, `WLF004`) have fixed behavior. Selecting one by ID
-produces a `WLF001` error.
+(`WLX001`, `WLX002`), render errors (`WLT001`), config diagnostics (`WLF001`,
+`WLF002`, `WLF004`), and fixed plugin errors (`WLP002`, `WLP005`, `WLP006`,
+`WLP007`, `WLP015`) have fixed behavior. Selecting one by ID produces a
+`WLF001` error.
 
 ## Config notices
 

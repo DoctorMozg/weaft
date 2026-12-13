@@ -48,7 +48,7 @@ actually do — different instructions and different frontmatter, not a renamed 
   caps, and counts come from an approximate tokenizer — both say so out loud.
 - **Lint before you ship.** `weaft lint` checks required fields, target validity, unused
   parameters, and token budgets; `--strict` turns budget overflow into a CI failure.
-- **Check installed agent files.** The standalone `weaft-lint` preview checks host-native
+- **Check installed agent files.** The standalone `weaft-lint` binary checks host-native
   files such as Claude Code skills, Cursor rules, and `AGENTS.md`.
 
 ## The capability matrix
@@ -73,7 +73,7 @@ for that target with a warning.
 
 ### Build from source
 
-weaft is not yet published to crates.io; build it from the workspace (MSRV 1.85):
+Install `weaft` from the workspace (MSRV 1.85):
 
 ```bash
 git clone https://github.com/DoctorMozg/weaft.git
@@ -84,16 +84,14 @@ weaft --help
 
 Prefer not to install? `cargo build --release` leaves the binary at `target/release/weaft`.
 
-Install the `weaft-lint` preview from Git. Replace `<sha>` with the commit SHA you want
-to install.
+Install the standalone `weaft-lint` binary from the workspace (`cargo install --path crates/weaft-lint`)
+or from Git (replace `<sha>` with the commit SHA you want to install):
 
 ```bash
 cargo install --git https://github.com/DoctorMozg/weaft --rev <sha> weaft-lint
 ```
 
-`weaft-lint --version` identifies the build as a preview. Git is the distribution
-channel until the first crates.io release. The binary carries the same AGPL-3.0-only
-license and commercial option as weaft.
+The binary carries the same AGPL-3.0-only license and commercial option as weaft.
 
 ### Compile the bundled example
 
@@ -200,7 +198,7 @@ Claude Code because it can still write.
 | command | what it does |
 | --- | --- |
 | `weaft init <name>` | scaffold a new project (`--target` repeatable, `--minimal`, `--path`) |
-| `weaft build` | compile every skill + subagent for every supported target into `dist/` (`--target`, `--out`). Use `--sourcemap` (unstable) to write source maps alongside the host directories. |
+| `weaft build` | compile every skill + subagent for every supported target into `dist/` (`--target`, `--out`). Use `--sourcemap` to write source maps alongside the host directories. |
 | `weaft preview --target <id>` | render one target to stdout without writing files |
 | `weaft lint` | check required fields, targets, unused parameters, token budgets, and host capabilities (`--strict` fails on overflow). See [lint configuration](docs/src/lint-config.md) to silence advisory findings. |
 | `weaft tokens` | per-target token usage |
@@ -237,7 +235,7 @@ WLS004 = "error"
 
 `[rules]` accepts `WL`, a rule category, or a rule ID and sets it to `off`, `warn`, or
 `error`. Use `exclude` to skip root-relative path prefixes and `[ignore]` to suppress
-selected rules under those prefixes. `profiles` accepts an empty list in this preview.
+selected rules under those prefixes. `profiles` accepts `[]` or `["portable"]`.
 A lone `.weaft-lint.toml` produces a `WLF003` notice and its contents are ignored.
 
 The exit code is `0` when there are no errors, `1` for error findings, and `2` for tool
@@ -311,6 +309,9 @@ The full guide is an [mdBook](https://rust-lang.github.io/mdBook/) under
 - [Subagents](docs/src/subagents.md) — the tool-allowlist vs. read-only dialects.
 - [Plugin packages](docs/src/plugin-packages.md) — multi-plugin collections behind
   `unstable-plugin-packages`.
+- [Lint configuration](docs/src/lint-config.md) — `lint:` blocks, rule selectors, and suppressions.
+- [Lint rules](docs/src/lint-rules.md) — generated reference for every `WL` rule.
+- [Linter comparison (agnix)](docs/src/lint-agnix-comparison.md) — how `weaft-lint` compares with agnix.
 
 Render it locally with `mdbook serve docs`.
 

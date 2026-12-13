@@ -162,7 +162,7 @@ matrix as data.
 
 ## Git
 
-Develop on branch `claude/weaft-v0-1-spec-pKbqm`. Licensed AGPL-3.0-only, with a
+Use `master` as the primary branch. Licensed AGPL-3.0-only, with a
 commercial option (see `LICENSE-COMMERCIAL.md`).
 
 <!-- mz-gov:governance-policy v=unknown start -->

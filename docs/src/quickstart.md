@@ -7,9 +7,9 @@ weaft init my-project
 cd my-project
 ```
 
-This creates `weaft.yaml`, a `skills/hello.md`, an `agents/reviewer.md`, and a
-`fragments/footer.md.j2`. Pass `--target claude-code --target cursor` to prefill the
-supported targets, or `--minimal` for just a manifest and one skill.
+This creates `weaft.yaml`, `skills/hello.md`, `agents/reviewer.md`, and
+`fragments/footer.md.j2`. Claude Code and Cursor are the default targets. Use
+`--target` to choose the supported hosts or `--minimal` for just a manifest and one skill.
 
 ## Build
 
@@ -24,11 +24,9 @@ dist/
 ├── claude-code/
 │   ├── skills/hello/SKILL.md
 │   └── agents/reviewer.md
-├── cursor/
-│   ├── rules/hello.mdc
-│   └── agents/reviewer.md
-└── agents-md/
-    └── AGENTS.md
+└── cursor/
+    ├── rules/hello.mdc
+    └── agents/reviewer.md
 ```
 
 ## Inspect without writing
@@ -42,11 +40,10 @@ weaft targets
 
 `weaft lint` checks your `weaft.yaml` source project. Install the standalone
 `weaft-lint` from the root of your weaft checkout with
-`cargo install --path crates/weaft-lint`. To check the generated Claude Code files,
-run these commands from your scaffolded project:
+`cargo install --path crates/weaft-lint`. To check the Claude Code files from the
+build above, run this from your scaffolded project:
 
 ```bash
-weaft build --manifest-path . --target claude-code
 weaft-lint --emitted claude-code dist/claude-code
 ```
 

@@ -619,7 +619,7 @@ const STAGE_DATA = {
       ['Merge flag', 'merge = cell.layout.merge. Merge:true means this spec shares its path with other specs and they are concatenated in order (AGENTS.md pattern).'],
       ['merge_and_check()', 'Collects all EmittedSpecs per host. Non-merge: written directly. Merge: specs grouped by path, contents concatenated, then hard byte budget applied.'],
       ['Hard byte budget', 'Only Codex AGENTS.md carries a hard Budget(32768 bytes). Checked after merge so the full merged size is known. Fails the build if exceeded.'],
-      ['Asset copy', 'Claude Code and Codex receive the contents of each skill’s assets/ directory next to SKILL.md. Claude Code uses dist/claude-code/skills/&lt;name&gt;/. Codex uses dist/codex/.agents/skills/&lt;name&gt;/.'],
+      ['Asset copy', 'Files from the project or plugin root assets/ directory go next to each emitted SKILL.md, preserving their relative paths. For flat projects, Claude Code uses dist/claude-code/skills/&lt;name&gt;/ and Codex uses dist/codex/.agents/skills/&lt;name&gt;/.'],
       ['dist/ structure', 'Each host writes to dist/&lt;host-id&gt;/. Relative paths from EmittedSpec are resolved against this root. A build overwrites existing files. With --sourcemap, build writes &lt;out&gt;/.weaft/&lt;host&gt;.sourcemap.json for each host that emits files.'],
     ],
     invariants: [

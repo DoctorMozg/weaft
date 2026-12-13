@@ -516,7 +516,7 @@ a test fails if any other module imports `weaft_hosts`.
 agdr_id: agdr-2026_12_13_adr0011_d15_release_gate
 timestamp: 2026-12-13T03:13:35Z
 agent: document-worker
-model: gemini-4-neon
+model: gemini-4-neon-medium
 trigger: orchestrate-unit:U3e_Governance_Rfcs_Adrs
 status: proposed
 human_signoff: PENDING — explicit drmozg publish approval required before cargo publish
@@ -531,10 +531,10 @@ This amendment records the status of every Decision 15 release-gate item (includ
 | Frozen JSON v1 consumer fixture | **Verified** | `crates/weaft-lint/tests/fixtures/json-v1/{clean,emitted-sourcemap,findings,tool-error}.json` checked against strict `deny_unknown_fields` consumer tests (`U3c`, `review-0010` PASS). |
 | Frozen v1 sourcemap fixture | **Verified** | `crates/weaft-lint/tests/fixtures/emitted-sourcemap/.weaft/{claude-code,codex}.sourcemap.json` and `crates/weaft-cli/tests/sourcemap_tests.rs` (`review-0010` PASS). |
 | Committed `weaft-lint.toml` v1 config baseline | **Verified** | `crates/weaft-lint/tests/fixtures/config-baseline/weaft-lint.toml` exercised by `crates/weaft-lint/tests/config_baseline.rs` (including `[codex]`, `hosts`, `profiles`, `exclude`, rule overrides, and path ignores; `U3c`, `review-0010` PASS). |
-| Host-doc URLs on all discovery & key-table entries | **Verified** | Populated on every entry in `crates/weaft-lint/src/discovery.rs` and `crates/weaft-lint/src/rules/keys.rs` (`U3b_Lint_Sources_Agnix`). |
+| Host-doc URLs on all discovery & key-table entries | **Verified** | Populated on every entry in `crates/weaft-lint/src/discovery.rs` and `crates/weaft-lint/src/rules/tables/keys.rs` (`U3b_Lint_Sources_Agnix`). |
 | v1 rule catalogue + dated `agnix` comparison | **Verified** | Generated reference in `docs/src/lint-rules.md` (`rules_reference` passes) and dated comparison in `docs/src/lint-agnix-comparison.md` (`agnix v0.66.0` baseline; **6-month revisit checkpoint: `2027-06-13`**). |
 | Rule-ID scheme & config filename ADR | **Settled** | [ADR-0016](0016-lint-rule-ids-and-config-name.md) accepted and signed (`drmozg@2026-12-11T04:42:02Z`): `WL*` IDs and `weaft-lint.toml`. |
-| Open RFCs touching `weaft-hosts` (`RFD-0002`, `RFD-0004`) | **Updated (sign-off pending)** | [RFD-0002](../rfcs/0002-generalized-ask-gates.md) marked `executed` (Option B shipped with zero `weaft-hosts` changes; Option C deferred); [RFD-0004](../rfcs/0004-conditional-phase-file-inclusion.md) deferred via Option A (no `supports_phase_files` field added). Both await `drmozg` approval. |
+| RFCs touching `weaft-hosts` | **RFD-0005 settled; sign-off pending for RFD-0002 and RFD-0004** | [RFD-0002](../rfcs/0002-generalized-ask-gates.md) records Option B as executed, with no changes to `weaft-hosts`. Option C remains deferred. [RFD-0004](../rfcs/0004-conditional-phase-file-inclusion.md) records a deferral under Option A, so no `supports_phase_files` field was added. [ADR-0012](0012-plugin-collections.md) resolves [RFD-0005](../rfcs/0005-project-as-plugin-collection.md). |
 | Preview / `(unstable)` banners removed | **CLI verified; docs in progress** | `weaft-lint --version` prints `weaft-lint 0.1.0` and `--sourcemap` help drops `(unstable)` in both `weaft-cli` and `weaft-lint` (`U3c`, `review-0010` PASS); README/docs cleanup runs in parallel (`U3f_Stale_Docs_Changelog`). |
 | Prebuilt-binaries decision | **Recorded (sign-off pending)** | Deferred to post-CI; `v0.1.0` ships source via `cargo install weaft-lint` (see below). |
 | Crates.io packaging & local `cargo install` smoke checks | **Pending in parallel (`U3d`)** | Cargo 1.95 on base `9ed29c8` packages and verifies `weaft-hosts` and `weaft-lint` together; metadata-aware packaging (`crates/weaft-hosts/Cargo.toml`, `crates/weaft-lint/Cargo.toml`) and isolated local `cargo install` smoke checks are required release checks executing in parallel (`U3d_Lint_Pkg_And_Smoke`) and have not yet been audited. |

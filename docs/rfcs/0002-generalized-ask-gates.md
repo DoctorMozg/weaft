@@ -300,7 +300,7 @@ Auto-prepend of `{% from "weaft/ask.j2" import ask %}` MUST be placed in `render
 agdr_id: agdr-2026_12_13_rfd0002_d15_closure
 timestamp: 2026-12-13T03:13:35Z
 agent: document-worker
-model: gemini-4-neon
+model: gemini-4-neon-medium
 trigger: orchestrate-unit:U3e_Governance_Rfcs_Adrs
 status: proposed
 human_signoff: PENDING — requires drmozg approval

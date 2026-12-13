@@ -1,0 +1,13 @@
+version = 1
+hosts = ["claude-code", "codex"]
+exclude = ["vendor/"]
+
+[rules]
+WLS004 = "error"
+
+[ignore]
+".claude/agents/reviewer.md" = ["WLC008"]
+
+[codex]
+project_doc_max_bytes = 256
+project_doc_fallback_filenames = ["TEAM.md"]

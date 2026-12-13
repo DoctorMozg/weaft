@@ -1,0 +1,51 @@
+name: support-toolkit
+version: 0.1.0
+description: Triage incoming support tickets and write shift handoffs.
+
+targets:
+  supported: [claude-code, cursor, agents-md, opencode, codex, antigravity, pi]
+
+meta:
+  authors: [weaft]
+  tags: [support, triage]
+
+parameters:
+  queue:
+    type: string
+    default: support
+    description: Queue name used in the triage prompt.
+  include_followup:
+    type: bool
+    default: true
+    description: Include a follow-up step after triage.
+  max_checks:
+    type: int
+    default: 3
+    description: Maximum number of initial checks.
+
+settings:
+  permissions:
+    defaultMode: default
+
+mcp_servers:
+  docs:
+    command: npx
+    args: [-y, '@modelcontextprotocol/server-filesystem', ./docs]
+  knowledge:
+    type: http
+    url: https://mcp.example.com/knowledge
+
+plugin:
+  name: support-toolkit
+  version: 0.1.0
+
+ignore:
+  - private-tickets/
+  - '*.local.md'
+
+lint:
+  rules:
+    WLC: warn
+    WLC006: 'off'
+  allow:
+    WLC004: [subagent:ticket-reviewer]

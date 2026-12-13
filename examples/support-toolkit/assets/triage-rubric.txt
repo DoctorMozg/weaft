@@ -1,0 +1,3 @@
+Urgent: a core workflow is unavailable for multiple users.
+High: a core workflow is blocked for one user with no workaround.
+Normal: a workaround exists or the ticket is a how-to question.

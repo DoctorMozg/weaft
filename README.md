@@ -140,6 +140,9 @@ diff dist/claude-code/skills/safe-deleter/SKILL.md \
 
 The two files differ in their *instructions* and their *frontmatter*, not just the filename.
 
+See the [complete example set](examples/README.md) for all targets and artifact kinds,
+plugin packaging, lint workflows, and a runnable verification script.
+
 ### Start your own project
 
 ```bash

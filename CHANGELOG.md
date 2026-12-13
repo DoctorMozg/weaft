@@ -47,7 +47,7 @@ All notable changes to this project are documented here. The format is based on
 #### Features
 
 - Add `weaft-hosts` 0.1.0 (AGPL-3.0-only) with the shared host registry ([#7](https://github.com/DoctorMozg/weaft/pull/7))
-- Add the shared `WL` rule registry, including `WLP001`–`WLP015` for compiler plugin findings ([#8](https://github.com/DoctorMozg/weaft/pull/8))
+- Add the shared `WL` rule registry, including `WLP001`–`WLP008` reserved for future compiler plugin findings ([#8](https://github.com/DoctorMozg/weaft/pull/8))
 - Add the shared version 1 source-map type ([#11](https://github.com/DoctorMozg/weaft/pull/11))
 
 ### weaft-lint

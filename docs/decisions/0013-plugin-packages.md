@@ -819,9 +819,10 @@ a temporary `opencode serve` instance.
 | 4 | Subagent registration (`mode: "subagent"`) and `model: "inherit"` | FAIL | PASS | `Agent.Info.model` requires `Model.Ref \| undefined` (`{ id, providerID, variant? }`). Passing a string caused `GET /api/agent` to fail with HTTP 500. Omitting `model` for `"inherit"` and emitting `Model.Ref` for `<provider>/<model>[#<variant>]` passed cleanly. |
 | 5 | Informational (`U3b_Lint_Sources_Agnix`): `.opencode/agent/*.md` vs `.opencode/agents/*.md` and skill frontmatter keys | PASS (verified) | N/A | Both `.opencode/agent/` and `.opencode/agents/` (and `.opencode/skill/` and `.opencode/skills/`) load cleanly. Skill frontmatter parses `name` and `description` and silently ignores `license`, `compatibility`, `metadata`, `allowed-tools`, and `model`. |
 
-The corrected generator passed the requirements in ADR-0013 §8. OpenCode `v2.4.4` discovered
-plugins without `package.json`, accepted `Plugin.define` and `weaft.<plugin>` plugin IDs, and
-registered `<plugin>/<name>` artifacts with inline skill content and `mode: "subagent"` agents.
+The probes confirmed the registration API and the required generator changes. In the integrated
+build, OpenCode `v2.4.4` activated both plugins generated from `examples/plugin-collection`.
+The host listed `greeter/greet` and `reviewer-kit/review-checklist` as `skill://` resources
+and registered `reviewer-kit/code-reviewer` as a subagent with an inherited model.
 
 ### 2. Generator API adjustments and cell enablement
 
@@ -854,4 +855,5 @@ inlined skill and subagent ID format `<plugin>/<name>` are frozen for the `v2.4.
   a post-release shape change under ADR-0013 §12, so weaft does not emit `WLP008` for this
   turn-on.
 - **`WLP004` (`opencode-pending`) retained:** `WLP004` remains a live rule ID in `weaft-hosts`
-  for hosts whose plugin APIs are unshipped.
+  for pending plugin cells. Its diagnostic names OpenCode and is inactive for the enabled
+  OpenCode skill and subagent cells.

@@ -165,7 +165,7 @@ mod tests {
                 ("claude-code", K::McpServer) => PluginCell::native(".mcp.json", true),
                 ("cursor", K::Skill) => PluginCell::native("rules/{name}.mdc", false),
                 ("cursor", K::Subagent) => PluginCell::native("agents/{name}.md", false),
-                ("opencode", K::Skill | K::Subagent) => PluginCell::PENDING,
+                ("opencode", K::Skill | K::Subagent) => PluginCell::INLINE,
                 _ => PluginCell::DROP,
             }
         };

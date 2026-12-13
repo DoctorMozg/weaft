@@ -645,11 +645,17 @@ mod tests {
             .collect();
         assert_eq!(
             found.len(),
-            1,
-            "only codex Project warns; opencode Pending skips: {found:?}"
+            2,
+            "both codex Project and opencode Inline warn: {found:?}"
         );
-        assert_eq!(found[0].plugin.as_deref(), Some("alpha"));
-        assert!(found[0].message.contains("codex"), "{found:?}");
-        assert!(!found[0].message.contains("opencode"), "{found:?}");
+        assert!(found.iter().all(|d| d.plugin.as_deref() == Some("alpha")));
+        assert!(
+            found.iter().any(|d| d.message.contains("codex")),
+            "{found:?}"
+        );
+        assert!(
+            found.iter().any(|d| d.message.contains("opencode")),
+            "{found:?}"
+        );
     }
 }

@@ -513,7 +513,7 @@ mod tests {
 
         let opencode = capability::by_id("opencode").unwrap();
         let oc_skill = resolve(&artifact(ArtifactKind::Skill, "s"), opencode, pkg);
-        assert_eq!(oc_skill.placement, Placement::Pending);
+        assert_eq!(oc_skill.placement, Placement::Inline);
         assert!(!oc_skill.writes_file());
 
         let agents_md = capability::by_id("agents-md").unwrap();
@@ -575,8 +575,10 @@ mod tests {
         assert_eq!(dropped.placement, Placement::Drop);
         assert!(!dropped.writes_file());
 
-        let opencode = capability::by_id("opencode").unwrap();
-        let pending = resolve(&artifact(ArtifactKind::Skill, "s"), opencode, pkg);
+        let mut pending_skill = *claude.kinds.get(ArtifactKind::Skill);
+        pending_skill.plugin = PluginCell::PENDING;
+        let pending_host = host_with_cells(claude, &[pending_skill]);
+        let pending = resolve(&artifact(ArtifactKind::Skill, "s"), &pending_host, pkg);
         assert_eq!(pending.placement, Placement::Pending);
         assert!(!pending.writes_file());
     }

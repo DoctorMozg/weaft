@@ -301,19 +301,28 @@ fn load_kind_dir(
     let paths = markdown_paths(dir)?;
     paths
         .into_iter()
-        .map(|p| {
-            if let Some((plugin, canonical_root)) = containment {
-                crate::plugin::discover::check_contained_path(
-                    plugin,
-                    plugin_root,
-                    &p,
-                    canonical_root,
-                )?;
-            }
-            let src = read(&p)?;
-            parse_artifact(&p, &src, folder_kind)
-        })
+        .map(|path| read_artifact(&path, folder_kind, plugin_root, containment))
         .collect()
+}
+
+fn read_artifact(
+    path: &Path,
+    kind: ArtifactKind,
+    plugin_root: &Path,
+    containment: Option<(&str, &Path)>,
+) -> Result<Artifact, WeftError> {
+    let source = if let Some((plugin, canonical_root)) = containment {
+        let contained = crate::plugin::discover::check_contained_path(
+            plugin,
+            plugin_root,
+            path,
+            canonical_root,
+        )?;
+        read(&contained)?
+    } else {
+        read(path)?
+    };
+    parse_artifact(path, &source, kind)
 }
 
 /// Load Skill-kind artifacts from `skills_dir` in both supported forms (ADR-0007): the flat
@@ -341,24 +350,18 @@ fn load_skill_dir(
     let mut shadowed: Vec<PathBuf> = Vec::new();
     for subdir in subdirectories(skills_dir)? {
         let skill_md = subdir.join("SKILL.md");
-        if let Some((plugin, canonical_root)) = containment
-            && std::fs::symlink_metadata(&skill_md).is_ok()
-        {
-            crate::plugin::discover::check_contained_path(
-                plugin,
-                plugin_root,
-                &skill_md,
-                canonical_root,
-            )?;
-        }
         if !skill_md.is_file() {
             continue;
         }
         if let Some(stem) = subdir.file_name().and_then(|s| s.to_str()) {
             dir_stems.insert(stem.to_string());
         }
-        let src = read(&skill_md)?;
-        artifacts.push(parse_artifact(&skill_md, &src, ArtifactKind::Skill)?);
+        artifacts.push(read_artifact(
+            &skill_md,
+            ArtifactKind::Skill,
+            plugin_root,
+            containment,
+        )?);
     }
 
     // Flat form: every `*.md` directly inside `skills_dir`, minus a stray top-level `SKILL.md`
@@ -373,16 +376,12 @@ fn load_skill_dir(
                 continue;
             }
         }
-        if let Some((plugin, canonical_root)) = containment {
-            crate::plugin::discover::check_contained_path(
-                plugin,
-                plugin_root,
-                &path,
-                canonical_root,
-            )?;
-        }
-        let src = read(&path)?;
-        artifacts.push(parse_artifact(&path, &src, ArtifactKind::Skill)?);
+        artifacts.push(read_artifact(
+            &path,
+            ArtifactKind::Skill,
+            plugin_root,
+            containment,
+        )?);
     }
 
     Ok((artifacts, shadowed))

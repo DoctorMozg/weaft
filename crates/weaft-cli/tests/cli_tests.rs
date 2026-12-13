@@ -1608,7 +1608,12 @@ fn collection_bare_manifest_works_from_collection_root() {
         "emitted SKILL.md must contain rendered body; got:\n{emitted_text}",
     );
 
-    weaft().current_dir(&root).arg("lint").assert().success();
+    weaft()
+        .current_dir(&root)
+        .arg("lint")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("no issues found"));
 
     weaft()
         .current_dir(&root)
@@ -1830,4 +1835,47 @@ fn collection_allows_in_project_fragment_and_nested_phase_includes() {
 
     drop(std::fs::remove_dir_all(&root));
     drop(std::fs::remove_dir_all(&out));
+}
+
+#[cfg(unix)]
+#[test]
+fn collection_ignores_unrelated_optional_docs_link() {
+    let root = collection_fixture("unused-docs-link", "Hello from the collection.\n");
+    let docs = root.join("plugins/alpha/docs");
+    std::fs::create_dir(&docs).unwrap();
+    std::os::unix::fs::symlink("optional-notes.md", docs.join("notes.md")).unwrap();
+
+    weaft()
+        .current_dir(&root)
+        .args(["preview", "--target", "claude-code"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Hello from the collection."));
+
+    drop(std::fs::remove_dir_all(&root));
+}
+
+#[cfg(unix)]
+#[test]
+fn collection_keeps_local_template_precedence_over_shared_fragment_links() {
+    let root = collection_fixture(
+        "shared-fragment-link",
+        "{% include \"fragments/note.md\" %}\n",
+    );
+    let shared = root.join("fragments");
+    let local = root.join("plugins/alpha/skills/greeter/fragments");
+    std::fs::create_dir(&shared).unwrap();
+    std::fs::create_dir(&local).unwrap();
+    std::fs::write(shared.join("shared.md"), "A shared note.").unwrap();
+    std::fs::write(local.join("note.md"), "A local note.").unwrap();
+    std::os::unix::fs::symlink("shared.md", shared.join("note.md")).unwrap();
+
+    weaft()
+        .current_dir(&root)
+        .args(["preview", "--target", "claude-code"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("A local note."));
+
+    drop(std::fs::remove_dir_all(&root));
 }

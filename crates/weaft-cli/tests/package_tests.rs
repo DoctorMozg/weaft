@@ -1709,11 +1709,54 @@ fn parse_warnings_reach_every_command() {
 
 #[test]
 fn targets_prints_plugin_scope_column() {
-    Command::cargo_bin("weaft")
+    let output = Command::cargo_bin("weaft")
         .unwrap()
         .arg("targets")
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("plugin-scope"))
-        .stdout(predicate::str::contains("inline"));
+        .output()
+        .expect("run `weaft targets`");
+    assert!(output.status.success(), "`weaft targets` failed");
+
+    let stdout = String::from_utf8(output.stdout).expect("valid utf-8 stdout");
+    let mut lines = stdout.lines();
+    let _heading = lines
+        .find(|l| l.starts_with("plugin-scope disposition"))
+        .unwrap_or_else(|| panic!("missing plugin-scope table heading:\n{stdout}"));
+    let header_line = lines
+        .next()
+        .unwrap_or_else(|| panic!("missing plugin-scope table header:\n{stdout}"));
+    let headers: Vec<&str> = header_line.split_whitespace().collect();
+    let opencode_col = headers
+        .iter()
+        .position(|&col| col == "opencode")
+        .unwrap_or_else(|| {
+            panic!("missing `opencode` column in header `{header_line}`:\n{stdout}")
+        });
+
+    let mut skill_cell = None;
+    let mut subagent_cell = None;
+    for row in lines {
+        if row.trim().is_empty() {
+            break;
+        }
+        let cols: Vec<&str> = row.split_whitespace().collect();
+        if cols.len() <= opencode_col {
+            continue;
+        }
+        match cols[0] {
+            "skill" => skill_cell = Some(cols[opencode_col]),
+            "subagent" => subagent_cell = Some(cols[opencode_col]),
+            _ => {},
+        }
+    }
+
+    assert_eq!(
+        skill_cell,
+        Some("inline"),
+        "expected opencode skill cell to be `inline`:\n{stdout}"
+    );
+    assert_eq!(
+        subagent_cell,
+        Some("inline"),
+        "expected opencode subagent cell to be `inline`:\n{stdout}"
+    );
 }

@@ -23,8 +23,8 @@ miette = { workspace = true }
 clap = { workspace = true }
 tracing-subscriber = { workspace = true }
 rawzip = "=0.5.3"
-icu_casemap = "=2.1.1"
-unicode-normalization = "=0.1.25"
+icu_casemap = "=2.4.0"
+unicode-normalization = "=0.1.26"
 tempfile = "3.27.0"
 walkdir = { workspace = true }
 

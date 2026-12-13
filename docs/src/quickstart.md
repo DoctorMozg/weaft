@@ -40,15 +40,18 @@ weaft lint    --manifest-path my-project
 weaft targets
 ```
 
-`weaft lint` checks your `weaft.yaml` source project. Use the standalone `weaft-lint`
-binary (`cargo install --path crates/weaft-lint`) to check host-native files already on
-disk, such as `AGENTS.md` or a Claude Code skill:
+`weaft lint` checks your `weaft.yaml` source project. Install the standalone
+`weaft-lint` from the root of your weaft checkout with
+`cargo install --path crates/weaft-lint`. To check the generated Claude Code files,
+run these commands from your scaffolded project:
 
 ```bash
-weaft-lint
+weaft build --manifest-path . --target claude-code
+weaft-lint --emitted claude-code dist/claude-code
 ```
 
-It works in repositories without a `weaft.yaml`. See [Lint rules](./lint-rules.md).
+Run `weaft-lint` without `--emitted` in a repository with installed host-native files
+such as `AGENTS.md` or Claude Code skills. See [Lint rules](./lint-rules.md).
 
 ## Try the bundled example
 

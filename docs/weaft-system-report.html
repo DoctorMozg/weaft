@@ -159,7 +159,7 @@ section { margin-bottom: 48px; }
   <div class="stat"><div class="stat-num">7</div><div class="stat-label">Pipeline stages</div></div>
   <div class="stat"><div class="stat-num">5</div><div class="stat-label">Workspace crates</div></div>
   <div class="stat"><div class="stat-num">9</div><div class="stat-label">Lint passes</div></div>
-  <div class="stat"><div class="stat-num">702</div><div class="stat-label">Tests</div></div>
+  <div class="stat"><div class="stat-num">702</div><div class="stat-label">Default workspace tests at 9ed29c8</div></div>
 </div>
 
 <!-- SECTION 1: Architecture -->
@@ -230,7 +230,8 @@ section { margin-bottom: 48px; }
     <div class="card">
       <h3 style="color:#f0883e;">weaft-cli (binary)</h3>
       <div style="font-size:12px; color:var(--muted); line-height:1.8;">
-        <div><code>commands/build.rs</code> — compile_target, asset copy, --sourcemap</div>
+        <div><code>commands/build.rs</code> — asset copy and --sourcemap</div>
+        <div><code>commands/pipeline.rs</code> — shared compile_target driver</div>
         <div><code>commands/lint.rs</code> — aggregate lint runner</div>
         <div><code>commands/preview.rs</code> — stdout render</div>
         <div><code>commands/tokens.rs</code> — token usage report</div>
@@ -612,14 +613,14 @@ const STAGE_DATA = {
   emit: {
     num: '⑦', name: 'Emit + Merge', file: 'crates/weaft-cli/src/commands/build.rs + pipeline/emit.rs',
     color: '#d29922',
-    io: `// Input: (Resolved, artifact_name: &str, framed: String)\n// Output:\nEmittedSpec {\n  relative_path: PathBuf,  // e.g. "skills/safe-deleter/SKILL.md"\n  contents: String,         // the framed body\n  merge: bool,              // true → concatenate with same-path specs\n}\n\n// After emit: weaft-cli merge_and_check()\n//   merge:false → write contents to dist/<host>/<relative_path>\n//   merge:true  → concatenate all specs sharing same relative_path\n//                  e.g. all AGENTS.md sections → one dist/agents-md/AGENTS.md\n//   Budget check: hard byte budget applied to final merged bytes\n//                 (Codex AGENTS.md: 32 KiB hard limit)\n// Assets copy:\n//   if host.supports_assets: cp assets/ → dist/<host>/skills/<name>/`,
+    io: `// Input: (Resolved, artifact_name: &str, framed: String)\n// Output:\nEmittedSpec {\n  relative_path: PathBuf,  // e.g. "skills/safe-deleter/SKILL.md"\n  contents: String,         // the framed body\n  merge: bool,              // true → concatenate with same-path specs\n}\n\n// After emit: weaft-cli merge_and_check()\n//   merge:false → write contents to dist/<host>/<relative_path>\n//   merge:true  → concatenate all specs sharing same relative_path\n//                  e.g. all AGENTS.md sections → one dist/agents-md/AGENTS.md\n//   Budget check: hard byte budget applied to final merged bytes\n//                 (Codex AGENTS.md: 32 KiB hard limit)\n// Assets copy:\n//   if host.supports_assets: copy contents of assets/ next to emitted SKILL.md`,
     algo: [
       ['Path templating', 'cell.layout.path_template.replace("{name}", artifact_name) → relative_path. E.g. "skills/{name}/SKILL.md" + "safe-deleter" → "skills/safe-deleter/SKILL.md". C-CAPABILITY-MATRIX: NO hardcoded format!() paths in backends.'],
       ['Merge flag', 'merge = cell.layout.merge. Merge:true means this spec shares its path with other specs and they are concatenated in order (AGENTS.md pattern).'],
       ['merge_and_check()', 'Collects all EmittedSpecs per host. Non-merge: written directly. Merge: specs grouped by path, contents concatenated, then hard byte budget applied.'],
       ['Hard byte budget', 'Only Codex AGENTS.md carries a hard Budget(32768 bytes). Checked after merge so the full merged size is known. Fails the build if exceeded.'],
-      ['Asset copy', 'If host.supports_assets (claude-code, codex): assets/ directory is copied into dist/<host>/skills/<skill-name>/ for each skill that has assets.'],
-      ['dist/ structure', 'Each host writes to dist/<host-id>/. Relative paths from EmittedSpec are resolved against this root. Existing files overwritten on each build. With --sourcemap, build writes <out>/.weaft/<host>.sourcemap.json.'],
+      ['Asset copy', 'Claude Code and Codex receive the contents of each skill’s assets/ directory next to SKILL.md. Claude Code uses dist/claude-code/skills/&lt;name&gt;/. Codex uses dist/codex/.agents/skills/&lt;name&gt;/.'],
+      ['dist/ structure', 'Each host writes to dist/&lt;host-id&gt;/. Relative paths from EmittedSpec are resolved against this root. A build overwrites existing files. With --sourcemap, build writes &lt;out&gt;/.weaft/&lt;host&gt;.sourcemap.json for each host that emits files.'],
     ],
     invariants: [
       { label: 'C-CAPABILITY-MATRIX', text: 'Paths come from matrix data (path_template). Backend files must never contain format!("skills/{}/SKILL.md", name) — that would duplicate the matrix.' },

@@ -6,6 +6,10 @@ rust-version.workspace = true
 license = "AGPL-3.0-only"
 repository.workspace = true
 description = "Lint host-native coding-agent files."
+readme = "README.md"
+homepage = "https://github.com/doctormozg/weaft"
+keywords = [ "ai", "coding-agent", "linter", "cli", "agents" ]
+categories = [ "command-line-utilities", "development-tools" ]
 
 [[bin]]
 name = "weaft-lint"

@@ -33,6 +33,8 @@ enum Command {
     Init(commands::init::Args),
     /// Compile skills and subagents for one or all targets.
     Build(commands::build::Args),
+    /// Archive a curated source project for runtime compilation.
+    BundleSource(commands::bundle_source::Args),
     /// Run lint passes over the project.
     Lint(commands::lint::Args),
     /// Report token usage per target (counts are tokenizer approximations).
@@ -59,6 +61,7 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::Init(args) => commands::init::run(&args),
         Command::Build(args) => commands::build::run(manifest, &args),
+        Command::BundleSource(args) => commands::bundle_source::run(&args),
         Command::Lint(args) => commands::lint::run(manifest, &args),
         Command::Tokens(args) => commands::tokens::run(manifest, &args),
         Command::Preview(args) => commands::preview::run(manifest, &args),

@@ -1,0 +1,3 @@
+name: all-dropped
+version: 0.1.0
+targets: {supported: [antigravity]}

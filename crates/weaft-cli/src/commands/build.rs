@@ -1,10 +1,11 @@
 //! `weaft build` — compile skills and subagents to host-specific files under `dist/`.
 
+use super::archive::{ArchiveEntry, EntryKind, publish_archive, validate_inventory};
 use super::fence::join_sections;
 use super::package::{has_plugin_error, logical_duplicates};
 use super::pipeline::{
-    AssetCopy, CompileInput, TaggedSpec, compile_target, finish_target, parse_overrides,
-    unit_params,
+    AssetCopy, CompileInput, TaggedSpec, compile_target, compile_zip_target, finish_target,
+    parse_overrides, unit_params,
 };
 use super::plugin_filter::{PluginArgs, PluginFilter};
 use super::{report, write_file};
@@ -38,6 +39,9 @@ pub struct Args {
     /// Write source maps alongside host directories.
     #[arg(long)]
     pub sourcemap: bool,
+    /// Write HOST.zip in the output directory.
+    #[arg(long, requires = "target", conflicts_with_all = ["sourcemap", "names"])]
+    pub zip: bool,
     #[command(flatten)]
     pub plugins: PluginArgs,
 }
@@ -75,6 +79,9 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     let mut total_files = 0usize;
 
     for target in &targets {
+        if args.zip {
+            return build_zip(&input, *target, &args.out);
+        }
         let compiled = compile_target(&input, *target)?;
         let assets = compiled.assets.clone();
         let (merged, target_diags) = finish_target(compiled, &filter);
@@ -97,6 +104,48 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     } else {
         ExitCode::SUCCESS
     })
+}
+
+fn build_zip(
+    input: &CompileInput<'_>,
+    target: &dyn Target,
+    out: &Path,
+) -> miette::Result<ExitCode> {
+    let compiled = compile_zip_target(input, target)?;
+    let assets = compiled.assets.clone();
+    // Check raw paths before merge while giving the existing build diagnostics precedence.
+    let archive_paths = validate_inventory(
+        compiled
+            .specs
+            .iter()
+            .map(|tagged| (tagged.spec.relative_path.as_path(), EntryKind::File))
+            .chain(
+                assets
+                    .iter()
+                    .map(|asset| (asset.dest.as_path(), EntryKind::File)),
+            ),
+    );
+    let (merged, target_diags) = finish_target(compiled, input.filter);
+    let mut diags = input.project.warnings.clone();
+    diags.extend(target_diags);
+    if report(&diags).has_errors() {
+        return Ok(ExitCode::FAILURE);
+    }
+    archive_paths?;
+
+    let mut inventory: BTreeMap<_, _> = merged
+        .into_iter()
+        .map(|(path, file)| (path.clone(), ArchiveEntry::bytes(path, file.contents)))
+        .collect();
+    for asset in assets {
+        let path = PathBuf::from(normalize_separators(&asset.dest));
+        inventory.insert(path.clone(), ArchiveEntry::file(path, asset.source));
+    }
+    let entries: Vec<_> = inventory.into_values().collect();
+    let archive = out.join(format!("{}.zip", target.id()));
+    publish_archive(&archive, &entries)?;
+    eprintln!("built {} file(s) → {}", entries.len(), archive.display());
+    Ok(ExitCode::SUCCESS)
 }
 
 /// Invalidate the old map before writing, and publish the new one after copying assets.

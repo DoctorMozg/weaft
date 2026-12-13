@@ -3,7 +3,7 @@
 use super::build::{MergedFile, merge_and_check, normalize_separators};
 use super::gate::GateEntry;
 use super::plugin_filter::PluginFilter;
-use miette::{IntoDiagnostic, WrapErr};
+use miette::{IntoDiagnostic, WrapErr, bail};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use weaft_core::compile::{self, RenderCtx};
@@ -89,6 +89,7 @@ pub(crate) struct CompileOutput {
 /// Per-target working buffers accumulated across units before `post_emit`.
 #[derive(Default)]
 struct TargetAcc {
+    zip: bool,
     files: Vec<ArtifactEmission>,
     diags: Vec<Diagnostic>,
     assets: Vec<AssetCopy>,
@@ -105,7 +106,25 @@ pub(crate) fn compile_target(
     input: &CompileInput<'_>,
     target: &dyn Target,
 ) -> miette::Result<CompileOutput> {
-    let mut acc = TargetAcc::default();
+    compile(input, target, false)
+}
+
+pub(super) fn compile_zip_target(
+    input: &CompileInput<'_>,
+    target: &dyn Target,
+) -> miette::Result<CompileOutput> {
+    compile(input, target, true)
+}
+
+fn compile(
+    input: &CompileInput<'_>,
+    target: &dyn Target,
+    zip: bool,
+) -> miette::Result<CompileOutput> {
+    let mut acc = TargetAcc {
+        zip,
+        ..TargetAcc::default()
+    };
 
     for unit in input.project.units() {
         compile_unit(input, unit, target, &mut acc)?;
@@ -174,11 +193,9 @@ fn compile_unit(
             return Ok(());
         }
     }
-    let unit_assets = if host.supports_assets {
-        fs::list_assets(unit.source_dir())?
-    } else {
-        Vec::new()
-    };
+    let mut unit_assets = (host.supports_assets && !acc.zip)
+        .then(|| fs::list_assets(unit.source_dir()))
+        .transpose()?;
     let scope = Scope::for_unit(unit);
     let included = input.filter.includes(unit.plugin_name());
     let mut params: Option<ParamValues> = None;
@@ -187,15 +204,19 @@ fn compile_unit(
             continue;
         }
         let resolved = resolve(artifact, host, scope);
+        validate_zip_layout_name(acc.zip, artifact, &resolved)?;
         acc.entries.push(GateEntry {
             plugin: unit.plugin_name().map(str::to_owned),
             kind: artifact.kind,
             name: artifact.frontmatter.name.clone(),
             placement: resolved.placement,
         });
-        if artifact.kind == ArtifactKind::Skill && resolved.writes_file() && !unit_assets.is_empty()
-        {
-            plan_skill_assets(&resolved, &artifact.frontmatter.name, &unit_assets, acc);
+        if host.supports_assets && artifact.kind == ArtifactKind::Skill && resolved.writes_file() {
+            let assets = match &unit_assets {
+                Some(assets) => assets,
+                None => unit_assets.insert(fs::list_assets_strict(unit.source_dir())?),
+            };
+            plan_skill_assets(&resolved, &artifact.frontmatter.name, assets, acc);
         }
         if let Some(diag) = placement_warning(unit, artifact, host, &resolved)? {
             acc.diags.push(diag);
@@ -223,6 +244,26 @@ fn compile_unit(
         };
         let ctx = RenderCtx::for_unit(unit, host, resolved_params);
         acc.render_artifact(artifact, &resolved, &ctx, target)?;
+    }
+    Ok(())
+}
+
+fn validate_zip_layout_name(
+    zip: bool,
+    artifact: &Artifact,
+    resolved: &Resolved<'_>,
+) -> miette::Result<()> {
+    let name = &artifact.frontmatter.name;
+    // Check the substitution for separators. The inventory checks the composed components.
+    if zip
+        && resolved.writes_file()
+        && resolved.layout.path_template.contains("{name}")
+        && name.contains(['/', '\\'])
+    {
+        bail!(
+            "invalid ZIP layout name {name:?} in {}",
+            artifact.source_path.display()
+        );
     }
     Ok(())
 }

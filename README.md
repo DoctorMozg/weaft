@@ -52,6 +52,35 @@ actually do — different instructions and different frontmatter, not a renamed 
 - **Check installed agent files.** The standalone `weaft-lint` binary checks host-native
   files such as Claude Code skills, Cursor rules, and `AGENTS.md`.
 
+## Ship skills with an agent-driven application
+
+An agent-driven app can ship the skills that define its workflows. For example, a support
+app can bundle a `triage-ticket` skill that tells its agent what information to collect and
+when to escalate a case.
+
+Keep the skill sources and `weaft.yaml` in your app repo and compile them as part of your
+release build. This command builds the Claude Code files from a weaft project in `agent-skills/`.
+
+```bash
+weaft build --manifest-path agent-skills --target claude-code
+```
+
+Bundle `dist/claude-code/skills/` with the app and install the skills where the host loads
+them. This lets you release changes to the app and its agent's workflows together. If you
+support multiple hosts, compile the same sources for each one.
+
+For a ready-to-unpack host tree, add `--zip` to `weaft build`. This writes
+`dist/claude-code.zip`, with all files relative to the host output root. If the app picks
+the host or parameters at runtime, run `weaft bundle-source agent-skills --out dist/agent-skills.zip`
+from a stable copy of your source tree. Ship the archive with the matching weaft executable
+for each platform.
+
+On Windows, use two local paths or paths on the same network share for `bundle-source`.
+
+Both archives use Stored ZIP. Open them with a seekable ZIP reader that reads the central
+directory, such as Python's `zipfile`. The standalone Rust example shows how to run both
+workflows with files or bytes embedded in the app. [ZIP runtime example](examples/zip-runtime/README.md)
+
 ## The capability matrix
 
 Every compile branches on this matrix. Each host's traits are exposed to your templates as
@@ -200,12 +229,15 @@ Claude Code because it can still write.
 | --- | --- |
 | `weaft init <name>` | scaffold a new project (`--target` repeatable, `--minimal`, `--path`) |
 | `weaft build` | compile every skill + subagent for every supported target into `dist/` (`--target`, `--out`). Use `--sourcemap` to write source maps alongside the host directories. |
+| `weaft build --target <id> --zip` | compile a single host to `<out>/<id>.zip`. Incompatible with `--plugin` and `--sourcemap`. |
+| `weaft bundle-source <dir> --out <zip>` | archive a curated source directory containing `weaft.yaml`. Write the ZIP outside the source directory. |
 | `weaft preview --target <id>` | render one target to stdout without writing files |
 | `weaft lint` | check required fields, targets, unused parameters, token budgets, and host capabilities (`--strict` fails on overflow). See [lint configuration](docs/src/lint-config.md) to silence advisory findings. |
 | `weaft tokens` | per-target token usage |
 | `weaft targets` | print the capability matrix |
 
-Every command accepts `--manifest-path` (a `weaft.yaml` or its directory). The rendering
+Project commands accept `--manifest-path` (a `weaft.yaml` or its directory). `bundle-source`
+takes its source directory as a positional argument. The rendering
 commands — `build`, `preview`, `tokens` — also accept repeatable `--param key=value` to
 override declared parameters.
 

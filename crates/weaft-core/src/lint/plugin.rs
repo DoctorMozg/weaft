@@ -3,7 +3,7 @@
 
 use crate::diag::Diagnostic;
 use crate::ir::{Artifact, Project, Unit};
-use crate::plugin::{PLUGIN_PACKAGES, discover::is_plugin_dir};
+use crate::plugin::discover::is_plugin_dir;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
@@ -21,7 +21,7 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
              the root `plugin:` identity",
         ));
     }
-    diags.extend(missing_plugins_dir(project, PLUGIN_PACKAGES));
+    diags.extend(missing_plugins_dir(project));
     for unit in project.units() {
         diags.extend(bare_references(unit));
     }
@@ -29,9 +29,9 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
 }
 
 /// Hint for flat projects that have no root kind folders yet contain a `<d>/<p>/` plugin layout
-/// (feature builds only, ADR-0012 item 1).
-pub(crate) fn missing_plugins_dir(project: &Project, enabled: bool) -> Vec<Diagnostic> {
-    if !enabled || project.is_collection() || has_root_kind_folder(&project.root) {
+/// (ADR-0012 item 1).
+pub(crate) fn missing_plugins_dir(project: &Project) -> Vec<Diagnostic> {
+    if project.is_collection() || has_root_kind_folder(&project.root) {
         return Vec::new();
     }
     let mut diags = Vec::new();
@@ -276,12 +276,7 @@ mod tests {
         fs::create_dir_all(root.join("my-plugins/alpha/skills")).unwrap();
         let project = flat_project(root.clone(), Vec::new());
 
-        assert!(
-            missing_plugins_dir(&project, false).is_empty(),
-            "hint must not fire when disabled"
-        );
-
-        let diags = missing_plugins_dir(&project, true);
+        let diags = missing_plugins_dir(&project);
         assert_eq!(diags.len(), 1, "expected one WLP011; got: {diags:#?}");
         assert_eq!(diags[0].rule(), &WLP011);
         assert!(!diags[0].is_error());
@@ -292,12 +287,12 @@ mod tests {
 
         // Once a root kind folder exists, it is a normal flat project: no hint.
         fs::create_dir_all(root.join("skills")).unwrap();
-        assert!(missing_plugins_dir(&project, true).is_empty());
+        assert!(missing_plugins_dir(&project).is_empty());
 
         // Never fires on the quickstart example.
         let quickstart = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/quickstart");
         let qs_project = crate::parse::load_project(&quickstart).unwrap();
-        assert!(missing_plugins_dir(&qs_project, true).is_empty());
+        assert!(missing_plugins_dir(&qs_project).is_empty());
 
         drop(fs::remove_dir_all(&root));
     }

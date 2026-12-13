@@ -4,34 +4,18 @@ use std::collections::BTreeSet;
 use weaft_core::diag::{Diagnostic, WeftError};
 use weaft_core::ir::Project;
 
-/// The `--plugin` flag, flattened into the `Args` of build, preview, tokens and lint. It exists
-/// only in `unstable-plugin-packages` builds; a default build has no such flag.
+/// The `--plugin` flag, flattened into the `Args` of build, preview, tokens and lint.
 #[derive(clap::Args, Default)]
 pub struct PluginArgs {
-    #[cfg(feature = "unstable-plugin-packages")]
     /// Process only this plugin (repeatable).
     #[arg(long = "plugin", value_name = "NAME")]
     names: Vec<String>,
 }
 
 impl PluginArgs {
-    /// The `--plugin` values; always empty in a default build.
-    #[cfg_attr(
-        not(feature = "unstable-plugin-packages"),
-        expect(
-            clippy::unused_self,
-            reason = "the flag is compiled out of default builds"
-        )
-    )]
+    /// The `--plugin` values.
     pub fn names(&self) -> &[String] {
-        #[cfg(feature = "unstable-plugin-packages")]
-        {
-            &self.names
-        }
-        #[cfg(not(feature = "unstable-plugin-packages"))]
-        {
-            &[]
-        }
+        &self.names
     }
 }
 

@@ -640,7 +640,7 @@ const fn codex_kinds() -> KindCapabilitiesTable {
             field_map: FieldMap(CLAUDE_SKILL_FIELDS),
             budget: None,
             omitted_on_purpose: &[],
-            plugin: PluginCell::native("skills/{name}/SKILL.md", false),
+            plugin: PluginCell::native("skills/{name}/SKILL.md", true),
         },
         // 2 Subagent — TOML document.
         KindCapabilities {
@@ -839,7 +839,7 @@ pub const CODEX: HostCapabilities = HostCapabilities {
     frontmatter_dialect: FrontmatterDialect::Toml,
     kinds: codex_kinds(),
     package: Some(PackageSpec::new(
-        Some("plugin.json"),
+        Some(".codex-plugin/plugin.json"),
         Some(".agents/plugins/marketplace.json"),
     )),
 };

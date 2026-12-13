@@ -31,7 +31,7 @@ Run `weaft targets` to print the live matrix.
 
 ## Plugin-scope disposition
 
-In collection mode (`plugins_dir:`, behind `unstable-plugin-packages`), each `(host × kind)` cell
+In collection mode (`plugins_dir:`), each `(host × kind)` cell
 carries a plugin-scope disposition (`package`, `project`, `pending`, or `drop`) and each host
 declares optional package manifest and marketplace index paths:
 
@@ -39,7 +39,7 @@ declares optional package manifest and marketplace index paths:
 | --- | --- | --- | --- | --- | --- | --- |
 | `claude-code` | project | package *(namespaced)* | package *(namespaced)* | package *(namespaced)* | project | `.claude-plugin/plugin.json` · `.claude-plugin/marketplace.json` |
 | `cursor` | drop | package | package | drop | drop | `.cursor-plugin/plugin.json` · `.cursor-plugin/marketplace.json` |
-| `codex` | project | package | project | drop | drop | `plugin.json` · `.agents/plugins/marketplace.json` |
+| `codex` | project | package *(namespaced)* | project | drop | drop | `.codex-plugin/plugin.json` · `.agents/plugins/marketplace.json` |
 | `agents-md` | project | project | drop | drop | drop | — |
 | `opencode` | drop | pending | pending | drop | drop | *(pending ADR-0013 item 8)* |
 | `antigravity` | drop | drop | drop | drop | drop | — |

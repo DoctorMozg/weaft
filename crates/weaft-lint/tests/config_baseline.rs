@@ -63,6 +63,10 @@ fn checked_paths(scan: &Value) -> Vec<&str> {
 #[test]
 fn v1_config_baseline_fixture_passes_and_emits_v1_json() {
     let tree = baseline_tree();
+    tree.file(
+        ".cursor/rules/excluded.mdc",
+        "This rule is excluded by the fixture.",
+    );
 
     let scan = run_json(&tree, 0);
 
@@ -77,6 +81,7 @@ fn v1_config_baseline_fixture_passes_and_emits_v1_json() {
         "{paths:?}"
     );
     assert!(paths.contains(&".cursor/rules/baseline.mdc"), "{paths:?}");
+    assert!(!paths.contains(&".cursor/rules/excluded.mdc"), "{paths:?}");
     assert!(paths.contains(&"TEAM.md"), "{paths:?}");
     assert!(paths.contains(&"legacy/CLAUDE.md"), "{paths:?}");
     assert!(
@@ -90,6 +95,7 @@ fn v1_config_baseline_exact_rule_overrides_category_off_and_uses_codex_settings(
     let tree = baseline_tree();
     // Exceeds [codex].project_doc_max_bytes = 16384 while remaining below the 32 KiB default.
     tree.file("TEAM.md", "A".repeat(17_000));
+    tree.file(".cursor/rules/over-budget.mdc", " a".repeat(7_000));
 
     let scan = run_json(&tree, 1);
 
@@ -105,23 +111,47 @@ fn v1_config_baseline_exact_rule_overrides_category_off_and_uses_codex_settings(
 }
 
 #[test]
-fn v1_config_baseline_activates_portable_profile() {
+fn v1_config_baseline_suppresses_exact_rules_under_the_ignored_prefix() {
+    let tree = baseline_tree();
+    for (prefix, name) in [("", "active"), ("legacy/", "legacy")] {
+        let agent = format!("---\nname: {name}\ndescription: Reviews code\n---\nReview changes.\n");
+        tree.file(&format!("{prefix}.cursor/agents/{name}.md"), &agent);
+        tree.file(&format!("{prefix}.claude/agents/{name}.md"), &agent);
+    }
+
+    let scan = run_json(&tree, 0);
+
+    let paths = checked_paths(&scan);
+    assert!(
+        paths.contains(&"legacy/.claude/agents/legacy.md"),
+        "{paths:?}"
+    );
+    let findings = scan["findings"].as_array().unwrap();
+    let [finding] = findings.as_slice() else {
+        panic!("expected one WLX003 finding, got {scan}");
+    };
+    assert_eq!(finding["rule"], "WLX003");
+    assert_eq!(finding["path"], ".claude/agents/active.md");
+}
+
+#[test]
+fn v1_config_baseline_applies_global_level_to_portable_findings() {
     let tree = baseline_tree();
     tree.file(
         ".claude/skills/non-portable/SKILL.md",
         "---\nname: non-portable\ndescription: Uses a Claude-only key.\ndisable-model-invocation: true\n---\n# Body\n",
     );
 
-    let scan = run_json(&tree, 1);
+    let scan = run_json(&tree, 0);
 
     assert_eq!(scan["version"], 1);
     let findings = scan["findings"].as_array().unwrap();
     assert!(
         findings.iter().any(|finding| {
             finding["rule"] == "WLA001"
-                && finding["severity"] == "error"
+                && finding["severity"] == "warning"
                 && finding["path"] == ".claude/skills/non-portable/SKILL.md"
         }),
-        "expected WLA001 from portable profile, got {scan}"
+        "expected WLA001 downgraded by the global selector, got {scan}"
     );
 }

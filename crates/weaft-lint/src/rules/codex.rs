@@ -55,7 +55,7 @@ const INVALID_CONFIG: RuleSpec = RuleSpec {
     trigger: "A repo .codex/config.toml cannot be read, is invalid TOML, or has an invalid project document cap or fallback list.",
     hosts: &[HOST],
     source: "https://github.com/openai/codex/pull/8359 (project config layers, ADR-0014 section 2)",
-    checked_on: "2026-12-12",
+    checked_on: "2026-12-10",
     counterparts: &[],
     pass: Example {
         files: &[("AGENTS.md", "keep"), (CONFIG, "project_doc_max_bytes = 4")],

@@ -1,9 +1,9 @@
 # Plugin packages
 
-A weaft project becomes a **plugin collection** when `weaft.yaml` sets `plugins_dir:`. Each
-subdirectory under `plugins_dir` compiles to a per-host plugin package under
-`dist/<host>/plugins/<plugin>/`, alongside a host-specific manifest and one marketplace index per
-host.
+A weaft project becomes a **plugin collection** when `weaft.yaml` sets `plugins_dir:`.
+For hosts that support packages, each nonempty package is written under
+`dist/<host>/plugins/<plugin>/`. Manifest and marketplace index output depends on the host.
+OpenCode writes a TypeScript entry point for each package with inline artifacts.
 
 Flat projects without `plugins_dir:` remain unchanged
 ([ADR-0012](../decisions/0012-plugin-collections.md),
@@ -113,7 +113,7 @@ marketplace:
 | `cursor` | `.cursor-plugin/plugin.json` | `.cursor-plugin/marketplace.json` | `skill`, `subagent` | — | no |
 | `codex` | `.codex-plugin/plugin.json` | `.agents/plugins/marketplace.json` | `skill` | `instruction`, `subagent` | yes (`$<plugin>:<skill>`) |
 | `agents-md` | — | — | — | `instruction`, `skill` | — |
-| `opencode` | *(pending)* | — | `skill`, `subagent` *(pending)* | — | — |
+| `opencode` | `plugins/<plugin>/index.ts` (code plugin) | — | `skill`, `subagent` (`inline`, prefixed `<plugin>/<name>`) | — | yes (`<plugin>/<name>`) |
 | `antigravity` | — | — | — | — | — |
 
 A package is non-empty only when it contains at least one package-scoped or inlined artifact. A
@@ -129,8 +129,9 @@ Plugin diagnostics use `WLP` rule IDs (see [Lint rules](./lint-rules.md)):
   and assets in `build` (and prints nothing for that host in `preview`), while clean hosts still
   write and the command exits 1. Within-plugin logical duplicates fail before any host writes.
 - **Placement warnings:** `WLP001` (`outside-package`) flags project-scope files emitted outside
-  packages on package hosts; `WLP004` (`opencode-pending`) flags opencode artifacts held until
-  opencode tags its plugin API; `WLP014` (`inline-assets`) flags assets on an inlined skill.
+  packages on package hosts. `WLP004` (`opencode-pending`) remains registered for pending
+  plugin cells, with an OpenCode-specific diagnostic. The enabled OpenCode cells no longer
+  emit it. `WLP014` (`inline-assets`) flags assets on an inlined skill.
 - **Lint advisories:** `WLP010` (`unused-identity`) warns when `weaft.yaml` keeps a root `plugin:`
   block alongside `plugins_dir:`; `WLP011` (`missing-plugins-dir`) hints when a flat project has
   no root kind folders but contains a `<dir>/<plugin>/` layout; `WLP003` (`bare-reference`) flags

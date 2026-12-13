@@ -26,6 +26,6 @@ check. Record the date, the weaft commit and each host version in the release no
    - **Cursor (manual):** requires a signed-in Cursor team plan (no local `cursor` CLI). After
      a team-marketplace import of the `dist/cursor` repository, every fixture rule and agent
      appears.
-   - **opencode** (only once its cells are on): both fixture plugins load from
-     `.opencode/plugins/`, skills and subagents are listed as `<p>/<name>`.
+   - **opencode:** both fixture plugins load from `.opencode/plugins/`, skills and subagents are
+     listed as `<p>/<name>`.
 3. The end-to-end demo diffs in `CLAUDE.md` still show meaningful per-host differences.

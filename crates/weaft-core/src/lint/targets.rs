@@ -633,17 +633,11 @@ mod empty_intersection_tests {
 mod placement_warning_tests {
     use super::placement_warnings;
     use crate::plugin::test_support::Tree;
-    use weaft_hosts::capability::{self, KindCapabilitiesTable, PluginCell};
-    use weaft_hosts::kind::ArtifactKind;
+    use weaft_hosts::capability;
     use weaft_hosts::rules;
 
     #[test]
     fn lint_inline_assets_forced_on() {
-        let mut inline_opencode = capability::OPENCODE.clone();
-        let mut cells = inline_opencode.kinds.0;
-        cells[ArtifactKind::Skill.index()].plugin = PluginCell::INLINE;
-        inline_opencode.kinds = KindCapabilitiesTable(cells);
-
         let with_assets = Tree::collection("inline-assets-yes", "");
         with_assets
             .prose("plugins/alpha/skills/s/SKILL.md")
@@ -652,7 +646,7 @@ mod placement_warning_tests {
         let unit = project.units()[1];
         let skill = &unit.artifacts()[0];
 
-        let diags = placement_warnings(unit, skill, &inline_opencode);
+        let diags = placement_warnings(unit, skill, &capability::OPENCODE);
         assert_eq!(diags.len(), 1, "{diags:?}");
         assert_eq!(diags[0].rule(), &rules::WLP014);
         assert_eq!(diags[0].plugin.as_deref(), Some("alpha"));
@@ -665,7 +659,7 @@ mod placement_warning_tests {
         let unit = project.units()[1];
         let skill = &unit.artifacts()[0];
 
-        let diags = placement_warnings(unit, skill, &inline_opencode);
+        let diags = placement_warnings(unit, skill, &capability::OPENCODE);
         assert!(diags.is_empty(), "{diags:?}");
     }
 }

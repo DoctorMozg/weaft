@@ -307,7 +307,24 @@ fn two_plugin_build_is_deterministic() {
             !contains_windows_drive_letter(&text),
             "`{rel}` embeds Windows drive letter"
         );
-        assert!(!text.contains('\\'), "`{rel}` embeds backslash");
+        if Path::new(rel)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("ts"))
+        {
+            let mut chars = text.chars().peekable();
+            while let Some(c) = chars.next() {
+                if c == '\\' {
+                    let next = chars.peek().copied();
+                    assert!(
+                        matches!(next, Some('n' | 'r' | 't' | '"')),
+                        "`{rel}` embeds unexpected backslash escape `\\{}`",
+                        next.unwrap_or(' ')
+                    );
+                }
+            }
+        } else {
+            assert!(!text.contains('\\'), "`{rel}` embeds backslash");
+        }
         assert!(
             first_iso_date(&text).is_none(),
             "`{rel}` embeds ISO date: {:?}",

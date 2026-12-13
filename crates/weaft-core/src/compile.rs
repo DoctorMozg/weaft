@@ -127,7 +127,6 @@ fn set_template_loader(
     }
     let loader_root_buf = loader_root.to_path_buf();
     let project_root_buf = normalize_root(project_root).to_path_buf();
-    let inner = path_loader(loader_root);
     env.set_loader(move |name| {
         let Some(candidate) = safe_join(&loader_root_buf, name) else {
             return Ok(None);
@@ -169,7 +168,12 @@ fn set_template_loader(
                 format!("resolves outside the project: `{name}`"),
             ));
         }
-        inner(name)
+        match std::fs::read_to_string(canonical_candidate) {
+            Ok(body) => Ok(Some(body)),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(minijinja::Error::new(ErrorKind::InvalidOperation, "could not read template")
+                .with_source(err)),
+        }
     });
 }
 
@@ -204,25 +208,12 @@ fn register_fragments(
     enforce_containment: bool,
 ) -> Result<(), WeftError> {
     let fragments_dir = project_root.join("fragments");
-    let meta = match std::fs::symlink_metadata(&fragments_dir) {
-        Ok(meta) => meta,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(source) => {
-            return Err(WeftError::Read {
-                path: fragments_dir,
-                source,
-            });
-        },
-    };
-    let canonical_root = if enforce_containment {
+    if enforce_containment
+        && std::fs::symlink_metadata(&fragments_dir).is_ok_and(|meta| meta.file_type().is_symlink())
+    {
         let root = canonicalize_root(project_root)?;
-        if meta.file_type().is_symlink() {
-            check_fragment_containment("fragments", &fragments_dir, &root)?;
-        }
-        Some(root)
-    } else {
-        None
-    };
+        check_fragment_containment("fragments", &fragments_dir, &root)?;
+    }
     if !fragments_dir.is_dir() {
         return Ok(());
     }
@@ -233,21 +224,8 @@ fn register_fragments(
                 .map_or_else(|| fragments_dir.clone(), Path::to_path_buf),
             source: source.into(),
         })?;
-        let file_path = entry.path();
-        let is_symlink = entry.file_type().is_symlink();
-        if let Some(canonical_root) = canonical_root.as_deref()
-            && is_symlink
-        {
-            let rel = relative_display(project_root, file_path);
-            check_fragment_containment(&rel, file_path, canonical_root)?;
-        }
-        let is_file = if enforce_containment && is_symlink {
-            file_path.is_file()
-        } else {
-            entry.file_type().is_file()
-        };
-        if is_file {
-            register_fragment_file(env, project_root, file_path)?;
+        if entry.file_type().is_file() {
+            register_fragment_file(env, project_root, entry.path())?;
         }
     }
     Ok(())

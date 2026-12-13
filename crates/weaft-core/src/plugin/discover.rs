@@ -10,7 +10,6 @@ use crate::parse::{
 };
 use serde_yaml_ng::Value;
 use std::path::{Component, Path, PathBuf};
-use walkdir::WalkDir;
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::WLP009;
 
@@ -281,34 +280,39 @@ pub(crate) fn check_contained_path(
     plugin_dir: &Path,
     candidate: &Path,
     canonical_root: &Path,
-) -> Result<(), WeftError> {
-    let rel = relative_display(plugin_dir, candidate);
-    let target = std::fs::canonicalize(candidate).map_err(|_| WeftError::PluginConfig {
+) -> Result<PathBuf, WeftError> {
+    let target = std::fs::canonicalize(candidate).map_err(|source| WeftError::PluginConfig {
         plugin: plugin.to_owned(),
-        message: format!("`{rel}` is a symlink that cannot be resolved inside the project"),
+        message: format!(
+            "cannot resolve `{}`: {source}",
+            relative_display(plugin_dir, candidate)
+        ),
     })?;
     if !target.starts_with(canonical_root) {
         return Err(WeftError::PluginConfig {
             plugin: plugin.to_owned(),
-            message: format!("resolves outside the project:\n`{rel}`"),
+            message: format!(
+                "resolves outside the project:\n`{}`",
+                relative_display(plugin_dir, candidate)
+            ),
         });
     }
-    Ok(())
+    Ok(target)
 }
 
-/// Refuse symlinks inside a plugin directory that resolve outside the project root.
+/// Check the manifest and directories that discovery can open through a symlink.
 fn check_plugin_symlinks(plugin: &str, dir: &Path, canonical_root: &Path) -> Result<(), WeftError> {
-    for entry in WalkDir::new(dir).sort_by_file_name() {
-        let entry = entry.map_err(|source| WeftError::Read {
-            path: source
-                .path()
-                .map_or_else(|| dir.to_path_buf(), Path::to_path_buf),
-            source: source.into(),
-        })?;
-        if entry.depth() == 0 || !entry.file_type().is_symlink() {
-            continue;
+    let mut entries = vec!["plugin.yaml", "assets"];
+    for kind in ArtifactKind::all() {
+        if ArtifactKind::from_folder(kind.as_str()) == Some(*kind) {
+            entries.push(kind.as_str());
         }
-        check_contained_path(plugin, dir, entry.path(), canonical_root)?;
+    }
+    for rel in entries {
+        let candidate = dir.join(rel);
+        if std::fs::symlink_metadata(&candidate).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            check_contained_path(plugin, dir, &candidate, canonical_root)?;
+        }
     }
     Ok(())
 }

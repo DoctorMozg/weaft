@@ -1,12 +1,12 @@
 //! Pi skill output and opt-in subagents for nicobailon/pi-subagents 0.90.0.
 
-use serde_yaml_ng::Value;
 use weaft_core::diag::WeftError;
 use weaft_core::ir::Artifact;
 use weaft_core::pipeline::map::{FieldTransformSet, MappedFields};
 use weaft_core::pipeline::resolve::Resolved;
 use weaft_hosts::capability::{self, HostCapabilities};
 use weaft_hosts::kind::ArtifactKind;
+use yaml_serde::Value;
 
 use crate::{Target, reject_agent_overrides, serialize};
 
@@ -171,7 +171,7 @@ mod tests {
     fn subagent(fields: &str) -> Artifact {
         Artifact {
             kind: ArtifactKind::Subagent,
-            frontmatter: serde_yaml_ng::from_str(&format!(
+            frontmatter: yaml_serde::from_str(&format!(
                 "name: reviewer\ndescription: Reviews files.\n{fields}"
             ))
             .expect("valid fixture fields"),

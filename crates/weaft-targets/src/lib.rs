@@ -175,7 +175,7 @@ fn reject_agent_overrides(host: &'static str, artifact: &Artifact) -> Result<(),
         None if overrides.is_some_and(|value| {
             !value
                 .as_mapping()
-                .is_some_and(serde_yaml_ng::Mapping::is_empty)
+                .is_some_and(yaml_serde::Mapping::is_empty)
         }) =>
         {
             format!("cannot represent authored `targets.{host}` subagent overrides")

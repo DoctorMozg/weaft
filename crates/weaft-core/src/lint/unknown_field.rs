@@ -255,7 +255,7 @@ mod tests {
     #[test]
     fn does_not_lint_an_mcp_singletons_opaque_fields() {
         let mut project = project(Subagent, "", &["claude-code"]);
-        let payload = serde_yaml_ng::from_str("mcpServers: {example: {command: local-mcp}}")
+        let payload = yaml_serde::from_str("mcpServers: {example: {command: local-mcp}}")
             .expect("valid singleton fixture");
         project.artifacts = vec![Artifact::from_singleton(McpServer, "mcp", payload)];
         let actual = findings(&project, false);

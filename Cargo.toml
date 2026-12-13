@@ -3,7 +3,7 @@ resolver = "2"
 members = [ "crates/weaft-hosts", "crates/weaft-core", "crates/weaft-targets", "crates/weaft-cli", "crates/weaft-lint" ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
 license = "AGPL-3.0-only"
@@ -11,13 +11,13 @@ repository = "https://github.com/doctormozg/weaft"
 authors = [ "Stanislav Gonorovskii" ]
 
 [workspace.dependencies]
-weaft-hosts = { path = "crates/weaft-hosts", version = "0.2.0" }
+weaft-hosts = { path = "crates/weaft-hosts", version = "=0.2.0" }
 weaft-lint = { path = "crates/weaft-lint", version = "=0.2.0" }
-weaft-core = { path = "crates/weaft-core", version = "0.1.0" }
-weaft-targets = { path = "crates/weaft-targets", version = "0.1.0" }
+weaft-core = { path = "crates/weaft-core", version = "=0.2.0" }
+weaft-targets = { path = "crates/weaft-targets", version = "=0.2.0" }
 
 serde = { version = "1", features = [ "derive" ] }
-serde_yaml_ng = "0.10"
+yaml_serde = "0.10.7"
 regex-syntax = "0.8.10"
 toml = "0.8"
 serde_json = "1"

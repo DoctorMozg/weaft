@@ -1,0 +1,640 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-*'
+  # PyPI recovery: dispatch on the release tag (`gh workflow run release.yml --ref vX.Y.Z`).
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  CARGO_NET_RETRY: 10
+  RUSTUP_MAX_RETRIES: 10
+
+jobs:
+  create-release:
+    name: create-release
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Verify tag matches workspace version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # A tag that disagrees with Cargo.toml would ship binaries reporting the wrong --version.
+          manifest=$(sed -n '/^\[workspace\.package\]/,/^\[/p' Cargo.toml \
+            | grep -m1 '^version' | sed -E 's/^version *= *"([^"]+)".*/\1/')
+          if [ -z "$manifest" ] || [ "${TAG#v}" != "$manifest" ]; then
+            echo "error: tag $TAG does not match workspace.package.version '$manifest'" >&2
+            exit 1
+          fi
+      - name: Require a dated CHANGELOG entry
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          if [[ "$version" == *-* ]]; then
+            echo "Prerelease $version: skipping the CHANGELOG date check"
+            exit 0
+          fi
+          heading="## \[${version//./\\.}\] - [0-9]{4}-[0-9]{2}-[0-9]{2}"
+          if ! grep -Eqx -- "$heading" CHANGELOG.md; then
+            echo "error: CHANGELOG.md has no '## [$version] - YYYY-MM-DD' heading" >&2
+            exit 1
+          fi
+      - name: Create GitHub Release (draft)
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          # A draft keeps consumers off a release whose assets are still uploading.
+          draft: true
+          prerelease: ${{ contains(github.ref, '-') }}
+          generate_release_notes: true
+          # Served as releases/latest/download/install.sh, so a master push never reaches curl users.
+          files: install.sh
+
+  upload-assets:
+    name: upload (${{ matrix.target }})
+    needs: create-release
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    strategy:
+      # Default fail-fast leaves the draft unpublished when any platform fails.
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-24.04
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+          - target: x86_64-apple-darwin
+            os: macos-15-intel
+          - target: aarch64-apple-darwin
+            os: macos-15
+          - target: x86_64-pc-windows-msvc
+            os: windows-2022
+          # Cross-compiled: weaft has no C dependencies, so only the MSVC ARM64 linker is needed.
+          - target: aarch64-pc-windows-msvc
+            os: windows-2022
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@035fceb3c12fb0c6a9461b52775e16473133e591 # 1.95
+        with:
+          toolchain: '1.95'
+          targets: ${{ matrix.target }}
+      - name: Install the musl toolchain
+        if: endsWith(matrix.target, '-linux-musl')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+      - uses: taiki-e/upload-rust-binary-action@f0d45ae91ee7b8ee928de7a9d04d893a08bcbec6 # v1.30.2
+        id: upload
+        env:
+          # An explicit floor: below 10.14 the linker writes LC_VERSION_MIN_MACOSX, which the
+          # wheel packer does not read, and rustc's x86_64 default is 10.12. Ignored off macOS.
+          MACOSX_DEPLOYMENT_TARGET: '11.0'
+        with:
+          bin: weaft,weaft-lint
+          locked: true
+          # The action would pick `cross` for musl; musl-tools builds same-arch musl natively.
+          build-tool: cargo
+          target: ${{ matrix.target }}
+          archive: weaft-$tag-$target
+          tar: unix
+          zip: windows
+          token: ${{ secrets.GITHUB_TOKEN }}
+          checksum: sha256
+      # The packaging jobs take these exact bytes as artifacts, so they never read the draft.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-${{ matrix.target }}
+          path: |
+            ${{ steps.upload.outputs.tar || steps.upload.outputs.zip }}
+            ${{ steps.upload.outputs.sha256 }}
+          compression-level: 0
+          if-no-files-found: error
+
+  package-npm:
+    name: Package npm artifacts
+    needs: upload-assets
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/release-assets
+      - name: Pack released binaries
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          assets="$RUNNER_TEMP/release-assets"
+          test "$(ls "$assets"/weaft-"$TAG"-*.sha256 | wc -l)" -eq 6
+          (cd "$assets" && sha256sum --strict --check -- *.sha256)
+          node --test npm/package-binaries.test.mjs
+          node npm/package-binaries.mjs "$TAG" "$assets" "$RUNNER_TEMP/npm"
+      - name: Pack the launcher
+        working-directory: npm/weaft
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          jq -e --arg version "$version" '
+            .version == $version
+            and .optionalDependencies == {
+              "@doctormozg/weaft-darwin-arm64": $version,
+              "@doctormozg/weaft-darwin-x64": $version,
+              "@doctormozg/weaft-linux-arm64": $version,
+              "@doctormozg/weaft-linux-x64": $version,
+              "@doctormozg/weaft-win32-arm64": $version,
+              "@doctormozg/weaft-win32-x64": $version
+            }
+          ' package.json
+          cp ../../LICENSE LICENSE
+          npm test
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/npm"
+      - name: Install the launcher alone and run both commands
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          install_dir=$(mktemp -d)
+          cd "$install_dir"
+          # All six platform tarballs stand in for the registry, so npm itself must pick linux-x64.
+          node -e '
+            const [version, dir] = process.argv.slice(1);
+            const overrides = {};
+            for (const platform of ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win32-x64", "win32-arm64"]) {
+              overrides[`@doctormozg/weaft-${platform}`] = `file:${dir}/doctormozg-weaft-${platform}-${version}.tgz`;
+            }
+            const launcher = `file:${dir}/doctormozg-weaft-${version}.tgz`;
+            require("fs").writeFileSync("package.json", JSON.stringify(
+              { name: "smoke", private: true, dependencies: { "@doctormozg/weaft": launcher }, overrides }));
+          ' "$version" "$RUNNER_TEMP/npm"
+          npm install --offline --ignore-scripts --no-audit --no-fund
+          test "$(ls node_modules/@doctormozg)" = "$(printf 'weaft\nweaft-linux-x64')"
+          test "$(node_modules/.bin/weaft --version)" = "weaft $version"
+          test "$(node_modules/.bin/weaft-lint --version)" = "weaft-lint $version"
+          node_modules/.bin/weaft init smoke
+          node_modules/.bin/weaft build --manifest-path smoke
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: npm-tarballs
+          path: ${{ runner.temp }}/npm/*.tgz
+          compression-level: 0
+          if-no-files-found: error
+
+  # The protected `release` environment holds this job for a required reviewer after every
+  # archive, npm and wheel smoke passed. Only the one-time registry bootstrap publishes earlier.
+  publish-release:
+    name: publish release
+    needs: [package-npm, package-pypi]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - name: Publish release (un-draft)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release edit "$TAG" --draft=false --latest=false --repo "$REPO"
+          # install.sh and @v0 follow `latest`. Always point it at the newest published stable
+          # release, so approvals landing in any order converge, and an older one never takes it.
+          newest=$(gh release list --repo "$REPO" --exclude-drafts --exclude-pre-releases \
+            --limit 1000 --json tagName --jq '.[].tagName' | sort -V | tail -1)
+          if [ -n "$newest" ]; then
+            gh release edit "$newest" --latest --repo "$REPO"
+          fi
+
+  publish-npm:
+    name: Publish npm packages
+    # crates.io goes first: the launcher's fallback hint is `cargo install weaft-cli`.
+    needs: [package-npm, publish-release, publish-crates]
+    if: >-
+      ${{ !cancelled() && needs.publish-release.result == 'success' &&
+        needs.publish-crates.result == 'success' && vars.NPM_PUBLISH_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: npm-tarballs
+          path: ${{ runner.temp }}/npm
+      - name: Publish platform packages, then the launcher
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          dist_tag=latest
+          if [[ "$version" == *-* ]]; then
+            dist_tag=next
+          fi
+          lookup=$(mktemp)
+          cd "$RUNNER_TEMP/npm"
+          for suffix in -linux-x64 -linux-arm64 -darwin-x64 -darwin-arm64 -win32-x64 -win32-arm64 ''; do
+            package="@doctormozg/weaft${suffix}@$version"
+            tarball="doctormozg-weaft${suffix}-$version.tgz"
+            # A retry after a partial publish skips packages the registry already has, byte for byte.
+            if npm view "$package" dist.integrity --json --prefer-online > "$lookup"; then
+              integrity=$(openssl dgst -sha512 -binary "$tarball" | openssl base64 -A)
+              jq -e --arg integrity "sha512-$integrity" '. == $integrity' "$lookup"
+              continue
+            fi
+            jq -e '.error.code == "E404"' "$lookup" > /dev/null
+            npm publish "./$tarball" --access public --tag "$dist_tag" --ignore-scripts
+          done
+
+  publish-crates:
+    name: Publish crates to crates.io
+    # npm and PyPI wait for this job, so every registry waits for the public install check.
+    needs: [publish-release, verify-install]
+    if: ${{ vars.CRATES_PUBLISH_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@035fceb3c12fb0c6a9461b52775e16473133e591 # 1.95
+        with:
+          toolchain: '1.95'
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: auth
+      - name: Publish crates in dependency order
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          # A retry continues after a partial publish: crates.io cannot replace a version.
+          for crate in weaft-hosts weaft-lint weaft-core weaft-targets weaft-cli; do
+            status=$(curl -sS -o /dev/null -w '%{http_code}' -A 'weaft-release-workflow' \
+              "https://crates.io/api/v1/crates/$crate/$version")
+            case "$status" in
+              200) echo "$crate $version is already published"; continue ;;
+              404) ;;
+              *) echo "error: crates.io answered $status for $crate $version" >&2; exit 1 ;;
+            esac
+            cargo publish --package "$crate" --locked
+          done
+
+  package-pypi:
+    name: Package Python wheel (${{ matrix.target }})
+    needs: upload-assets
+    if: >-
+      ${{ !cancelled() && (needs.upload-assets.result == 'success' ||
+        (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v'))) }}
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-24.04
+            archive: tar.gz
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+            archive: tar.gz
+          - target: x86_64-apple-darwin
+            os: macos-15-intel
+            archive: tar.gz
+          - target: aarch64-apple-darwin
+            os: macos-15
+            archive: tar.gz
+          - target: x86_64-pc-windows-msvc
+            os: windows-2022
+            archive: zip
+          # Packed on native ARM64 so the smoke test runs the binary it ships.
+          - target: aarch64-pc-windows-msvc
+            os: windows-11-arm
+            archive: zip
+          # The binary-less fallback wheel, smoke-tested against a native binary on PATH.
+          - target: any
+            os: ubuntu-24.04
+            archive: tar.gz
+            path-target: x86_64-unknown-linux-musl
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Validate the release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          # A tag run packs the draft; a recovery run may only repack a release already approved.
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = false
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: refs/tags/${{ github.ref_name }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: github.event_name == 'push'
+        with:
+          name: release-${{ matrix.path-target || matrix.target }}
+          path: ${{ runner.temp }}/release-assets
+      - name: Install wheel build tools
+        run: python -m pip install 'build==1.6.1' 'twine==7.0.0'
+      - name: Verify the release archive and build the wheels
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          TARGET: ${{ matrix.target }}
+          ARCHIVE_TARGET: ${{ matrix.path-target || matrix.target }}
+          ARCHIVE_EXTENSION: ${{ matrix.archive }}
+        run: |
+          set -euo pipefail
+          work_dir="$RUNNER_TEMP"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            work_dir=$(cygpath -u "$work_dir")
+          fi
+          assets="$work_dir/release-assets"
+          base="weaft-$TAG-$ARCHIVE_TARGET"
+          archive="$base.$ARCHIVE_EXTENSION"
+          # A recovery run has no artifacts from the tag run, so it reads the published release.
+          if [[ "$GITHUB_EVENT_NAME" != push ]]; then
+            gh release download "$TAG" --dir "$assets" --pattern "$archive" --pattern "$base.sha256"
+          fi
+          mv "$assets/$base.sha256" "$assets/$archive.sha256"
+          if [[ "$TARGET" == any ]]; then
+            python python/package_wheel.py "$TAG" any "$work_dir/pypi"
+            expected=$(awk '{print $1}' "$assets/$archive.sha256")
+            test "$(sha256sum "$assets/$archive" | awk '{print $1}')" = "$expected"
+            mkdir "$work_dir/native-bin"
+            tar -xzf "$assets/$archive" -C "$work_dir/native-bin" weaft weaft-lint
+          else
+            python python/package_wheel.py "$TAG" "$TARGET" "$work_dir/pypi" --assets "$assets"
+          fi
+          python -m twine check --strict "$work_dir"/pypi/*
+      - name: Install and exercise the wheel
+        env:
+          TAG: ${{ github.ref_name }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          work_dir="$RUNNER_TEMP"
+          bin_dir=bin
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            work_dir=$(cygpath -u "$work_dir")
+            bin_dir=Scripts
+          fi
+          python -m venv "$work_dir/pypi-smoke"
+          smoke_bin="$work_dir/pypi-smoke/$bin_dir"
+          # pip picks the best tag, manylinux over musllinux on a glibc host.
+          "$smoke_bin/python" -m pip install --no-index --no-deps --find-links "$work_dir/pypi" weaft
+          if [[ "$TARGET" == any ]]; then
+            # With only its own shims on PATH the CLI must fail, not exec itself.
+            if output=$(PATH="$smoke_bin:/usr/bin:/bin" "$smoke_bin/weaft" --version 2>&1); then
+              echo "error: fallback wheel ran without a native binary: $output" >&2
+              exit 1
+            fi
+            grep -F 'cargo install weaft-cli' <<< "$output"
+            export PATH="$smoke_bin:$work_dir/native-bin:$PATH"
+          fi
+          test "$("$smoke_bin/weaft" --version)" = "weaft ${TAG#v}"
+          test "$("$smoke_bin/weaft-lint" --version)" = "weaft-lint ${TAG#v}"
+          cd "$work_dir"
+          "$smoke_bin/weaft" init smoke
+          "$smoke_bin/weaft" build --manifest-path smoke
+      - name: Exercise the musllinux wheel on Alpine
+        if: endsWith(matrix.target, '-linux-musl')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$RUNNER_TEMP/pypi:/wheels:ro" python:3.11-alpine sh -euc '
+            pip install --quiet --no-index --no-deps --find-links /wheels weaft
+            test "$(weaft --version)" = "weaft $1"
+            test "$(weaft-lint --version)" = "weaft-lint $1"
+            weaft init /tmp/smoke
+            weaft build --manifest-path /tmp/smoke
+          ' sh "${TAG#v}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pypi-wheel-${{ matrix.target }}
+          path: ${{ runner.temp }}/pypi/*.whl
+          compression-level: 0
+          if-no-files-found: error
+
+  publish-pypi:
+    name: Publish Python wheels to PyPI
+    # crates.io goes first: the fallback wheel's hint is `cargo install weaft-cli`.
+    needs: [package-pypi, publish-release, publish-crates, verify-install]
+    # A recovery run skips the GitHub Release jobs but must pass the wheel and install matrices.
+    if: >-
+      ${{ !cancelled() && needs.package-pypi.result == 'success' && needs.verify-install.result == 'success' &&
+        vars.PYPI_PUBLISH_ENABLED == 'true' &&
+        ((needs.publish-release.result == 'success' && needs.publish-crates.result == 'success') ||
+          (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v') &&
+            vars.CRATES_PUBLISH_ENABLED == 'true')) }}
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: pypi-wheel-*
+          merge-multiple: true
+          path: dist
+      - name: Require weaft-cli on crates.io first
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # The fallback wheel tells users to `cargo install weaft-cli`.
+          status=$(curl -sS -o /dev/null -w '%{http_code}' -A 'weaft-release-workflow' \
+            "https://crates.io/api/v1/crates/weaft-cli/${TAG#v}")
+          test "$status" = 200 || { echo "error: weaft-cli ${TAG#v} is not on crates.io ($status)" >&2; exit 1; }
+      - name: Verify any wheels already on PyPI
+        id: pending
+        run: |
+          python - <<'PYTHON'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          from urllib.error import HTTPError
+          from urllib.parse import quote
+          from urllib.request import urlopen
+
+          dist = Path("dist")
+          wheels = sorted(dist.glob("weaft-*.whl"))
+          versions = {wheel.name.split("-")[1] for wheel in wheels}
+          # Two tags for each Linux musl build, two macOS, two Windows, and any.
+          if len(wheels) != 9 or len(versions) != 1:
+              raise SystemExit(
+                  f"expected nine weaft wheels of one version, "
+                  f"got {len(wheels)} wheels, versions {sorted(versions)}"
+              )
+          version = quote(versions.pop(), safe="")
+          try:
+              with urlopen(f"https://pypi.org/pypi/weaft/{version}/json", timeout=30) as response:
+                  release = json.load(response)
+          except HTTPError as error:
+              if error.code != 404:
+                  raise
+              release = {"urls": []}
+          uploaded = {item["filename"]: item["digests"]["sha256"] for item in release["urls"]}
+          # The publish action uploads every file left in dist/, so move aside what PyPI has.
+          for wheel in wheels:
+              if wheel.name in uploaded:
+                  with wheel.open("rb") as stream:
+                      digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                  if digest != uploaded[wheel.name]:
+                      raise SystemExit(f"PyPI already has different bytes for {wheel.name}")
+                  wheel.rename(Path(wheel.name))
+          pending = list(dist.glob("*.whl"))
+          with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+              print(f"count={len(pending)}", file=output)
+          PYTHON
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        if: steps.pending.outputs.count != '0'
+
+  # Right after approval, prove the two public install paths that no registry covers.
+  verify-install:
+    name: verify install (${{ matrix.os }})
+    needs: publish-release
+    # A PyPI recovery run repeats this check against the published release before uploading.
+    if: >-
+      ${{ !cancelled() && (needs.publish-release.result == 'success' ||
+        (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v'))) }}
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: install.sh at the tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          export WEAFT_VERSION="$TAG" WEAFT_INSTALL_DIR="$RUNNER_TEMP/install-sh"
+          bash install.sh
+          test "$("$WEAFT_INSTALL_DIR/weaft" --version)" = "weaft ${TAG#v}"
+          test "$("$WEAFT_INSTALL_DIR/weaft-lint" --version)" = "weaft-lint ${TAG#v}"
+      - name: The Action pinned by version
+        uses: ./
+        with:
+          tool: weaft-lint
+          args: '["--version"]'
+          version: ${{ github.ref_name }}
+      - name: The Action installed this release
+        env:
+          TAG: ${{ github.ref_name }}
+        run: test "$(weaft-lint --version)" = "weaft-lint ${TAG#v}"
+
+  update-major-tag:
+    name: update major tag
+    needs: verify-install
+    runs-on: ubuntu-latest
+    if: ${{ github.event_name == 'push' && !contains(github.ref, '-') }}
+    # Serialize runs so two overlapping releases cannot race on the force-pushed major tag.
+    concurrency:
+      group: release-major-tag
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    outputs:
+      moved: ${{ steps.move.outputs.moved }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - name: Move major tag to latest release
+        id: move
+        env:
+          FULL_TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! echo "$FULL_TAG" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "error: unexpected tag format: $FULL_TAG" >&2
+            exit 1
+          fi
+          major="${FULL_TAG%%.*}"
+          # Runs can finish out of order; never move the major tag back to an older release.
+          newest=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases \
+            --limit 1000 --json tagName --jq '.[].tagName' | grep -E "^$major\.[0-9]+\.[0-9]+$" | sort -V | tail -1)
+          if [ "$newest" != "$FULL_TAG" ]; then
+            echo "$FULL_TAG is older than $newest; leaving $major alone"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -f "$major" "$FULL_TAG"
+          git push -f origin "$major"
+          echo moved=true >> "$GITHUB_OUTPUT"
+
+  verify-major-tag:
+    name: verify @v0
+    needs: update-major-tag
+    if: needs.update-major-tag.outputs.moved == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      # The documented form: no `version`, so the action resolves v0 through github.action_ref.
+      - uses: DoctorMozg/weaft@v0
+        with:
+          tool: weaft-lint
+          args: '["--version"]'
+      - name: v0 installed this release
+        env:
+          TAG: ${{ github.ref_name }}
+        run: test "$(weaft-lint --version)" = "weaft-lint ${TAG#v}"

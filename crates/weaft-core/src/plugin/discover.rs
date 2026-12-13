@@ -8,10 +8,10 @@ use crate::parse::{
     ArtifactObserver, load_artifacts_with_shadowed, parse_yaml, plugin_singletons, read,
     subdirectories, yaml_label, yaml_span,
 };
-use serde_yaml_ng::Value;
 use std::path::{Component, Path, PathBuf};
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::WLP009;
+use yaml_serde::Value;
 
 const KEBAB_REASON: &str =
     "must be kebab-case: lowercase letters and digits joined by single hyphens";
@@ -116,7 +116,7 @@ pub(crate) fn load_collection(
         .marketplace
         .as_ref()
         .map(|value| {
-            serde_yaml_ng::from_value::<Marketplace>(value.clone()).map_err(|e| {
+            yaml_serde::from_value::<Marketplace>(value.clone()).map_err(|e| {
                 WeftError::Marketplace {
                     message: e.to_string(),
                 }
@@ -364,7 +364,7 @@ fn relative_display(root: &Path, path: &Path) -> String {
 fn value_text(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
-        other => serde_yaml_ng::to_string(other)
+        other => yaml_serde::to_string(other)
             .map(|s| s.trim_end().to_owned())
             .unwrap_or_default(),
     }

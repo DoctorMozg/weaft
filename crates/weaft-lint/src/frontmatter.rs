@@ -2,7 +2,7 @@
 
 use std::cell::OnceCell;
 
-use serde_yaml_ng::{Mapping, Value};
+use yaml_serde::{Mapping, Value};
 
 /// The contents and parse result of a leading YAML block.
 pub struct Frontmatter {
@@ -62,7 +62,7 @@ impl Frontmatter {
                 let mut source = self.raw.clone();
                 source.replace_range(start..start + token.len(), &replacement);
                 if matches!(
-                    serde_yaml_ng::from_str::<Value>(&source),
+                    yaml_serde::from_str::<Value>(&source),
                     Ok(Value::Mapping(candidate)) if candidate.contains_key(marker.as_str())
                         && !candidate.contains_key(key)
                 ) {
@@ -83,8 +83,7 @@ fn key_token<'a>(text: &'a str, key: &str) -> Option<&'a str> {
             let candidate = text[..end].trim_end_matches([' ', '\t']);
             let matches = if let Some(quote @ (b'\'' | b'"')) = text.as_bytes().first() {
                 candidate.as_bytes().last() == Some(quote)
-                    && serde_yaml_ng::from_str::<String>(candidate)
-                        .is_ok_and(|decoded| decoded == key)
+                    && yaml_serde::from_str::<String>(candidate).is_ok_and(|decoded| decoded == key)
             } else {
                 !candidate.is_empty() && candidate == key
             };
@@ -115,13 +114,13 @@ pub fn parse(contents: &str) -> Option<Frontmatter> {
 
 /// Keep the opening line break in the parser input so all marks use file lines.
 fn parse_block(source: &str, raw: &str) -> Frontmatter {
-    let (mapping, error) = match serde_yaml_ng::from_str::<Value>(source) {
+    let (mapping, error) = match yaml_serde::from_str::<Value>(source) {
         Ok(Value::Mapping(mapping)) => (Some(mapping), None),
         Ok(_) => (None, None),
         Err(error) => {
             let location = error.location();
-            let line = location.as_ref().map(serde_yaml_ng::Location::line);
-            let column = location.as_ref().map(serde_yaml_ng::Location::column);
+            let line = location.as_ref().map(yaml_serde::Location::line);
+            let column = location.as_ref().map(yaml_serde::Location::column);
             (
                 None,
                 Some(ParseError {
@@ -143,7 +142,7 @@ fn parse_block(source: &str, raw: &str) -> Frontmatter {
 
 #[cfg(test)]
 mod tests {
-    use serde_yaml_ng::Value;
+    use yaml_serde::Value;
 
     use super::parse;
 
@@ -351,7 +350,7 @@ fn mapping_key_path(parent: &str, key: &Value) -> String {
     }
 }
 
-fn read_keys(raw: &str) -> Result<Vec<KeyOccurrence>, serde_yaml_ng::Error> {
+fn read_keys(raw: &str) -> Result<Vec<KeyOccurrence>, yaml_serde::Error> {
     use serde::de::DeserializeSeed as _;
 
     let mut keys = Vec::new();
@@ -360,7 +359,7 @@ fn read_keys(raw: &str) -> Result<Vec<KeyOccurrence>, serde_yaml_ng::Error> {
         address: Vec::new(),
         path: String::new(),
     }
-    .deserialize(serde_yaml_ng::Deserializer::from_str(raw))?;
+    .deserialize(yaml_serde::Deserializer::from_str(raw))?;
     Ok(keys)
 }
 
@@ -440,5 +439,5 @@ fn duplicate_key_token<'a>(tail: &'a str, key: &Value) -> Option<&'a str> {
         .chain(std::iter::once(tail.len()))
         .map(|end| tail[..end].trim_end_matches([' ', '\t']))
         .filter(|token| !token.is_empty())
-        .find(|token| serde_yaml_ng::from_str::<Value>(token).is_ok_and(|parsed| &parsed == key))
+        .find(|token| yaml_serde::from_str::<Value>(token).is_ok_and(|parsed| &parsed == key))
 }

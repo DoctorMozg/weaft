@@ -9,16 +9,33 @@ extend-exclude = [
   "Cargo.lock",
   "*.snap",
   ".mz/",
+  # Signed decision records are not edited after sign-off.
+  "docs/decisions/",
+  "docs/rfcs/",
 ]
 
 [default]
 locale = "en-us"
 check-filename = true
 check-file = true
+# Unicode code points in @font-face unicode-range.
+extend-ignore-re = [ 'U\+[0-9A-F]{4}(-[0-9A-F]{4})?' ]
 
 [default.extend-words]
 # Project domain terms that typos-cli would otherwise flag.
 weaft = "weaft"
+# The variable-font width axis (CSS `font-variation-settings`, Archivo[wdth,wght]).
+wdth = "wdth"
+# The deliberate typo the strict-mode demo fails on.
+permision = "permision"
+# Hyphenated prefix: mis-named, mis-merged, mis-ordered.
+mis = "mis"
+# Substrings tests match so a reworded message still passes.
+approximat = "approximat"
+truncat = "truncat"
+
+[default.extend-identifiers]
+SerFormat = "SerFormat"
 
 [type.snap]
 extend-glob = [ "*.snap" ]

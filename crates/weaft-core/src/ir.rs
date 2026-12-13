@@ -125,12 +125,12 @@ pub struct ProjectInfo {
     /// Opaque host settings document (C-SOURCE-LAYOUT singleton). Carried verbatim and
     /// emitted by hosts whose `Settings` cell is native (e.g. `.claude/settings.json`).
     #[serde(default)]
-    pub settings: Option<serde_yaml_ng::Value>,
+    pub settings: Option<yaml_serde::Value>,
     /// MCP server declarations, keyed by server name (C-SOURCE-LAYOUT singleton). Each entry is
     /// opaque; at parse time they are aggregated into one `mcpServers`-enveloped document emitted
     /// by hosts whose `McpServer` cell is native (e.g. claude-code's repo-root `.mcp.json`).
     #[serde(default)]
-    pub mcp_servers: BTreeMap<String, serde_yaml_ng::Value>,
+    pub mcp_servers: BTreeMap<String, yaml_serde::Value>,
     /// Ignore patterns (C-SOURCE-LAYOUT singleton). Emitted to hosts with a native ignore
     /// file; empty means no synthetic ignore artifact is produced.
     #[serde(default)]
@@ -144,28 +144,28 @@ pub struct ProjectInfo {
         deserialize_with = "deserialize_lint",
         skip_serializing_if = "Option::is_none"
     )]
-    pub lint: Option<serde_yaml_ng::Value>,
+    pub lint: Option<yaml_serde::Value>,
     /// Raw `plugins_dir:` value; `Some` iff the key exists, `plugins_dir:` (null) included.
     /// Validated only in collection mode (ADR-0012 item 1), so a flat project never reads it.
     #[serde(default, deserialize_with = "key_present", skip_serializing)]
-    pub plugins_dir: Option<serde_yaml_ng::Value>,
+    pub plugins_dir: Option<yaml_serde::Value>,
     /// Raw `marketplace:` value (ADR-0013 item 11), typed only in collection mode.
     #[serde(default, deserialize_with = "key_present", skip_serializing)]
-    pub marketplace: Option<serde_yaml_ng::Value>,
+    pub marketplace: Option<yaml_serde::Value>,
 }
 
 /// Record that a key exists, keeping its raw value (an explicit null becomes `Some(Null)`).
 fn key_present<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> Result<Option<serde_yaml_ng::Value>, D::Error> {
-    serde_yaml_ng::Value::deserialize(deserializer).map(Some)
+) -> Result<Option<yaml_serde::Value>, D::Error> {
+    yaml_serde::Value::deserialize(deserializer).map(Some)
 }
 
 /// Preserve explicit YAML null so lint can distinguish it from an absent block.
 fn deserialize_lint<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> Result<Option<serde_yaml_ng::Value>, D::Error> {
-    serde_yaml_ng::Value::deserialize(deserializer).map(Some)
+) -> Result<Option<yaml_serde::Value>, D::Error> {
+    yaml_serde::Value::deserialize(deserializer).map(Some)
 }
 
 /// Plugin identity declared in `weaft.yaml`. Validation begins permissive
@@ -178,7 +178,7 @@ pub struct PluginIdentity {
     /// Any plugin key beyond `name`/`version`, captured verbatim so the schema can grow
     /// without breaking older manifests.
     #[serde(flatten)]
-    pub extra: BTreeMap<String, serde_yaml_ng::Value>,
+    pub extra: BTreeMap<String, yaml_serde::Value>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -198,12 +198,12 @@ pub struct Targets {
     #[serde(default)]
     pub supported: Vec<String>,
     #[serde(flatten)]
-    pub overrides: BTreeMap<String, serde_yaml_ng::Value>,
+    pub overrides: BTreeMap<String, yaml_serde::Value>,
 }
 
 impl Targets {
     /// Fetch the raw override block for a given target id, if present.
-    pub fn override_for(&self, target_id: &str) -> Option<&serde_yaml_ng::Value> {
+    pub fn override_for(&self, target_id: &str) -> Option<&yaml_serde::Value> {
         self.overrides.get(target_id)
     }
 
@@ -215,7 +215,7 @@ impl Targets {
             && self
                 .override_for(id)
                 .and_then(|options| options.get("subagents"))
-                .and_then(serde_yaml_ng::Value::as_str)
+                .and_then(yaml_serde::Value::as_str)
                 == Some(PI_SUBAGENTS_VERSION)
         {
             return Some(&PI_SUBAGENTS);
@@ -239,9 +239,9 @@ fn deserialize_project_targets<'de, D: serde::Deserializer<'de>>(
         #[serde(default)]
         supported: Vec<String>,
         #[serde(default, deserialize_with = "deserialize_pi_options")]
-        pi: Option<serde_yaml_ng::Value>,
+        pi: Option<yaml_serde::Value>,
         #[serde(flatten)]
-        overrides: BTreeMap<String, serde_yaml_ng::Value>,
+        overrides: BTreeMap<String, yaml_serde::Value>,
     }
     let ProjectTargets {
         supported,
@@ -259,11 +259,11 @@ fn deserialize_project_targets<'de, D: serde::Deserializer<'de>>(
 
 fn deserialize_pi_options<'de, D: serde::Deserializer<'de>>(
     d: D,
-) -> Result<Option<serde_yaml_ng::Value>, D::Error> {
+) -> Result<Option<yaml_serde::Value>, D::Error> {
     use serde::de::Error as _;
     use weaft_hosts::capability::PI_SUBAGENTS_VERSION;
 
-    let pi = serde_yaml_ng::Value::deserialize(d)?;
+    let pi = yaml_serde::Value::deserialize(d)?;
     let options = pi.as_mapping().ok_or_else(|| {
         D::Error::custom("targets.pi expects a map with an optional subagents profile")
     })?;
@@ -413,7 +413,7 @@ impl Artifact {
     /// singleton carries its payload entirely in frontmatter) and `source_path` is a synthetic
     /// `<manifest:{name}>` sentinel so diagnostics can tell it apart from a file-backed artifact.
     #[must_use]
-    pub fn from_singleton(kind: ArtifactKind, name: &str, value: serde_yaml_ng::Value) -> Self {
+    pub fn from_singleton(kind: ArtifactKind, name: &str, value: yaml_serde::Value) -> Self {
         let mut fields = BTreeMap::new();
         fields.insert(SINGLETON_KEY.to_string(), value);
         Artifact {
@@ -451,7 +451,7 @@ pub struct ArtifactMeta {
     /// Every top-level frontmatter key that is not structural (`name`/`description`/`targets`/
     /// `kind`). This is the `FieldSource::TopLevel` read site for the `map` stage.
     #[serde(flatten)]
-    pub fields: BTreeMap<String, serde_yaml_ng::Value>,
+    pub fields: BTreeMap<String, yaml_serde::Value>,
 }
 
 impl ArtifactMeta {
@@ -501,9 +501,8 @@ impl ArtifactMeta {
     /// behavior so the round-trip is lossless and the v1 emit output is byte-identical.
     #[must_use]
     pub fn to_agent_meta(&self) -> AgentMeta {
-        let value =
-            serde_yaml_ng::to_value(self).expect("ArtifactMeta serializes to a YAML mapping");
-        serde_yaml_ng::from_value(value)
+        let value = yaml_serde::to_value(self).expect("ArtifactMeta serializes to a YAML mapping");
+        yaml_serde::from_value(value)
             .expect("ArtifactMeta mapping deserializes back into AgentMeta")
     }
 }
@@ -511,11 +510,11 @@ impl ArtifactMeta {
 /// Insert a serializable subagent field into the opaque `fields` map under `key`. The value
 /// is stored even when defaulted, so the `to_agent_meta` round-trip is faithful.
 fn insert_field<T: Serialize>(
-    fields: &mut BTreeMap<String, serde_yaml_ng::Value>,
+    fields: &mut BTreeMap<String, yaml_serde::Value>,
     key: &str,
     value: &T,
 ) {
-    let yaml = serde_yaml_ng::to_value(value).expect("subagent field serializes to YAML");
+    let yaml = yaml_serde::to_value(value).expect("subagent field serializes to YAML");
     fields.insert(key.to_string(), yaml);
 }
 
@@ -566,16 +565,16 @@ is_background: false
 ";
 
     /// Look up a key inside a YAML mapping value, mirroring the proven access pattern in
-    /// `weaft-targets/src/yaml.rs` (this serde_yaml_ng version keys mappings by `Value`).
-    fn map_get<'a>(value: &'a serde_yaml_ng::Value, key: &str) -> Option<&'a serde_yaml_ng::Value> {
+    /// `weaft-targets/src/yaml.rs` (this yaml_serde version keys mappings by `Value`).
+    fn map_get<'a>(value: &'a yaml_serde::Value, key: &str) -> Option<&'a yaml_serde::Value> {
         value
             .as_mapping()?
-            .get(serde_yaml_ng::Value::String(key.to_string()))
+            .get(yaml_serde::Value::String(key.to_string()))
     }
 
     /// Deserialize an `ArtifactMeta` from a frontmatter YAML block.
     fn parse_meta(fm: &str) -> ArtifactMeta {
-        serde_yaml_ng::from_str(fm).expect("frontmatter must deserialize into ArtifactMeta")
+        yaml_serde::from_str(fm).expect("frontmatter must deserialize into ArtifactMeta")
     }
 
     #[test]
@@ -591,11 +590,11 @@ is_background: false
             .override_for("claude-code")
             .expect("claude-code override block must be retained under `targets`");
         let allowed = map_get(claude, "allowed_tools")
-            .and_then(serde_yaml_ng::Value::as_sequence)
+            .and_then(yaml_serde::Value::as_sequence)
             .expect("allowed_tools must live inside the claude-code override block");
         let tools: Vec<&str> = allowed
             .iter()
-            .filter_map(serde_yaml_ng::Value::as_str)
+            .filter_map(yaml_serde::Value::as_str)
             .collect();
         assert_eq!(
             tools,
@@ -626,7 +625,7 @@ is_background: false
             .override_for("cursor")
             .expect("cursor override block must be retained under `targets`");
         let always_apply = map_get(cursor, "always_apply")
-            .and_then(serde_yaml_ng::Value::as_bool)
+            .and_then(yaml_serde::Value::as_bool)
             .expect("always_apply must live inside the cursor override block");
         assert!(
             !always_apply,
@@ -654,31 +653,26 @@ is_background: false
         let tools = meta
             .fields
             .get("tools")
-            .and_then(serde_yaml_ng::Value::as_sequence)
+            .and_then(yaml_serde::Value::as_sequence)
             .expect("top-level `tools:` list must be accessible as a top-level field");
-        let tool_names: Vec<&str> = tools
-            .iter()
-            .filter_map(serde_yaml_ng::Value::as_str)
-            .collect();
+        let tool_names: Vec<&str> = tools.iter().filter_map(yaml_serde::Value::as_str).collect();
         assert_eq!(tool_names, ["Read", "Grep", "Bash"]);
 
         // model/readonly/is_background are also top-level subagent fields.
         assert_eq!(
-            meta.fields
-                .get("model")
-                .and_then(serde_yaml_ng::Value::as_str),
+            meta.fields.get("model").and_then(yaml_serde::Value::as_str),
             Some("inherit"),
         );
         assert_eq!(
             meta.fields
                 .get("readonly")
-                .and_then(serde_yaml_ng::Value::as_bool),
+                .and_then(yaml_serde::Value::as_bool),
             Some(true),
         );
         assert_eq!(
             meta.fields
                 .get("is_background")
-                .and_then(serde_yaml_ng::Value::as_bool),
+                .and_then(yaml_serde::Value::as_bool),
             Some(false),
         );
     }
@@ -760,7 +754,7 @@ plugin:
   homepage: https://example.test
 ";
         let info: ProjectInfo =
-            serde_yaml_ng::from_str(yaml).expect("manifest with singletons must deserialize");
+            yaml_serde::from_str(yaml).expect("manifest with singletons must deserialize");
 
         assert!(
             info.settings.is_some(),
@@ -791,8 +785,8 @@ plugin:
     fn project_info_singletons_default_when_absent() {
         // Absence must produce defaults, not errors: empty mcp_servers/ignore, None settings,
         // None plugin. A bare manifest (the v1 shape) must still deserialize unchanged.
-        let info: ProjectInfo = serde_yaml_ng::from_str("name: demo\nversion: 0.1.0\n")
-            .expect("bare manifest must parse");
+        let info: ProjectInfo =
+            yaml_serde::from_str("name: demo\nversion: 0.1.0\n").expect("bare manifest must parse");
 
         assert!(info.settings.is_none(), "absent settings → None");
         assert!(
@@ -806,7 +800,7 @@ plugin:
     // --- helpers ---
 
     fn minimal_info() -> ProjectInfo {
-        serde_yaml_ng::from_str("name: demo\nversion: 0.1.0\n").expect("minimal manifest")
+        yaml_serde::from_str("name: demo\nversion: 0.1.0\n").expect("minimal manifest")
     }
 
     /// A file-backed artifact of a given kind with a `name` and an empty body.
@@ -829,7 +823,7 @@ plugin:
 /// `Artifact::from_singleton` constructor.
 ///
 /// The manifest singleton parser synthesizes config artifacts (settings / mcp / plugin /
-/// ignore) by packing an opaque `serde_yaml_ng::Value` into an [`Artifact`] via
+/// ignore) by packing an opaque `yaml_serde::Value` into an [`Artifact`] via
 /// `Artifact::from_singleton(kind, name, value)`. The packed value is carried in
 /// `frontmatter.fields` under the documented key `"__singleton"`, where
 /// the JSON serializer reads it back as the document body.
@@ -848,8 +842,8 @@ mod v2_singleton_ir_tests {
     const SINGLETON_KEY: &str = "__singleton";
 
     /// Build a small YAML mapping value (`theme: dark`) to stand in for an opaque settings blob.
-    fn settings_value() -> serde_yaml_ng::Value {
-        serde_yaml_ng::from_str("theme: dark\nfont_size: 14\n")
+    fn settings_value() -> yaml_serde::Value {
+        yaml_serde::from_str("theme: dark\nfont_size: 14\n")
             .expect("settings fixture must be valid YAML")
     }
 
@@ -899,7 +893,7 @@ mod v2_singleton_ir_tests {
         // The packed value must NOT be spread across structural frontmatter: a settings blob with
         // its own `theme`/`font_size` keys must not populate name/description from those keys, and
         // must not appear as top-level `fields` entries (only the single `__singleton` key holds
-        // the payload). This guards against a tempting-but-wrong `serde_yaml_ng::from_value`
+        // the payload). This guards against a tempting-but-wrong `yaml_serde::from_value`
         // flatten of the blob into the frontmatter.
         let artifact =
             Artifact::from_singleton(ArtifactKind::Settings, "settings", settings_value());
@@ -932,8 +926,7 @@ mod unit_tests {
     fn artifact(kind: ArtifactKind, name: &str) -> Artifact {
         Artifact {
             kind,
-            frontmatter: serde_yaml_ng::from_str(&format!("name: {name}\ndescription: d\n"))
-                .unwrap(),
+            frontmatter: yaml_serde::from_str(&format!("name: {name}\ndescription: d\n")).unwrap(),
             body: String::new(),
             source_path: PathBuf::from(format!("{name}.md")),
         }
@@ -942,7 +935,7 @@ mod unit_tests {
     #[test]
     fn units_flat_is_one_unit() {
         let project = Project {
-            info: serde_yaml_ng::from_str("name: flat\nversion: 0.1.0\n").unwrap(),
+            info: yaml_serde::from_str("name: flat\nversion: 0.1.0\n").unwrap(),
             artifacts: vec![
                 artifact(ArtifactKind::Skill, "s"),
                 artifact(ArtifactKind::Subagent, "a"),
@@ -988,14 +981,14 @@ mod unit_tests {
     #[test]
     fn implicit_plugin_name_prefers_plugin_block() {
         let mut project = Project {
-            info: serde_yaml_ng::from_str("name: fx\nversion: 0.1.0\n").unwrap(),
+            info: yaml_serde::from_str("name: fx\nversion: 0.1.0\n").unwrap(),
             artifacts: Vec::new(),
             root: PathBuf::from("/tmp/n"),
             collection: None,
             warnings: Vec::new(),
         };
         assert_eq!(project.implicit_plugin_name(), "fx");
-        project.info.plugin = Some(serde_yaml_ng::from_str("name: x\n").unwrap());
+        project.info.plugin = Some(yaml_serde::from_str("name: x\n").unwrap());
         assert_eq!(project.implicit_plugin_name(), "x");
     }
 }

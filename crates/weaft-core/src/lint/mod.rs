@@ -14,10 +14,10 @@ pub mod unused;
 
 use crate::diag::{Diagnostic, Severity};
 use crate::ir::{Project, ProjectInfo, Targets, Unit};
-use serde_yaml_ng::Value;
 use std::collections::BTreeSet;
 use weaft_hosts::capability::{self, FieldRule, FieldSource, HostCapabilities};
 use weaft_hosts::kind::ArtifactKind;
+use yaml_serde::Value;
 
 /// Run the lint passes, apply strict escalation, apply the manifest lint configuration, and keep
 /// only diagnostics whose plugin satisfies `include` (`None` for flat/project-level units and
@@ -184,7 +184,7 @@ mod field_test_support {
     /// Keep authored values and positions intact, including an absent tools field.
     pub(super) fn project(kind: ArtifactKind, fields: &str, hosts: &[&str]) -> Project {
         let frontmatter =
-            serde_yaml_ng::from_str(&format!("name: example\ndescription: Demo.\n{fields}\n"))
+            yaml_serde::from_str(&format!("name: example\ndescription: Demo.\n{fields}\n"))
                 .expect("valid fixture frontmatter");
         let root = std::env::temp_dir().join(format!("weaft-field-lint-{}", std::process::id()));
         Project {
@@ -193,7 +193,7 @@ mod field_test_support {
                     supported: hosts.iter().map(ToString::to_string).collect(),
                     ..Default::default()
                 },
-                ..serde_yaml_ng::from_str("name: demo\nversion: '0.1.0'\n")
+                ..yaml_serde::from_str("name: demo\nversion: '0.1.0'\n")
                     .expect("valid fixture manifest")
             },
             artifacts: vec![Artifact {

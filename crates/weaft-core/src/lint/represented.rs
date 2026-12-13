@@ -4,7 +4,6 @@ use super::{FieldPosition, artifact_hosts, authored_position, is_set, known_fiel
 use crate::diag::Diagnostic;
 use crate::ir::{Artifact, Project, Unit};
 use crate::pipeline::resolve::{Placement, Scope, resolve};
-use serde_yaml_ng::Value;
 use std::collections::BTreeSet;
 use weaft_hosts::capability::{
     CLAUDE_CODE, CLAUDE_NON_WRITING_TOOLS, CLAUDE_WRITE_TOOLS, FieldSource, HostCapabilities,
@@ -13,6 +12,7 @@ use weaft_hosts::capability::{
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::{WLC003, WLC004};
 use weaft_hosts::serfmt::SerFormat;
+use yaml_serde::Value;
 
 /// Check the fields read by each effective host and the limits of Claude Code's denylist.
 pub(super) fn check(project: &Project) -> Vec<Diagnostic> {

@@ -27,13 +27,13 @@
 
 use crate::package::{ManifestRules, SourceStyle, manifest_and_index};
 use crate::{EmittedFile, PluginPackage, Target};
-use serde_yaml_ng::Value;
 use weaft_core::diag::Diagnostic;
 use weaft_core::ir::Artifact;
 use weaft_core::pipeline::map::FieldTransformSet;
 use weaft_core::plugin::Marketplace;
 use weaft_hosts::capability::{self, HostCapabilities};
 use weaft_hosts::kind::ArtifactKind;
+use yaml_serde::Value;
 
 /// The codex subagent body-carrier field. Kept in sync with
 /// `weaft_targets::serialize::toml_json`'s `TOML_BODY_CARRIER` and the codex subagent field-map:

@@ -1,0 +1,95 @@
+name: 'weaft'
+description: 'Compile, check or lint coding-agent configuration with weaft (build, lint, tokens) or the standalone weaft-lint.'
+author: 'DoctorMozg'
+
+branding:
+  icon: 'layers'
+  color: 'yellow'
+
+inputs:
+  tool:
+    description: 'Executable to run: weaft | weaft-lint.'
+    required: false
+    default: 'weaft'
+  command:
+    description: 'weaft subcommand, e.g. build | lint | tokens. Ignored for weaft-lint.'
+    required: false
+    default: 'lint'
+  args:
+    description: 'Extra arguments. A JSON array (e.g. ["--strict", "--manifest-path", "agents"]) or a whitespace-separated string.'
+    required: false
+  version:
+    description: 'weaft version to install (e.g. v0.2.0). Required when the action is pinned to a commit SHA; otherwise defaults to the pinned vX.Y.Z tag, or the latest release for a major tag such as v0.'
+    required: false
+
+runs:
+  using: composite
+  steps:
+    - name: Install weaft
+      shell: bash
+      env:
+        WEAFT_VERSION: ${{ inputs.version }}
+        # The runner does not expose GITHUB_ACTION_REF to composite script steps.
+        WEAFT_ACTION_REF: ${{ github.action_ref }}
+        WEAFT_INSTALL_DIR: ${{ runner.tool_cache }}/weaft
+      run: |
+        set -euo pipefail
+        mkdir -p "$WEAFT_INSTALL_DIR"
+        # Never silently default to master: fall back to the ref the caller pinned (uses: DoctorMozg/weaft@<ref>).
+        if [ -n "${WEAFT_VERSION:-}" ]; then
+          if ! echo "$WEAFT_VERSION" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$'; then
+            echo "::error::version input must look like vX.Y.Z, got: $WEAFT_VERSION"
+            exit 1
+          fi
+          REF="$WEAFT_VERSION"
+        elif [ -n "${WEAFT_ACTION_REF:-}" ]; then
+          REF="$WEAFT_ACTION_REF"
+          echo "::notice::version not set; installing from the pinned ref $REF"
+        else
+          echo "::error::Pin a version with 'version: vX.Y.Z' or use 'uses: DoctorMozg/weaft@vX.Y.Z'."
+          exit 1
+        fi
+        if echo "$REF" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$'; then
+          export WEAFT_VERSION="$REF"
+        elif echo "$REF" | grep -qE '^v[0-9]+$'; then
+          # A major ref such as v0 has no release of its own, so let install.sh pick the latest.
+          unset WEAFT_VERSION
+        else
+          # A commit SHA or branch names no release; installing the latest would float silently.
+          echo "::error::Action ref $REF names no release. Add 'version: vX.Y.Z' to pin the binary."
+          exit 1
+        fi
+        curl --proto '=https' --tlsv1.2 -fsSL \
+          "https://raw.githubusercontent.com/DoctorMozg/weaft/${REF}/install.sh" | bash
+        echo "$WEAFT_INSTALL_DIR" >> "$GITHUB_PATH"
+
+    - name: Run weaft
+      shell: bash
+      env:
+        WEAFT_TOOL: ${{ inputs.tool }}
+        WEAFT_COMMAND: ${{ inputs.command }}
+        WEAFT_EXTRA_ARGS: ${{ inputs.args }}
+      run: |
+        set -euo pipefail
+        # A JSON array keeps arguments with spaces intact and stops word-splitting injection.
+        args_arr=()
+        if [ -n "$WEAFT_EXTRA_ARGS" ]; then
+          if echo "$WEAFT_EXTRA_ARGS" | grep -q '^\['; then
+            # Exactly one array, and no NUL inside a string: NUL is the read delimiter below.
+            jq -e -s 'length == 1 and (.[0] | type == "array"
+                and all(type == "string" and (contains("\u0000") | not)))' \
+              <<< "$WEAFT_EXTRA_ARGS" > /dev/null \
+              || { echo "::error::args must be one JSON array of strings without NUL"; exit 2; }
+            # NUL-separated read instead of mapfile: macOS runners ship Bash 3.2.
+            while IFS= read -r -d '' arg; do
+              args_arr+=("$arg")
+            done < <(jq -j '.[] | ., "\u0000"' <<< "$WEAFT_EXTRA_ARGS")
+          else
+            read -ra args_arr <<< "$WEAFT_EXTRA_ARGS"
+          fi
+        fi
+        case "$WEAFT_TOOL" in
+          weaft) weaft "$WEAFT_COMMAND" ${args_arr[@]+"${args_arr[@]}"} ;;
+          weaft-lint) weaft-lint ${args_arr[@]+"${args_arr[@]}"} ;;
+          *) echo "::error::tool must be weaft or weaft-lint, got: $WEAFT_TOOL"; exit 2 ;;
+        esac

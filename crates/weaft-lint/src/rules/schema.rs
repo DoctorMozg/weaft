@@ -1,6 +1,6 @@
 //! Schema checks for native Claude Code frontmatter.
 
-use serde_yaml_ng::Mapping;
+use yaml_serde::Mapping;
 
 use crate::context::{CheckedFile, Context};
 use crate::discovery::FileKind;

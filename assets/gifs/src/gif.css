@@ -48,7 +48,7 @@ html, body { background: var(--bg); }
 .g-text { font-size: 32px; line-height: 44px; color: var(--ink-soft); }
 .g-code { font-family: var(--font-code); font-size: 34px; line-height: 44px; }
 
-/* Pinned label: a 14px square in the track colour, condensed caps. */
+/* Pinned label: a 14px square in the track color, condensed caps. */
 .g-pin { display: inline-flex; align-items: center; gap: 12px; font-family: var(--font-display); font-weight: 600;
   font-size: 32px; line-height: 1; letter-spacing: 0.08em; font-variation-settings: "wdth" 88; text-transform: uppercase; color: var(--ink); white-space: nowrap; }
 .g-pin::before { content: ""; inline-size: 14px; block-size: 14px; background: var(--pin, var(--ink)); flex: none; }
@@ -66,7 +66,7 @@ html, body { background: var(--bg); }
 .g-box.is-ink { background: var(--ink); border-color: var(--ink); color: var(--bg); }
 .g-box.is-idle { color: var(--ink-dim); border-style: dashed; }
 
-/* Status word with its square: never colour alone. */
+/* Status word with its square: never color alone. */
 .g-status { display: inline-flex; align-items: center; gap: 12px; font-family: var(--font-display); font-weight: 700; white-space: nowrap;
   font-size: 30px; letter-spacing: 0.08em; font-variation-settings: "wdth" 88; text-transform: uppercase; }
 .g-status::before { content: ""; inline-size: 14px; block-size: 14px; background: currentColor; }

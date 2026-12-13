@@ -220,9 +220,9 @@ fn check_ancestor_conflicts(out: &CompileOutput, host_id: &str, diags: &mut Vec<
     }
 
     for (ancestor, child) in conflicts {
-        let anc_owners = &dest_owners[ancestor];
+        let ancestor_owners = &dest_owners[ancestor];
         let child_owners = &dest_owners[child];
-        let same_owner = anc_owners.len() == 1 && anc_owners == child_owners;
+        let same_owner = ancestor_owners.len() == 1 && ancestor_owners == child_owners;
         let rule = if same_owner {
             &rules::WLP015
         } else {

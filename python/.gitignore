@@ -1,0 +1,6 @@
+__pycache__/
+/dist/
+# Written by hatch_build.py when building from a checkout.
+/LICENSE
+/src/weaft/_version.py
+/.venv/

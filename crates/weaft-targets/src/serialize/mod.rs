@@ -12,14 +12,14 @@
 pub mod toml_json;
 pub mod yaml;
 
-use serde_yaml_ng::Value;
 use weaft_hosts::serfmt::SerFormat;
+use yaml_serde::Value;
 
 /// Frame ordered mapped fields plus a rendered body into the final emitted string for one
 /// [`SerFormat`].
 ///
 /// `fields` is the `map` stage's ordered output (`MappedFields` =
-/// `Vec<(String, serde_yaml_ng::Value)>`); its order is the emission order, so identical
+/// `Vec<(String, yaml_serde::Value)>`); its order is the emission order, so identical
 /// input yields byte-identical output (C-DETERMINISM). The body's role depends on the format:
 /// the YAML/`Mdc` framings append it after the frontmatter fence, `PlainMarkdown` emits it
 /// alone, `Toml` carries it in a body-carrier field, and `Json` ignores it (the document is
@@ -49,8 +49,8 @@ pub trait Serializer {
 #[cfg(test)]
 mod tests {
     use crate::serialize::frame;
-    use serde_yaml_ng::Value;
     use weaft_hosts::serfmt::SerFormat;
+    use yaml_serde::Value;
 
     fn s(value: &str) -> Value {
         Value::String(value.to_string())

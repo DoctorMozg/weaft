@@ -280,11 +280,8 @@ mod disposition_drop_tests {
     fn declared_settings_singleton_targeting_cursor_drops_with_a_warning() {
         // A *declared* config singleton (Settings) whose cell on the target host is Drop (cursor
         // has no Settings cell) must produce exactly one drop warning.
-        let settings = Artifact::from_singleton(
-            ArtifactKind::Settings,
-            "settings",
-            serde_yaml_ng::Value::Null,
-        );
+        let settings =
+            Artifact::from_singleton(ArtifactKind::Settings, "settings", yaml_serde::Value::Null);
         let p = project(
             vec![Artifact::from_skill(skill("greet", &["cursor"])), settings],
             &["cursor"],
@@ -343,11 +340,8 @@ mod disposition_drop_tests {
         // drops fire — and crucially NOT the undeclared plugin/hook/ignore kinds. Here only the
         // skill (Native on agents-md) and the settings singleton (Drop on agents-md) are present,
         // so there must be exactly one drop warning (settings), and zero for undeclared kinds.
-        let settings = Artifact::from_singleton(
-            ArtifactKind::Settings,
-            "settings",
-            serde_yaml_ng::Value::Null,
-        );
+        let settings =
+            Artifact::from_singleton(ArtifactKind::Settings, "settings", yaml_serde::Value::Null);
         let p = project(
             vec![
                 Artifact::from_skill(skill("greet", &["agents-md"])),
@@ -422,7 +416,7 @@ mod override_key_tests {
                     supported: supported.iter().map(ToString::to_string).collect(),
                     overrides: BTreeMap::from([(
                         override_key.to_string(),
-                        serde_yaml_ng::Value::Null,
+                        yaml_serde::Value::Null,
                     )]),
                 },
             },

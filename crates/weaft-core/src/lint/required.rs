@@ -205,11 +205,8 @@ mod kind_aware_required_tests {
         // Kind-aware required-field lint on one mixed project:
         //   - the Skill with an empty description IS a hard error (regression-preserving);
         //   - the Settings singleton with an empty description is NOT flagged (permissive config).
-        let settings = Artifact::from_singleton(
-            ArtifactKind::Settings,
-            "settings",
-            serde_yaml_ng::Value::Null,
-        );
+        let settings =
+            Artifact::from_singleton(ArtifactKind::Settings, "settings", yaml_serde::Value::Null);
         let p = project(vec![prose(ArtifactKind::Skill, "greet", ""), settings]);
         let diags = check(&p);
 
@@ -230,11 +227,8 @@ mod kind_aware_required_tests {
         // is the from_singleton-supplied name; empty description) must yield zero required-field
         // errors — the singleton is config, not prose. A naive check that requires fields on every
         // artifact would flag the singleton's empty description and fail this.
-        let settings = Artifact::from_singleton(
-            ArtifactKind::Settings,
-            "settings",
-            serde_yaml_ng::Value::Null,
-        );
+        let settings =
+            Artifact::from_singleton(ArtifactKind::Settings, "settings", yaml_serde::Value::Null);
         let p = project(vec![settings]);
         let diags = check(&p);
 

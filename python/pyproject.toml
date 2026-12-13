@@ -1,0 +1,32 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "weaft"
+dynamic = ["version"]
+description = "Capability-aware compiler for coding-agent configuration"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "AGPL-3.0-only"
+# hatch_build.py copies the repository LICENSE here; PEP 639 forbids "..".
+license-files = ["LICENSE"]
+
+[project.urls]
+Repository = "https://github.com/DoctorMozg/weaft"
+
+[project.scripts]
+weaft = "weaft._cli:weaft"
+weaft-lint = "weaft._cli:weaft_lint"
+
+[tool.hatch.version]
+source = "code"
+path = "hatch_build.py"
+expression = "project_version()"
+
+# _version.py is a gitignored build output, so it must be listed to ship.
+[tool.hatch.build.targets.wheel]
+packages = ["src/weaft"]
+artifacts = ["/src/weaft/_version.py"]
+
+[tool.hatch.build.targets.wheel.hooks.custom]

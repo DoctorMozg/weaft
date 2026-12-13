@@ -9,7 +9,7 @@
 //! serializes to identical bytes.
 
 use crate::serialize::Serializer;
-use serde_yaml_ng::Value;
+use yaml_serde::Value;
 
 /// The codex subagent body-carrier field: a TOML document has no trailing prose block, so the
 /// rendered body rides in this field (ADR-0002 / the codex `.toml` subagent dialect).
@@ -65,7 +65,7 @@ impl Serializer for JsonDocument {
     }
 }
 
-/// Convert a `serde_yaml_ng::Value` to a `toml::Value`.
+/// Convert a `yaml_serde::Value` to a `toml::Value`.
 ///
 /// TOML has no null, so `Null` (and any unrepresentable shape) yields `None` and the caller
 /// omits the key — matching the v1 frontmatter rule of dropping absent fields. `Tagged` values
@@ -93,7 +93,7 @@ fn yaml_to_toml(value: &Value) -> Option<toml::Value> {
     }
 }
 
-/// Convert a `serde_yaml_ng::Value` to a `serde_json::Value`.
+/// Convert a `yaml_serde::Value` to a `serde_json::Value`.
 ///
 /// JSON has a null, so `Null` maps to `serde_json::Value::Null`. Non-finite floats (which JSON
 /// cannot represent) fall back to `Null`. `Tagged` values are unwrapped to their inner value.
@@ -123,7 +123,7 @@ pub(crate) fn yaml_to_json(value: &Value) -> serde_json::Value {
 ///
 /// A `u64` above `i64::MAX` has no lossless TOML representation (TOML integers are `i64`), so it
 /// yields `None` and the key is dropped rather than silently truncated.
-fn yaml_number_to_toml(number: &serde_yaml_ng::Number) -> Option<toml::Value> {
+fn yaml_number_to_toml(number: &yaml_serde::Number) -> Option<toml::Value> {
     if let Some(i) = number.as_i64() {
         return Some(toml::Value::Integer(i));
     }
@@ -132,7 +132,7 @@ fn yaml_number_to_toml(number: &serde_yaml_ng::Number) -> Option<toml::Value> {
 
 /// Map a YAML number to a JSON number, preserving the integer/float distinction. Non-finite
 /// floats are not representable in JSON and fall back to `Null`.
-fn yaml_number_to_json(number: &serde_yaml_ng::Number) -> serde_json::Value {
+fn yaml_number_to_json(number: &yaml_serde::Number) -> serde_json::Value {
     if let Some(i) = number.as_i64() {
         serde_json::Value::Number(i.into())
     } else if let Some(u) = number.as_u64() {
@@ -147,8 +147,8 @@ fn yaml_number_to_json(number: &serde_yaml_ng::Number) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use crate::serialize::frame;
-    use serde_yaml_ng::Value;
     use weaft_hosts::serfmt::SerFormat;
+    use yaml_serde::Value;
 
     fn s(value: &str) -> Value {
         Value::String(value.to_string())

@@ -1,6 +1,6 @@
 //! Find native frontmatter keys that selected hosts ignore or reject.
 
-use serde_yaml_ng::{Mapping, Value};
+use yaml_serde::{Mapping, Value};
 
 use crate::context::{CheckedFile, Context};
 use crate::finding::{Finding, Severity};

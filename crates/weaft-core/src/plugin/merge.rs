@@ -139,11 +139,11 @@ mod tests {
     use weaft_hosts::kind::ArtifactKind;
 
     fn project(yaml: &str) -> ProjectInfo {
-        serde_yaml_ng::from_str(&format!("name: p\nversion: 0.1.0\n{yaml}")).unwrap()
+        yaml_serde::from_str(&format!("name: p\nversion: 0.1.0\n{yaml}")).unwrap()
     }
 
     fn manifest(yaml: &str) -> PluginManifest {
-        serde_yaml_ng::from_str(yaml).unwrap()
+        yaml_serde::from_str(yaml).unwrap()
     }
 
     fn config_message(err: WeftError) -> String {

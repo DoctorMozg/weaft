@@ -1,11 +1,11 @@
 //! Antigravity workspace customizations.
 
-use serde_yaml_ng::Value;
 use weaft_core::diag::WeftError;
 use weaft_core::ir::Artifact;
 use weaft_core::pipeline::map::FieldTransformSet;
 use weaft_hosts::capability::{self, HostCapabilities};
 use weaft_hosts::kind::ArtifactKind;
+use yaml_serde::Value;
 
 use crate::{Target, reject_agent_overrides};
 

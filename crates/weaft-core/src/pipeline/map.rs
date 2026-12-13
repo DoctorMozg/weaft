@@ -14,7 +14,7 @@
 //! - when `transform` is set, defers the value to the injected [`FieldTransformSet`] hook (a
 //!   per-field decorator over the generic read, ADR-0002), otherwise uses the generic read;
 //! - emits the value under the recased `emitted` key, omitting absent (`None`) values — matching
-//!   the v1 `frontmatter()` behaviour of dropping `None`.
+//!   the v1 `frontmatter()` behavior of dropping `None`.
 //!
 //! Output order equals the field-map declaration order (C-DETERMINISM). The stage is pure: it
 //! reads only matrix data + the IR + the injected transform set, with no serializer or emission
@@ -22,9 +22,9 @@
 
 use crate::ir::{Artifact, SINGLETON_KEY};
 use crate::pipeline::resolve::Resolved;
-use serde_yaml_ng::Value;
 use weaft_hosts::capability::{FieldSource, FlagEmit};
 use weaft_hosts::kind::ArtifactKind;
+use yaml_serde::Value;
 
 /// The ordered output of the `map` stage: `(emitted_key, value)` pairs in field-map order, ready
 /// for the serialize stage to frame.
@@ -123,7 +123,7 @@ pub fn map_fields(
 /// A singleton artifact ([`Artifact::from_singleton`]) stores its opaque document under
 /// [`SINGLETON_KEY`] in `frontmatter.fields`. When that value is a mapping, its top-level
 /// `(key, value)` pairs become the mapped fields verbatim (nested values pass through untouched —
-/// the serializer handles nesting). `serde_yaml_ng::Mapping` preserves source/insertion order, so
+/// the serializer handles nesting). `yaml_serde::Mapping` preserves source/insertion order, so
 /// the output is deterministic across runs of the same input (C-DETERMINISM). A missing or
 /// non-mapping `SINGLETON_KEY` yields no fields rather than panicking.
 fn expand_singleton(artifact: &Artifact) -> MappedFields {
@@ -167,7 +167,7 @@ fn read_canonical(artifact: &Artifact, host_id: &str, source: FieldSource) -> Op
 
 /// Look up `key` inside a YAML mapping value, cloning the matched value out. Mirrors the override
 /// read pattern in `weaft-targets/src/yaml.rs`, kept pure and in core so the `map` stage takes no
-/// dependency on the targets crate (this `serde_yaml_ng` version keys mappings by `Value`).
+/// dependency on the targets crate (this `yaml_serde` version keys mappings by `Value`).
 fn get_in_mapping(value: &Value, key: &str) -> Option<Value> {
     value
         .as_mapping()?
@@ -179,13 +179,13 @@ fn get_in_mapping(value: &Value, key: &str) -> Option<Value> {
 mod tests {
     use crate::ir::{Artifact, ArtifactMeta};
     use crate::pipeline::resolve::{Scope, resolve};
-    use serde_yaml_ng::Value;
     use std::path::PathBuf;
     use weaft_hosts::capability::{self, HostCapabilities};
     use weaft_hosts::kind::ArtifactKind;
+    use yaml_serde::Value;
 
     // The map-stage surface under test. `MappedFields` is the ordered
-    // `Vec<(String, serde_yaml_ng::Value)>` the serialize stage consumes; `FieldTransformSet`
+    // `Vec<(String, yaml_serde::Value)>` the serialize stage consumes; `FieldTransformSet`
     // is the injected decorator seam; `NoTransforms` is its no-op impl.
     use crate::pipeline::map::{FieldTransformSet, MappedFields, NoTransforms, map_fields};
 
@@ -226,7 +226,7 @@ is_background: false
     /// Deserialize an [`ArtifactMeta`] from a frontmatter YAML block (mirrors the proven
     /// `ir.rs` `v2_artifact_ir_tests` pattern).
     fn parse_meta(fm: &str) -> ArtifactMeta {
-        serde_yaml_ng::from_str(fm).expect("frontmatter must deserialize into ArtifactMeta")
+        yaml_serde::from_str(fm).expect("frontmatter must deserialize into ArtifactMeta")
     }
 
     /// Build an artifact of `kind` from a frontmatter block plus a body.
@@ -530,7 +530,7 @@ is_background: false
     /// Build the `permissions: {defaultMode: acceptEdits}` mapping the quickstart declares as its
     /// `settings:` singleton — a nested mapping, to prove the expansion preserves inner structure.
     fn settings_singleton_value() -> Value {
-        serde_yaml_ng::from_str("permissions:\n  defaultMode: acceptEdits\n")
+        yaml_serde::from_str("permissions:\n  defaultMode: acceptEdits\n")
             .expect("settings singleton fixture must be valid YAML")
     }
 
@@ -561,7 +561,7 @@ is_background: false
         let permissions = value_for(&mapped, "permissions").expect(
             "the singleton's top-level `permissions` key must expand into the mapped fields",
         );
-        let expected: Value = serde_yaml_ng::from_str("defaultMode: acceptEdits\n")
+        let expected: Value = yaml_serde::from_str("defaultMode: acceptEdits\n")
             .expect("expected nested mapping must parse");
         assert_eq!(
             permissions, &expected,
@@ -582,7 +582,7 @@ is_background: false
         // and `args` so `.mcp.json` carries the real server object rather than `{}`.
         let claude = host("claude-code");
         let value: Value =
-            serde_yaml_ng::from_str("command: npx\nargs:\n  - \"-y\"\n  - server-filesystem\n")
+            yaml_serde::from_str("command: npx\nargs:\n  - \"-y\"\n  - server-filesystem\n")
                 .expect("mcp server fixture must be valid YAML");
         let art = Artifact::from_singleton(ArtifactKind::McpServer, "fs", value);
         let resolved = resolve(&art, claude, Scope::Project);

@@ -6,6 +6,27 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Distribution
+
+#### Features
+
+- Publish GitHub Release archives holding `weaft` and `weaft-lint` for Linux (x64, arm64; static musl), macOS (x64, arm64) and Windows (x64, arm64), with SHA-256 sidecars (PR pending)
+- Publish `@doctormozg/weaft` on npm, with one optional platform package per target (PR pending)
+- Publish `weaft` on PyPI as platform wheels plus a `py3-none-any` fallback that runs a native binary from `PATH` (PR pending)
+- Publish `weaft-hosts`, `weaft-lint`, `weaft-core`, `weaft-targets` and `weaft-cli` on crates.io (PR pending)
+- Add `install.sh` and a `DoctorMozg/weaft` GitHub Action that installs both binaries (PR pending)
+- Add CI for formatting, clippy, docs, MSRV 1.85, tests on Linux, macOS and Windows, crate packaging, npm and PyPI packaging, cargo-deny, typos and shellcheck (PR pending)
+
+#### Fixes
+
+- Update `serde_json` to 1.0.157, clearing three RustSec advisories against 1.0.150 (PR pending)
+- Replace `serde_yaml_ng` with `yaml_serde` 0.10.7, dropping the unmaintained `unsafe-libyaml` (RUSTSEC-2024-0449); emitted YAML is byte-identical (PR pending)
+- Update `pin-project-lite` from the yanked 0.2.17 to 0.2.19 (PR pending)
+
+#### Changes
+
+- Version every crate at the shared workspace version 0.2.0; `weaft-cli`, `weaft-core` and `weaft-targets` move from 0.1.0 (PR pending)
+
 ### weaft (weaft-cli, weaft-core)
 
 #### Features

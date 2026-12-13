@@ -16,6 +16,8 @@ status: accepted
 human_signoff: drmozg@2026-12-13T12:27:36Z
 <!-- mz-gov:agdr end -->
 
+Amended by [ADR-0020](0020-release-distribution.md).
+
 ## Context
 
 `weaft lint` checks compiler source. `weaft-lint` checks installed host files and can match compiler output against a sourcemap. Plugin component paths and JSON are currently outside its emitted matcher. Neither command covers the 25 checks below. The local guidelines and their pytest fixtures are the source for authoring conventions. Host claims require primary documentation or a verified host fixture.

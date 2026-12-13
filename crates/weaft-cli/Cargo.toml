@@ -6,6 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "weaft command-line interface: init, build, lint, tokens, targets, preview."
+readme = "../../README.md"
+homepage = "https://github.com/doctormozg/weaft"
+keywords = [ "ai", "coding-agent", "llm", "compiler", "cli" ]
+categories = [ "command-line-utilities", "development-tools" ]
 
 [lints]
 workspace = true

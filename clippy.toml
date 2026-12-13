@@ -48,7 +48,7 @@ doc-valid-idents = [
   "TOML",
   "JSON",
   "JSONSchema",
-  "serde_yaml_ng",
+  "yaml_serde",
   # Names that trigger doc_markdown otherwise
   "GitHub",
   "GitLab",

@@ -76,8 +76,8 @@ pub fn load_project_observing(
 }
 
 /// Retry only to distinguish a malformed lint value from a malformed manifest.
-fn parse_project_info(src: &str) -> Result<ProjectInfo, serde_yaml_ng::Error> {
-    use serde_yaml_ng::Value;
+fn parse_project_info(src: &str) -> Result<ProjectInfo, yaml_serde::Error> {
+    use yaml_serde::Value;
 
     let error = match parse_yaml(src) {
         Ok(info) => return Ok(info),
@@ -87,8 +87,8 @@ fn parse_project_info(src: &str) -> Result<ProjectInfo, serde_yaml_ng::Error> {
     if !skipped {
         return Err(error);
     }
-    info.lint = Some(Value::Tagged(Box::new(serde_yaml_ng::value::TaggedValue {
-        tag: serde_yaml_ng::value::Tag::new(INVALID_LINT_TAG),
+    info.lint = Some(Value::Tagged(Box::new(yaml_serde::value::TaggedValue {
+        tag: yaml_serde::value::Tag::new(INVALID_LINT_TAG),
         value: Value::String(yaml_label(&error)),
     })));
     Ok(info)
@@ -204,20 +204,20 @@ fn mcp_singleton(info: &ProjectInfo) -> Option<Artifact> {
     if info.mcp_servers.is_empty() {
         return None;
     }
-    let servers: serde_yaml_ng::Mapping = info
+    let servers: yaml_serde::Mapping = info
         .mcp_servers
         .iter()
-        .map(|(name, value)| (serde_yaml_ng::Value::String(name.clone()), value.clone()))
+        .map(|(name, value)| (yaml_serde::Value::String(name.clone()), value.clone()))
         .collect();
-    let mut envelope = serde_yaml_ng::Mapping::new();
+    let mut envelope = yaml_serde::Mapping::new();
     envelope.insert(
-        serde_yaml_ng::Value::String("mcpServers".to_string()),
-        serde_yaml_ng::Value::Mapping(servers),
+        yaml_serde::Value::String("mcpServers".to_string()),
+        yaml_serde::Value::Mapping(servers),
     );
     Some(Artifact::from_singleton(
         ArtifactKind::McpServer,
         "mcp",
-        serde_yaml_ng::Value::Mapping(envelope),
+        yaml_serde::Value::Mapping(envelope),
     ))
 }
 
@@ -233,7 +233,7 @@ fn plugin_singleton(info: &ProjectInfo) -> Option<Artifact> {
         // treats every singleton's payload uniformly. A serialize failure here is a logic bug
         // (PluginIdentity is a plain struct of serializable fields), not a user-input error.
         let value =
-            serde_yaml_ng::to_value(plugin).expect("PluginIdentity serializes to a YAML value");
+            yaml_serde::to_value(plugin).expect("PluginIdentity serializes to a YAML value");
         Artifact::from_singleton(ArtifactKind::Plugin, &plugin.name, value)
     })
 }
@@ -242,8 +242,8 @@ fn ignore_singleton(info: &ProjectInfo) -> Option<Artifact> {
     if info.ignore.is_empty() {
         return None;
     }
-    let value = serde_yaml_ng::to_value(&info.ignore)
-        .expect("ignore patterns serialize to a YAML sequence");
+    let value =
+        yaml_serde::to_value(&info.ignore).expect("ignore patterns serialize to a YAML sequence");
     Some(Artifact::from_singleton(
         ArtifactKind::Ignore,
         "ignore",
@@ -567,8 +567,8 @@ fn find_closing_fence(s: &str) -> Option<Fence> {
     None
 }
 
-pub(crate) fn parse_yaml<T: DeserializeOwned>(src: &str) -> Result<T, serde_yaml_ng::Error> {
-    serde_yaml_ng::from_str(src)
+pub(crate) fn parse_yaml<T: DeserializeOwned>(src: &str) -> Result<T, yaml_serde::Error> {
+    yaml_serde::from_str(src)
 }
 
 pub(crate) fn read(path: &Path) -> Result<String, WeftError> {
@@ -578,8 +578,8 @@ pub(crate) fn read(path: &Path) -> Result<String, WeftError> {
     })
 }
 
-/// Build a `miette` source span from a `serde_yaml_ng` error location.
-pub(crate) fn yaml_span(err: &serde_yaml_ng::Error, src: &str) -> miette::SourceSpan {
+/// Build a `miette` source span from a `yaml_serde` error location.
+pub(crate) fn yaml_span(err: &yaml_serde::Error, src: &str) -> miette::SourceSpan {
     match err.location() {
         Some(loc) => {
             let start = loc.index().min(src.len().saturating_sub(1));
@@ -589,7 +589,7 @@ pub(crate) fn yaml_span(err: &serde_yaml_ng::Error, src: &str) -> miette::Source
     }
 }
 
-pub(crate) fn yaml_label(err: &serde_yaml_ng::Error) -> String {
+pub(crate) fn yaml_label(err: &yaml_serde::Error) -> String {
     err.to_string()
 }
 
@@ -617,7 +617,7 @@ mod tests {
 
     #[test]
     fn plugin_keys_record_presence_including_null() {
-        use serde_yaml_ng::Value;
+        use yaml_serde::Value;
         let base = "name: demo\nversion: 0.1.0\n";
 
         let absent = parse_project_info(base).unwrap();
@@ -1088,13 +1088,13 @@ mcp_servers:
         );
         let servers = singleton
             .as_mapping()
-            .and_then(|m| m.get(serde_yaml_ng::Value::String("mcpServers".to_string())))
-            .and_then(serde_yaml_ng::Value::as_mapping)
+            .and_then(|m| m.get(yaml_serde::Value::String("mcpServers".to_string())))
+            .and_then(yaml_serde::Value::as_mapping)
             .expect("the singleton value must wrap the servers under a top-level `mcpServers` key");
 
         let names: Vec<&str> = servers
             .keys()
-            .filter_map(serde_yaml_ng::Value::as_str)
+            .filter_map(yaml_serde::Value::as_str)
             .collect();
         assert_eq!(
             names,
@@ -1105,13 +1105,13 @@ mcp_servers:
         // Each server's declaration must survive verbatim under its name (the value the JSON
         // serializer later frames as `{"mcpServers":{"fs":{...},"search":{...}}}`).
         let fs_decl = servers
-            .get(serde_yaml_ng::Value::String("fs".to_string()))
-            .and_then(serde_yaml_ng::Value::as_mapping)
+            .get(yaml_serde::Value::String("fs".to_string()))
+            .and_then(yaml_serde::Value::as_mapping)
             .expect("the `fs` server's declaration must be nested under its name key");
         assert_eq!(
             fs_decl
-                .get(serde_yaml_ng::Value::String("command".to_string()))
-                .and_then(serde_yaml_ng::Value::as_str),
+                .get(yaml_serde::Value::String("command".to_string()))
+                .and_then(yaml_serde::Value::as_str),
             Some("fs-server"),
             "each server's declared fields must be preserved verbatim under its name key",
         );
@@ -1198,9 +1198,8 @@ settings:
             .fields
             .get(SINGLETON_KEY)
             .expect("the Settings artifact must carry its value under the `__singleton` key");
-        let expected: serde_yaml_ng::Value =
-            serde_yaml_ng::from_str("theme: dark\ntelemetry: false\n")
-                .expect("expected settings YAML must parse");
+        let expected: yaml_serde::Value = yaml_serde::from_str("theme: dark\ntelemetry: false\n")
+            .expect("expected settings YAML must parse");
         assert_eq!(
             packed, &expected,
             "the packed settings value must round-trip the declared YAML mapping exactly",

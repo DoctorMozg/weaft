@@ -1,0 +1,183 @@
+name: ci
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  CARGO_INCREMENTAL: 0
+  CARGO_NET_RETRY: 10
+  RUSTUP_MAX_RETRIES: 10
+
+jobs:
+  fmt:
+    name: fmt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@035fceb3c12fb0c6a9461b52775e16473133e591 # 1.95
+        with:
+          toolchain: '1.95'
+          components: rustfmt
+      - run: cargo fmt --all --check
+
+  clippy:
+    name: clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@035fceb3c12fb0c6a9461b52775e16473133e591 # 1.95
+        with:
+          toolchain: '1.95'
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  docs:
+    name: docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@035fceb3c12fb0c6a9461b52775e16473133e591 # 1.95
+        with:
+          toolchain: '1.95'
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - run: cargo doc --workspace --no-deps --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  msrv:
+    name: msrv (1.85)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@035fceb3c12fb0c6a9461b52775e16473133e591 # 1.95
+        with:
+          toolchain: '1.85'
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      # rust-toolchain.toml pins 1.95, so name the MSRV toolchain explicitly.
+      - run: cargo +1.85 check --workspace --locked
+
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Output must be byte-identical across platforms (tests/determinism.rs).
+        os: [ubuntu-latest, macos-15, windows-2022]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@035fceb3c12fb0c6a9461b52775e16473133e591 # 1.95
+        with:
+          toolchain: '1.95'
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - run: cargo test --workspace --locked --no-fail-fast
+
+  package:
+    name: package (crates)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@035fceb3c12fb0c6a9461b52775e16473133e591 # 1.95
+        with:
+          toolchain: '1.95'
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      # Builds every crate from its packaged sources against a local registry,
+      # so a crate that cannot publish fails here instead of mid-release.
+      - run: cargo package --workspace --locked
+      - name: Install both commands from the packaged crates
+        run: |
+          set -euo pipefail
+          version=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "weaft-cli") | .version')
+          src="$RUNNER_TEMP/crates"
+          mkdir -p "$src"
+          for crate in target/package/*-"$version".crate; do tar -xzf "$crate" -C "$src"; done
+          # The siblings are not on crates.io yet, so the packaged sources stand in for them.
+          patches=()
+          for crate in weaft-hosts weaft-lint weaft-core weaft-targets; do
+            patches+=(--config "patch.crates-io.$crate.path=\"$src/$crate-$version\"")
+          done
+          cd "$RUNNER_TEMP"
+          for crate in weaft-cli weaft-lint; do
+            cargo install --locked --root "$RUNNER_TEMP/root" --path "$src/$crate-$version" "${patches[@]}"
+          done
+          test "$("$RUNNER_TEMP/root/bin/weaft" --version)" = "weaft $version"
+          test "$("$RUNNER_TEMP/root/bin/weaft-lint" --version)" = "weaft-lint $version"
+
+  deny:
+    name: deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check
+
+  typos:
+    name: typos
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: crate-ci/typos@530a344fe896d73d3051f14d9985d10463c95fba # v1.53.0
+
+  shellcheck:
+    name: shellcheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ludeeus/action-shellcheck@00cae500b08a931fb5698e11e79bfbd38e612a38 # 2.0.0
+        env:
+          SHELLCHECK_OPTS: -s bash
+        with:
+          additional_files: install.sh
+          scandir: '__NONE__'
+          severity: warning
+
+  distribution:
+    name: npm and PyPI packaging
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Check npm versions match Cargo
+        run: |
+          set -euo pipefail
+          # The release refuses a tag whose npm manifest disagrees, so catch drift on the PR.
+          version=$(sed -n '/^\[workspace\.package\]/,/^\[/p' Cargo.toml \
+            | grep -m1 '^version' | sed -E 's/^version *= *"([^"]+)".*/\1/')
+          jq -e --arg version "$version" '
+            .version == $version
+            and (.optionalDependencies | length) == 6
+            and ([.optionalDependencies[]] | all(. == $version))
+          ' npm/weaft/package.json
+      - run: node --test npm/package-binaries.test.mjs
+      - run: npm test
+        working-directory: npm/weaft
+      - run: python -m pip install 'pytest==8.4.2' 'build==1.6.1'
+      - run: python -m pytest python/tests -q
+      - name: Build the fallback wheel
+        run: python python/package_wheel.py "v$(python -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')" any "$RUNNER_TEMP/wheels"

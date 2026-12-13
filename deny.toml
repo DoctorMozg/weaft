@@ -48,11 +48,11 @@ external-default-features = "allow"
 
 [[bans.deny]]
 crate = "serde_yaml"
-reason = "archived upstream (Oct 2024); use serde_yaml_ng"
+reason = "archived upstream (Oct 2024); use yaml_serde"
 
 [[bans.deny]]
 crate = "serde_yml"
-reason = "RUSTSEC-2025-0068 (CVE fork of archived serde_yaml); use serde_yaml_ng"
+reason = "RUSTSEC-2025-0068 (CVE fork of archived serde_yaml); use yaml_serde"
 
 [[bans.deny]]
 crate = "openssl-sys"
@@ -64,3 +64,7 @@ unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = [ "https://github.com/rust-lang/crates.io-index" ]
 allow-git = [  ]
+
+[[bans.deny]]
+crate = "serde_yaml_ng"
+reason = "depends on unsafe-libyaml (RUSTSEC-2024-0449, unmaintained); use yaml_serde"

@@ -1,0 +1,34 @@
+{
+  "name": "@doctormozg/weaft",
+  "version": "0.2.0",
+  "description": "Capability-aware compiler for coding-agent configuration",
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DoctorMozg/weaft.git",
+    "directory": "npm/weaft"
+  },
+  "bin": {
+    "weaft": "./bin/weaft.js",
+    "weaft-lint": "./bin/weaft-lint.js"
+  },
+  "files": ["bin", "lib", "LICENSE"],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "optionalDependencies": {
+    "@doctormozg/weaft-darwin-arm64": "0.2.0",
+    "@doctormozg/weaft-darwin-x64": "0.2.0",
+    "@doctormozg/weaft-linux-arm64": "0.2.0",
+    "@doctormozg/weaft-linux-x64": "0.2.0",
+    "@doctormozg/weaft-win32-arm64": "0.2.0",
+    "@doctormozg/weaft-win32-x64": "0.2.0"
+  }
+}

@@ -50,7 +50,7 @@ mod tests {
         for (variant, label) in CASES {
             // A bare enum variant serializes to a YAML scalar string; the serde rename is
             // what makes the matrix label deterministic in `{{ host.* }}` introspection.
-            let yaml = serde_yaml_ng::to_string(&variant)
+            let yaml = yaml_serde::to_string(&variant)
                 .expect("SerFormat must serialize")
                 .trim()
                 .to_owned();
@@ -67,7 +67,7 @@ mod tests {
         let mut labels: Vec<String> = CASES
             .iter()
             .map(|(variant, _)| {
-                serde_yaml_ng::to_string(variant)
+                yaml_serde::to_string(variant)
                     .expect("serialize")
                     .trim()
                     .to_owned()

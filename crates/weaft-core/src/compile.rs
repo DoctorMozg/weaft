@@ -551,8 +551,8 @@ mod tests {
         )
         .unwrap();
         let with_keys = ProjectInfo {
-            plugins_dir: Some(serde_yaml_ng::Value::String("plugins".into())),
-            marketplace: Some(serde_yaml_ng::from_str("{name: m, owner: {name: o}}").unwrap()),
+            plugins_dir: Some(yaml_serde::Value::String("plugins".into())),
+            marketplace: Some(yaml_serde::from_str("{name: m, owner: {name: o}}").unwrap()),
             ..project()
         };
         let keyed = render_skill(

@@ -3,11 +3,11 @@
 //! The framing here must reproduce the v1 `yaml::frontmatter()` bytes exactly so the
 //! claude-code / cursor / agents-md snapshots stay byte-identical through the migration.
 //! The byte format is the one v1's `crate::yaml::frontmatter` produced: a zero-indent block
-//! sequence (`- Read`), `serde_yaml_ng`'s single-quoted globs, the `---`-fenced block, then a
+//! sequence (`- Read`), `yaml_serde`'s single-quoted globs, the `---`-fenced block, then a
 //! single blank line before the body.
 
 use crate::serialize::Serializer;
-use serde_yaml_ng::{Mapping, Value};
+use yaml_serde::{Mapping, Value};
 
 /// `YamlFrontmatterMarkdown` / `Mdc` framing: a `---`-fenced YAML block built from the ordered
 /// fields, then one blank line, then the rendered body.
@@ -48,15 +48,15 @@ fn frontmatter_block(fields: &[(String, Value)]) -> String {
     for (key, value) in fields {
         map.insert(Value::String(key.clone()), value.clone());
     }
-    let body = serde_yaml_ng::to_string(&Value::Mapping(map)).unwrap_or_default();
+    let body = yaml_serde::to_string(&Value::Mapping(map)).unwrap_or_default();
     format!("---\n{body}---\n")
 }
 
 #[cfg(test)]
 mod tests {
     use crate::serialize::frame;
-    use serde_yaml_ng::Value;
     use weaft_hosts::serfmt::SerFormat;
+    use yaml_serde::Value;
 
     /// A YAML string scalar — mirrors `yaml::s` so test data reads like the matrix output.
     fn s(value: &str) -> Value {
@@ -127,7 +127,7 @@ mod tests {
         );
     }
 
-    /// An empty field set still frames as a valid (empty) frontmatter block. serde_yaml_ng
+    /// An empty field set still frames as a valid (empty) frontmatter block. yaml_serde
     /// renders an empty mapping as `{}\n`, so the v1 helper yields `---\n{}\n---\n`; the
     /// framing must not panic and must keep the body.
     #[test]
@@ -147,7 +147,7 @@ mod tests {
 
     /// Cursor `.mdc` framing carries the same YAML-frontmatter + body shape as the
     /// `safe-deleter` cursor snapshot: `description`, a single-quoted glob sequence, and the
-    /// camelCase `alwaysApply` bool. Pinned from the live v1 helper — note serde_yaml_ng
+    /// camelCase `alwaysApply` bool. Pinned from the live v1 helper — note yaml_serde
     /// single-quotes `'**/*'` and renders `alwaysApply: false` inline.
     #[test]
     fn mdc_framing_matches_cursor_snapshot_shape() {

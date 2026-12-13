@@ -162,9 +162,9 @@ fn sanitize_comment(value: &str) -> String {
 mod tests {
     use super::render_index_ts;
     use crate::{InlineArtifact, PluginPackage};
-    use serde_yaml_ng::Value;
     use weaft_core::plugin::PluginManifest;
     use weaft_hosts::kind::ArtifactKind;
+    use yaml_serde::Value;
 
     #[test]
     fn render_index_ts_escapes_strings() {

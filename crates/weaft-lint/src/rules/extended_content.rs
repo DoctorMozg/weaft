@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::io::ErrorKind;
 use std::path::Path;
 
-use serde_yaml_ng::{Mapping, Value};
+use yaml_serde::{Mapping, Value};
 
 use super::budget::body;
 use crate::config::AUTHORING;
@@ -2296,12 +2296,12 @@ impl Content<'_> {
             .strip_prefix("AskUserQuestion(")
             .and_then(|call| call.trim_end_matches(';').strip_suffix(')'))
         {
-            return serde_yaml_ng::from_str(payload).ok();
+            return yaml_serde::from_str(payload).ok();
         }
         if !matches!(snippet.language.as_str(), "" | "json" | "yaml" | "yml") {
             return None;
         }
-        let value: Value = serde_yaml_ng::from_str(source).ok()?;
+        let value: Value = yaml_serde::from_str(source).ok()?;
         let introduced = self
             .markdown
             .prose

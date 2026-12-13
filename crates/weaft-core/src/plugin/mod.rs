@@ -59,7 +59,7 @@ pub struct PluginManifest {
     pub targets: Option<PluginTargets>,
     /// Present (even empty) replaces the project's servers; absent inherits them.
     #[serde(default)]
-    pub mcp_servers: Option<BTreeMap<String, serde_yaml_ng::Value>>,
+    pub mcp_servers: Option<BTreeMap<String, yaml_serde::Value>>,
     #[serde(default)]
     pub parameters: BTreeMap<String, Parameter>,
     #[serde(default)]
@@ -200,7 +200,7 @@ pub(crate) mod test_support {
     ) -> Artifact {
         Artifact {
             kind,
-            frontmatter: serde_yaml_ng::from_str(&format!(
+            frontmatter: yaml_serde::from_str(&format!(
                 "name: {name}\ndescription: {name} description\n{frontmatter}"
             ))
             .expect("valid fixture frontmatter"),
@@ -213,7 +213,7 @@ pub(crate) mod test_support {
     /// default `plugin.yaml` and the project's info minus the project-only singletons.
     pub(crate) fn collection_project(root: &Path, plugins: &[(&str, Vec<Artifact>)]) -> Project {
         let info: ProjectInfo =
-            serde_yaml_ng::from_str("name: fx\nversion: 0.1.0\nplugins_dir: plugins\n")
+            yaml_serde::from_str("name: fx\nversion: 0.1.0\nplugins_dir: plugins\n")
                 .expect("valid fixture manifest");
         let mut plugins: Vec<Plugin> = plugins
             .iter()
@@ -258,7 +258,7 @@ mod tests {
             "author:\n  name: a\n  twitter: b\n",
         ] {
             assert!(
-                serde_yaml_ng::from_str::<PluginManifest>(bad).is_err(),
+                yaml_serde::from_str::<PluginManifest>(bad).is_err(),
                 "must reject:\n{bad}"
             );
         }
@@ -267,23 +267,22 @@ mod tests {
                     author:\n  name: a\n  email: a@example.com\n  url: https://example.com\n\
                     homepage: https://example.com/h\nrepository: https://example.com/r.git\n\
                     license: MIT\nkeywords: [k1, k2]\n";
-        let m: PluginManifest = serde_yaml_ng::from_str(full).expect("full manifest parses");
+        let m: PluginManifest = yaml_serde::from_str(full).expect("full manifest parses");
         assert_eq!(m.keywords, ["k1", "k2"]);
         assert!(m.mcp_servers.is_some_and(|s| s.is_empty()));
         assert_eq!(m.author.map(|a| a.name).as_deref(), Some("a"));
 
-        let empty: PluginManifest = serde_yaml_ng::from_str("{}").unwrap();
+        let empty: PluginManifest = yaml_serde::from_str("{}").unwrap();
         assert!(empty.mcp_servers.is_none() && empty.targets.is_none());
     }
 
     #[test]
     fn marketplace_requires_name_and_owner_name() {
-        assert!(serde_yaml_ng::from_str::<Marketplace>("name: m\nowner:\n  name: o\n").is_ok());
-        assert!(serde_yaml_ng::from_str::<Marketplace>("name: m\n").is_err());
-        assert!(serde_yaml_ng::from_str::<Marketplace>("name: m\nowner: {email: e}\n").is_err());
+        assert!(yaml_serde::from_str::<Marketplace>("name: m\nowner:\n  name: o\n").is_ok());
+        assert!(yaml_serde::from_str::<Marketplace>("name: m\n").is_err());
+        assert!(yaml_serde::from_str::<Marketplace>("name: m\nowner: {email: e}\n").is_err());
         assert!(
-            serde_yaml_ng::from_str::<Marketplace>("name: m\nowner: {name: o}\nextra: 1\n")
-                .is_err()
+            yaml_serde::from_str::<Marketplace>("name: m\nowner: {name: o}\nextra: 1\n").is_err()
         );
     }
 }

@@ -168,6 +168,15 @@ fn aliased_loader_ignored_files_preserve_existing_archive() {
     let fixture = SourceFixture::new();
     write(&fixture.project.join("Straße.txt"), b"one");
     write(&fixture.project.join("STRASSE.txt"), b"two");
+    // A case-insensitive filesystem (default APFS) stores both writes as one file.
+    let aliases = fs::read_dir(&fixture.project)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .filter(|name| name == "Straße.txt" || name == "STRASSE.txt")
+        .count();
+    if aliases < 2 {
+        return;
+    }
     bundle(&fixture.project, &fixture.archive)
         .assert()
         .code(1)

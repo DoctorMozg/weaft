@@ -75,7 +75,7 @@ parse → resolve → render → map → serialize → emit → merge
 matrix as data.
 
 - **`weaft-hosts`**: the host registry and shared types. Every other crate depends on it.
-  It has its own version (0.2.0) and is AGPL-3.0-only with the commercial option.
+  It is AGPL-3.0-only with the commercial option. Every crate shares the workspace version.
   - `capability.rs` is **the load-bearing artifact**: one `HostCapabilities` const per host,
     registered in `by_id`/`all`. Each host carries host-wide flags plus a `kinds` table with
     one `KindCapabilities` cell per kind: `disposition` (`Native` / `Fold { into }` /
@@ -129,7 +129,7 @@ matrix as data.
   check whether the map still matches the file.
 - **`weaft-lint`** has a standalone binary for host-native files and a library used by
   `weaft lint` on in-memory compiler output. Its sole internal dependency is `weaft-hosts`,
-  pinned to `=0.2.0`. `hosts.rs` is the only module that imports the shared crate directly.
+  pinned exactly to the workspace version. `hosts.rs` is the only module that imports the shared crate directly.
 
 ### Extending
 

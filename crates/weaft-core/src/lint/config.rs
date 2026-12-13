@@ -3,9 +3,9 @@
 use crate::diag::{ArtifactRef, Diagnostic, Severity};
 use crate::ir::{Artifact, Project};
 use crate::parse::INVALID_LINT_TAG;
-use serde_yaml_ng::{Mapping, Value};
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::{self, Alias, ConfigIssue, Level, Scope, SetResolution};
+use yaml_serde::{Mapping, Value};
 
 /// Legacy names accepted by weaft until 1.0, including names of protected rules.
 const ALIASES: &[Alias] = &[
@@ -447,10 +447,8 @@ mod tests {
     /// Build the IR directly to exercise the artifact identities carried by diagnostics.
     fn project(config: &str, artifacts: Vec<Artifact>) -> Project {
         Project {
-            info: serde_yaml_ng::from_str(&format!(
-                "name: fixture\nversion: '0.1'\nlint: {config}"
-            ))
-            .expect("valid manifest YAML"),
+            info: yaml_serde::from_str(&format!("name: fixture\nversion: '0.1'\nlint: {config}"))
+                .expect("valid manifest YAML"),
             artifacts,
             root: PathBuf::new(),
             collection: None,
@@ -479,7 +477,7 @@ mod tests {
     fn unique_bare_name_and_budget_alias_match_both_bands() {
         let mut project = super::super::field_test_support::project(ArtifactKind::Skill, "", &[]);
         project.info.lint =
-            serde_yaml_ng::from_str("{allow: {token_budget: [example]}}").expect("valid lint YAML");
+            yaml_serde::from_str("{allow: {token_budget: [example]}}").expect("valid lint YAML");
         let mut findings = [&rules::WLB001, &rules::WLB002]
             .into_iter()
             .map(|rule| {
@@ -520,8 +518,7 @@ mod tests {
             std::path::Path::new("/tmp/allow-two"),
             &[("alpha", vec![skill()]), ("beta", vec![skill()])],
         );
-        project.info.lint =
-            Some(serde_yaml_ng::from_str("{allow: {WLC001: [skill:dup]}}").unwrap());
+        project.info.lint = Some(yaml_serde::from_str("{allow: {WLC001: [skill:dup]}}").unwrap());
         let drop = |plugin| {
             Diagnostic::warning(&rules::WLC001, "drop")
                 .with_artifact(ArtifactKind::Skill, "dup")
@@ -560,7 +557,7 @@ mod tests {
                 vec![prose(ArtifactKind::Skill, "only", "", "Body.")],
             )],
         );
-        project.info.lint = Some(serde_yaml_ng::from_str("{allow: {WLC001: [only]}}").unwrap());
+        project.info.lint = Some(yaml_serde::from_str("{allow: {WLC001: [only]}}").unwrap());
         let drop = |plugin: Option<&str>| {
             Diagnostic::warning(&rules::WLC001, "drop")
                 .with_artifact(ArtifactKind::Skill, "only")

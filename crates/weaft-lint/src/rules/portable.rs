@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use serde_yaml_ng::{Mapping, Value};
+use yaml_serde::{Mapping, Value};
 
 use crate::config::PORTABLE;
 use crate::context::{CheckedFile, Context};

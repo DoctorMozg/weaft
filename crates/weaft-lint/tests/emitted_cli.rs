@@ -102,7 +102,8 @@ fn cursor_and_agents_md_classify_their_own_output() {
     );
 }
 
-#[cfg(unix)]
+// APFS rejects non-UTF-8 file names with EILSEQ, so the tree cannot be built on macOS.
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn invalid_utf8_filenames_cannot_hide_valid_files_or_legacy_errors() {
     use std::ffi::OsStr;

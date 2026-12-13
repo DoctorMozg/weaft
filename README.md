@@ -101,6 +101,31 @@ for that target with a warning.
 
 ## Quickstart
 
+### Install
+
+Every release ships both executables, `weaft` and `weaft-lint`, for Linux (x64 and arm64, static
+musl), macOS 11 or later (x64 and arm64) and Windows (x64 and arm64):
+
+```bash
+curl -fsSL https://github.com/DoctorMozg/weaft/releases/latest/download/install.sh | bash
+```
+
+`install.sh` verifies the archive's SHA-256 and installs into `~/.cargo/bin`. Set `WEAFT_VERSION=vX.Y.Z`
+to pin a release and `WEAFT_INSTALL_DIR` to change the directory. Archives and checksums for manual
+download are on the [releases page](https://github.com/DoctorMozg/weaft/releases).
+
+In GitHub Actions, the bundled action installs weaft and runs one command:
+
+```yaml
+- uses: DoctorMozg/weaft@v0
+  with:
+    command: lint                         # any weaft subcommand; or set tool: weaft-lint
+    args: '["--strict", "--manifest-path", "agents"]'
+```
+
+`@v0` follows the latest release. To pin one, use `@vX.Y.Z`, or a commit SHA together with
+`version: vX.Y.Z`; the action refuses a SHA without `version`, since the SHA names no release.
+
 ### Build from source
 
 Install `weaft` from the workspace (MSRV 1.85):

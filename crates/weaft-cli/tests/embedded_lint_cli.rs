@@ -192,7 +192,11 @@ fn authored_duplicates_can_be_suppressed_only_when_the_parser_accepts_them() {
     fixture.prompt(path, "review", "description: Duplicate.\n", "Review files.");
     let fatal = fixture.lint(&[], 1);
     assert!(
-        fatal.replace("\n  │ ", "").contains(path) && fatal.contains("duplicate field"),
+        fatal
+            .replace("\n  │ ", "")
+            .replace('\\', "/")
+            .contains(path)
+            && fatal.contains("duplicate field"),
         "{fatal}"
     );
     assert!(rule_lines(&fatal, "WLS010").is_empty(), "{fatal}");

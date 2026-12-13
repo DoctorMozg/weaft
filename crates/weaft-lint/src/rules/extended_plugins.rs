@@ -6,7 +6,7 @@ use std::io::{self, ErrorKind};
 use std::path::{Component, Path};
 
 use serde_json::Value;
-use serde_yaml_ng::Value as Yaml;
+use yaml_serde::Value as Yaml;
 
 use crate::config::path_prefix_matches;
 use crate::context::{CheckedFile, Context};

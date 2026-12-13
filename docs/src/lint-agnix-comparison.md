@@ -84,7 +84,7 @@ alongside `weaft-lint`:
   SARIF crate; `weaft-lint` ships `text`, `json`, and `github`), inline suppression comments
   (deferred in ADR-0011 D11), `.gitignore` walking (deferred in ADR-0011 D1), and auto-fix.
 - **Licensing:** `agnix` is MIT/Apache-2.0; `weaft-lint` and `weaft-hosts` ship under AGPL-3.0-only
-  with a commercial dual-licence option (ADR-0011 D14).
+  with a commercial dual-license option (ADR-0011 D14).
 
 ## Six-month revisit checkpoint (`2027-06-13`)
 

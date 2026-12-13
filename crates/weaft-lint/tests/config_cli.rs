@@ -244,7 +244,12 @@ fn dotfile_notice_is_reported_even_when_no_files_are_checked() {
         .code(2)
         .stderr(predicate::str::contains(format!(
             "cannot inspect input {}:",
-            tree.path().join("missing.md").display()
+            // The fixture root is canonical, which on Windows adds a verbatim `\\?\` prefix.
+            tree.path()
+                .join("missing.md")
+                .display()
+                .to_string()
+                .trim_start_matches(r"\\?\")
         )))
         .stdout(predicate::str::contains(CONFIG_NOTICE).count(1))
         .stdout(predicate::str::contains(".weaft-lint.toml"));

@@ -556,7 +556,7 @@ The chain rule follows symlinks, as Codex does:
 agdr_id: agdr-2026_12_13_adr0015_host_parity
 timestamp: 2026-12-13T03:13:35Z
 agent: document-worker
-model: gemini-4-neon
+model: gemini-4-neon-medium
 trigger: orchestrate-unit:U3e_Governance_Rfcs_Adrs
 status: proposed
 human_signoff: PENDING — requires drmozg approval
@@ -572,7 +572,7 @@ Executed offline against real `codex-cli 0.173.0` via `codex debug prompt-input 
 - **Dangling `AGENTS.override.md` (4e):** Skipped; sibling `AGENTS.md` loaded.
 - **Looping symlink `AGENTS.md` (4b):** Dropped **all** project docs (`agents_texts = []`), including valid ancestor `AGENTS.md`, both with remaining budget and when budget was already spent (`project_doc_max_bytes = 10`, root 19 bytes).
 - **Unreadable (`chmod 000`) symlink target (4c) & direct regular file (4d):** Dropped **all** project docs (`agents_texts = []`) when budget remained; when budget was already spent before reaching the file, Codex loaded the truncated ancestor and did not open the unreadable file.
-- **Final `WLX005` outcome:** Because both phases reproducibly drop the entire project instruction chain, **`WLX005` (`codex-doc-unreadable`) was promoted from `Severity::Warning` / `Basis::Recommendation` to `Severity::Error` / `Basis::Hard`** in `crates/weaft-lint/src/rules/codex.rs` (`checked_on: "2026-12-12"`, verified by `U3c_Lint_Contract_Codex` / `review-0010` PASS).
+- **Final `WLX005` outcome:** A looping symlink encountered during probing drops the chain even after Codex exhausts a nonzero budget. An unreadable regular file drops the chain only when Codex needs to open it with budget remaining. These findings support promoting `WLX005` (`codex-doc-unreadable`) to `Severity::Error` / `Basis::Hard` in `crates/weaft-lint/src/rules/codex.rs` (`checked_on: "2026-12-12"`, verified by `U3c_Lint_Contract_Codex` / `review-0010` PASS).
 
 ### 2. Claude Code `2.1.345` Parity — Verified Offline vs. Pending Live Turns
 

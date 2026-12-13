@@ -31,8 +31,9 @@ Run `weaft targets` to print the live matrix.
 
 ## Plugin-scope disposition
 
-In collection mode (`plugins_dir:`), the table shows the plugin-scope disposition for each
-`(host × kind)` cell. A dropped cell can be marked `pending` while the host API is unavailable.
+In collection mode (`plugins_dir:`), the table shows each `(host × kind)` cell as
+`package`, `project`, `inline`, `pending`, or `drop`. The `pending` label marks a
+dropped cell whose host API is unavailable.
 The last column gives each host's package manifest, marketplace index, or code-plugin entry path.
 
 | host | instruction | skill | subagent | mcp\_server | settings | manifest / index |

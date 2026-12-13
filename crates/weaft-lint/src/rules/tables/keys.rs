@@ -19,6 +19,7 @@ const CURSOR_AGENTS: &str =
     "https://docs.grok.com/build/agents-window/subagents#configuration-fields";
 const AGENT_SKILLS: &str = "https://agentskills.io/specification#frontmatter";
 const OPENCODE_SKILLS: &str = "https://opencode.ai/docs/skills/";
+const OPENCODE_SKILLS_MIGRATION: &str = "https://opencode.ai/docs/migrate-v1/#skill-files";
 const OPENCODE_AGENTS: &str = "https://opencode.ai/docs/agents/";
 
 /// Evidence that a key has no effect on the reader.
@@ -145,12 +146,20 @@ key_rows! {
     ("cursor", ClaudeSubagent, Accepted, false, CURSOR_AGENTS) => ["name", "description", "model", "is_background"],
     ("cursor", ClaudeSubagent, Accepted, true, CURSOR_AGENTS) => ["readonly"],
     ("cursor", ClaudeSubagent, Ignored(Undocumented), true, CURSOR_AGENTS) => ["tools"],
-    // opencode v2.4.4 probe (U2a_Probe_Opencode_V2): all 7 keys load cleanly; only `name` and
-    // `description` take effect while the other 5 (including `allowed-tools` and `model`, omitted
-    // from opencode.ai/docs/skills/#frontmatter) are silently ignored. Retained as Accepted for
-    // compiler compatibility.
+    // opencode v2.4.4 probe (U2a_Probe_Opencode_V2): all 7 keys load cleanly. `name` and
+    // `description` take effect; arbitrary `metadata` entries did not appear in `GET /api/skill`,
+    // while OpenCode V2 explicitly documents the reserved key `metadata.opencode/autoinvoke: false`
+    // to hide a skill from the model's available list (https://opencode.ai/docs/skills/#frontmatter).
     ("opencode", OpencodeSkill, Accepted, false, OPENCODE_SKILLS, OPENCODE_CHECKED_ON) => [
-        "name", "description", "license", "compatibility", "metadata", "allowed-tools", "model",
+        "name", "description", "license", "compatibility", "metadata",
+    ],
+    // `allowed-tools` and `model` are omitted from opencode.ai/docs/skills/#frontmatter but load
+    // cleanly without constraining execution in opencode v2.4.4. V1 docs state unknown fields are
+    // silently ignored (https://opencode.ai/v1/docs/skills/#write-frontmatter) and the V2 migration
+    // guide states existing V1 skill frontmatter is accepted as-is (OPENCODE_SKILLS_MIGRATION).
+    // Retained as Accepted for compiler compatibility.
+    ("opencode", OpencodeSkill, Accepted, false, OPENCODE_SKILLS_MIGRATION, OPENCODE_CHECKED_ON) => [
+        "allowed-tools", "model",
     ],
     ("opencode", OpencodeAgent, Accepted, false, OPENCODE_AGENTS, OPENCODE_CHECKED_ON) => ["description", "mode", "model"],
     ("agents-md", AgentSkill, Accepted, false, AGENT_SKILLS) => ["name", "description", "license", "compatibility", "metadata", "allowed-tools"],

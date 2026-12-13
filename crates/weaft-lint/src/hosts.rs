@@ -156,19 +156,35 @@ mod tests {
         assert_eq!(resolve_host("unknown"), None);
     }
 
+    fn is_valid_host_doc_url(source: &str) -> bool {
+        let Some(rest) = source.strip_prefix("https://") else {
+            return false;
+        };
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        !authority.is_empty() && authority.contains('.') && !source.chars().any(char::is_whitespace)
+    }
+
     fn assert_host_doc_source(label: &str, source: &str, checked_on: &str) {
         assert!(
-            source.starts_with("https://"),
-            "{label}: expected https:// host doc URL, got `{source}`"
-        );
-        assert!(
-            !source.chars().any(char::is_whitespace),
-            "{label}: source URL must not contain whitespace: `{source}`"
+            is_valid_host_doc_url(source),
+            "{label}: expected https:// host doc URL with non-empty authority and no whitespace, got `{source}`"
         );
         assert!(
             !checked_on.trim().is_empty(),
             "{label}: checked_on must not be empty"
         );
+    }
+
+    #[test]
+    fn host_doc_url_guard_rejects_empty_authority() {
+        assert!(!is_valid_host_doc_url("https://"));
+        assert!(!is_valid_host_doc_url("https:///path"));
+        assert!(!is_valid_host_doc_url("https://?query"));
+        assert!(!is_valid_host_doc_url("https://#frag"));
+        assert!(!is_valid_host_doc_url("https://localhost/path"));
+        assert!(!is_valid_host_doc_url("http://example.com/docs"));
+        assert!(!is_valid_host_doc_url("https://example.com/has space"));
+        assert!(is_valid_host_doc_url("https://opencode.ai/docs/skills/"));
     }
 
     #[test]

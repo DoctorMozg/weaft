@@ -134,7 +134,8 @@ Plugin diagnostics use `WLP` rule IDs (see [Lint rules](./lint-rules.md)):
 - **Lint advisories:** `WLP010` (`unused-identity`) warns when `weaft.yaml` keeps a root `plugin:`
   block alongside `plugins_dir:`; `WLP011` (`missing-plugins-dir`) hints when a flat project has
   no root kind folders but contains a `<dir>/<plugin>/` layout; `WLP003` (`bare-reference`) flags
-  unqualified sibling `/name`, `@name`, and `subagent_type: name` references inside a plugin.
+  unqualified sibling `/name`, `@name`, and `subagent_type: name` references inside a plugin
+  (`$<name>` is intentionally excluded to avoid false positives on shell and environment variables).
 
 ## Migrating a flat project to a collection
 
@@ -148,4 +149,6 @@ Plugin diagnostics use `WLP` rule IDs (see [Lint rules](./lint-rules.md)):
    from `weaft.yaml` (otherwise `weaft lint` warns `WLP010`).
 4. Add a `marketplace:` block to `weaft.yaml` if you target `claude-code`, `cursor`, or `codex`.
 5. Run `weaft lint` and qualify any sibling references flagged by `WLP003` (for example
-   `/<plugin>:<skill>` on Claude Code).
+   `/<plugin>:<skill>` on Claude Code). For Codex, manually update any bare `$<skill>` references
+   to `$<plugin>:<skill>` (bare `$<skill>` does not resolve for Codex plugin skills, and `WLP003`
+   intentionally does not scan `$<name>`).

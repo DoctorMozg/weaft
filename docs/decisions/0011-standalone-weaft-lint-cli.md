@@ -549,3 +549,17 @@ This amendment records the status of every Decision 15 release-gate item (includ
 - **Rationale:** `.github/` currently contains only `dependabot.yml` and `pull_request_template.md`, with no GitHub Actions build or release workflow. Building, signing, and hosting cross-platform binaries manually for `0.1.0` would introduce unverified release machinery outside the current gate.
 - **Trade-off accepted:** Non-Rust CI environments require a Rust toolchain (`>= 1.85`) to install `weaft-lint 0.1.0` until a release workflow (e.g. GitHub Actions matrix + `cargo-dist` or equivalent) lands in a follow-up release.
 - **Sign-off:** `human_signoff: PENDING — explicit drmozg publish approval required before cargo publish`.
+
+### Shipment Verification (2026-12-13)
+
+The release audit passed on `f515f1f002fd2d563433352816ebb0fc7a53402f`. The CLI help,
+README, and quickstart reflect the v1 contract. All 702 workspace tests, Clippy,
+formatting, and rustdoc passed. [PR #19](https://github.com/DoctorMozg/weaft/pull/19)
+
+`cargo package -p weaft-hosts -p weaft-lint` built and verified both `0.1.0` archives.
+The locked install from the workspace and an offline install from the extracted
+archives both reported `weaft-lint 0.1.0` and passed an empty scan with `--allow-empty`.
+The archive install used the extracted `weaft-hosts 0.1.0` crate as a local override.
+
+Authenticated Claude Code parity checks, human sign-off on the amendments, and
+explicit crates.io publish approval remain pending.

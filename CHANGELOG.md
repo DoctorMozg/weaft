@@ -14,6 +14,10 @@ All notable changes to this project are documented here. The format is based on
 - Add a `lint:` block in `weaft.yaml` to set rule levels or suppress findings for specific artifacts in `weaft lint` ([#10](https://github.com/DoctorMozg/weaft/pull/10))
 - Add `weaft build --sourcemap` to write per-host sidecars at `<out>/.weaft/<host>.sourcemap.json` ([#11](https://github.com/DoctorMozg/weaft/pull/11))
 
+#### Changes
+
+- Stabilize `weaft build --sourcemap` CLI help and documentation ([#19](https://github.com/DoctorMozg/weaft/pull/19))
+
 #### Breaking changes
 
 - Replace finding codes in stderr with `WL` IDs. Scripts that match the old codes must use the IDs below ([#8](https://github.com/DoctorMozg/weaft/pull/8))
@@ -50,6 +54,10 @@ All notable changes to this project are documented here. The format is based on
 - Add the shared `WL` rule registry, including `WLP001`–`WLP008` reserved for future compiler plugin findings ([#8](https://github.com/DoctorMozg/weaft/pull/8))
 - Add the shared version 1 source-map type ([#11](https://github.com/DoctorMozg/weaft/pull/11))
 
+#### Changes
+
+- Document compiler plugin diagnostics `WLP001`–`WLP015` ([#19](https://github.com/DoctorMozg/weaft/pull/19))
+
 ### weaft-lint
 
 #### Features
@@ -66,6 +74,14 @@ All notable changes to this project are documented here. The format is based on
 - Check explicitly selected prompt files for malformed frontmatter (`WLM001`) and estimated body size (`WLM002`) ([#14](https://github.com/DoctorMozg/weaft/pull/14))
 - Add `--emitted HOST DIR` to check compiled files for a selected host. Compiled TOML agents and JSON configuration are reported as skipped. `antigravity` is unavailable for host selection ([#15](https://github.com/DoctorMozg/weaft/pull/15))
 - Add `--sourcemap FILE` to attribute emitted findings to source artifacts when the file hash matches the map ([#15](https://github.com/DoctorMozg/weaft/pull/15))
+- Add frozen `weaft-lint.toml` v1 baseline fixture and regression test suite covering rules, exclusions, ignores, and the `portable` profile ([#19](https://github.com/DoctorMozg/weaft/pull/19))
+- Add a rule coverage comparison with agnix ([#19](https://github.com/DoctorMozg/weaft/pull/19))
+- Cite upstream host documentation in discovery and key tables ([#19](https://github.com/DoctorMozg/weaft/pull/19))
+
+#### Changes
+
+- Remove the preview banner from `weaft-lint --version` and stabilize `--sourcemap` CLI help ([#19](https://github.com/DoctorMozg/weaft/pull/19))
+- Report Codex instruction-chain failures as `WLX005` errors in default scans ([#19](https://github.com/DoctorMozg/weaft/pull/19))
 
 ## [0.1.0] - 2026-05-29
 

@@ -719,15 +719,17 @@ byte-identical under ADR-0009.
 ### 2. Live host verification (`claude 2.1.345`, `codex 0.173.0`)
 
 End-to-end verification of `examples/plugin-collection` in isolated environments (`2026-12-12T23:39:46Z`)
-passed on the locally testable checks of both available CLIs (three Confirmation checks remain
+passed on the locally testable checks of both available CLIs (four Confirmation checks remain
 unverified and are recorded as formal gate-lift waivers in §3):
 
 - **Claude Code (`claude 2.1.345`):** `claude plugin validate` passed on `greeter`,
   `reviewer-kit`, and the `dist/claude-code` marketplace root. `claude plugin marketplace add`
-  and `claude plugin install` installed both plugins, registering skills and agents under
-  `<plugin>:` prefixes (`greeter:greet`, `reviewer-kit:review-checklist`,
-  `reviewer-kit:code-reviewer`) and the MCP server as `plugin:greeter:fs` (live MCP connection
-  requires an interactive trusted session).
+  and `claude plugin install` were verified by **local-path install** of `dist/claude-code`,
+  installing both plugins, registering skills and agents under `<plugin>:` prefixes
+  (`greeter:greet`, `reviewer-kit:review-checklist`, `reviewer-kit:code-reviewer`) and the MCP
+  server as `plugin:greeter:fs` (live MCP connection requires an interactive trusted session).
+  The pushed-repository marketplace install from the signed Confirmation was not run and remains
+  required unless a human explicitly approves a waiver.
 - **Codex CLI (`codex 0.173.0`):**
   - **Marketplace index:** `.agents/plugins/marketplace.json` is accepted without `policy` or
     `category` fields (Codex defaults `installPolicy: "AVAILABLE"` and
@@ -769,16 +771,20 @@ The plugin-package release gate is lifted:
 
 #### Gate-lift waivers (requiring `drmozg` sign-off at PR review)
 
-Three ADR-0013 Confirmation checks were not verified live prior to lifting the gate and are
+Four ADR-0013 Confirmation checks were not verified live prior to lifting the gate and are
 recorded as formal waivers for PR review sign-off:
 
 1. **Cursor team-marketplace import and live manifest validation:** Neither team-marketplace import
    nor live validation of `.cursor-plugin/plugin.json` and `.cursor-plugin/marketplace.json` was
    run (`cursor` CLI is unavailable locally); Cursor import remains a manual release-checklist step.
-2. **Claude Code live MCP server startup:** `claude mcp list` verified `plugin:greeter:fs`
+2. **Claude Code pushed-repository marketplace install:** `claude 2.1.345` was verified by
+   local-path install of `dist/claude-code` only; the pushed-repository marketplace install from
+   the signed Confirmation was not run and remains required unless a human explicitly approves this
+   waiver.
+3. **Claude Code live MCP server startup:** `claude mcp list` verified `plugin:greeter:fs`
    registration, but runtime server connection was not verified because it requires an interactive
    trusted session.
-3. **Codex remote Git-repository marketplace install and `codex plugin marketplace upgrade`:**
+4. **Codex remote Git-repository marketplace install and `codex plugin marketplace upgrade`:**
    Local-path marketplace install and version-bump cache replacement were verified, but remote Git
    URL install and `codex plugin marketplace upgrade` were not tested because `codex` rejects
    `file://` URLs and treats local git directories as local-path marketplaces.

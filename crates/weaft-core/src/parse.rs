@@ -33,6 +33,11 @@ pub fn load_project(manifest_path: &Path) -> Result<Project, WeftError> {
         src,
     })?;
     if info.plugins_dir.is_some() {
+        let root = if root.as_os_str().is_empty() {
+            PathBuf::from(".")
+        } else {
+            root
+        };
         let (collection, warnings) = crate::plugin::discover::load_collection(&root, &info)?;
         let artifacts = project_singletons(&info, true);
         return Ok(Project {
@@ -240,13 +245,14 @@ fn ignore_singleton(info: &ProjectInfo) -> Option<Artifact> {
 /// a `kind:` frontmatter override then wins over the folder. Unknown top-level folders are not
 /// folder-backed kinds, so they are simply skipped — never an error (C-SOURCE-LAYOUT).
 pub(crate) fn load_artifacts(root: &Path) -> Result<Vec<Artifact>, WeftError> {
-    load_artifacts_with_shadowed(root).map(|(artifacts, _)| artifacts)
+    load_artifacts_with_shadowed(root, None).map(|(artifacts, _)| artifacts)
 }
 
 /// [`load_artifacts`], plus the flat `skills/<name>.md` paths hidden by a sibling
 /// `skills/<name>/SKILL.md` (plan decision 16: a collection reports them as `duplicate`).
 pub(crate) fn load_artifacts_with_shadowed(
     root: &Path,
+    containment: Option<(&str, &Path)>,
 ) -> Result<(Vec<Artifact>, Vec<PathBuf>), WeftError> {
     let mut artifacts: Vec<Artifact> = Vec::new();
     let mut shadowed: Vec<PathBuf> = Vec::new();
@@ -260,11 +266,11 @@ pub(crate) fn load_artifacts_with_shadowed(
         // Skill is the only two-mode kind (flat `skills/<name>.md` PLUS directory
         // `skills/<name>/SKILL.md`, ADR-0007); every other folder-backed kind stays flat-only.
         if *kind == ArtifactKind::Skill {
-            let (skills, hidden) = load_skill_dir(&root.join(folder))?;
+            let (skills, hidden) = load_skill_dir(root, &root.join(folder), containment)?;
             artifacts.extend(skills);
             shadowed.extend(hidden);
         } else {
-            artifacts.extend(load_kind_dir(&root.join(folder), *kind)?);
+            artifacts.extend(load_kind_dir(root, &root.join(folder), *kind, containment)?);
         }
     }
 
@@ -283,7 +289,12 @@ pub(crate) fn load_artifacts_with_shadowed(
 /// Load every `*.md` file in one kind-folder into [`Artifact`]s tagged with `folder_kind`,
 /// honoring a per-file `kind:` override. A missing folder yields an empty list — a project
 /// need not populate every kind.
-fn load_kind_dir(dir: &Path, folder_kind: ArtifactKind) -> Result<Vec<Artifact>, WeftError> {
+fn load_kind_dir(
+    plugin_root: &Path,
+    dir: &Path,
+    folder_kind: ArtifactKind,
+    containment: Option<(&str, &Path)>,
+) -> Result<Vec<Artifact>, WeftError> {
     if !dir.is_dir() {
         return Ok(Vec::new());
     }
@@ -291,6 +302,14 @@ fn load_kind_dir(dir: &Path, folder_kind: ArtifactKind) -> Result<Vec<Artifact>,
     paths
         .into_iter()
         .map(|p| {
+            if let Some((plugin, canonical_root)) = containment {
+                crate::plugin::discover::check_contained_path(
+                    plugin,
+                    plugin_root,
+                    &p,
+                    canonical_root,
+                )?;
+            }
             let src = read(&p)?;
             parse_artifact(&p, &src, folder_kind)
         })
@@ -305,7 +324,11 @@ fn load_kind_dir(dir: &Path, folder_kind: ArtifactKind) -> Result<Vec<Artifact>,
 /// flat projects). A missing `skills/`
 /// directory yields an empty list — a project need not have skills. Both forms go through the same
 /// [`parse_artifact`] path, so a `kind:` frontmatter override still reclassifies either form.
-fn load_skill_dir(skills_dir: &Path) -> Result<(Vec<Artifact>, Vec<PathBuf>), WeftError> {
+fn load_skill_dir(
+    plugin_root: &Path,
+    skills_dir: &Path,
+    containment: Option<(&str, &Path)>,
+) -> Result<(Vec<Artifact>, Vec<PathBuf>), WeftError> {
     if !skills_dir.is_dir() {
         return Ok((Vec::new(), Vec::new()));
     }
@@ -318,6 +341,16 @@ fn load_skill_dir(skills_dir: &Path) -> Result<(Vec<Artifact>, Vec<PathBuf>), We
     let mut shadowed: Vec<PathBuf> = Vec::new();
     for subdir in subdirectories(skills_dir)? {
         let skill_md = subdir.join("SKILL.md");
+        if let Some((plugin, canonical_root)) = containment
+            && std::fs::symlink_metadata(&skill_md).is_ok()
+        {
+            crate::plugin::discover::check_contained_path(
+                plugin,
+                plugin_root,
+                &skill_md,
+                canonical_root,
+            )?;
+        }
         if !skill_md.is_file() {
             continue;
         }
@@ -339,6 +372,14 @@ fn load_skill_dir(skills_dir: &Path) -> Result<(Vec<Artifact>, Vec<PathBuf>), We
                 shadowed.push(path);
                 continue;
             }
+        }
+        if let Some((plugin, canonical_root)) = containment {
+            crate::plugin::discover::check_contained_path(
+                plugin,
+                plugin_root,
+                &path,
+                canonical_root,
+            )?;
         }
         let src = read(&path)?;
         artifacts.push(parse_artifact(&path, &src, ArtifactKind::Skill)?);
@@ -1258,7 +1299,7 @@ mod skill_dir_layout_tests {
             "---\nname: greeter\ndescription: Says hello.\n---\nHello there.\n",
         );
 
-        let artifacts = load_skill_dir(&skills)
+        let artifacts = load_skill_dir(&skills, &skills, None)
             .map(|(skills, _)| skills)
             .expect("a directory skill must load");
         assert_eq!(
@@ -1292,7 +1333,7 @@ mod skill_dir_layout_tests {
             "---\nname: safe\ndescription: A flat skill.\n---\nBe careful.\n",
         );
 
-        let artifacts = load_skill_dir(&skills)
+        let artifacts = load_skill_dir(&skills, &skills, None)
             .map(|(skills, _)| skills)
             .expect("a flat skill must still load");
         assert_eq!(
@@ -1327,7 +1368,7 @@ mod skill_dir_layout_tests {
             "---\nname: dup\ndescription: the DIRECTORY form.\n---\nDirectory body.\n",
         );
 
-        let artifacts = load_skill_dir(&skills)
+        let artifacts = load_skill_dir(&skills, &skills, None)
             .map(|(skills, _)| skills)
             .expect("coexisting forms must load");
         let dups: Vec<&Artifact> = artifacts
@@ -1365,7 +1406,7 @@ mod skill_dir_layout_tests {
             "Phase research content.\n",
         );
 
-        let artifacts = load_skill_dir(&skills)
+        let artifacts = load_skill_dir(&skills, &skills, None)
             .map(|(skills, _)| skills)
             .expect("a directory skill with phases must load");
         assert_eq!(
@@ -1393,7 +1434,7 @@ mod skill_dir_layout_tests {
             "---\nname: dir\ndescription: a directory skill.\n---\nDir body.\n",
         );
 
-        let artifacts = load_skill_dir(&skills)
+        let artifacts = load_skill_dir(&skills, &skills, None)
             .map(|(skills, _)| skills)
             .expect("mixed forms must load");
         assert_eq!(
@@ -1420,7 +1461,7 @@ mod skill_dir_layout_tests {
             "---\nname: rev\ndescription: lives in skills/ but is a subagent.\nkind: subagent\n---\nReview code.\n",
         );
 
-        let artifacts = load_skill_dir(&skills)
+        let artifacts = load_skill_dir(&skills, &skills, None)
             .map(|(skills, _)| skills)
             .expect("a directory skill with kind override must load");
         let rev = artifact_named(&artifacts, "rev");
@@ -1446,7 +1487,7 @@ mod skill_dir_layout_tests {
             "---\nname: stray\ndescription: a top-level SKILL.md, not a directory skill.\n---\nBody.\n",
         );
 
-        let artifacts = load_skill_dir(&skills)
+        let artifacts = load_skill_dir(&skills, &skills, None)
             .map(|(skills, _)| skills)
             .expect("a stray top-level SKILL.md must load cleanly");
         assert_eq!(
@@ -1474,7 +1515,7 @@ mod skill_dir_layout_tests {
         )
         .unwrap();
 
-        let artifacts = load_skill_dir(&skills)
+        let artifacts = load_skill_dir(&skills, &skills, None)
             .map(|(skills, _)| skills)
             .expect("a skills/foo.md/SKILL.md directory skill must load without crashing");
         assert_eq!(

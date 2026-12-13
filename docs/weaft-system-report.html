@@ -668,7 +668,7 @@ const TRACE_DATA = {
       {
         stage: 'emit', num: '⑦', name: 'Emit + Merge', color: '#d29922',
         summary: '→ dist/claude-code/skills/safe-deleter/SKILL.md',
-        body: `// emit(&resolved, "safe-deleter", framed)\n// path_template = "skills/{name}/SKILL.md"\n// "{name}" → "safe-deleter"\n\nEmittedSpec {\n  relative_path: PathBuf("skills/safe-deleter/SKILL.md"),\n  contents: "---\\nname: safe-deleter\\n...",\n  merge: false,   // individual file, not merged\n}\n\n// weaft-cli merge_and_check():\n// merge:false → write directly\nFile written: dist/claude-code/skills/safe-deleter/SKILL.md  ✓\n\n// host.supports_assets = true → copy assets/ if present\n// Token budget check: count tokens in framed (cl100k_base)\n//   ≤ 8000 soft budget → OK\n//   > 8000 → lint warning (error under --strict)`,
+        body: `// emit(&resolved, "safe-deleter", framed)\n// path_template = "skills/{name}/SKILL.md"\n// "{name}" → "safe-deleter"\n\nEmittedSpec {\n  relative_path: PathBuf("skills/safe-deleter/SKILL.md"),\n  contents: "---\\nname: safe-deleter\\n...",\n  merge: false,   // individual file, not merged\n}\n\n// weaft-cli merge_and_check():\n// merge:false → write directly\nFile written: dist/claude-code/skills/safe-deleter/SKILL.md  ✓\n\n// host.supports_assets = true → copy assets/ if present\n// Use weaft lint to check the 8000-token heuristic for this skill.`,
       },
     ],
   },
@@ -708,7 +708,7 @@ const TRACE_DATA = {
       {
         stage: 'emit', num: '⑦', name: 'Emit + Merge', color: '#d29922',
         summary: '→ dist/cursor/rules/safe-deleter.mdc',
-        body: `// path_template = "rules/{name}.mdc"\n// "{name}" → "safe-deleter"\n\nEmittedSpec {\n  relative_path: PathBuf("rules/safe-deleter.mdc"),  ← .mdc extension!\n  contents: "---\\ndescription: …\\n---\\n# Safe Deleter…",\n  merge: false,\n}\n\nFile written: dist/cursor/rules/safe-deleter.mdc  ✓\n\n// host.supports_assets = false → no asset copy\n// Token budget: ≤ 6000 (cursor uses tighter budget than claude)`,
+        body: `// path_template = "rules/{name}.mdc"\n// "{name}" → "safe-deleter"\n\nEmittedSpec {\n  relative_path: PathBuf("rules/safe-deleter.mdc"),  ← .mdc extension!\n  contents: "---\\ndescription: …\\n---\\n# Safe Deleter…",\n  merge: false,\n}\n\nFile written: dist/cursor/rules/safe-deleter.mdc  ✓\n\n// host.supports_assets = false → no asset copy\n// Use weaft lint to check the 6000-token heuristic for this rule.`,
       },
     ],
   },

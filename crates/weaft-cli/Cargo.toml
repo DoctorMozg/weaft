@@ -28,6 +28,3 @@ predicates = { workspace = true }
 insta = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-
-[features]
-unstable-plugin-packages = ["weaft-core/unstable-plugin-packages", "weaft-targets/unstable-plugin-packages"]

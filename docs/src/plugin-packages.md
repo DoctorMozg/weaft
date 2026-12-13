@@ -1,20 +1,18 @@
-# Plugin packages (unstable)
+# Plugin packages
 
-A weaft project becomes a **plugin collection** when `weaft.yaml` sets `plugins_dir:`. Each
-subdirectory under `plugins_dir` compiles to a per-host plugin package under
-`dist/<host>/plugins/<plugin>/`, alongside a host-specific manifest and one marketplace index per
-host.
+A weaft project becomes a **plugin collection** when `weaft.yaml` sets `plugins_dir:`.
+For hosts that support packages, each nonempty package is written under
+`dist/<host>/plugins/<plugin>/`. Manifest and marketplace index output depends on the host.
+OpenCode writes a TypeScript entry point for each package with inline artifacts.
 
-This feature is behind the `unstable-plugin-packages` Cargo feature
+Flat projects without `plugins_dir:` remain unchanged
 ([ADR-0012](../decisions/0012-plugin-collections.md),
-[ADR-0013](../decisions/0013-plugin-packages.md)). Default builds reject any `weaft.yaml` that
-declares `plugins_dir:` with `weaft::plugin::unavailable`, leaving flat projects unchanged.
+[ADR-0013](../decisions/0013-plugin-packages.md)).
 
-Build a collection from source with:
+Build a collection with:
 
 ```bash
-cargo run -p weaft-cli --features unstable-plugin-packages -- \
-  build --manifest-path examples/plugin-collection
+cargo run -p weaft-cli -- build --manifest-path examples/plugin-collection
 ```
 
 ## Directory layout
@@ -95,8 +93,7 @@ marketplace:
     email: ops@example.com  # optional
 ```
 
-`build`, `preview`, `tokens`, and `lint` accept repeatable `--plugin <name>` flags in feature
-builds:
+`build`, `preview`, `tokens`, and `lint` accept repeatable `--plugin <name>` flags:
 
 - Merged project-level files (`CLAUDE.md`, `AGENTS.md`) stay complete and fence each plugin's
   sections with `<!-- weaft:plugin <name> -->` / `<!-- weaft:end plugin -->`.
@@ -114,9 +111,9 @@ builds:
 | --- | --- | --- | --- | --- | --- |
 | `claude-code` | `.claude-plugin/plugin.json` | `.claude-plugin/marketplace.json` | `skill`, `subagent`, `mcp_server` | `instruction`, `settings` | yes |
 | `cursor` | `.cursor-plugin/plugin.json` | `.cursor-plugin/marketplace.json` | `skill`, `subagent` | — | no |
-| `codex` | `plugin.json` | `.agents/plugins/marketplace.json` | `skill` | `instruction`, `subagent` | no |
+| `codex` | `.codex-plugin/plugin.json` | `.agents/plugins/marketplace.json` | `skill` | `instruction`, `subagent` | yes (`$<plugin>:<skill>`) |
 | `agents-md` | — | — | — | `instruction`, `skill` | — |
-| `opencode` | *(pending)* | — | `skill`, `subagent` *(pending)* | — | — |
+| `opencode` | `plugins/<plugin>/index.ts` (code plugin) | — | `skill`, `subagent` (`inline`, prefixed `<plugin>/<name>`) | — | yes (`<plugin>/<name>`) |
 | `antigravity` | — | — | — | — | — |
 
 A package is non-empty only when it contains at least one package-scoped or inlined artifact. A
@@ -132,12 +129,14 @@ Plugin diagnostics use `WLP` rule IDs (see [Lint rules](./lint-rules.md)):
   and assets in `build` (and prints nothing for that host in `preview`), while clean hosts still
   write and the command exits 1. Within-plugin logical duplicates fail before any host writes.
 - **Placement warnings:** `WLP001` (`outside-package`) flags project-scope files emitted outside
-  packages on package hosts; `WLP004` (`opencode-pending`) flags opencode artifacts held until
-  opencode tags its plugin API; `WLP014` (`inline-assets`) flags assets on an inlined skill.
+  packages on package hosts. `WLP004` (`opencode-pending`) remains registered for pending
+  plugin cells, with an OpenCode-specific diagnostic. The enabled OpenCode cells no longer
+  emit it. `WLP014` (`inline-assets`) flags assets on an inlined skill.
 - **Lint advisories:** `WLP010` (`unused-identity`) warns when `weaft.yaml` keeps a root `plugin:`
   block alongside `plugins_dir:`; `WLP011` (`missing-plugins-dir`) hints when a flat project has
   no root kind folders but contains a `<dir>/<plugin>/` layout; `WLP003` (`bare-reference`) flags
-  unqualified sibling `/name`, `@name`, and `subagent_type: name` references inside a plugin.
+  unqualified sibling `/name`, `@name`, and `subagent_type: name` references inside a plugin
+  (`$<name>` is intentionally excluded to avoid false positives on shell and environment variables).
 
 ## Migrating a flat project to a collection
 
@@ -151,4 +150,6 @@ Plugin diagnostics use `WLP` rule IDs (see [Lint rules](./lint-rules.md)):
    from `weaft.yaml` (otherwise `weaft lint` warns `WLP010`).
 4. Add a `marketplace:` block to `weaft.yaml` if you target `claude-code`, `cursor`, or `codex`.
 5. Run `weaft lint` and qualify any sibling references flagged by `WLP003` (for example
-   `/<plugin>:<skill>` on Claude Code).
+   `/<plugin>:<skill>` on Claude Code). For Codex, manually update any bare `$<skill>` references
+   to `$<plugin>:<skill>` (bare `$<skill>` does not resolve for Codex plugin skills, and `WLP003`
+   intentionally does not scan `$<name>`).

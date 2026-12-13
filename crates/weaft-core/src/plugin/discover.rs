@@ -223,7 +223,8 @@ fn load_plugin(
     check_plugin_symlinks(&name, &dir, canonical_root)?;
     let manifest = read_manifest(&name, &dir)?;
     let info = effective_info(project, &name, &manifest)?;
-    let (mut artifacts, shadowed) = load_artifacts_with_shadowed(&dir)?;
+    let (mut artifacts, shadowed) =
+        load_artifacts_with_shadowed(&dir, Some((&name, canonical_root)))?;
     // Plan decision 17: a manifest-only kind (reachable through a `kind:` override) belongs in
     // weaft.yaml, never in a plugin's Markdown.
     if let Some(artifact) = artifacts
@@ -273,7 +274,33 @@ fn read_manifest(plugin: &str, dir: &Path) -> Result<PluginManifest, WeftError> 
     })
 }
 
-/// Refuse symlinks inside a plugin directory that resolve outside the project root.
+/// Refuse a path inside a plugin that cannot be resolved inside `canonical_root`.
+pub(crate) fn check_contained_path(
+    plugin: &str,
+    plugin_dir: &Path,
+    candidate: &Path,
+    canonical_root: &Path,
+) -> Result<PathBuf, WeftError> {
+    let target = std::fs::canonicalize(candidate).map_err(|source| WeftError::PluginConfig {
+        plugin: plugin.to_owned(),
+        message: format!(
+            "cannot resolve `{}`: {source}",
+            relative_display(plugin_dir, candidate)
+        ),
+    })?;
+    if !target.starts_with(canonical_root) {
+        return Err(WeftError::PluginConfig {
+            plugin: plugin.to_owned(),
+            message: format!(
+                "resolves outside the project:\n`{}`",
+                relative_display(plugin_dir, candidate)
+            ),
+        });
+    }
+    Ok(target)
+}
+
+/// Check the manifest and directories that discovery can open through a symlink.
 fn check_plugin_symlinks(plugin: &str, dir: &Path, canonical_root: &Path) -> Result<(), WeftError> {
     let mut entries = vec!["plugin.yaml", "assets"];
     for kind in ArtifactKind::all() {
@@ -283,21 +310,8 @@ fn check_plugin_symlinks(plugin: &str, dir: &Path, canonical_root: &Path) -> Res
     }
     for rel in entries {
         let candidate = dir.join(rel);
-        let Ok(meta) = std::fs::symlink_metadata(&candidate) else {
-            continue;
-        };
-        if !meta.file_type().is_symlink() {
-            continue;
-        }
-        let target = std::fs::canonicalize(&candidate).map_err(|_| WeftError::PluginConfig {
-            plugin: plugin.to_owned(),
-            message: format!("`{rel}` is a symlink that cannot be resolved inside the project"),
-        })?;
-        if !target.starts_with(canonical_root) {
-            return Err(WeftError::PluginConfig {
-                plugin: plugin.to_owned(),
-                message: format!("`{rel}` resolves outside the project"),
-            });
+        if std::fs::symlink_metadata(&candidate).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            check_contained_path(plugin, dir, &candidate, canonical_root)?;
         }
     }
     Ok(())

@@ -1,5 +1,4 @@
-//! Feature-on CLI tests for plugin collections (ADR-0012 as amended by ADR-0013).
-#![cfg(feature = "unstable-plugin-packages")]
+//! CLI tests for plugin collections (ADR-0012 as amended by ADR-0013).
 
 use assert_cmd::Command;
 use predicates::prelude::*;
@@ -596,6 +595,7 @@ fn package_tree_paths() {
         "codex/plugins/alpha/skills/s/a.txt",
         "codex/.codex/agents/r.toml",
         "cursor/plugins/alpha/rules/s.mdc",
+        "opencode/plugins/alpha/index.ts",
     ] {
         assert!(
             files.contains_key(expected),
@@ -608,10 +608,6 @@ fn package_tree_paths() {
             .iter()
             .any(|p| p.starts_with("cursor/plugins/alpha/skills")),
         "cursor must not write under skills/; got: {paths:?}"
-    );
-    assert!(
-        !paths.iter().any(|p| p.starts_with("opencode/")),
-        "pending opencode must write no files; got: {paths:?}"
     );
 }
 
@@ -683,18 +679,12 @@ fn outside_package_and_pending_warnings_build_and_lint() {
                 "{sub} missing ({a}, {b}, {c}):\n{outside:#?}"
             );
         }
-        assert_eq!(pending.len(), 2, "{sub}:\n{pending:#?}\nfull:\n{stderr}");
-        for needle in ["skill `s`", "subagent `r`"] {
-            assert_eq!(
-                pending
-                    .iter()
-                    .filter(|l| l.contains("[alpha]") && l.contains(needle))
-                    .count(),
-                1,
-                "{sub} missing pending {needle}:\n{pending:#?}"
-            );
-        }
+        assert_eq!(pending.len(), 0, "{sub}:\n{pending:#?}\nfull:\n{stderr}");
     }
+    assert!(
+        fx.out().join("opencode/plugins/alpha/index.ts").is_file(),
+        "opencode inline plugin must be emitted"
+    );
 }
 
 fn temp_out(tag: &str) -> PathBuf {
@@ -718,7 +708,7 @@ fn one_plugin_package_and_index() {
         "cursor/plugins/solo/.cursor-plugin/plugin.json",
         "cursor/plugins/solo/rules/s.mdc",
         "cursor/plugins/solo/agents/r.md",
-        "codex/plugins/solo/plugin.json",
+        "codex/plugins/solo/.codex-plugin/plugin.json",
         "codex/plugins/solo/skills/s/SKILL.md",
     ] {
         assert!(
@@ -824,14 +814,14 @@ fn plugin_filter_writes_no_index_and_warns() {
     for expected in [
         "claude-code/plugins/greeter/.claude-plugin/plugin.json",
         "cursor/plugins/greeter/.cursor-plugin/plugin.json",
-        "codex/plugins/greeter/plugin.json",
+        "codex/plugins/greeter/.codex-plugin/plugin.json",
     ] {
         assert!(files.contains_key(expected), "missing `{expected}`");
     }
     for absent in [
         "claude-code/plugins/reviewer-kit/.claude-plugin/plugin.json",
         "cursor/plugins/reviewer-kit/.cursor-plugin/plugin.json",
-        "codex/plugins/reviewer-kit/plugin.json",
+        "codex/plugins/reviewer-kit/.codex-plugin/plugin.json",
     ] {
         assert!(!files.contains_key(absent), "unexpected `{absent}`");
     }
@@ -880,10 +870,10 @@ const INSTALL_FIXTURE_PATHS: &[&str] = &[
     "codex/.agents/plugins/marketplace.json",
     "codex/.codex/agents/code-reviewer.toml",
     "codex/AGENTS.md",
-    "codex/plugins/greeter/plugin.json",
+    "codex/plugins/greeter/.codex-plugin/plugin.json",
     "codex/plugins/greeter/skills/greet/SKILL.md",
     "codex/plugins/greeter/skills/greet/greeting.txt",
-    "codex/plugins/reviewer-kit/plugin.json",
+    "codex/plugins/reviewer-kit/.codex-plugin/plugin.json",
     "codex/plugins/reviewer-kit/skills/review-checklist/SKILL.md",
     "cursor/.cursor-plugin/marketplace.json",
     "cursor/plugins/greeter/.cursor-plugin/plugin.json",
@@ -891,6 +881,8 @@ const INSTALL_FIXTURE_PATHS: &[&str] = &[
     "cursor/plugins/reviewer-kit/.cursor-plugin/plugin.json",
     "cursor/plugins/reviewer-kit/agents/code-reviewer.md",
     "cursor/plugins/reviewer-kit/rules/review-checklist.mdc",
+    "opencode/plugins/greeter/index.ts",
+    "opencode/plugins/reviewer-kit/index.ts",
 ];
 
 const INSTALL_CLAUDE_MARKETPLACE_GOLDEN: &str = r#"{
@@ -1013,9 +1005,7 @@ fn install_fixture_build_warnings() {
         "warning[WLC001 dropped]: [greeter] mcp_server `mcp` skipped: host `agents-md` cannot represent its kind (mcp)",
         "warning[WLC001 dropped]: [greeter] mcp_server `mcp` skipped: host `opencode` cannot represent its kind (mcp)",
         "warning[WLC001 dropped]: [reviewer-kit] subagent `code-reviewer` skipped: host `agents-md` cannot represent its kind (code-reviewer)",
-        "warning[WLP004 opencode-pending]: [greeter] skill `greet` of plugin `greeter` is not emitted for `opencode` until opencode releases its plugin API (ADR-0013 item 8) (greet)",
-        "warning[WLP004 opencode-pending]: [reviewer-kit] skill `review-checklist` of plugin `reviewer-kit` is not emitted for `opencode` until opencode releases its plugin API (ADR-0013 item 8) (review-checklist)",
-        "warning[WLP004 opencode-pending]: [reviewer-kit] subagent `code-reviewer` of plugin `reviewer-kit` is not emitted for `opencode` until opencode releases its plugin API (ADR-0013 item 8) (code-reviewer)",
+        "warning[WLP014 inline-assets]: [greeter] skill `greet` of plugin `greeter` is inlined into the `opencode` code plugin, which carries no assets; its `assets/` files are not shipped (greet)",
     ];
     expected.sort_unstable();
     assert_eq!(actual, expected);
@@ -1055,12 +1045,11 @@ fn install_fixture_lint_warnings() {
         "warning[WLC001 dropped]: [greeter] mcp_server `mcp` targets `agents-md`, which cannot represent its kind; it will be skipped (mcp)",
         "warning[WLC001 dropped]: [greeter] mcp_server `mcp` targets `opencode`, which cannot represent its kind; it will be skipped (mcp)",
         "warning[WLC001 dropped]: [reviewer-kit] subagent `code-reviewer` targets `agents-md`, which cannot represent its kind; it will be skipped (code-reviewer)",
-        "warning[WLP004 opencode-pending]: [greeter] skill `greet` of plugin `greeter` is not emitted for `opencode` until opencode releases its plugin API (ADR-0013 item 8) (greet)",
-        "warning[WLP004 opencode-pending]: [reviewer-kit] skill `review-checklist` of plugin `reviewer-kit` is not emitted for `opencode` until opencode releases its plugin API (ADR-0013 item 8) (review-checklist)",
-        "warning[WLP004 opencode-pending]: [reviewer-kit] subagent `code-reviewer` of plugin `reviewer-kit` is not emitted for `opencode` until opencode releases its plugin API (ADR-0013 item 8) (code-reviewer)",
+        "warning[WLP014 inline-assets]: [greeter] skill `greet` of plugin `greeter` is inlined into the `opencode` code plugin, which carries no assets; its `assets/` files are not shipped (greet)",
         "warning[WLC003 field-not-represented]: [reviewer-kit] weaft does not emit the authored `tools` field for `cursor` (code-reviewer)",
         "warning[WLC003 field-not-represented]: [reviewer-kit] weaft does not emit the authored `tools` field for `codex` (code-reviewer)",
         "warning[WLC003 field-not-represented]: [reviewer-kit] weaft does not emit the authored `model` field for `codex` (code-reviewer)",
+        "warning[WLC003 field-not-represented]: [reviewer-kit] weaft does not emit the authored `tools` field for `opencode` (code-reviewer)",
     ];
     expected.sort_unstable();
     assert_eq!(actual, expected);
@@ -1106,7 +1095,13 @@ fn install_fixture_dist_golden() {
 
 #[test]
 fn collection_build_sourcemap_maps_plugins_and_generated_files() {
-    use weaft_hosts::sourcemap::{SourceMap, fnv1a64_hex, sidecar_path};
+    use weaft_hosts::sourcemap::{SourceMap, SourceMapFile, fnv1a64_hex, sidecar_path};
+    fn find_entry<'a>(map: &'a SourceMap, path: &str) -> &'a SourceMapFile {
+        map.files
+            .iter()
+            .find(|f| f.path == path)
+            .unwrap_or_else(|| panic!("missing `{path}` in sourcemap"))
+    }
 
     let out_dir = temp_out("install-sourcemap");
     weaft()
@@ -1139,33 +1134,28 @@ fn collection_build_sourcemap_maps_plugins_and_generated_files() {
         assert_eq!(entry.fnv1a64, fnv1a64_hex(&bytes));
     }
 
-    let greet = claude_map
-        .files
-        .iter()
-        .find(|f| f.path == "plugins/greeter/skills/greet/SKILL.md")
-        .expect("greet skill in sourcemap");
+    let greet = find_entry(&claude_map, "plugins/greeter/skills/greet/SKILL.md");
     assert_eq!(greet.sources.len(), 1);
     assert_eq!(greet.sources[0].artifact, "greet");
     assert_eq!(
         greet.sources[0].source_path,
         "plugins/greeter/skills/greet/SKILL.md"
     );
-
-    let reviewer = claude_map
-        .files
-        .iter()
-        .find(|f| f.path == "plugins/reviewer-kit/agents/code-reviewer.md")
-        .expect("code-reviewer in sourcemap");
+    let reviewer = find_entry(&claude_map, "plugins/reviewer-kit/agents/code-reviewer.md");
     assert_eq!(reviewer.sources.len(), 1);
     assert_eq!(
         reviewer.sources[0].source_path,
         "plugins/reviewer-kit/agents/code-reviewer.md"
     );
 
-    assert!(
-        !sidecar_path(&out_dir, "opencode").exists(),
-        "opencode emitted nothing so must write no sidecar"
-    );
+    let opencode_map =
+        SourceMap::from_json(&fs::read_to_string(sidecar_path(&out_dir, "opencode")).unwrap())
+            .unwrap();
+    for generated in ["plugins/greeter/index.ts", "plugins/reviewer-kit/index.ts"] {
+        let entry = find_entry(&opencode_map, generated);
+        let bytes = fs::read(out_dir.join("opencode").join(generated)).unwrap();
+        assert_eq!(entry.fnv1a64, fnv1a64_hex(&bytes));
+    }
     drop(fs::remove_dir_all(&out_dir));
 }
 
@@ -1525,7 +1515,7 @@ fn clash_on_cursor() {
 }
 
 #[test]
-fn clash_on_codex_skills_and_subagents() {
+fn clash_on_codex_subagents_only_skills_namespaced() {
     let fx = clash_fixture("clash-codex");
 
     let build = fx
@@ -1540,13 +1530,8 @@ fn clash_on_codex_skills_and_subagents() {
         .filter(|l| l.starts_with("error[WLP002 clash]:"))
         .collect();
     assert!(
-        clash_lines.iter().any(|l| {
-            l.contains("skill `shared`")
-                && l.contains("alpha")
-                && l.contains("beta")
-                && l.contains("codex")
-        }),
-        "missing codex skill clash (rule a):\n{stderr}"
+        !clash_lines.iter().any(|l| l.contains("skill `shared`")),
+        "codex skills are namespaced and must not clash:\n{stderr}"
     );
     assert!(
         clash_lines
@@ -1680,4 +1665,98 @@ fn asset_under_emitted_file_blocks_host() {
     );
     assert!(!fx.out().join("claude-code").exists());
     assert!(fx.out().join("agents-md/AGENTS.md").is_file());
+}
+
+#[test]
+fn help_shows_plugin_flag() {
+    for sub in ["build", "preview", "tokens", "lint"] {
+        Command::cargo_bin("weaft")
+            .unwrap()
+            .args([sub, "--help"])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("--plugin <NAME>"));
+    }
+}
+
+/// Parse-time warnings (`skipped_dir`) reach every command's stderr.
+#[test]
+fn parse_warnings_reach_every_command() {
+    let root = std::env::temp_dir().join(format!("weaft-gate-warn-{}", std::process::id()));
+    drop(fs::remove_dir_all(&root));
+    fs::create_dir_all(root.join("plugins/notes")).unwrap();
+    fs::create_dir_all(root.join("plugins/a/skills")).unwrap();
+    fs::write(
+        root.join("weaft.yaml"),
+        "name: gate\nversion: 0.1.0\nplugins_dir: plugins\ntargets:\n  supported: [claude-code]\n",
+    )
+    .unwrap();
+    let out = root.with_extension("dist");
+    for sub in ["build", "preview", "tokens", "lint"] {
+        let mut cmd = Command::cargo_bin("weaft").unwrap();
+        cmd.args([sub, "--manifest-path"]).arg(&root);
+        if sub == "build" {
+            cmd.arg("--out").arg(&out);
+        }
+        cmd.assert().success().stderr(predicate::str::contains(
+            "warning[WLP009 skipped-dir]: `plugins/notes` is not a plugin \
+             (no kind folder or plugin.yaml); skipped",
+        ));
+    }
+    drop(fs::remove_dir_all(&root));
+    drop(fs::remove_dir_all(&out));
+}
+
+#[test]
+fn targets_prints_plugin_scope_column() {
+    let output = Command::cargo_bin("weaft")
+        .unwrap()
+        .arg("targets")
+        .output()
+        .expect("run `weaft targets`");
+    assert!(output.status.success(), "`weaft targets` failed");
+
+    let stdout = String::from_utf8(output.stdout).expect("valid utf-8 stdout");
+    let mut lines = stdout.lines();
+    let _heading = lines
+        .find(|l| l.starts_with("plugin-scope disposition"))
+        .unwrap_or_else(|| panic!("missing plugin-scope table heading:\n{stdout}"));
+    let header_line = lines
+        .next()
+        .unwrap_or_else(|| panic!("missing plugin-scope table header:\n{stdout}"));
+    let headers: Vec<&str> = header_line.split_whitespace().collect();
+    let opencode_col = headers
+        .iter()
+        .position(|&col| col == "opencode")
+        .unwrap_or_else(|| {
+            panic!("missing `opencode` column in header `{header_line}`:\n{stdout}")
+        });
+
+    let mut skill_cell = None;
+    let mut subagent_cell = None;
+    for row in lines {
+        if row.trim().is_empty() {
+            break;
+        }
+        let cols: Vec<&str> = row.split_whitespace().collect();
+        if cols.len() <= opencode_col {
+            continue;
+        }
+        match cols[0] {
+            "skill" => skill_cell = Some(cols[opencode_col]),
+            "subagent" => subagent_cell = Some(cols[opencode_col]),
+            _ => {},
+        }
+    }
+
+    assert_eq!(
+        skill_cell,
+        Some("inline"),
+        "expected opencode skill cell to be `inline`:\n{stdout}"
+    );
+    assert_eq!(
+        subagent_cell,
+        Some("inline"),
+        "expected opencode subagent cell to be `inline`:\n{stdout}"
+    );
 }

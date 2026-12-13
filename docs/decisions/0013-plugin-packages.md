@@ -692,3 +692,168 @@ sites); `Cargo.toml` `[features]` in the three crates (item 13).
   (10, 4, 5, 3, 1 Critical); iteration 6 PASS (0 Critical). Four iteration-6 Nits applied
   after the pass without re-review. Cross-family critic not run.
 - **Human sign-off**: drmozg, 2026-12-10 (all [proposed] items approved).
+
+---
+
+## Amendment (2026-12-12)
+
+<!-- mz-gov:agdr-amendment start -->
+agdr_id: agdr-adr-0013-amendment-2026-12-12
+timestamp: 2026-12-12T23:57:18Z
+agent: orch-unit-U1c_Plugin_Gate_Docs
+model: gemini-4-neon
+trigger: orchestrate-unit (2026_12_13_orchestrate_finalize_adr_gates / U1c_Plugin_Gate_Docs)
+status: proposed
+human_signoff: PENDING — requires drmozg approval at PR review
+<!-- mz-gov:agdr-amendment end -->
+
+> **Human sign-off:** `PENDING — requires drmozg approval at PR review`
+
+### 1. Flat `{{ plugin.* }}` disposition (amends ADR-0012 item 8)
+
+`{{ plugin.* }}` (`plugin.name`, `plugin.description`, `plugin.version`) remains collection-only
+(available inside plugin units when `plugins_dir:` is set). Flat projects without `plugins_dir:`
+do not expose `plugin` in template context, keeping flat template context and snapshots
+byte-identical under ADR-0009.
+
+### 2. Live host verification (`claude 2.1.345`, `codex 0.173.0`)
+
+End-to-end verification of `examples/plugin-collection` in isolated environments (`2026-12-12T23:39:46Z`)
+passed on the locally testable checks of both available CLIs (four Confirmation checks remain
+unverified and are recorded as formal gate-lift waivers in §3):
+
+- **Claude Code (`claude 2.1.345`):** `claude plugin validate` passed on `greeter`,
+  `reviewer-kit`, and the `dist/claude-code` marketplace root. `claude plugin marketplace add`
+  and `claude plugin install` were verified by **local-path install** of `dist/claude-code`,
+  installing both plugins, registering skills and agents under `<plugin>:` prefixes
+  (`greeter:greet`, `reviewer-kit:review-checklist`, `reviewer-kit:code-reviewer`) and the MCP
+  server as `plugin:greeter:fs` (live MCP connection requires an interactive trusted session).
+  The pushed-repository marketplace install from the signed Confirmation was not run and remains
+  required unless a human explicitly approves a waiver.
+- **Codex CLI (`codex 0.173.0`):**
+  - **Marketplace index:** `.agents/plugins/marketplace.json` is accepted without `policy` or
+    `category` fields (Codex defaults `installPolicy: "AVAILABLE"` and
+    `authPolicy: "ON_INSTALL"`).
+  - **Manifest path amended (items 3 & 10):** Codex `0.173.0` ignores root `plugin.json` (failing
+    install with `missing plugin.json` when `version` is omitted from `marketplace.json`, or
+    synthesizing a minimal manifest that drops `author`, `license`, `keywords`, `homepage`, and
+    `repository`). Codex's package manifest path is updated from root `plugin.json` to
+    **`.codex-plugin/plugin.json`**, where all 8 weaft manifest fields are read and cached
+    verbatim.
+  - **Local-path version bump:** Bumping `greeter` from `1.0.0` to `1.0.1` and re-running
+    `codex plugin add greeter@weaft-examples` replaced the version-keyed cache directory
+    (`$CODEX_HOME/plugins/cache/weaft-examples/greeter/1.0.1`) and loaded the updated skill body.
+  - **Namespace probe (item 2):** Two hand-written Codex plugins (`alpha` and `beta`), each
+    defining a skill named `ping`, proved **`codex_skills_namespaced: true`** with observed
+    runtime invocation form **`$<plugin>:<skill>`** (`$alpha:ping` and `$beta:ping` each
+    injected only their own plugin's `SKILL.md` body while bare `$ping` injected neither).
+    Codex's skill plugin-scope cell is updated from `namespaced: false` to `namespaced: true`.
+    `WLP003` (`bare-reference`, item 7) intentionally continues to scan `/name`, `@name`, and
+    `subagent_type: name` only (excluding `$<name>` to avoid false positives on shell and
+    environment variables), so updating bare `$<skill>` references to `$<plugin>:<skill>` is
+    documented as a manual migration step.
+- **Cursor:** No local `cursor` CLI is installed on the verification host; Cursor
+  team-marketplace import (`dist/cursor/.cursor-plugin/marketplace.json`) remains a manual
+  per-release checklist step.
+
+### 3. Gate lift (item 13)
+
+The plugin-package release gate is lifted:
+
+- Removed the `unstable-plugin-packages` Cargo feature across the workspace.
+- Removed the `PLUGIN_PACKAGES` gate constant and `weaft::plugin::unavailable` parse error.
+- Removed `#[non_exhaustive]` from `PluginDisposition` (frozen as exhaustive with its 5 variants:
+  `Native`, `Fold { into: ArtifactKind }`, `Inline`, `Project`, `Drop`), `PluginCell` (including
+  its `pending: bool` flag), and `PackageSpec`.
+- `opencode` plugin-scope cells (`skill` and `subagent`) remain `PluginCell::PENDING`
+  (`disposition: PluginDisposition::Drop`, `pending: true`), emitting `WLP004` (`opencode-pending`)
+  until Track 2 / ADR-0013 item 8 cell turn-on.
+
+#### Gate-lift waivers (requiring `drmozg` sign-off at PR review)
+
+Four ADR-0013 Confirmation checks were not verified live prior to lifting the gate and are
+recorded as formal waivers for PR review sign-off:
+
+1. **Cursor team-marketplace import and live manifest validation:** Neither team-marketplace import
+   nor live validation of `.cursor-plugin/plugin.json` and `.cursor-plugin/marketplace.json` was
+   run (`cursor` CLI is unavailable locally); Cursor import remains a manual release-checklist step.
+2. **Claude Code pushed-repository marketplace install:** `claude 2.1.345` was verified by
+   local-path install of `dist/claude-code` only; the pushed-repository marketplace install from
+   the signed Confirmation was not run and remains required unless a human explicitly approves this
+   waiver.
+3. **Claude Code live MCP server startup:** `claude mcp list` verified `plugin:greeter:fs`
+   registration, but runtime server connection was not verified because it requires an interactive
+   trusted session.
+4. **Codex remote Git-repository marketplace install and `codex plugin marketplace upgrade`:**
+   Local-path marketplace install and version-bump cache replacement were verified, but remote Git
+   URL install and `codex plugin marketplace upgrade` were not tested because `codex` rejects
+   `file://` URLs and treats local git directories as local-path marketplaces.
+
+---
+
+## Amendment: Section 8 opencode cell turn-on (2026-12-13)
+
+<!-- mz-gov:agdr-amendment start -->
+agdr_id: agdr-adr-0013-amendment-2026-12-13-opencode
+timestamp: 2026-12-13T03:48:36Z
+agent: orch-unit-U2c_Opencode_Docs_Adr
+model: gemini-4-neon-medium
+trigger: orchestrate-unit (2026_12_13_orchestrate_finalize_adr_gates / U2c_Opencode_Docs_Adr)
+status: proposed
+human_signoff: PENDING — requires drmozg approval at PR review
+<!-- mz-gov:agdr-amendment end -->
+
+> **Human sign-off:** `PENDING — requires drmozg approval at PR review`
+
+### 1. Live `opencode v2.4.4` verification
+
+The ADR-0013 §8 probes ran against the tagged `anomalyco/opencode` release `v2.4.4` on
+`2026-12-12T23:39:47Z`. They used a scratch workspace, isolated configuration directories, and
+a temporary `opencode serve` instance.
+
+| # | Premise | Initial golden | With generator fix | Key finding |
+| --- | --- | --- | --- | --- |
+| 1 | Auto-discovery of `.opencode/plugins/<plugin>/index.ts` without `package.json` or `opencode.json` | PASS | PASS | Both `weaft.greeter` and `weaft.reviewer-kit` auto-discovered and reached `state.status: "active"` without `package.json` or `opencode.json`. |
+| 2 | `setup(ctx)` sync vs `async`/`await` | PASS (race risk) | PASS | `ctx.skill.transform(...)` and `ctx.agent.transform(...)` return `Promise` values. Synchronous `setup(ctx)` leaves transforms unawaited, so `async setup(ctx)` with `await` is required for deterministic registration. |
+| 3 | Skill IDs with `/` (`<plugin>/<name>`) and `skill://` paths with inline `content` | PASS | PASS | `greeter/greet` (`path: "skill://greeter/greet"`) and `reviewer-kit/review-checklist` (`path: "skill://reviewer-kit/review-checklist"`) registered in `GET /api/skill` and activated via `POST /api/experimental/session/{id}/skill` with exit 0. |
+| 4 | Subagent registration (`mode: "subagent"`) and `model: "inherit"` | FAIL | PASS | `Agent.Info.model` requires `Model.Ref \| undefined` (`{ id, providerID, variant? }`). Passing a string caused `GET /api/agent` to fail with HTTP 500. Omitting `model` for `"inherit"` and emitting `Model.Ref` for `<provider>/<model>[#<variant>]` passed cleanly. |
+| 5 | Informational (`U3b_Lint_Sources_Agnix`): `.opencode/agent/*.md` vs `.opencode/agents/*.md` and skill frontmatter keys | PASS (verified) | N/A | Both `.opencode/agent/` and `.opencode/agents/` (and `.opencode/skill/` and `.opencode/skills/`) load cleanly. Skill frontmatter parses `name` and `description` and silently ignores `license`, `compatibility`, `metadata`, `allowed-tools`, and `model`. |
+
+The probes confirmed the registration API and the required generator changes. In the integrated
+build, OpenCode `v2.4.4` activated both plugins generated from `examples/plugin-collection`.
+The host listed `greeter/greet` and `reviewer-kit/review-checklist` as `skill://` resources
+and registered `reviewer-kit/code-reviewer` as a subagent with an inherited model.
+
+### 2. Generator API adjustments and cell enablement
+
+`U2b_Enable_Opencode_Cells` enabled opencode's plugin-scope cells and aligned the generator with
+the `v2.4.4` contract:
+
+- **Capability matrix (`crates/weaft-hosts/src/capability.rs`):** Switched `OPENCODE` `Skill` and
+  `Subagent` plugin-scope cells from `PluginCell::PENDING` to `PluginCell::INLINE`.
+- **Code-plugin generator (`crates/weaft-targets/src/opencode_plugin.rs`):**
+  - Updated the emitted header comment to `// opencode plugin API: v2.4.4 (ADR-0013 item 8)`.
+  - Changed `setup(ctx)` to `async setup(ctx)` and added `await` to every `ctx.skill.transform(...)`
+    and `ctx.agent.transform(...)` call.
+  - Added `parse_model_ref` to convert `<provider>/<model>` and `<provider>/<model>#<variant>`
+    strings into `Model.Ref` JSON objects (`{ id, providerID, variant? }`) and to omit `model`
+    for `"inherit"`, empty or whitespace strings, bare aliases without `/`, and malformed values.
+  - Extended `sanitize_comment` to strip ECMAScript Unicode line terminators (`\u{2028}` and
+    `\u{2029}`) alongside `\r` and `\n`.
+- **Verification suite:** Updated unit tests in `opencode_plugin.rs`, golden snapshots
+  (`opencode_index_greeter`, `opencode_index_reviewer_kit`), package tests, and determinism tests.
+
+### 3. Plugin and artifact ID freeze
+
+Upon human sign-off of this amendment, the opencode plugin ID format `weaft.<plugin>` and the
+inlined skill and subagent ID format `<plugin>/<name>` are frozen for the `v2.4.4` plugin API.
+
+### 4. Rule dispositions (`WLP008` and `WLP004`)
+
+- **No `WLP008` (`shape-changed`) emission:** Opencode's `Inline` cells ship with the first
+  ungated plugin-package release. No prior shipped plugin-package release exists whose users face
+  a post-release shape change under ADR-0013 §12, so weaft does not emit `WLP008` for this
+  turn-on.
+- **`WLP004` (`opencode-pending`) retained:** `WLP004` remains a live rule ID in `weaft-hosts`
+  for pending plugin cells. Its diagnostic names OpenCode and is inactive for the enabled
+  OpenCode skill and subagent cells.

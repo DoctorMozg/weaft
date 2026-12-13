@@ -31,17 +31,18 @@ Run `weaft targets` to print the live matrix.
 
 ## Plugin-scope disposition
 
-In collection mode (`plugins_dir:`, behind `unstable-plugin-packages`), each `(host × kind)` cell
-carries a plugin-scope disposition (`package`, `project`, `pending`, or `drop`) and each host
-declares optional package manifest and marketplace index paths:
+In collection mode (`plugins_dir:`), the table shows each `(host × kind)` cell as
+`package`, `project`, `inline`, `pending`, or `drop`. The `pending` label marks a
+dropped cell whose host API is unavailable.
+The last column gives each host's package manifest, marketplace index, or code-plugin entry path.
 
 | host | instruction | skill | subagent | mcp\_server | settings | manifest / index |
 | --- | --- | --- | --- | --- | --- | --- |
 | `claude-code` | project | package *(namespaced)* | package *(namespaced)* | package *(namespaced)* | project | `.claude-plugin/plugin.json` · `.claude-plugin/marketplace.json` |
 | `cursor` | drop | package | package | drop | drop | `.cursor-plugin/plugin.json` · `.cursor-plugin/marketplace.json` |
-| `codex` | project | package | project | drop | drop | `plugin.json` · `.agents/plugins/marketplace.json` |
+| `codex` | project | package *(namespaced)* | project | drop | drop | `.codex-plugin/plugin.json` · `.agents/plugins/marketplace.json` |
 | `agents-md` | project | project | drop | drop | drop | — |
-| `opencode` | drop | pending | pending | drop | drop | *(pending ADR-0013 item 8)* |
+| `opencode` | drop | inline | inline | drop | drop | `plugins/<plugin>/index.ts` |
 | `antigravity` | drop | drop | drop | drop | drop | — |
 
 See [Plugin packages](./plugin-packages.md) for layout and collision rules.

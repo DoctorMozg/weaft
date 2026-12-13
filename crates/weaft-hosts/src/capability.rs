@@ -560,7 +560,7 @@ const fn opencode_kinds() -> KindCapabilitiesTable {
             field_map: FieldMap(CLAUDE_SKILL_FIELDS),
             budget: None,
             omitted_on_purpose: &[],
-            plugin: PluginCell::PENDING,
+            plugin: PluginCell::INLINE,
         },
         // 2 Subagent
         KindCapabilities {
@@ -575,7 +575,7 @@ const fn opencode_kinds() -> KindCapabilitiesTable {
             field_map: FieldMap(OPENCODE_SUBAGENT_FIELDS),
             budget: None,
             omitted_on_purpose: OPENCODE_SUBAGENT_OMITTED,
-            plugin: PluginCell::PENDING,
+            plugin: PluginCell::INLINE,
         },
         drop_cell(ArtifactKind::Command),
         drop_cell(ArtifactKind::McpServer),
@@ -640,7 +640,7 @@ const fn codex_kinds() -> KindCapabilitiesTable {
             field_map: FieldMap(CLAUDE_SKILL_FIELDS),
             budget: None,
             omitted_on_purpose: &[],
-            plugin: PluginCell::native("skills/{name}/SKILL.md", false),
+            plugin: PluginCell::native("skills/{name}/SKILL.md", true),
         },
         // 2 Subagent — TOML document.
         KindCapabilities {
@@ -839,7 +839,7 @@ pub const CODEX: HostCapabilities = HostCapabilities {
     frontmatter_dialect: FrontmatterDialect::Toml,
     kinds: codex_kinds(),
     package: Some(PackageSpec::new(
-        Some("plugin.json"),
+        Some(".codex-plugin/plugin.json"),
         Some(".agents/plugins/marketplace.json"),
     )),
 };

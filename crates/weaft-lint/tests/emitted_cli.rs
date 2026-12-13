@@ -197,17 +197,17 @@ fn selected_codex_endpoint_stays_checked_when_an_ancestor_probe_fails() {
     tree.symlink("out/AGENTS.md", "out/AGENTS.md");
     tree.file("out/nested/AGENTS.md", "local instructions");
 
-    let result = scan(&tree, "codex", 0);
+    let result = scan(&tree, "codex", 1);
     assert_eq!(
         result["files_checked"],
         json!([{"path": "nested/AGENTS.md", "kind": "agents-md"}])
     );
     let findings = result["findings"].as_array().unwrap();
-    assert!(
-        findings.iter().any(|finding| {
-            finding["rule"] == "WLX005" && finding["path"] == "nested/AGENTS.md"
-        })
-    );
+    assert!(findings.iter().any(|finding| {
+        finding["rule"] == "WLX005"
+            && finding["severity"] == "error"
+            && finding["path"] == "nested/AGENTS.md"
+    }));
 }
 
 #[cfg(unix)]
@@ -368,7 +368,7 @@ fn unsupported_links_are_skipped_even_when_their_targets_cannot_be_resolved() {
     );
     let descendant = ".codex/agents/nested/notes.md";
     tree.file(&format!("out/{descendant}"), "local instructions");
-    let codex = scan(&tree, "codex", 0);
+    let codex = scan(&tree, "codex", 1);
     assert_eq!(skipped_paths(&codex), [toml]);
     assert_eq!(
         codex["files_checked"],
@@ -377,6 +377,7 @@ fn unsupported_links_are_skipped_even_when_their_targets_cannot_be_resolved() {
     let findings = codex["findings"].as_array().unwrap();
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0]["rule"], "WLX005");
+    assert_eq!(findings[0]["severity"], "error");
     assert_eq!(findings[0]["path"], descendant);
     let message = findings[0]["message"].as_str().unwrap();
     assert!(message.contains(toml), "{message}");

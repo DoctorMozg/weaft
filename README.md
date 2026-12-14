@@ -16,7 +16,7 @@
   <a href="docs/src/introduction.md"><img src="https://img.shields.io/badge/docs-mdBook-1D5EAA?style=flat" alt="docs: mdBook" /></a>
   <a href="docs/src/capability-matrix.md"><img src="https://img.shields.io/badge/targets-5-6445A3?style=flat" alt="targets: 5" /></a>
   <a href="#commands"><img src="https://img.shields.io/badge/Compile%20%2B%20lint-126B67?style=flat" alt="Compile + lint" /></a>
-  <a href="#license"><img src="https://img.shields.io/badge/AGPL%20%2F%20commercial-1D5EAA?style=flat" alt="license: AGPL-3.0-only / commercial" /></a>
+  <a href="#license"><img src="https://img.shields.io/badge/license-MIT-1D5EAA?style=flat" alt="License: MIT" /></a>
 </p>
 
 <p align="center"><img src="assets/gifs/weaft-build.gif" alt="weaft build compiles examples/quickstart once per host: claude-code gets SKILL.md, the subagent, CLAUDE.md, .mcp.json and settings.json; cursor gets .mdc rules and the subagent; agents-md gets one AGENTS.md. Kinds a host can't hold are skipped with a warning, 10 files for 3 targets" width="100%" /></p>
@@ -146,7 +146,7 @@ or from Git (replace `<sha>` with the commit SHA you want to install):
 cargo install --git https://github.com/DoctorMozg/weaft --rev <sha> weaft-lint
 ```
 
-The binary carries the same AGPL-3.0-only license and commercial option as weaft.
+The binary carries the same MIT license as weaft.
 
 ### Compile the bundled example
 
@@ -379,9 +379,4 @@ See [`CHANGELOG.md`](CHANGELOG.md) for notable changes between releases.
 
 ## License
 
-weaft is **dual-licensed**:
-
-- **[AGPL-3.0-only](LICENSE)** — free and open-source use; see `Cargo.toml` for the canonical
-  SPDX identifier.
-- **[Commercial license](LICENSE-COMMERCIAL.md)** — for embedding, redistribution, or
-  hosted-service use that does not fit the AGPL-3.0's copyleft terms.
+[MIT](LICENSE)

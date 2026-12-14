@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### License
+
+#### Changes
+
+- Relicense from AGPL-3.0-only to MIT and drop the commercial license and CLA ([#26](https://github.com/DoctorMozg/weaft/pull/26))
+
 ### Distribution
 
 #### Features

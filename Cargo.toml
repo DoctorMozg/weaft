@@ -6,7 +6,7 @@ members = [ "crates/weaft-hosts", "crates/weaft-core", "crates/weaft-targets", "
 version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
-license = "AGPL-3.0-only"
+license = "MIT"
 repository = "https://github.com/doctormozg/weaft"
 authors = [ "Stanislav Gonorovskii" ]
 

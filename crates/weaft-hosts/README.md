@@ -24,5 +24,4 @@ Repository and full documentation: <https://github.com/doctormozg/weaft>
 
 ## License
 
-Dual-licensed under `AGPL-3.0-only` (see [`LICENSE`](./LICENSE)) and a commercial license
-alternative (see [`LICENSE-COMMERCIAL.md`](./LICENSE-COMMERCIAL.md)).
+Licensed under the [MIT License](LICENSE).

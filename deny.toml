@@ -17,7 +17,7 @@ feature-depth = 1
 version = 2
 yanked = "warn"
 
-# --- License policy (AGPL-3.0 project; only permissive deps allowed) ---
+# --- License policy (MIT project; only permissive deps allowed) ---
 [licenses]
 version = 2
 allow = [
@@ -31,7 +31,6 @@ allow = [
   "Unicode-3.0",
   "Zlib",
   "CC0-1.0",
-  "AGPL-3.0-only",                  # the workspace crates themselves
 ]
 confidence-threshold = 0.8
 # Keep a standard permissive allowlist for forward-compat even if not every entry is

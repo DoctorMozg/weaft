@@ -75,7 +75,7 @@ parse → resolve → render → map → serialize → emit → merge
 matrix as data.
 
 - **`weaft-hosts`**: the host registry and shared types. Every other crate depends on it.
-  It is AGPL-3.0-only with the commercial option. Every crate shares the workspace version.
+  It is MIT. Every crate shares the workspace version.
   - `capability.rs` is **the load-bearing artifact**: one `HostCapabilities` const per host,
     registered in `by_id`/`all`. Each host carries host-wide flags plus a `kinds` table with
     one `KindCapabilities` cell per kind: `disposition` (`Native` / `Fold { into }` /
@@ -162,8 +162,7 @@ matrix as data.
 
 ## Git
 
-Use `master` as the primary branch. Licensed AGPL-3.0-only, with a
-commercial option (see `LICENSE-COMMERCIAL.md`).
+Use `master` as the primary branch. Licensed MIT.
 
 <!-- mz-gov:governance-policy v=unknown start -->
 <!-- source: governance-policy.md -->

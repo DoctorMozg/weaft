@@ -42,7 +42,7 @@ A successful build with no emitted files hands off an empty directory.
 Build with `embedded` and point the three environment variables at absolute file paths
 for `include_bytes!`. Use the compiler executable built for the runtime's platform. It
 must match the release that packed the source archive. The runtime platform must allow launching an executable
-from `APP_DIR`. Redistribution is subject to the [weaft licence](../../LICENSE).
+from `APP_DIR`. Redistribution is subject to the [weaft license](../../LICENSE).
 
 ```sh
 export WEAFT_HOST_ZIP="$RUN/claude-code.zip"

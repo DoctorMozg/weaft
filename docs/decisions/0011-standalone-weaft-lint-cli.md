@@ -25,6 +25,8 @@ Amended by [ADR-0014](0014-weaft-lint-capability-codex-shadowing-sourcemap-rules
 
 Amended by [ADR-0020](0020-release-distribution.md).
 
+Amended by [ADR-0037](0037-mit-license.md).
+
 ## Context
 
 `weaft lint` checks weaft *source projects*: a `weaft.yaml` plus templated skills and

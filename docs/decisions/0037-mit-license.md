@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-15
 deciders: drmozg
 ---
@@ -12,13 +12,13 @@ timestamp: 2026-12-14T21:02:59Z
 agent: claude-code
 model: claude-sonnet-5-5
 trigger: user-prompt
-status: proposed
-human_signoff: pending
+status: accepted
+human_signoff: drmozg@2026-12-14T22:41:48Z
 <!-- mz-gov:agdr end -->
 
 ## Status
 
-Proposed. Amends [ADR-0011](0011-standalone-weaft-lint-cli.md).
+Accepted. Amends [ADR-0011](0011-standalone-weaft-lint-cli.md).
 
 ## Context and Problem Statement
 

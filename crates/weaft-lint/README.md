@@ -80,5 +80,4 @@ Full documentation, rule references, and source code are available in the
 
 ## License
 
-Dual-licensed under `AGPL-3.0-only` (see [LICENSE](LICENSE)) or a commercial license option
-(see [LICENSE-COMMERCIAL.md](LICENSE-COMMERCIAL.md)).
+Licensed under the [MIT License](LICENSE).

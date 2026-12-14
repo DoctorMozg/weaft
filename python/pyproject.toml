@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "Capability-aware compiler for coding-agent configuration"
 readme = "README.md"
 requires-python = ">=3.10"
-license = "AGPL-3.0-only"
+license = "MIT"
 # hatch_build.py copies the repository LICENSE here; PEP 639 forbids "..".
 license-files = ["LICENSE"]
 

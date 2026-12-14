@@ -72,7 +72,7 @@ try {
       name: `@doctormozg/${name}`,
       version,
       description: `weaft executables for ${os} ${cpu}`,
-      license: "AGPL-3.0-only",
+      license: "MIT",
       repository: { type: "git", url: "git+https://github.com/DoctorMozg/weaft.git" },
       os: [os],
       cpu: [cpu],

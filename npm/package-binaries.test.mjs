@@ -52,7 +52,7 @@ test("packs both released binaries, platform selectors, license, and readme", (t
     assert.deepEqual(manifest.os, [os]);
     assert.deepEqual(manifest.cpu, [cpu]);
     assert.equal(manifest.libc, undefined);
-    assert.match(readEntry("LICENSE"), /GNU AFFERO GENERAL PUBLIC LICENSE/);
+    assert.match(readEntry("LICENSE"), /MIT License/);
     assert.match(readEntry("README.md"), new RegExp(`# @doctormozg/weaft-${os}-${cpu}\\n`));
     assert.match(readEntry("README.md"), /npm install -g @doctormozg\/weaft/);
     assert.equal(readEntry(windows ? "weaft.exe" : "weaft"), windows ? "windows weaft" : script("weaft"));

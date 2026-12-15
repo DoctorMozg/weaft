@@ -984,13 +984,14 @@ pub(crate) mod template_tags {
 
     fn continues_quoted_expression(gap: &str) -> bool {
         let gap = gap.trim_ascii_start();
-        // Require an opening parenthesis after the operator to distinguish comment prose.
+        // A bare opening parenthesis suggests interruption; its contents may be comment prose.
         gap.starts_with(['+', '-', '*', '/', '%', '~', '|'])
             || ["and", "or", "in", "==", "!=", "<=", ">=", "<", ">"]
                 .into_iter()
                 .any(|operator| {
                     gap.strip_prefix(operator)
-                        .is_some_and(|rest| rest.trim_ascii_start().starts_with('('))
+                        .and_then(|rest| rest.trim_ascii_start().strip_prefix('('))
+                        .is_some_and(|rest| rest.trim_ascii_start().is_empty())
                 })
     }
 

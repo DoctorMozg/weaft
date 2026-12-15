@@ -10,6 +10,7 @@ use crate::parse::leading_frontmatter;
 use crate::parse::template_tags::{Blocks, literal_name, split_tag};
 use minijinja::Environment;
 use std::borrow::Cow;
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -159,7 +160,7 @@ struct IncludeScan<'a> {
     files: &'a BTreeMap<PathBuf, Vec<u8>>,
 }
 
-type DynamicSites = BTreeSet<(PathBuf, usize, String)>;
+type DynamicSites = BTreeSet<(PathBuf, Reverse<usize>, String)>;
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 enum TemplateSource {
@@ -237,7 +238,9 @@ impl IncludeScan<'_> {
             // Include-only files contribute source edges but cannot run as standalone companions.
             let (reachable, _) = self.scan(owner, |path| !withheld.contains_key(path));
             for (path, conditional) in &mut withheld {
-                *conditional = reachable.get(path) == Some(&true);
+                if let Some(reachable) = reachable.get(path) {
+                    *conditional = *reachable;
+                }
             }
         }
         (withheld, dynamic)
@@ -281,9 +284,10 @@ impl IncludeScan<'_> {
                     "include" | "import" | "from" | "extends" => {
                         let name = literal_name(&expressions, tag, argument);
                         if tag == "include" && name.is_none() {
+                            // Every scan mode keeps the authored end even when it strips a header.
                             dynamic.insert((
                                 path.clone(),
-                                block.start,
+                                Reverse(source.len() - block.start),
                                 source[block].trim().to_owned(),
                             ));
                         }
@@ -318,11 +322,13 @@ mod tests {
     use crate::diag::WeftError;
     use crate::ir::{Artifact, Unit};
     use crate::params::{ParamValues, resolve};
+    use crate::parse::load_project;
     use crate::plugin::test_support::Tree;
     use minijinja::ErrorKind;
     use std::error::Error;
     use std::fmt::Write as _;
     use std::path::Path;
+    use std::process::Command;
     use weaft_hosts::capability::{CLAUDE_CODE, CODEX, known_ids};
     use weaft_hosts::kind::ArtifactKind;
 
@@ -401,6 +407,55 @@ mod tests {
         assert_eq!(artifact, expected_artifact);
         assert_eq!(source.kind(), expected_kind, "{source}");
         *source
+    }
+
+    #[test]
+    fn discovery_preserves_relative_paths_for_default_manifest() {
+        const CHILD: &str = "WEAFT_TEST_DEFAULT_MANIFEST_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            for manifest in ["weaft.yaml", "./weaft.yaml", "."] {
+                let project = load_project(Path::new(manifest)).unwrap();
+                let unit = project.units()[0];
+                let discovery = discover(owner(unit), unit)
+                    .unwrap_or_else(|error| panic!("{manifest}: {error:?}"));
+                assert!(discovery.findings.is_empty(), "{manifest}");
+                assert_eq!(paths(&discovery), ["references/guide.md"], "{manifest}");
+                let file = candidate(&discovery, "references/guide.md");
+                assert_eq!(
+                    file.source_path,
+                    Path::new("skills/translate/references/guide.md")
+                );
+                assert_eq!(
+                    file.owner_source_path,
+                    Path::new("skills/translate/SKILL.md")
+                );
+            }
+            return;
+        }
+
+        let tree = tree("companion-default-manifest", "Directory skill.");
+        tree.file("skills/translate/references/guide.md", "Guide.");
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                concat!(
+                    module_path!(),
+                    "::discovery_preserves_relative_paths_for_default_manifest"
+                )
+                .split_once("::")
+                .unwrap()
+                .1,
+            ])
+            .env(CHILD, "1")
+            .current_dir(tree.root())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 
     #[test]
@@ -689,6 +744,46 @@ mod tests {
                 assert_eq!(bytes, expected);
                 assert!(findings.is_empty());
             }
+        }
+    }
+
+    #[test]
+    fn render_rejects_crossed_companion_owners_and_unit_contexts() {
+        let tree = Tree::collection("companion-crossed-render", "");
+        for name in ["alpha", "beta"] {
+            let dir = format!("plugins/{name}/skills/translate");
+            tree.prose(&format!("{dir}/SKILL.md"))
+                .file(&format!("{dir}/common.md"), "{{ plugin.name }}");
+        }
+        let project = tree.load().unwrap();
+        let units = project.units();
+        let [project_unit, alpha, beta] = units.as_slice() else {
+            panic!("expected the project and both plugins");
+        };
+        let alpha_owner = owner(*alpha);
+        let beta_owner = owner(*beta);
+        let discovery = discover(alpha_owner, *alpha).unwrap();
+        let file = candidate(&discovery, "common.md");
+        let params = ParamValues::new();
+        for (owner, unit) in [
+            (beta_owner, *beta),
+            (alpha_owner, *beta),
+            (alpha_owner, *project_unit),
+        ] {
+            let context = RenderCtx::for_unit(unit, &CODEX, &params);
+            let error = render_companion(owner, file, &context).unwrap_err();
+            let source = assert_render_error(
+                error,
+                "codex",
+                "translate/common.md",
+                ErrorKind::InvalidOperation,
+            );
+            assert!(
+                source
+                    .to_string()
+                    .contains(&file.owner_source_path.display().to_string()),
+                "{source}"
+            );
         }
     }
 
@@ -1200,6 +1295,40 @@ mod tests {
     }
 
     #[test]
+    fn static_scan_withholds_adjacent_string_literal_targets() {
+        let tree = tree(
+            "companion-adjacent-literals",
+            concat!(
+                "{% include \"leaf\" '.md' %}",
+                "{% include ((\"paren\" \"\\u002emd\")) ignore missing %}",
+                "{% from 'helpers' '.j2' import word %}{{ word() }}",
+                "{% include ['missing.md', 'dynamic' '.md'] ignore missing %}",
+            ),
+        );
+        tree.file("skills/translate/leaf.md", "Direct. ")
+            .file("skills/translate/paren.md", "Parenthesized. ")
+            .file(
+                "skills/translate/helpers.j2",
+                "{% macro word() %}{% include 'transitive.md' %}{% endmacro %}",
+            )
+            .file("skills/translate/transitive.md", "Transitive. ")
+            .file("skills/translate/dynamic.md", "Fallback.");
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let owner = owner(unit);
+        let params = ParamValues::new();
+        let rendered = render(owner, &RenderCtx::for_unit(unit, &CODEX, &params)).unwrap();
+        assert_eq!(rendered, "Direct. Parenthesized. Transitive. Fallback.");
+
+        let discovery = discover(owner, unit).unwrap();
+        assert_eq!(paths(&discovery), ["dynamic.md", "helpers.j2"]);
+        assert!(matches!(
+            discovery.findings.as_slice(),
+            [CompanionFinding::DynamicInclude { message }] if message.contains("['missing.md', 'dynamic' '.md']")
+        ));
+    }
+
+    #[test]
     fn reached_legacy_markdown_keeps_literal_includes_in_its_fence() {
         let tree = tree(
             "companion-reached-legacy-fence",
@@ -1218,6 +1347,35 @@ mod tests {
         let params = ParamValues::new();
         let rendered = render(owner, &RenderCtx::for_unit(unit, &CODEX, &params)).unwrap();
         assert!(rendered.contains("Inlined leaf."), "{rendered}");
+    }
+
+    #[test]
+    fn dynamic_include_advisories_count_authored_sites_across_scan_modes() {
+        for (tag, authored_tags, expected) in [
+            ("single", "{% include chosen %}", 1),
+            (
+                "repeated",
+                "{% include chosen %}\r\n{% include chosen %}",
+                2,
+            ),
+        ] {
+            let tree = tree(tag, "{% include 'legacy.md' %}");
+            tree.file(
+                "skills/translate/legacy.md",
+                &format!("\u{feff}---\r\nlabel: Legacy\r\n---\r\n{authored_tags}"),
+            );
+            let project = tree.load().unwrap();
+            let unit = project.units()[0];
+            let discovery = discover(owner(unit), unit).unwrap();
+            assert_eq!(discovery.findings.len(), expected, "{discovery:?}");
+            for finding in discovery.findings {
+                assert!(matches!(
+                    finding,
+                    CompanionFinding::DynamicInclude { message }
+                        if message.contains("legacy.md") && message.contains("include chosen")
+                ));
+            }
+        }
     }
 
     #[test]
@@ -1275,6 +1433,27 @@ mod tests {
             let context = RenderCtx::for_unit(unit, host, &params);
             assert_eq!(render(owner, &context).unwrap(), expected);
         }
+    }
+
+    #[test]
+    fn static_scan_preserves_conditional_advice_in_a_source_only_cycle() {
+        let tree = tree("companion-rootless-cycle", "root");
+        tree.file(
+            "skills/translate/a.md",
+            "{% if params.flag %}{% include 'b.md' %}{% endif %}",
+        )
+        .file("skills/translate/b.md", "{% include 'a.md' %}");
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let discovery = discover(owner(unit), unit).unwrap();
+        assert!(paths(&discovery).is_empty(), "{discovery:?}");
+        assert!(
+            matches!(
+                discovery.findings.as_slice(),
+                [CompanionFinding::ConditionalInclude { message }] if message.contains("`b.md`")
+            ),
+            "{discovery:?}"
+        );
     }
 
     #[test]

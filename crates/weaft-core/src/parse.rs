@@ -630,15 +630,16 @@ pub(crate) mod template_tags {
             return Some(argument.trim_end_matches(|ch: char| ch.is_ascii_whitespace()));
         }
         for (end, ch) in argument.char_indices().rev() {
-            if !matches!(ch, 'i' | 'w')
-                || end == 0
-                || matches!(argument.as_bytes()[end - 1], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_')
-                || !include_modifiers(&argument[end..])
-            {
+            if !matches!(ch, 'i' | 'w') || end == 0 || !include_modifiers(&argument[end..]) {
                 continue;
             }
             let operand = argument[..end].trim_end_matches(|ch: char| ch.is_ascii_whitespace());
-            if env.compile_expression(operand).is_ok() {
+            // MiniJinja accepts `1ignore` as two tokens but keeps `name1ignore` as one.
+            if env.compile_expression(operand).is_ok()
+                && Environment::new()
+                    .template_from_str(&format!("{{% include {argument} %}}"))
+                    .is_ok()
+            {
                 return Some(operand);
             }
         }
@@ -668,9 +669,13 @@ pub(crate) mod template_tags {
         if !matches!(bytes[first], b'\'' | b'"') {
             return None;
         }
-        let end = quoted_end(bytes, first)?;
-        let suffix = argument[end..].trim_start();
-        let mut rest = suffix;
+        let mut end = quoted_end(bytes, first)?;
+        let mut rest = argument[end..].trim_start();
+        // MiniJinja treats consecutive quoted tokens as one string literal.
+        while rest.starts_with(['\'', '"']) {
+            end = quoted_end(bytes, argument.len() - rest.len())?;
+            rest = argument[end..].trim_start();
+        }
         for _ in argument[..first].matches('(') {
             rest = rest.strip_prefix(')')?.trim_start();
         }

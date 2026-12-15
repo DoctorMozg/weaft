@@ -5,6 +5,15 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
+/// Normalize an empty path to `.` before canonicalization.
+pub(crate) fn normalize_root(root: &Path) -> &Path {
+    if root.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        root
+    }
+}
+
 /// A discovered asset file, paired with its path relative to the `assets/` dir.
 #[derive(Debug, Clone)]
 pub struct Asset {
@@ -86,7 +95,8 @@ pub(crate) fn companion_files(
         path: path.to_path_buf(),
         source,
     };
-    let canonical_root = std::fs::canonicalize(root).map_err(|err| read_error(root, err))?;
+    let canonical_root =
+        std::fs::canonicalize(normalize_root(root)).map_err(|err| read_error(root, err))?;
     let canonical_owner =
         std::fs::canonicalize(owner_root).map_err(|err| read_error(owner_root, err))?;
     let mut files = Vec::new();

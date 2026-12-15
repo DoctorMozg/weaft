@@ -14,6 +14,7 @@
 
 use crate::companions::{CompanionCandidate, CompanionContent, CompanionFinding};
 use crate::diag::WeftError;
+use crate::fs::normalize_root;
 use crate::ir::{Agent, Artifact, ProjectInfo, Skill, SkillMeta, Unit};
 use crate::params::ParamValues;
 use crate::parse::template_tags::{INCLUDE_GUARD, guard_includes};
@@ -57,15 +58,6 @@ fn skill_loader_root<'a>(source_path: &'a Path, source_dir: &'a Path) -> &'a Pat
         source_path.parent().unwrap_or(source_dir)
     } else {
         source_dir
-    }
-}
-
-/// Normalize an empty path to `.` before canonicalization.
-fn normalize_root(project_root: &Path) -> &Path {
-    if project_root.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        project_root
     }
 }
 
@@ -590,6 +582,21 @@ pub fn render_companion(
     candidate: &CompanionCandidate,
     ctx: &RenderCtx<'_>,
 ) -> Result<CompanionRender, WeftError> {
+    let label = format!("{}/{}", owner.frontmatter.name, candidate.relative_path);
+    let skills_dir = ctx.source_dir.join(ArtifactKind::Skill.as_str());
+    if owner.source_path.strip_prefix(ctx.project_root).ok()
+        != Some(candidate.owner_source_path.as_path())
+        || owner.source_path.parent().and_then(Path::parent) != Some(skills_dir.as_path())
+    {
+        let message = format!(
+            "companion was discovered for owner `{}`, got skill `{}` in unit `{}`",
+            candidate.owner_source_path.display(),
+            relative_display(ctx.project_root, &owner.source_path),
+            normalize_root(ctx.source_dir).display(),
+        );
+        let error = Error::new(ErrorKind::InvalidOperation, message);
+        return Err(render_error(ctx.host.id, &label, error));
+    }
     let source = match &candidate.content {
         CompanionContent::Raw(bytes) => {
             return Ok(CompanionRender::Emitted {
@@ -605,7 +612,6 @@ pub fn render_companion(
         },
     };
     let (when, body) = companion_header(&candidate.source_path, source)?;
-    let label = format!("{}/{}", owner.frontmatter.name, candidate.relative_path);
     let env = environment(skill_loader_root(&owner.source_path, ctx.source_dir), ctx)?;
     if let Some(when) = when {
         if !eval_when(&env, &label, &when, ctx)? {
@@ -1083,6 +1089,56 @@ mod tests {
             assert!(message.contains("phases/annotated.md"), "{message}");
             assert!(message.contains("when"), "{message}");
             assert!(message.contains("{% if"), "{message}");
+        }
+
+        #[test]
+        fn include_guards_numeric_operands_adjacent_to_modifiers() {
+            let body = "{% include 'phases/annotated.md' if true else 1ignore missing %}";
+            assert_eq!(
+                render_loaded(
+                    "companion-adjacent-numeric-ordinary",
+                    body,
+                    "Ordinary",
+                    &CODEX
+                )
+                .unwrap(),
+                "Ordinary"
+            );
+            let error = render_loaded(
+                "companion-adjacent-numeric-annotated",
+                body,
+                ANNOTATED,
+                &CODEX,
+            )
+            .unwrap_err();
+            let message = error_chain(&error);
+            assert!(message.contains("phases/annotated.md"), "{message}");
+            assert!(message.contains("{% if"), "{message}");
+            assert_eq!(
+                render_loaded(
+                    "companion-adjacent-numeric-missing",
+                    "{% include 'missing' ~ 1ignore missing %}",
+                    ANNOTATED,
+                    &CODEX,
+                )
+                .unwrap(),
+                ""
+            );
+        }
+
+        #[test]
+        fn include_leaves_modifiers_embedded_in_identifiers_invalid() {
+            for body in [
+                "{% include phase1ignore missing %}",
+                "{% include phase1with context %}",
+            ] {
+                let Err(WeftError::Render { source, .. }) =
+                    render_loaded("companion-adjacent-identifier-invalid", body, "", &CODEX)
+                else {
+                    panic!("expected a syntax error for {body}");
+                };
+                assert_eq!(source.kind(), ErrorKind::SyntaxError, "{source}");
+            }
         }
 
         #[test]

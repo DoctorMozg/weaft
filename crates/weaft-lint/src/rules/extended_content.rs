@@ -1998,6 +1998,7 @@ fn concrete_path(path: &str) -> Option<String> {
     let path = path.split_once('?').map_or(path, |(path, _)| path);
     if path.is_empty()
         || path.starts_with(['/', '~', '#'])
+        || path.split('/').any(|segment| segment == "...")
         || path.contains([':', '<', '>', '{', '}', '*', '$', '\\', '&'])
     {
         return None;
@@ -2051,7 +2052,14 @@ fn prose_paths(line: &str) -> Vec<&str> {
         }
     }
     for part in line.split_whitespace() {
-        let path = part.trim_matches(['`', '\'', '"', '*', ',', '.', ';']);
+        let punctuation = ['`', '\'', '"', '*', ',', '.', ';'];
+        let part = part.trim_start_matches(punctuation);
+        let path = part.trim_end_matches(punctuation);
+        let suffix = &part[path.len()..];
+        // A terminal elision would otherwise look like a concrete parent path.
+        if path.ends_with('/') && suffix.starts_with("...") && !suffix.starts_with("....") {
+            continue;
+        }
         if ROOT_MARKERS
             .iter()
             .any(|(prefix, _)| path.starts_with(prefix))

@@ -2082,8 +2082,15 @@ fn quoted_rooted_paths(code: &str) -> impl Iterator<Item = (&str, &str)> {
         chars.next();
         chars.next_back();
         let path = chars.as_str();
-        // The quote scan can stop at an escaped delimiter, so keep the bare check in that case.
-        (starts_with_root_marker(path) && !path.contains('\\')).then_some((quoted, path))
+        let relative = ROOT_MARKERS
+            .iter()
+            .find_map(|(prefix, _)| path.strip_prefix(prefix))?;
+        let trailing_backslashes = path.len() - path.trim_end_matches('\\').len();
+        if trailing_backslashes % 2 != 0 || path_without_suffix(relative).contains('\\') {
+            return None;
+        }
+        // Keep the bare check if the full candidate cannot be checked or proven an elision.
+        (has_elision(relative) || concrete_path(relative).is_some()).then_some((quoted, path))
     })
 }
 

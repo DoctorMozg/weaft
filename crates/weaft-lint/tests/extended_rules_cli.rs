@@ -454,6 +454,24 @@ fn escaped_quotes_leave_concrete_path_warnings_eligible() {
 }
 
 #[test]
+fn quoted_path_fallback_keeps_concrete_escape_warnings() {
+    assert_native_and_emitted_references(
+        concat!(
+            r#"Run `show "<PLUGIN_ROOT>/shared/worker.md extra/../../../outside.md?tag=\draft" "<SKILL_DIR>/examples/.../notes.md"`."#,
+            "\n",
+            r#"Run `show "<PLUGIN_ROOT>/../Research & Development.md" "<SKILL_DIR>/quiet folder/..."`."#,
+            "\n",
+            r#"Run `show "<PLUGIN_ROOT>/../Quarterly 100% Margin.txt" "<SKILL_DIR>/quiet folder/..."`."#,
+        ),
+        &[
+            r"Local artifact reference `<PLUGIN_ROOT>/shared/worker.md extra/../../../outside.md?tag=\draft` escapes its known root",
+            "Local artifact reference `<PLUGIN_ROOT>/../Research` escapes its known root",
+            "Local artifact reference `<PLUGIN_ROOT>/../Quarterly` escapes its known root",
+        ],
+    );
+}
+
+#[test]
 fn command_arguments_with_relative_elisions_preserve_root_escape_warnings() {
     assert_native_and_emitted_references(
         concat!(

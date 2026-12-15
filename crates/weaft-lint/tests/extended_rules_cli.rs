@@ -493,7 +493,9 @@ fn ambiguous_code_spans_keep_concrete_path_warnings() {
             "Read `<PLUGIN_ROOT>/v1.2 (references/missing.md)`.\n",
             "Read `<PLUGIN_ROOT>/v1.2 (references/../../outside.md)`.\n",
             "Compare `<PLUGIN_ROOT>/../before-implicit examples/.../notes.md`.\n",
-            "Compare `<SKILL_DIR>/missing examples/.../notes.md`."
+            "Compare `<SKILL_DIR>/missing examples/.../notes.md`.\n",
+            "Compare (`<PLUGIN_ROOT>/../parenthesized-escape examples/.../notes.md`).\n",
+            "Compare (`<SKILL_DIR>/parenthesized-missing examples/.../notes.md`)."
         ),
         &[
             "Local artifact reference `<PLUGIN_ROOT>/v1.2 docs/missing.md` does not exist",
@@ -502,6 +504,8 @@ fn ambiguous_code_spans_keep_concrete_path_warnings() {
             "Local artifact reference `<PLUGIN_ROOT>/v1.2 (references/../../outside.md)` escapes its known root",
             "Local artifact reference `<PLUGIN_ROOT>/../before-implicit` escapes its known root",
             "Local artifact reference `<SKILL_DIR>/missing` does not exist",
+            "Local artifact reference `<PLUGIN_ROOT>/../parenthesized-escape` escapes its known root",
+            "Local artifact reference `<SKILL_DIR>/parenthesized-missing` does not exist",
         ],
     );
 }

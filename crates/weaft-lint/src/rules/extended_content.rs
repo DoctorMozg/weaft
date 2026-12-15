@@ -2057,6 +2057,13 @@ fn prose_paths(line: &str) -> Vec<&str> {
         if path.starts_with("references/") || starts_with_root_marker(path) {
             found.push(code);
         }
+        // An ambiguous elided span can still contain separate concrete rooted tokens.
+        if has_elision(path_without_suffix(code)) {
+            found.extend(
+                code.split_whitespace()
+                    .filter(|token| starts_with_root_marker(token)),
+            );
+        }
     }
     let link_paths_start = found.len();
     let quotations = quote_spans(line);

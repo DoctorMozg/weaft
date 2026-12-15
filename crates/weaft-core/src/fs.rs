@@ -73,6 +73,88 @@ pub fn read_bytes(path: &Path) -> Result<Vec<u8>, WeftError> {
     })
 }
 
+pub(crate) struct CompanionFile {
+    pub authored: PathBuf,
+    pub target: PathBuf,
+}
+
+pub(crate) fn companion_files(
+    root: &Path,
+    owner_root: &Path,
+) -> Result<(PathBuf, Vec<CompanionFile>), WeftError> {
+    let read_error = |path: &Path, source| WeftError::Read {
+        path: path.to_path_buf(),
+        source,
+    };
+    let canonical_root = std::fs::canonicalize(root).map_err(|err| read_error(root, err))?;
+    let canonical_owner =
+        std::fs::canonicalize(owner_root).map_err(|err| read_error(owner_root, err))?;
+    let mut files = Vec::new();
+    if !visible_companion(&canonical_root, owner_root, &canonical_owner)? {
+        return Ok((canonical_root, files));
+    }
+    let mut dirs = vec![(owner_root.to_path_buf(), canonical_owner, Vec::new())];
+    while let Some((dir, canonical_dir, mut ancestors)) = dirs.pop() {
+        let entries = std::fs::read_dir(&canonical_dir).map_err(|err| read_error(&dir, err))?;
+        ancestors.push(canonical_dir);
+        let mut entries = entries
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|err| read_error(&dir, err))?;
+        entries.sort_by_key(std::fs::DirEntry::file_name);
+        for entry in entries {
+            let name = entry.file_name();
+            if hidden(&name) || (dir == owner_root && name == "SKILL.md") {
+                continue;
+            }
+            let path = dir.join(&name);
+            let target =
+                std::fs::canonicalize(entry.path()).map_err(|err| read_error(&path, err))?;
+            if !visible_companion(&canonical_root, &path, &target)? {
+                continue;
+            }
+            if name == "SKILL.md" {
+                return Err(read_error(
+                    &path,
+                    std::io::Error::new(
+                        ErrorKind::InvalidData,
+                        "nested SKILL.md in skill directory",
+                    ),
+                ));
+            }
+            let metadata = std::fs::metadata(&target).map_err(|err| read_error(&path, err))?;
+            if metadata.is_dir() {
+                if ancestors.contains(&target) {
+                    return Err(read_error(
+                        &path,
+                        std::io::Error::new(ErrorKind::InvalidData, "companion directory cycle"),
+                    ));
+                }
+                dirs.push((path, target, ancestors.clone()));
+            } else if metadata.is_file() {
+                files.push(CompanionFile {
+                    authored: path,
+                    target,
+                });
+            }
+        }
+    }
+    Ok((canonical_root, files))
+}
+
+fn visible_companion(root: &Path, authored: &Path, target: &Path) -> Result<bool, WeftError> {
+    target
+        .strip_prefix(root)
+        .map(|relative| !relative.iter().any(hidden))
+        .map_err(|_| WeftError::Read {
+            path: authored.to_path_buf(),
+            source: std::io::Error::new(ErrorKind::InvalidData, "resolves outside the unit"),
+        })
+}
+
+fn hidden(name: &std::ffi::OsStr) -> bool {
+    name.as_encoded_bytes().starts_with(b".")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

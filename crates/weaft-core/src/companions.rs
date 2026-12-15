@@ -1,0 +1,1284 @@
+//! Discover the file inventory of a directory skill before any host-specific rendering.
+
+use crate::compile::{ASK_NAME, fragment_files, relative_display, safe_join};
+use crate::diag::WeftError;
+use crate::fs::companion_files;
+use crate::ir::{Artifact, Unit};
+use crate::parse::leading_frontmatter;
+use crate::parse::template_tags::{Blocks, literal_name, split_tag};
+use minijinja::Environment;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::io::{Error, ErrorKind};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug)]
+pub struct CompanionDiscovery {
+    pub candidates: Vec<CompanionCandidate>,
+    pub findings: Vec<CompanionFinding>,
+}
+
+#[derive(Debug)]
+pub struct CompanionCandidate {
+    /// Skill-relative POSIX path.
+    pub relative_path: String,
+    /// Project-relative authored path, including the authored name of a symlink.
+    pub source_path: PathBuf,
+    /// Project-relative path to the owning `SKILL.md`.
+    pub owner_source_path: PathBuf,
+    pub content: CompanionContent,
+}
+
+#[derive(Debug)]
+pub enum CompanionContent {
+    Raw(Vec<u8>),
+    Markdown(String),
+}
+
+#[derive(Debug)]
+pub enum CompanionFinding {
+    DynamicInclude { message: String },
+    ConditionalInclude { message: String },
+    EmptyRender { host: &'static str, message: String },
+}
+
+/// Walk the owning directory and withhold literal include targets on every host.
+pub fn discover(owner: &Artifact, unit: Unit<'_>) -> Result<CompanionDiscovery, WeftError> {
+    let mut discovery = CompanionDiscovery {
+        candidates: Vec::new(),
+        findings: Vec::new(),
+    };
+    let Some(root) = unit.directory_skill_root(owner) else {
+        return Ok(discovery);
+    };
+    let project_root = &unit.project.root;
+    let owner_source_path = project_relative(project_root, &owner.source_path).to_path_buf();
+    let mut files = BTreeMap::new();
+    let (canonical_unit, sources) = companion_files(unit.source_dir(), root)?;
+    for file in sources {
+        let bytes = std::fs::read(file.target).map_err(|source| WeftError::Read {
+            path: file.authored.clone(),
+            source,
+        })?;
+        files.insert(file.authored, bytes);
+    }
+    let fragments = fragment_files(project_root)?.into_iter().collect();
+    let scan = IncludeScan {
+        root,
+        canonical_unit: &canonical_unit,
+        fragments: &fragments,
+        files: &files,
+    };
+    let (withheld, dynamic) = scan.inventory(owner);
+    let skill = &owner.frontmatter.name;
+    discovery.findings.extend(dynamic.into_iter().map(|(path, _, tag)| {
+        let path = relative_display(project_root, &path);
+        CompanionFinding::DynamicInclude {
+            message: format!("skill `{skill}`: dynamic template tag `{tag}` in `{path}` cannot determine which companion to withhold"),
+        }
+    }));
+    for (path, conditional) in &withheld {
+        if *conditional {
+            let path = relative_display(root, path);
+            discovery.findings.push(CompanionFinding::ConditionalInclude {
+                message: format!("skill `{skill}`: companion `{path}` is only included conditionally and will not ship"),
+            });
+        }
+    }
+    for (path, bytes) in files {
+        if withheld.contains_key(&path) {
+            continue;
+        }
+        discovery.candidates.push(companion_candidate(
+            (root, project_root),
+            &owner_source_path,
+            path,
+            bytes,
+        )?);
+    }
+    discovery
+        .candidates
+        .sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+    Ok(discovery)
+}
+
+fn companion_candidate(
+    (root, project_root): (&Path, &Path),
+    owner_source_path: &Path,
+    path: PathBuf,
+    bytes: Vec<u8>,
+) -> Result<CompanionCandidate, WeftError> {
+    let relative = project_relative(root, &path);
+    if relative.to_str().is_none() {
+        return Err(WeftError::Read {
+            path,
+            source: Error::new(ErrorKind::InvalidData, "companion path is not UTF-8"),
+        });
+    }
+    let relative_path = relative_display(root, &path);
+    let source_path = project_relative(project_root, &path).to_path_buf();
+    let content = if markdown(&path) {
+        CompanionContent::Markdown(String::from_utf8(bytes).map_err(|source| WeftError::Read {
+            path,
+            source: Error::new(ErrorKind::InvalidData, source),
+        })?)
+    } else {
+        CompanionContent::Raw(bytes)
+    };
+    Ok(CompanionCandidate {
+        relative_path,
+        source_path,
+        owner_source_path: owner_source_path.to_path_buf(),
+        content,
+    })
+}
+
+fn project_relative<'a>(root: &Path, path: &'a Path) -> &'a Path {
+    path.strip_prefix(root)
+        .expect("unit paths are under the project root")
+}
+
+fn markdown(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| extension == "md")
+}
+
+struct IncludeScan<'a> {
+    root: &'a Path,
+    canonical_unit: &'a Path,
+    fragments: &'a BTreeMap<String, PathBuf>,
+    files: &'a BTreeMap<PathBuf, Vec<u8>>,
+}
+
+type DynamicSites = BTreeSet<(PathBuf, usize, String)>;
+
+impl IncludeScan<'_> {
+    fn target(&self, name: &str) -> Option<(PathBuf, bool)> {
+        if name == ASK_NAME {
+            // The built-in ask template has no source references and shadows a local file.
+            return None;
+        }
+        if let Some(fragment) = self.fragments.get(name) {
+            return Some((fragment.clone(), false));
+        }
+        let local = safe_join(self.root, name)?;
+        if !local.is_file() {
+            return None;
+        }
+        if self.files.contains_key(&local) {
+            return Some((local, true));
+        }
+        // A visible alias to a hidden file can load as a template without becoming a candidate.
+        let target = std::fs::canonicalize(&local).ok()?;
+        target
+            .starts_with(self.canonical_unit)
+            .then_some((local, false))
+    }
+
+    fn source<'a>(&'a self, owner: &'a Artifact, path: &Path) -> Option<Cow<'a, str>> {
+        if path == owner.source_path {
+            return Some(Cow::Borrowed(&owner.body));
+        }
+        if let Some(bytes) = self.files.get(path) {
+            let body = std::str::from_utf8(bytes).ok()?;
+            return Some(Cow::Borrowed(if markdown(path) {
+                leading_frontmatter(body).map_or(body, |(_, body)| body)
+            } else {
+                body
+            }));
+        }
+        // An unrendered reference can point to an unavailable or invalid template.
+        std::fs::read_to_string(path).ok().map(Cow::Owned)
+    }
+
+    fn inventory(&self, owner: &Artifact) -> (BTreeMap<PathBuf, bool>, DynamicSites) {
+        let mut pending = VecDeque::from([(owner.source_path.clone(), false)]);
+        pending.extend(
+            self.files
+                .keys()
+                .filter(|path| markdown(path))
+                .map(|path| (path.clone(), false)),
+        );
+        let mut scanned: BTreeMap<PathBuf, bool> = BTreeMap::new();
+        let mut withheld = BTreeMap::new();
+        let mut dynamic = BTreeSet::new();
+        while let Some((path, conditional_parent)) = pending.pop_front() {
+            if scanned
+                .get(&path)
+                .is_some_and(|&previous| !previous || conditional_parent)
+            {
+                continue;
+            }
+            scanned.insert(path.clone(), conditional_parent);
+            let Some(source) = self.source(owner, &path) else {
+                continue;
+            };
+            let expressions = Environment::new();
+            let mut depth = 0usize;
+            for block in Blocks::new(&source) {
+                let (tag, argument) = split_tag(&source[block.clone()]);
+                match tag {
+                    "if" => depth += 1,
+                    "endif" => depth = depth.saturating_sub(1),
+                    "include" | "import" | "from" | "extends" => {
+                        let name = literal_name(&expressions, tag, argument);
+                        if tag == "include" && name.is_none() {
+                            dynamic.insert((
+                                path.clone(),
+                                block.start,
+                                source[block].trim().to_owned(),
+                            ));
+                        }
+                        let Some((target, companion)) = name.and_then(|name| self.target(&name))
+                        else {
+                            continue;
+                        };
+                        let conditional = conditional_parent || depth > 0;
+                        if tag == "include" && companion {
+                            withheld
+                                .entry(target.clone())
+                                .and_modify(|all| *all &= conditional)
+                                .or_insert(conditional);
+                        }
+                        pending.push_back((target, conditional));
+                    },
+                    _ => {},
+                }
+            }
+        }
+        (withheld, dynamic)
+    }
+}
+
+// BEGIN D1D3 COMPANION CANDIDATE TESTS
+#[cfg(test)]
+mod tests {
+    use super::{
+        CompanionCandidate, CompanionContent, CompanionDiscovery, CompanionFinding, discover,
+    };
+    use crate::compile::{CompanionRender, RenderCtx, render, render_companion};
+    use crate::diag::WeftError;
+    use crate::ir::{Artifact, Unit};
+    use crate::params::{ParamValues, resolve};
+    use crate::plugin::test_support::Tree;
+    use minijinja::ErrorKind;
+    use std::error::Error;
+    use std::fmt::Write as _;
+    use std::path::Path;
+    use weaft_hosts::capability::{CLAUDE_CODE, CODEX, known_ids};
+    use weaft_hosts::kind::ArtifactKind;
+
+    const PLACEHOLDER_PATTERNS: &str = include_str!(
+        "../../weaft-cli/tests/fixtures/port_companions/render/placeholder-patterns.md"
+    );
+
+    fn tree(tag: &str, body: &str) -> Tree {
+        let tree = Tree::new(
+            tag,
+            "parameters:\n  flag:\n    type: bool\n    default: false\n",
+        );
+        tree.file(
+            "skills/translate/SKILL.md",
+            &format!("---\nname: translate\ndescription: Translate.\n---\n{body}"),
+        );
+        tree
+    }
+
+    fn owner(unit: Unit<'_>) -> &Artifact {
+        unit.skills()
+            .find(|skill| skill.frontmatter.name == "translate")
+            .unwrap()
+    }
+
+    fn paths(discovery: &CompanionDiscovery) -> Vec<&str> {
+        discovery
+            .candidates
+            .iter()
+            .map(|candidate| candidate.relative_path.as_str())
+            .collect()
+    }
+
+    fn candidate<'a>(discovery: &'a CompanionDiscovery, path: &str) -> &'a CompanionCandidate {
+        discovery
+            .candidates
+            .iter()
+            .find(|candidate| candidate.relative_path == path)
+            .unwrap_or_else(|| panic!("missing {path} in {:?}", paths(discovery)))
+    }
+
+    fn emitted(result: CompanionRender) -> (Vec<u8>, Vec<CompanionFinding>) {
+        match result {
+            CompanionRender::Emitted { bytes, findings } => (bytes, findings),
+            CompanionRender::Omitted { when } => panic!("unexpected omission for {when}"),
+        }
+    }
+
+    fn error_chain(error: &dyn Error) -> String {
+        let mut message = error.to_string();
+        let mut cause = error.source();
+        while let Some(error) = cause {
+            write!(message, "\n{error}").expect("writing to a String cannot fail");
+            cause = error.source();
+        }
+        message
+    }
+
+    fn assert_render_error(
+        error: WeftError,
+        expected_host: &str,
+        expected_artifact: &str,
+        expected_kind: ErrorKind,
+    ) -> minijinja::Error {
+        assert_eq!(
+            miette::Diagnostic::code(&error).unwrap().to_string(),
+            "weaft::compile::render"
+        );
+        let WeftError::Render {
+            host,
+            artifact,
+            source,
+        } = error
+        else {
+            panic!("unexpected typed render error: {error:?}");
+        };
+        assert_eq!(host, expected_host);
+        assert_eq!(artifact, expected_artifact);
+        assert_eq!(source.kind(), expected_kind, "{source}");
+        *source
+    }
+
+    #[test]
+    fn discovery_uses_actual_directory_skill_classification() {
+        let tree = tree("companion-classification", "directory");
+        tree.file("skills/translate/references/ok.md", "eligible")
+            .prose("skills/translate.md")
+            .prose("skills/flat.md")
+            .file("skills/flat/references/stray.md", "flat has no source tree")
+            .file(
+                "skills/reclassified/SKILL.md",
+                "---\nkind: subagent\nname: reclassified\ndescription: Agent.\n---\nAgent",
+            )
+            .file("skills/reclassified/sibling.md", "{{ inert")
+            .file(
+                "instructions/SKILL.md",
+                "---\nkind: skill\nname: pseudo\ndescription: Flat.\n---\nFlat",
+            )
+            .file("instructions/subdir/sibling.md", "{{ inert");
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let actual: Vec<_> = unit
+            .artifacts()
+            .iter()
+            .map(|artifact| {
+                let inventory = discover(artifact, unit).unwrap();
+                (
+                    artifact.frontmatter.name.as_str(),
+                    artifact.kind,
+                    inventory.candidates.len(),
+                )
+            })
+            .collect();
+        for row in [
+            ("translate", ArtifactKind::Skill, 1),
+            ("flat", ArtifactKind::Skill, 0),
+            ("reclassified", ArtifactKind::Subagent, 0),
+            ("pseudo", ArtifactKind::Skill, 0),
+        ] {
+            assert!(actual.contains(&row), "{actual:?}");
+        }
+        assert_eq!(actual.len(), 4);
+        assert_eq!(
+            owner(unit).source_path,
+            tree.root().join("skills/translate/SKILL.md")
+        );
+    }
+
+    #[test]
+    fn discovery_sorts_visible_candidates_and_preserves_raw_bytes_and_provenance() {
+        let tree = tree("companion-sorted-raw", "directory");
+        let raw = "---\r\nwhen: false\r\n---\r\n{{ host.id }}\r\n";
+        tree.file("skills/translate/scripts/run.sh", "${#arr[@]}\n")
+            .file("skills/translate/references/z.md.j2", raw)
+            .file("skills/translate/references/y.MD", raw)
+            .file("skills/translate/references/a.md", "{{ host.id }}\n")
+            .file("skills/translate/.hidden.md", "hidden")
+            .file("skills/translate/.private/hidden.md", "hidden")
+            .dir("skills/translate/data");
+        let blob = [0, 255, b'\r', b'\n', b'{'];
+        std::fs::write(tree.root().join("skills/translate/data/blob.bin"), blob).unwrap();
+
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let owner = owner(unit);
+        let discovery = discover(owner, unit).unwrap();
+        assert_eq!(
+            paths(&discovery),
+            [
+                "data/blob.bin",
+                "references/a.md",
+                "references/y.MD",
+                "references/z.md.j2",
+                "scripts/run.sh",
+            ],
+        );
+        assert!(discovery.findings.is_empty());
+        let params = ParamValues::new();
+        for host in [&CODEX, &CLAUDE_CODE] {
+            let context = RenderCtx::for_unit(unit, host, &params);
+            for (path, bytes) in [
+                ("data/blob.bin", blob.as_slice()),
+                ("references/y.MD", raw.as_bytes()),
+                ("references/z.md.j2", raw.as_bytes()),
+                ("scripts/run.sh", b"${#arr[@]}\n"),
+            ] {
+                let file = candidate(&discovery, path);
+                let CompanionContent::Raw(authored) = &file.content else {
+                    panic!("{path} was decoded as Markdown");
+                };
+                assert_eq!(authored, bytes);
+                assert_eq!(file.source_path, Path::new("skills/translate").join(path));
+                assert_eq!(
+                    file.owner_source_path,
+                    Path::new("skills/translate/SKILL.md")
+                );
+                let (output, findings) = emitted(render_companion(owner, file, &context).unwrap());
+                assert_eq!(output, bytes, "{path}");
+                assert!(findings.is_empty());
+            }
+        }
+        assert!(matches!(
+            &candidate(&discovery, "references/a.md").content,
+            CompanionContent::Markdown(body) if body == "{{ host.id }}\n"
+        ));
+    }
+
+    #[test]
+    fn discovery_rejects_nested_skill_md() {
+        let tree = tree("companion-nested-skill", "root");
+        tree.file("skills/translate/extra/SKILL.md", "nested");
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let Err(error) = discover(owner(unit), unit) else {
+            panic!("nested SKILL.md registered as a companion");
+        };
+        let message = error_chain(&error);
+        assert!(
+            message.contains("extra") && message.contains("SKILL.md"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn discovery_dereferences_in_root_aliases_and_skips_hidden_targets() {
+        use std::os::unix::fs::symlink;
+
+        let tree = tree("companion-symlink-aliases", "root");
+        tree.file("shared/data/value.bin", "shared")
+            .file(".internal/private.txt", "private");
+        let skill = tree.root().join("skills/translate");
+        symlink("../../shared/data/value.bin", skill.join("a.bin")).unwrap();
+        symlink("../../shared/data", skill.join("b")).unwrap();
+        symlink("../../.internal/private.txt", skill.join("hidden-file.txt")).unwrap();
+        symlink("../../.internal", skill.join("hidden-dir")).unwrap();
+
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let discovery = discover(owner(unit), unit).unwrap();
+        assert_eq!(paths(&discovery), ["a.bin", "b/value.bin"]);
+        for file in &discovery.candidates {
+            assert!(matches!(&file.content, CompanionContent::Raw(bytes) if bytes == b"shared"));
+            assert_eq!(
+                file.source_path,
+                Path::new("skills/translate").join(&file.relative_path)
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn discovery_rejects_root_escapes_and_symlink_cycles() {
+        use std::os::unix::fs::symlink;
+
+        let outside = Tree::new("companion-outside-root", "");
+        for (tag, name, target) in [
+            ("companion-outside-alias", "escape", outside.root()),
+            ("companion-cycle", "loop", Path::new(".")),
+        ] {
+            let tree = tree(tag, "root");
+            symlink(target, tree.root().join("skills/translate").join(name)).unwrap();
+            let project = tree.load().unwrap();
+            let unit = project.units()[0];
+            let Err(error) = discover(owner(unit), unit) else {
+                panic!("{name} was traversed");
+            };
+            let message = error_chain(&error);
+            assert!(message.contains(name), "{message}");
+        }
+    }
+
+    #[test]
+    fn standalone_markdown_uses_its_skill_context_without_parent_locals() {
+        let tree = Tree::collection("companion-owning-context", "");
+        tree.file(
+            "plugins/alpha/skills/translate/SKILL.md",
+            "---\nname: translate\ndescription: Translate.\n---\n{% set parent_only = 'no' %}",
+        )
+        .file(
+            "plugins/alpha/skills/translate/references/context.md",
+            concat!(
+                "prefix  {{- 'trimmed' }}\n",
+                "{{ project.name }}/{{ plugin.name }}/{{ skill.name }}/{{ params.topic }}\n",
+                "{{ host.id }}/{{ host.kind.disposition }}/{{ host.supports.skill }}\n",
+                "{% include 'value.md' %}",
+                "{% include 'fragments/value.md' %}",
+                "{% if parent_only is undefined %}fresh{% endif %}\n",
+                "{{ ask('Which language?') }}\n",
+            ),
+        )
+        .file("plugins/alpha/skills/translate/value.md", "skill-local\n")
+        .file("plugins/alpha/value.md", "wrong plugin root\n")
+        .file("value.md", "wrong project root\n")
+        .file("fragments/value.md", "project-fragment\n");
+        let project = tree.load().unwrap();
+        let unit = project.units()[1];
+        let owner = owner(unit);
+        let discovery = discover(owner, unit).unwrap();
+        let params = resolve(
+            &unit.info().parameters,
+            &[("topic".into(), "French".into())],
+        )
+        .unwrap();
+        let file = candidate(&discovery, "references/context.md");
+        for (host, host_line, ask) in [
+            (
+                &CODEX,
+                "codex/native/true",
+                "Ask the user before crossing the sandbox boundary; Codex gates approvals itself. Ask the user: \"Which language?\".",
+            ),
+            (
+                &CLAUDE_CODE,
+                "claude-code/native/true",
+                "Use the `AskUserQuestion` tool to ask the user: \"Which language?\".",
+            ),
+        ] {
+            let context = RenderCtx::for_unit(unit, host, &params);
+            assert_eq!(render(owner, &context).unwrap(), "");
+            let (bytes, findings) = emitted(render_companion(owner, file, &context).unwrap());
+            assert_eq!(
+                bytes,
+                format!(
+                    "prefixtrimmed\nd/alpha/translate/French\n{host_line}\nskill-local\nproject-fragment\nfresh\n{ask}\n"
+                )
+                .into_bytes()
+            );
+            assert!(findings.is_empty());
+        }
+    }
+
+    #[test]
+    fn matching_plugin_candidates_keep_distinct_authored_paths_through_render() {
+        let tree = Tree::collection("companion-cross-unit-provenance", "");
+        tree.prose("plugins/alpha/skills/translate/SKILL.md")
+            .prose("plugins/beta/skills/translate/SKILL.md")
+            .file(
+                "plugins/alpha/skills/translate/references/common.md",
+                "---\nwhen: host.id == 'codex'\n---\nAlpha notes\n",
+            )
+            .file(
+                "plugins/beta/skills/translate/references/common.md",
+                "Beta notes\n",
+            );
+        let project = tree.load().unwrap();
+        let units = project.units();
+        let params = ParamValues::new();
+        for (name, source, owning_source, expected) in [
+            (
+                "alpha",
+                "plugins/alpha/skills/translate/references/common.md",
+                "plugins/alpha/skills/translate/SKILL.md",
+                b"Alpha notes\n".as_slice(),
+            ),
+            (
+                "beta",
+                "plugins/beta/skills/translate/references/common.md",
+                "plugins/beta/skills/translate/SKILL.md",
+                b"Beta notes\n",
+            ),
+        ] {
+            let unit = *units
+                .iter()
+                .find(|unit| unit.plugin_name() == Some(name))
+                .unwrap();
+            let owner = owner(unit);
+            let discovery = discover(owner, unit).unwrap();
+            assert_eq!(paths(&discovery), ["references/common.md"]);
+            let file = candidate(&discovery, "references/common.md");
+            assert_eq!(file.source_path, Path::new(source));
+            assert_eq!(file.owner_source_path, Path::new(owning_source));
+            let codex = RenderCtx::for_unit(unit, &CODEX, &params);
+            let (bytes, findings) = emitted(render_companion(owner, file, &codex).unwrap());
+            assert_eq!(bytes, expected);
+            assert!(findings.is_empty());
+
+            let claude = RenderCtx::for_unit(unit, &CLAUDE_CODE, &params);
+            let result = render_companion(owner, file, &claude).unwrap();
+            if name == "alpha" {
+                assert!(matches!(
+                    result,
+                    CompanionRender::Omitted { when } if when == "host.id == 'codex'"
+                ));
+            } else {
+                let (bytes, findings) = emitted(result);
+                assert_eq!(bytes, expected);
+                assert!(findings.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn standalone_markdown_render_error_has_typed_host_and_preserves_missing_include_cause() {
+        let tree = tree("companion-typed-host", PLACEHOLDER_PATTERNS);
+        tree.file(
+            "skills/translate/references/placeholder-patterns.md",
+            PLACEHOLDER_PATTERNS,
+        );
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let owner = owner(unit);
+        let discovery = discover(owner, unit).unwrap();
+        let file = candidate(&discovery, "references/placeholder-patterns.md");
+        let params = ParamValues::new();
+        for (host, id) in [(&CODEX, "codex"), (&CLAUDE_CODE, "claude-code")] {
+            let context = RenderCtx::for_unit(unit, host, &params);
+            let Err(companion_error) = render_companion(owner, file, &context) else {
+                panic!("the companion's missing include rendered successfully on {id}");
+            };
+            let ordinary_error = render(owner, &context).unwrap_err();
+            for (error, label) in [
+                (
+                    companion_error,
+                    "translate/references/placeholder-patterns.md",
+                ),
+                (ordinary_error, "translate"),
+            ] {
+                assert!(
+                    error.to_string().contains(&format!("{id}: {label}")),
+                    "{error}"
+                );
+                let source = assert_render_error(error, id, label, ErrorKind::TemplateNotFound);
+                assert!(source.to_string().contains("references/missing-pattern.md"));
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_registered_fragment_preserves_claude_host_and_syntax_cause() {
+        let tree = tree("companion-fragment-registration-error", "unused\n");
+        let fragment = "fragments/bad.j2";
+        tree.file(fragment, "{% broken");
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let params = ParamValues::new();
+        let context = RenderCtx::for_unit(unit, &CLAUDE_CODE, &params);
+        let error = render(owner(unit), &context).unwrap_err();
+        assert_render_error(error, "claude-code", fragment, ErrorKind::SyntaxError);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn escaped_fragment_root_preserves_claude_host_and_containment_cause() {
+        use std::os::unix::fs::symlink;
+
+        let outside = Tree::new("companion-fragment-escape-target", "");
+        let tree = Tree::collection("companion-fragment-containment-error", "");
+        tree.prose("plugins/alpha/skills/translate/SKILL.md");
+        symlink(outside.root(), tree.root().join("fragments")).unwrap();
+        let project = tree.load().unwrap();
+        let unit = project.units()[1];
+        let params = ParamValues::new();
+        let context = RenderCtx::for_unit(unit, &CLAUDE_CODE, &params);
+        let error = render(owner(unit), &context).unwrap_err();
+        let source = assert_render_error(
+            error,
+            "claude-code",
+            "fragments",
+            ErrorKind::InvalidOperation,
+        );
+        assert!(
+            source.to_string().contains("resolves outside the project"),
+            "{source}"
+        );
+    }
+
+    #[test]
+    fn retained_companion_body_rejects_undefined_interpolation_like_ordinary_skill() {
+        let body = "Result: {{ params.missing_host }}\n";
+        let tree = tree("companion-strict-body", body);
+        tree.file(
+            "skills/translate/strict.md",
+            &format!("---\nwhen: host.id == 'codex'\n---\n{body}"),
+        );
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let owner = owner(unit);
+        let discovery = discover(owner, unit).unwrap();
+        let params = ParamValues::new();
+        let context = RenderCtx::for_unit(unit, &CODEX, &params);
+        let ordinary_error = render(owner, &context).unwrap_err();
+        assert_render_error(
+            ordinary_error,
+            "codex",
+            "translate",
+            ErrorKind::UndefinedError,
+        );
+        let Err(error) = render_companion(owner, candidate(&discovery, "strict.md"), &context)
+        else {
+            panic!("the retained companion accepted an undefined interpolation");
+        };
+        assert_render_error(
+            error,
+            "codex",
+            "translate/strict.md",
+            ErrorKind::UndefinedError,
+        );
+    }
+
+    #[test]
+    fn invalid_utf8_markdown_fails_with_its_authored_filename() {
+        let tree = tree("companion-invalid-utf8", "root");
+        std::fs::write(tree.root().join("skills/translate/invalid.md"), [0xff]).unwrap();
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let Err(WeftError::Read { path, source }) = discover(owner(unit), unit) else {
+            panic!("invalid UTF-8 in Markdown did not yield a read error");
+        };
+        assert!(path.ends_with("skills/translate/invalid.md"), "{path:?}");
+        assert_eq!(source.kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn standalone_fences_accept_bom_crlf_empty_escape_and_unclosed_prose() {
+        let tree = tree("companion-header-fences", "root");
+        tree.file(
+            "skills/translate/bom.md",
+            "\u{feff}---\r\nwhen: host_is(\"codex\")\r\n---\r\nbody\n",
+        )
+        .file(
+            "skills/translate/escape.md",
+            "---\n---\n---\nname: literal\n---\n{{ host.id }}\n",
+        )
+        .file(
+            "skills/translate/prose.md",
+            "---\nwhen: false\n{{ host.id }}\n",
+        );
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let owner = owner(unit);
+        let discovery = discover(owner, unit).unwrap();
+        let params = ParamValues::new();
+        let context = RenderCtx::for_unit(unit, &CODEX, &params);
+        for (path, expected) in [
+            ("bom.md", b"body\n".as_slice()),
+            ("escape.md", b"---\nname: literal\n---\ncodex\n"),
+            ("prose.md", b"---\nwhen: false\ncodex\n"),
+        ] {
+            let (bytes, findings) =
+                emitted(render_companion(owner, candidate(&discovery, path), &context).unwrap());
+            assert_eq!(bytes, expected, "{path}");
+            assert!(findings.is_empty());
+        }
+    }
+
+    #[test]
+    fn malformed_and_non_string_headers_fail_before_rendering_the_body() {
+        for (tag, header, help) in [
+            ("companion-unknown-key", "name: nope", "name"),
+            ("companion-bool-header", "when: false", "expression"),
+            ("companion-seq-header", "- when", "mapping"),
+            ("companion-malformed-yaml", "when: [", "when"),
+        ] {
+            let tree = tree(tag, "root");
+            tree.file(
+                "skills/translate/bad.md",
+                &format!("---\n{header}\n---\n{{% broken"),
+            );
+            let project = tree.load().unwrap();
+            let unit = project.units()[0];
+            let owner = owner(unit);
+            let discovery = discover(owner, unit).unwrap();
+            let params = ParamValues::new();
+            let context = RenderCtx::for_unit(unit, &CODEX, &params);
+            let Err(error) = render_companion(owner, candidate(&discovery, "bad.md"), &context)
+            else {
+                panic!("{tag} parsed and rendered");
+            };
+            assert!(matches!(&error, WeftError::Frontmatter { .. }), "{error:?}");
+            let message = format!("{error:?}");
+            assert!(
+                message.contains("bad.md") && message.contains(help),
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    fn false_resolved_parameter_omits_even_a_malformed_body_and_retains_its_expression() {
+        let tree = tree("companion-false-malformed", "root");
+        tree.file(
+            "skills/translate/phases/gated.md",
+            "---\nwhen: params.flag\n---\n{% include 'leaf.md' %}\n{{",
+        )
+        .file("skills/translate/leaf.md", "Source only");
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let owner = owner(unit);
+        let discovery = discover(owner, unit).unwrap();
+        assert_eq!(paths(&discovery), ["phases/gated.md"]);
+        let file = candidate(&discovery, "phases/gated.md");
+        assert_eq!(
+            file.source_path,
+            Path::new("skills/translate/phases/gated.md")
+        );
+        let defaults = resolve(&unit.info().parameters, &[]).unwrap();
+        let context = RenderCtx::for_unit(unit, &CODEX, &defaults);
+        assert!(matches!(
+            render_companion(owner, file, &context).unwrap(),
+            CompanionRender::Omitted { when } if when == "params.flag"
+        ));
+        let overrides = [("flag".into(), "true".into())];
+        let params = resolve(&unit.info().parameters, &overrides).unwrap();
+        let context = RenderCtx::for_unit(unit, &CODEX, &params);
+        assert!(matches!(
+            render_companion(owner, file, &context),
+            Err(WeftError::Render { source, .. }) if source.kind() == ErrorKind::SyntaxError
+        ));
+    }
+
+    #[test]
+    fn strict_conditions_preserve_valid_short_circuit_and_undefined_membership_semantics() {
+        let tree = tree("companion-strict-valid", "root");
+        for (name, expression) in [
+            ("membership", r#"host.id in [params.missing_host, "codex"]"#),
+            ("short", "false and params.missing_host.member"),
+            ("default", "params.missing_host | default(true)"),
+            ("silent-typo", r#"host.id == "codx""#),
+        ] {
+            tree.file(
+                &format!("skills/translate/{name}.md"),
+                &format!("---\nwhen: {expression}\n---\n{name}\n"),
+            );
+        }
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let owner = owner(unit);
+        let discovery = discover(owner, unit).unwrap();
+        let params = ParamValues::new();
+        for (host, member) in [(&CODEX, true), (&CLAUDE_CODE, false)] {
+            let context = RenderCtx::for_unit(unit, host, &params);
+            assert!(matches!(
+                render_companion(owner, candidate(&discovery, "short.md"), &context).unwrap(),
+                CompanionRender::Omitted { .. }
+            ));
+            assert!(matches!(
+                render_companion(owner, candidate(&discovery, "silent-typo.md"), &context).unwrap(),
+                CompanionRender::Omitted { .. }
+            ));
+            let (bytes, findings) = emitted(
+                render_companion(owner, candidate(&discovery, "default.md"), &context).unwrap(),
+            );
+            assert_eq!(bytes, b"default\n");
+            assert!(findings.is_empty());
+            let rendered =
+                render_companion(owner, candidate(&discovery, "membership.md"), &context).unwrap();
+            if member {
+                let (bytes, findings) = emitted(rendered);
+                assert_eq!(bytes, b"membership\n");
+                assert!(findings.is_empty());
+            } else {
+                assert!(matches!(
+                    rendered,
+                    CompanionRender::Omitted { when }
+                    if when == r#"host.id in [params.missing_host, "codex"]"#
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn condition_context_exposes_only_resolved_params_and_host_wide_facts() {
+        let tree = Tree::collection("companion-condition-context", "");
+        tree.prose("plugins/alpha/skills/translate/SKILL.md").file(
+            "plugins/alpha/skills/translate/context.md",
+            concat!(
+                "---\nwhen: >-\n",
+                "  host.id == 'codex' and host.display_name == 'OpenAI Codex'\n",
+                "  and host.kind is undefined and host.supports is undefined\n",
+                "  and project is undefined and skill is undefined and plugin is undefined\n",
+                "---\ncorrect context\n",
+            ),
+        );
+        let project = tree.load().unwrap();
+        let unit = project.units()[1];
+        let owner = owner(unit);
+        let discovery = discover(owner, unit).unwrap();
+        let params = ParamValues::new();
+        let context = RenderCtx::for_unit(unit, &CODEX, &params);
+        let (bytes, findings) = emitted(
+            render_companion(owner, candidate(&discovery, "context.md"), &context).unwrap(),
+        );
+        assert_eq!(bytes, b"correct context\n");
+        assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn undefined_non_boolean_and_misspelled_host_conditions_report_actionable_errors() {
+        for (tag, expr, expected) in [
+            (
+                "companion-undefined-when",
+                "params.missing_host",
+                "undefined",
+            ),
+            ("companion-string-when", "params.mode", "type: bool"),
+            ("companion-unknown-host-when", r#"host_is("codx")"#, "codx"),
+        ] {
+            let tree = tree(tag, "root");
+            tree.file(
+                "skills/translate/references/check.md",
+                &format!("---\nwhen: {expr}\n---\nbody\n"),
+            );
+            let project = tree.load().unwrap();
+            let unit = project.units()[0];
+            let owner = owner(unit);
+            let discovery = discover(owner, unit).unwrap();
+            let params =
+                resolve(&unit.info().parameters, &[("mode".into(), "true".into())]).unwrap();
+            let context = RenderCtx::for_unit(unit, &CODEX, &params);
+            let Err(error) = render_companion(
+                owner,
+                candidate(&discovery, "references/check.md"),
+                &context,
+            ) else {
+                panic!("condition {expr:?} unexpectedly succeeded");
+            };
+            let message = error_chain(&error);
+            for part in ["translate/references/check.md", "codex", expected] {
+                assert!(message.contains(part), "missing {part:?} in {message:?}");
+            }
+            if expected == "codx" {
+                for id in known_ids() {
+                    assert!(message.contains(id), "missing known host {id} in {message}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn strict_condition_rejects_undefined_in_boolean_context() {
+        let tree = tree("companion-strict-boolean", "root");
+        tree.file(
+            "skills/translate/strict.md",
+            "---\nwhen: not params.missing_host\n---\nWould ship in a lenient environment\n",
+        );
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let owner = owner(unit);
+        let discovery = discover(owner, unit).unwrap();
+        let params = ParamValues::new();
+        let context = RenderCtx::for_unit(unit, &CODEX, &params);
+        let Err(error) = render_companion(owner, candidate(&discovery, "strict.md"), &context)
+        else {
+            panic!("the condition accepted an undefined operand to not");
+        };
+        assert_render_error(
+            error,
+            "codex",
+            "translate/strict.md",
+            ErrorKind::UndefinedError,
+        );
+    }
+
+    #[test]
+    fn authored_empty_and_rendered_blank_files_ship_but_only_the_latter_warns() {
+        let tree = tree("companion-empty-render", "root");
+        tree.file("skills/translate/references/blank.md", "")
+            .file("skills/translate/references/ws.md", "\n")
+            .file("skills/translate/data/__init__.py", "")
+            .file(
+                "skills/translate/references/forgotten.md",
+                "{% if false %}text{% endif %}\n",
+            );
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let owner = owner(unit);
+        let discovery = discover(owner, unit).unwrap();
+        let params = ParamValues::new();
+        let context = RenderCtx::for_unit(unit, &CODEX, &params);
+        for (path, expected) in [
+            ("references/blank.md", b"".as_slice()),
+            ("references/ws.md", b"\n"),
+            ("data/__init__.py", b""),
+        ] {
+            let (bytes, findings) =
+                emitted(render_companion(owner, candidate(&discovery, path), &context).unwrap());
+            assert_eq!(bytes, expected, "{path}");
+            assert!(findings.is_empty(), "{findings:?}");
+        }
+        let path = "references/forgotten.md";
+        let (bytes, findings) =
+            emitted(render_companion(owner, candidate(&discovery, path), &context).unwrap());
+        assert_eq!(bytes, b"\n");
+        let [
+            CompanionFinding::EmptyRender {
+                host: "codex",
+                message,
+            },
+        ] = findings.as_slice()
+        else {
+            panic!("expected one attributed finding, got {findings:?}");
+        };
+        for part in ["translate", path, "when:"] {
+            assert!(message.contains(part), "{message}");
+        }
+    }
+
+    fn static_resolution_tree() -> Tree {
+        let tree = tree(
+            "companion-static-resolution",
+            concat!(
+                "{# {% include 'comment.md' %} #}\n",
+                "{% raw %}{% include 'raw.md' %}{% endraw %}\n",
+                "{% import 'macros.md' as m %}\n",
+                "{% from 'from.j2' import word %}\n",
+                "{% import 'fragments/macro.j2' as f %}\n",
+                "{{ m.word() }}{{ word() }}{{ f.word() }}\n",
+                "{% include 'fragments/fallback.md' %}\n",
+                "{% include 'fragments/shadow.md' %}\n",
+                "{% if false %}{% include './dot-prefix.md' %}{% endif %}\n",
+            ),
+        );
+        for (path, contents) in [
+            ("comment.md", "notice"),
+            ("raw.md", "raw tag"),
+            ("header.md", "quoted header example"),
+            (
+                "header-demo.md",
+                "---\nwhen: >-\n  '{% include \"header.md\" %}' is string\n---\nhello",
+            ),
+            (
+                "macros.md",
+                "{% macro word() %}{%- include 'import-leaf.md' -%}{% endmacro %}",
+            ),
+            (
+                "from.j2",
+                "{% macro word() %}{% include 'from-leaf.md' %}{% endmacro %}",
+            ),
+            ("child.md", "{% extends 'base.j2' %}"),
+            ("base.j2", "{% include 'extends-leaf.md' %}"),
+            ("import-leaf.md", "import"),
+            ("from-leaf.md", "from"),
+            ("extends-leaf.md", "extends"),
+            ("fragment-leaf.j2", "{% include 'inner.md' %}"),
+            ("inner.md", "fragment"),
+            ("unreferenced.j2", "{% include 'unreferenced-leaf.md' %}"),
+            (
+                "unreferenced-leaf.md",
+                "Only the unreferenced raw file mentions me",
+            ),
+            ("fragments/fallback.md", "fallback"),
+            ("fragments/shadow.md", "local shadow"),
+            ("dot-prefix.md", "unresolvable dot prefix"),
+        ] {
+            tree.file(&format!("skills/translate/{path}"), contents);
+        }
+        tree.file(
+            "fragments/macro.j2",
+            "{% macro word() %}{% include 'fragment-leaf.j2' %}{% endmacro %}",
+        )
+        .file("fragments/shadow.md", "registered fragment");
+        tree
+    }
+
+    #[test]
+    fn static_scan_uses_actual_resolution_and_retains_other_template_operations() {
+        let tree = static_resolution_tree();
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let owner = owner(unit);
+        let discovery = discover(owner, unit).unwrap();
+        assert_eq!(
+            paths(&discovery),
+            [
+                "base.j2",
+                "child.md",
+                "comment.md",
+                "dot-prefix.md",
+                "fragments/shadow.md",
+                "from.j2",
+                "header-demo.md",
+                "header.md",
+                "macros.md",
+                "raw.md",
+                "unreferenced-leaf.md",
+                "unreferenced.j2",
+            ]
+        );
+        let params = ParamValues::new();
+        let output = render(owner, &RenderCtx::for_unit(unit, &CODEX, &params)).unwrap();
+        for expected in ["importfromfragment", "fallback", "registered fragment"] {
+            assert!(output.contains(expected), "{output}");
+        }
+        assert!(!output.contains("local shadow"), "{output}");
+    }
+
+    #[test]
+    fn static_scan_warns_for_dynamic_and_only_conditionally_included_targets() {
+        let tree = tree(
+            "companion-static-advisories",
+            concat!(
+                "{% if host.id == 'codex' %}{% include 'conditional.md' %}{% endif %}",
+                "{% if params.flag %}{% include 'always.md' %}{% endif %}",
+                "{% include 'always.md' %}",
+                "{% set chosen = 'dynamic.md' %}{% include chosen %}",
+            ),
+        );
+        tree.file("skills/translate/conditional.md", "codex branch\n")
+            .file("skills/translate/always.md", "every host\n")
+            .file("skills/translate/dynamic.md", "dynamic\n");
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let owner = owner(unit);
+        let discovery = discover(owner, unit).unwrap();
+        assert_eq!(paths(&discovery), ["dynamic.md"]);
+        assert_eq!(discovery.findings.len(), 2, "{:?}", discovery.findings);
+        assert!(
+            discovery.findings.iter().any(|finding| matches!(
+                finding,
+                CompanionFinding::DynamicInclude { message }
+                    if message.contains("translate") && message.contains("include chosen")
+            )),
+            "{:?}",
+            discovery.findings
+        );
+        assert!(
+            discovery.findings.iter().any(|finding| matches!(
+                finding,
+                CompanionFinding::ConditionalInclude { message }
+                    if message.contains("translate") && message.contains("conditional.md")
+                        && !message.contains("always.md")
+            )),
+            "{:?}",
+            discovery.findings
+        );
+        let params = resolve(&unit.info().parameters, &[]).unwrap();
+        for (host, expected) in [
+            (&CODEX, "codex branch\nevery host\ndynamic\n"),
+            (&CLAUDE_CODE, "every host\ndynamic\n"),
+        ] {
+            let context = RenderCtx::for_unit(unit, host, &params);
+            assert_eq!(render(owner, &context).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn source_only_target_of_omitted_fragment_chain_never_becomes_when_omission() {
+        let tree = tree("companion-omitted-transitive", "root");
+        tree.file(
+            "skills/translate/start.md",
+            "---\nwhen: host_is(\"claude-code\")\n---\n{% include 'fragments/branch.j2' %}",
+        )
+        .file("fragments/branch.j2", "{% include 'leaf.md' %}")
+        .file("skills/translate/leaf.md", "leaf inlined\n");
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let owner = owner(unit);
+        let discovery = discover(owner, unit).unwrap();
+        assert_eq!(paths(&discovery), ["start.md"]);
+        let file = candidate(&discovery, "start.md");
+        let params = ParamValues::new();
+        let context = RenderCtx::for_unit(unit, &CLAUDE_CODE, &params);
+        let (bytes, findings) = emitted(render_companion(owner, file, &context).unwrap());
+        assert_eq!(bytes, b"leaf inlined\n");
+        assert!(findings.is_empty());
+        let context = RenderCtx::for_unit(unit, &CODEX, &params);
+        assert!(matches!(
+            render_companion(owner, file, &context).unwrap(),
+            CompanionRender::Omitted { when } if when == r#"host_is("claude-code")"#
+        ));
+    }
+
+    #[test]
+    fn nested_registered_fragment_include_enforces_when_only_when_reached() {
+        let caller = "Before\n{% include 'fragments/branch.j2' %}After\n";
+        let tree = tree("companion-nested-annotated-fragment", caller);
+        tree.file("skills/translate/caller.md", caller)
+            .file(
+                "fragments/branch.j2",
+                "{% if params.flag %}{% include 'fragments/annotated.md' %}{% endif %}",
+            )
+            .file(
+                "fragments/annotated.md",
+                "---\nwhen: host.id == 'codex'\n---\nNested body\n",
+            );
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let owner = owner(unit);
+        let discovery = discover(owner, unit).unwrap();
+        let file = candidate(&discovery, "caller.md");
+
+        let defaults = resolve(&unit.info().parameters, &[]).unwrap();
+        let skipped = RenderCtx::for_unit(unit, &CODEX, &defaults);
+        assert_eq!(render(owner, &skipped).unwrap(), "Before\nAfter\n");
+        let (bytes, findings) = emitted(render_companion(owner, file, &skipped).unwrap());
+        assert_eq!(bytes, b"Before\nAfter\n");
+        assert!(findings.is_empty());
+
+        let enabled = resolve(&unit.info().parameters, &[("flag".into(), "true".into())]).unwrap();
+        let reached = RenderCtx::for_unit(unit, &CODEX, &enabled);
+        let Err(companion_error) = render_companion(owner, file, &reached) else {
+            panic!("the nested annotated fragment rendered in a companion");
+        };
+        for error in [render(owner, &reached).unwrap_err(), companion_error] {
+            let message = error_chain(&error);
+            for expected in ["fragments/annotated.md", "when", "{% if"] {
+                assert!(message.contains(expected), "{message}");
+            }
+        }
+    }
+
+    #[test]
+    fn retained_companion_executes_include_guard_but_preserves_literal_template_prose() {
+        let tree = tree("companion-retained-include", "root");
+        tree.file(
+            "skills/translate/reached.md",
+            "{% set name = 'annotated.md' %}{% include name %}",
+        )
+        .file(
+            "skills/translate/annotated.md",
+            "---\nwhen: host.id == 'codex'\n---\nsource",
+        )
+        .file(
+            "skills/translate/escapes.md",
+            r#"{% raw %}{{ x }}{% endraw %} / {{ "{#" }}{# silent #}"#,
+        );
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let owner = owner(unit);
+        let discovery = discover(owner, unit).unwrap();
+        let params = ParamValues::new();
+        let context = RenderCtx::for_unit(unit, &CODEX, &params);
+        let Err(error) = render_companion(owner, candidate(&discovery, "reached.md"), &context)
+        else {
+            panic!("the reached annotated include was accepted");
+        };
+        let message = error_chain(&error);
+        for expected in ["translate/reached.md", "annotated.md", "{% if"] {
+            assert!(message.contains(expected), "{message}");
+        }
+        let (bytes, findings) = emitted(
+            render_companion(owner, candidate(&discovery, "escapes.md"), &context).unwrap(),
+        );
+        assert_eq!(bytes, b"{{ x }} / {#");
+        assert!(findings.is_empty());
+    }
+}
+// END D1D3 COMPANION CANDIDATE TESTS

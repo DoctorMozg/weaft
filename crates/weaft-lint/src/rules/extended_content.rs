@@ -2038,23 +2038,15 @@ fn starts_with_root_marker(path: &str) -> bool {
         .any(|(prefix, _)| path.starts_with(prefix))
 }
 
-fn rooted_code_path(code: &str) -> &str {
-    for (end, _) in code.match_indices(char::is_whitespace) {
-        let next = code[end..].split_whitespace().next().unwrap_or_default();
-        let path_start = next.trim_start_matches(['(', '[', '\'', '"']);
-        let explicit_path = starts_with_root_marker(path_start)
-            || ["./", "../", "references/", "/", "~/"]
-                .iter()
-                .any(|prefix| path_start.starts_with(prefix));
-        let punctuated_path = path_start != next && path_start.contains('/');
-        // A filename followed by another path is stronger evidence than a space in a directory name.
-        let filename = code[..end].rsplit('/').next().unwrap_or_default();
-        let next_to_filename = filename.trim_matches('.').contains('.') && path_start.contains('/');
-        if explicit_path || punctuated_path || next_to_filename {
-            return code[..end].trim_end();
-        }
-    }
-    code
+fn has_explicit_code_path_neighbor(code: &str) -> bool {
+    code.split_whitespace().skip(1).any(|token| {
+        let path = token.trim_start_matches(['(', '[', '\'', '"']);
+        starts_with_root_marker(path)
+            || (path != token
+                && ["./", "../", "references/"]
+                    .iter()
+                    .any(|prefix| path.starts_with(prefix)))
+    })
 }
 
 fn code_elision_at(code: &str, candidate: &str) -> bool {
@@ -2063,13 +2055,8 @@ fn code_elision_at(code: &str, candidate: &str) -> bool {
         return false;
     }
     let offset = candidate.as_ptr().addr() - source.start.addr();
-    let tail = &code[offset..];
-    // A path literal can contain spaces. In command text each bare argument stands on its own.
-    let path = if starts_with_root_marker(code) {
-        rooted_code_path(tail)
-    } else {
-        tail.split_whitespace().next().unwrap_or_default()
-    };
+    // An elision in another whitespace-delimited argument cannot suppress this candidate.
+    let path = code[offset..].split_whitespace().next().unwrap_or_default();
     has_elision(path_without_suffix(path))
 }
 
@@ -2079,7 +2066,7 @@ fn prose_paths(line: &str) -> Vec<&str> {
     for &(_, _, code) in &spans {
         let path = code.strip_prefix("./").unwrap_or(code);
         if path.starts_with("references/")
-            || (starts_with_root_marker(path) && rooted_code_path(code) == code)
+            || (starts_with_root_marker(path) && !has_explicit_code_path_neighbor(code))
         {
             found.push(code);
         }

@@ -372,6 +372,10 @@ fn assert_native_and_emitted_references(body: &str, expected: &[&str]) {
             &format!("{prefix}plugins/inspect/shared/worker.md"),
             "# Worker\n",
         );
+        tree.file(
+            &format!("{prefix}plugins/inspect/v1.2/present.txt"),
+            "Present.",
+        );
         prompt(&tree, &format!("{prefix}{path}"), "check", "", body);
 
         let scan = lint(&tree, args, 0);
@@ -413,6 +417,7 @@ fn structured_path_elisions_are_not_rechecked_as_bare_paths() {
         ),
         &[
             "Local artifact reference `<SKILL_DIR>/references/bare-missing.md` does not exist",
+            "Local artifact reference `<SKILL_DIR>/with` does not exist",
             "Local artifact reference `<SKILL_DIR>/references/missing.md` does not exist",
             "Local artifact reference `<PLUGIN_ROOT>/../outside.md` escapes its known root",
             "Local artifact reference `<PLUGIN_ROOT>/shared/missing-command.md` does not exist",
@@ -434,6 +439,8 @@ fn elisions_in_a_code_span_preserve_neighboring_concrete_references() {
             "Compare `<PLUGIN_ROOT>/../parent-before.md (<SKILL_DIR>/references/.../notes.md)`."
         ),
         &[
+            "Local artifact reference `<SKILL_DIR>/with` does not exist",
+            "Local artifact reference `<SKILL_DIR>/other` does not exist",
             "Local artifact reference `<SKILL_DIR>/references/after-elision.md` does not exist",
             "Local artifact reference `<SKILL_DIR>/../after-elision.md` escapes its known root",
             "Local artifact reference `<SKILL_DIR>/references/before-elision.md` does not exist",
@@ -472,6 +479,24 @@ fn parenthesized_relative_elisions_preserve_missing_root_warnings() {
             "Local artifact reference `<PLUGIN_ROOT>/missing.md` does not exist",
             "Local artifact reference `${CLAUDE_SKILL_DIR}/references/missing.md` does not exist",
             "Local artifact reference `<PLUGIN_ROOT>/terminal-neighbor.md` does not exist",
+        ],
+    );
+}
+
+#[test]
+fn ambiguous_code_spans_keep_concrete_path_warnings() {
+    assert_native_and_emitted_references(
+        concat!(
+            "Read `<PLUGIN_ROOT>/v1.2 docs/missing.md`.\n",
+            "Read `<PLUGIN_ROOT>/v1.2 docs/../../outside.md`.\n",
+            "Compare `<PLUGIN_ROOT>/../before-implicit examples/.../notes.md`.\n",
+            "Compare `<SKILL_DIR>/missing examples/.../notes.md`."
+        ),
+        &[
+            "Local artifact reference `<PLUGIN_ROOT>/v1.2 docs/missing.md` does not exist",
+            "Local artifact reference `<PLUGIN_ROOT>/v1.2 docs/../../outside.md` escapes its known root",
+            "Local artifact reference `<PLUGIN_ROOT>/../before-implicit` escapes its known root",
+            "Local artifact reference `<SKILL_DIR>/missing` does not exist",
         ],
     );
 }

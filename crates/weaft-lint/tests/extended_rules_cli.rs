@@ -431,6 +431,24 @@ fn quoted_elisions_do_not_create_truncated_path_warnings() {
 }
 
 #[test]
+fn ambiguous_quoted_elisions_keep_separate_rooted_warnings() {
+    assert_native_and_emitted_references(
+        concat!(
+            "Compare `\"<SKILL_DIR>/examples/.../notes.md or <SKILL_DIR>/missing.md\"`\n",
+            "Compare `'<SKILL_DIR>/examples/.../notes.md or <SKILL_DIR>/../outside.md'`\n",
+            "Compare `\"<SKILL_DIR>/examples/.../notes.md#details or <PLUGIN_ROOT>/other-missing.md\"`\n",
+            "Compare `'<SKILL_DIR>/examples/.../notes.md?view=short or <PLUGIN_ROOT>/../other-outside.md'`"
+        ),
+        &[
+            "Local artifact reference `<SKILL_DIR>/missing.md` does not exist",
+            "Local artifact reference `<SKILL_DIR>/../outside.md` escapes its known root",
+            "Local artifact reference `<PLUGIN_ROOT>/other-missing.md` does not exist",
+            "Local artifact reference `<PLUGIN_ROOT>/../other-outside.md` escapes its known root",
+        ],
+    );
+}
+
+#[test]
 fn adjacent_text_keeps_quoted_fragments_eligible_for_path_warnings() {
     assert_native_and_emitted_references(
         concat!(

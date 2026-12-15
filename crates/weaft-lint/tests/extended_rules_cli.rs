@@ -406,6 +406,7 @@ fn structured_path_elisions_are_not_rechecked_as_bare_paths() {
             "See (for example `<PLUGIN_ROOT>/parenthesized/...`) and <SKILL_DIR>/references/bare-missing.md;\n",
             "Read \"`<SKILL_DIR>/quoted/...`\"?\n",
             "Read `<SKILL_DIR>/with spaces/.../notes.md`.\n",
+            "Read the [example](<./references/with spaces/.../notes.md>).\n",
             "Read the [example]( <PLUGIN_ROOT>/linked/...).\n",
             "Read `<PLUGIN_ROOT>/shared/worker.md`.\n",
             "Read the [missing notes](<SKILL_DIR>/references/missing.md).\n",
@@ -418,6 +419,7 @@ fn structured_path_elisions_are_not_rechecked_as_bare_paths() {
         &[
             "Local artifact reference `<SKILL_DIR>/references/bare-missing.md` does not exist",
             "Local artifact reference `<SKILL_DIR>/with` does not exist",
+            "Local artifact reference `<SKILL_DIR>/with spaces/.../notes.md` does not exist",
             "Local artifact reference `<SKILL_DIR>/references/missing.md` does not exist",
             "Local artifact reference `<PLUGIN_ROOT>/../outside.md` escapes its known root",
             "Local artifact reference `<PLUGIN_ROOT>/shared/missing-command.md` does not exist",
@@ -457,12 +459,15 @@ fn command_arguments_with_relative_elisions_preserve_root_escape_warnings() {
         concat!(
             "Run `cat <PLUGIN_ROOT>/../outside.md ./references/.../example.md`.\n",
             "Run `cat ${CLAUDE_PLUGIN_ROOT}/../outside.md ../references/.../example.md`.\n",
-            "Run `cat <SKILL_DIR>/missing-command.md examples/.../notes.md`."
+            "Run `cat <SKILL_DIR>/missing-command.md examples/.../notes.md`.\n",
+            "Run `cat <PLUGIN_ROOT>/shared/worker.md; cat examples/.../notes.md`.\n",
+            "Run `cat <PLUGIN_ROOT>/punctuated-missing.md; cat examples/.../notes.md`."
         ),
         &[
             "Local artifact reference `<PLUGIN_ROOT>/../outside.md` escapes its known root",
             "Local artifact reference `${CLAUDE_PLUGIN_ROOT}/../outside.md` escapes its known root",
             "Local artifact reference `<SKILL_DIR>/missing-command.md` does not exist",
+            "Local artifact reference `<PLUGIN_ROOT>/punctuated-missing.md` does not exist",
         ],
     );
 }
@@ -477,7 +482,9 @@ fn parenthesized_relative_elisions_preserve_missing_root_warnings() {
         ),
         &[
             "Local artifact reference `<PLUGIN_ROOT>/missing.md` does not exist",
+            "Local artifact reference `<PLUGIN_ROOT>/missing.md (./references/.../notes.md)` does not exist",
             "Local artifact reference `${CLAUDE_SKILL_DIR}/references/missing.md` does not exist",
+            "Local artifact reference `${CLAUDE_SKILL_DIR}/references/missing.md (references/.../notes.md)` does not exist",
             "Local artifact reference `<PLUGIN_ROOT>/terminal-neighbor.md` does not exist",
             "Local artifact reference `<PLUGIN_ROOT>/terminal-neighbor.md (./references/...)` does not exist",
         ],
@@ -503,9 +510,31 @@ fn ambiguous_code_spans_keep_concrete_path_warnings() {
             "Local artifact reference `<PLUGIN_ROOT>/v1.2 (references/missing.md)` does not exist",
             "Local artifact reference `<PLUGIN_ROOT>/v1.2 (references/../../outside.md)` escapes its known root",
             "Local artifact reference `<PLUGIN_ROOT>/../before-implicit` escapes its known root",
+            "Local artifact reference `<PLUGIN_ROOT>/../before-implicit examples/.../notes.md` escapes its known root",
             "Local artifact reference `<SKILL_DIR>/missing` does not exist",
+            "Local artifact reference `<SKILL_DIR>/missing examples/.../notes.md` does not exist",
             "Local artifact reference `<PLUGIN_ROOT>/../parenthesized-escape` escapes its known root",
+            "Local artifact reference `<PLUGIN_ROOT>/../parenthesized-escape examples/.../notes.md` escapes its known root",
             "Local artifact reference `<SKILL_DIR>/parenthesized-missing` does not exist",
+            "Local artifact reference `<SKILL_DIR>/parenthesized-missing examples/.../notes.md` does not exist",
+        ],
+    );
+}
+
+#[test]
+fn ambiguous_elisions_keep_space_containing_path_warnings() {
+    assert_native_and_emitted_references(
+        concat!(
+            "Read `<PLUGIN_ROOT>/v1.2 docs/missing.md (references/.../notes.md)`.\n",
+            "Read `<PLUGIN_ROOT>/v1.2 docs/../../outside.md (references/.../notes.md)`.\n",
+            "Read `references/missing.md (./examples/.../notes.md)`.\n",
+            "Read `./references/../../../../outside.md (./examples/.../notes.md)`."
+        ),
+        &[
+            "Local artifact reference `<PLUGIN_ROOT>/v1.2 docs/missing.md (references/.../notes.md)` does not exist",
+            "Local artifact reference `<PLUGIN_ROOT>/v1.2 docs/../../outside.md (references/.../notes.md)` escapes its known root",
+            "Local artifact reference `references/missing.md (./examples/.../notes.md)` does not exist",
+            "Local artifact reference `./references/../../../../outside.md (./examples/.../notes.md)` escapes its known root",
         ],
     );
 }

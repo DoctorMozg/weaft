@@ -1875,7 +1875,8 @@ impl Content<'_> {
         for line in &self.markdown.prose {
             let definition = link_definition(&line.text)
                 .filter(|(label, _)| reference_labels.contains(label))
-                .map(|(_, path)| path);
+                .map(|(_, path)| path)
+                .filter(|path| !has_elision(path));
             for target in prose_paths(&line.text).into_iter().chain(definition) {
                 if !seen.insert(target) {
                     continue;
@@ -1998,14 +1999,15 @@ fn path_without_suffix(path: &str) -> &str {
 }
 
 fn has_elision(path: &str) -> bool {
-    path.split('/').any(|segment| segment == "...")
+    path_without_suffix(path)
+        .split('/')
+        .any(|segment| segment == "...")
 }
 
 fn concrete_path(path: &str) -> Option<String> {
     let path = path_without_suffix(path);
     if path.is_empty()
         || path.starts_with(['/', '~', '#'])
-        || has_elision(path)
         || path.contains([':', '<', '>', '{', '}', '*', '$', '\\', '&'])
     {
         return None;
@@ -2038,6 +2040,18 @@ fn starts_with_root_marker(path: &str) -> bool {
         .any(|(prefix, _)| path.starts_with(prefix))
 }
 
+fn bare_rooted_path(part: &str) -> Option<&str> {
+    let part = part.trim_start_matches(BARE_PATH_PUNCTUATION);
+    let path = part.trim_end_matches(BARE_PATH_PUNCTUATION);
+    let suffix = &part[path.len()..];
+    // A terminal elision would otherwise look like a concrete parent path.
+    let terminal_elision = path.ends_with('/')
+        && suffix.starts_with("...")
+        && !suffix.starts_with("....")
+        && path_without_suffix(path) == path;
+    (starts_with_root_marker(path) && !terminal_elision && !has_elision(path)).then_some(path)
+}
+
 fn code_elision_at(code: &str, candidate: &str) -> bool {
     let source = code.as_bytes().as_ptr_range();
     if !source.contains(&candidate.as_ptr()) {
@@ -2046,7 +2060,7 @@ fn code_elision_at(code: &str, candidate: &str) -> bool {
     let offset = candidate.as_ptr().addr() - source.start.addr();
     // An elision in another whitespace-delimited argument cannot suppress this candidate.
     let path = code[offset..].split_whitespace().next().unwrap_or_default();
-    has_elision(path_without_suffix(path))
+    has_elision(path)
 }
 
 fn prose_paths(line: &str) -> Vec<&str> {
@@ -2054,18 +2068,18 @@ fn prose_paths(line: &str) -> Vec<&str> {
     let mut found = Vec::new();
     for &(_, _, code) in &spans {
         let path = code.strip_prefix("./").unwrap_or(code);
-        if path.starts_with("references/") || starts_with_root_marker(path) {
+        let elided = has_elision(path);
+        // A span with spaces may be one path or several arguments. Keep the whole candidate.
+        if (path.starts_with("references/") || starts_with_root_marker(path))
+            && (!elided || path.contains(char::is_whitespace))
+        {
             found.push(code);
         }
-        // An ambiguous elided span can still contain separate concrete rooted tokens.
-        if has_elision(path_without_suffix(code)) {
-            found.extend(
-                code.split_whitespace()
-                    .filter(|token| starts_with_root_marker(token)),
-            );
+        if elided {
+            found.extend(code.split_whitespace().filter_map(bare_rooted_path));
         }
     }
-    let link_paths_start = found.len();
+    let mut links = Vec::new();
     let quotations = quote_spans(line);
     for (index, _) in line.match_indices("](") {
         if quotations.iter().any(|quote| quote.contains(&index))
@@ -2078,33 +2092,17 @@ fn prose_paths(line: &str) -> Vec<&str> {
         }
         let tail = line[index + 2..].trim_start();
         if let Some(target) = link_destination(tail) {
-            found.push(target);
+            links.push(target);
         }
     }
-    let link_paths_end = found.len();
-    for part in line.split_whitespace() {
-        let part = part.trim_start_matches(BARE_PATH_PUNCTUATION);
-        let path = part.trim_end_matches(BARE_PATH_PUNCTUATION);
-        let suffix = &part[path.len()..];
-        // A terminal elision would otherwise look like a concrete parent path.
-        if path.ends_with('/')
-            && suffix.starts_with("...")
-            && !suffix.starts_with("....")
-            && path_without_suffix(path) == path
-        {
-            continue;
-        }
-        if !starts_with_root_marker(path) {
-            continue;
-        }
+    found.extend(links.iter().copied().filter(|target| !has_elision(target)));
+    for path in line.split_whitespace().filter_map(bare_rooted_path) {
         if spans
             .iter()
             .any(|&(_, _, code)| code_elision_at(code, path))
-            || found[link_paths_start..link_paths_end]
+            || links
                 .iter()
-                .any(|target| {
-                    target.as_ptr() == path.as_ptr() && has_elision(path_without_suffix(target))
-                })
+                .any(|target| target.as_ptr() == path.as_ptr() && has_elision(target))
         {
             continue;
         }

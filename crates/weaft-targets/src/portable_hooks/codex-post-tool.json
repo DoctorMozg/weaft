@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "host": "codex",
+  "native_event": "PostToolUse",
+  "matcher": "apply_patch",
+  "event": "after_file_change"
+}

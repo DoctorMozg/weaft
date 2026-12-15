@@ -89,6 +89,7 @@ pub(crate) struct CompileOutput {
 /// Per-target working buffers accumulated across units before `post_emit`.
 #[derive(Default)]
 struct TargetAcc {
+    inventory: Option<weaft_core::operations::Inventory>,
     zip: bool,
     files: Vec<ArtifactEmission>,
     diags: Vec<Diagnostic>,
@@ -122,6 +123,10 @@ fn compile(
     zip: bool,
 ) -> miette::Result<CompileOutput> {
     let mut acc = TargetAcc {
+        inventory: Some(weaft_core::operations::Inventory::new(
+            input.project,
+            target.capabilities(),
+        )?),
         zip,
         ..TargetAcc::default()
     };
@@ -130,6 +135,7 @@ fn compile(
         compile_unit(input, unit, target, &mut acc)?;
     }
 
+    append_roles(input, target, &mut acc)?;
     target.post_emit(&mut acc.files);
 
     let specs = acc
@@ -276,8 +282,13 @@ impl TargetAcc {
         ctx: &RenderCtx<'_>,
         target: &dyn Target,
     ) -> miette::Result<()> {
-        let body = compile::render(artifact, ctx)?;
-        let mapped = map_fields(resolved, artifact, target.field_transforms());
+        let body = compile::render_with_inventory(artifact, ctx, self.inventory.as_ref())?;
+        let mut mapped = map_fields(resolved, artifact, target.field_transforms());
+        if let Some(profile) = weaft_core::profiles::resolve(artifact, ctx.project, ctx.host)
+            .map_err(|e| miette::miette!("{e}"))?
+        {
+            profile.apply(&mut mapped, ctx.host);
+        }
         if resolved.placement == Placement::Inline {
             if let Some(plugin) = resolved.plugin {
                 self.inline
@@ -415,7 +426,10 @@ pub(crate) fn unit_params(
 }
 
 /// Resolve parser paths against the manifest directory, including synthetic singleton paths.
-fn source_entry(artifact: &Artifact, project_root: &Path) -> miette::Result<SourceEntry> {
+pub(super) fn source_entry(
+    artifact: &Artifact,
+    project_root: &Path,
+) -> miette::Result<SourceEntry> {
     let name = &artifact.frontmatter.name;
     let sentinel = format!("<manifest:{name}>");
     let relative = if artifact.source_path == Path::new(&sentinel) {
@@ -464,6 +478,35 @@ fn target_skipped(plugin: &str, host_id: &str) -> Diagnostic {
     .with_plugin(Some(plugin))
 }
 
+fn append_roles(
+    input: &CompileInput<'_>,
+    target: &dyn Target,
+    acc: &mut TargetAcc,
+) -> miette::Result<()> {
+    if let Some(inv) = &acc.inventory {
+        let host = target.capabilities();
+        for emission in super::portable_roles::render(input, target, inv)? {
+            let file = &emission.file;
+            if let Some(plugin) = &file.plugin {
+                let Some(paths) = acc.package_paths.get_mut(plugin) else {
+                    bail!(
+                        "Codex role {} requires a package for plugin {plugin}",
+                        file.relative_path.display()
+                    );
+                };
+                paths.push(file.relative_path.clone());
+            }
+            acc.path_meta.insert(
+                normalize_separators(&file.relative_path),
+                (host.kinds.get(ArtifactKind::Subagent).budget, host.id),
+            );
+            acc.files.push(emission);
+        }
+        acc.diags.extend(inv.take_warnings());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{CompileOutput, finish_target, unit_params};
@@ -484,6 +527,7 @@ mod tests {
             meta: Default::default(),
             targets: Targets::default(),
             parameters,
+            model_profiles: BTreeMap::new(),
             settings: None,
             mcp_servers: BTreeMap::new(),
             ignore: Vec::new(),

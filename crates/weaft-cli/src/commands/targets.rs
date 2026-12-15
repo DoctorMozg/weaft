@@ -15,8 +15,16 @@ use weaft_hosts::capability::{
     self, AgentLayout, AskUserSupport, Disposition, KindCapabilities, PluginDisposition,
 };
 use weaft_hosts::kind::ArtifactKind;
+use weaft_hosts::operations;
 
-pub fn run() -> miette::Result<ExitCode> {
+#[derive(clap::Args)]
+pub struct Args {
+    /// Include portable operation support by host and calling context.
+    #[arg(long)]
+    operations: bool,
+}
+
+pub fn run(args: &Args) -> miette::Result<ExitCode> {
     print_host_features();
     println!();
     print_kind_dispositions();
@@ -30,7 +38,36 @@ pub fn run() -> miette::Result<ExitCode> {
         "Pi shows its base profile. Set targets.pi.subagents: {} in weaft.yaml to enable Pi subagents.",
         capability::PI_SUBAGENTS_VERSION
     );
+    if args.operations {
+        println!("\nportable operations (static host profiles; live tool access may vary)");
+        print_operations(false);
+        println!();
+        print_operations(true);
+    }
     Ok(ExitCode::SUCCESS)
+}
+
+fn print_operations(in_agent: bool) {
+    let context = if in_agent {
+        "subagent context"
+    } else {
+        "top-level context"
+    };
+    println!("{context}:");
+    print!("{:<19}", "OPERATION");
+    for host in capability::all() {
+        print!(" {:<13}", host.id);
+    }
+    println!();
+    for operation in operations::OPERATIONS {
+        print!("{operation:<19}");
+        for host in capability::all() {
+            let support = operations::support(host, operation, in_agent)
+                .expect("listed operation must have a support status");
+            print!(" {:<13}", support.as_str());
+        }
+        println!();
+    }
 }
 
 /// The v1 host-wide feature table: one row per host with the cross-kind capability flags.

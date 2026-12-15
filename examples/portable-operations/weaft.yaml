@@ -1,0 +1,19 @@
+name: portable-operations
+version: 0.1.0
+description: Demonstrates portable ticket triage, approval, and advisory delegation.
+
+targets:
+  supported:
+    - claude-code
+    - cursor
+    - agents-md
+    - opencode
+    - codex
+    - antigravity
+    - pi
+
+parameters:
+  t3:
+    type: bool
+    default: false
+    description: Use the separately installed T3 launcher on Claude Code, Codex, and Antigravity.

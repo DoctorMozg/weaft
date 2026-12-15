@@ -169,6 +169,7 @@ mod tests {
                 meta: Meta::default(),
                 targets: Targets::default(),
                 parameters: BTreeMap::new(),
+                model_profiles: BTreeMap::new(),
                 settings: None,
                 mcp_servers: BTreeMap::new(),
                 ignore: Vec::new(),

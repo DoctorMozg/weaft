@@ -366,6 +366,7 @@ The full guide is an [mdBook](https://rust-lang.github.io/mdBook/) under
 - [The capability matrix](docs/src/capability-matrix.md) — every `{{ host.* }}` field and how
   targets differ.
 - [Subagents](docs/src/subagents.md) — the tool-allowlist vs. read-only dialects.
+- [Portable operations](docs/src/portable-operations.md) — operation reference and migration from vendor switches.
 - [Plugin packages](docs/src/plugin-packages.md) — multi-plugin collections and per-host packages.
 - [Lint configuration](docs/src/lint-config.md) — `lint:` blocks, rule selectors, and suppressions.
 - [Lint rules](docs/src/lint-rules.md) — look up a diagnostic ID and see an example for that rule.

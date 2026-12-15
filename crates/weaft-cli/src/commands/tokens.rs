@@ -19,7 +19,7 @@ use std::process::ExitCode;
 use weaft_core::compile::{self, RenderCtx};
 use weaft_core::lint;
 use weaft_core::params::ParamValues;
-use weaft_core::pipeline::resolve::{Scope, resolve};
+use weaft_core::pipeline::resolve::{Placement, Scope, resolve};
 use weaft_hosts::budget::{Budget, BudgetUnit};
 use weaft_hosts::capability::HostCapabilities;
 use weaft_hosts::tokens;
@@ -48,45 +48,20 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     let targets = select_targets(&project, args.target.as_deref())?;
     report(&project.warnings);
 
+    let input = super::pipeline::CompileInput {
+        project: &project,
+        overrides: &overrides,
+        explicit_target: args.target.is_some(),
+        filter: &filter,
+    };
     for target in targets {
         let host = target.capabilities();
+        let inventory = weaft_core::operations::Inventory::new(&project, host)?;
         println!("{} ({}):", host.display_name, host.id);
 
-        for unit in project.units() {
-            if !filter.includes(unit.plugin_name()) {
-                continue;
-            }
-            if unit.plugin_name().is_some()
-                && !lint::unit_hosts(unit).iter().any(|h| h.id == host.id)
-            {
-                continue;
-            }
-            let scope = Scope::for_unit(unit);
-            let mut params: Option<ParamValues> = None;
-            for artifact in unit.artifacts() {
-                if !artifact.frontmatter.targets.supports(target.id()) {
-                    continue;
-                }
-                // Gate on placement: only report budgets for artifacts that write a file on this
-                // host and scope (Drop, Pending and Inline produce no standalone file).
-                let resolved = resolve(artifact, host, scope);
-                if !resolved.writes_file() {
-                    continue;
-                }
-                target.validate_artifact(artifact)?;
-                let resolved_params = match &params {
-                    Some(p) => p,
-                    None => params.insert(unit_params(unit, &overrides)?),
-                };
-                let ctx = RenderCtx::for_unit(unit, host, resolved_params);
-                let body = compile::render(artifact, &ctx)?;
-                let label = match unit.plugin_name() {
-                    Some(plugin) => format!("[{plugin}] {}", artifact_label(artifact)),
-                    None => artifact_label(artifact),
-                };
-                print_line(&label, &body, resolved.cell.budget, host);
-            }
-        }
+        report_units(&input, target, &inventory)?;
+        print_roles(&input, target, &inventory)?;
+        report(&inventory.take_warnings());
         println!();
     }
 
@@ -125,4 +100,70 @@ fn print_line(name: &str, body: &str, budget: Option<Budget>, host: &HostCapabil
             println!("  {name}: {count} (no budget)");
         },
     }
+}
+
+fn print_roles(
+    input: &super::pipeline::CompileInput<'_>,
+    target: &dyn weaft_targets::Target,
+    inventory: &weaft_core::operations::Inventory,
+) -> miette::Result<()> {
+    let host = target.capabilities();
+    for emission in super::portable_roles::render(input, target, inventory)? {
+        print_line(
+            &emission.file.relative_path.display().to_string(),
+            std::str::from_utf8(&emission.file.contents).map_err(|e| miette::miette!("{e}"))?,
+            host.kinds
+                .get(weaft_hosts::kind::ArtifactKind::Subagent)
+                .budget,
+            host,
+        );
+    }
+    Ok(())
+}
+
+fn report_units(
+    input: &super::pipeline::CompileInput<'_>,
+    target: &dyn weaft_targets::Target,
+    inventory: &weaft_core::operations::Inventory,
+) -> miette::Result<()> {
+    let host = target.capabilities();
+    for unit in input.project.units() {
+        if !input.filter.includes(unit.plugin_name()) {
+            continue;
+        }
+        if unit.plugin_name().is_some() && !lint::unit_hosts(unit).iter().any(|h| h.id == host.id) {
+            continue;
+        }
+        let scope = Scope::for_unit(unit);
+        let mut params: Option<ParamValues> = None;
+        for artifact in unit.artifacts() {
+            if !artifact.frontmatter.targets.supports(target.id()) {
+                continue;
+            }
+            // Gate on placement: only report budgets for artifacts that write a file on this
+            // host and scope (Drop, Pending and Inline produce no standalone file).
+            let resolved = resolve(artifact, host, scope);
+            if !resolved.writes_file() && resolved.placement != Placement::Inline {
+                continue;
+            }
+            target.validate_artifact(artifact)?;
+            let resolved_params = match &params {
+                Some(p) => p,
+                None => params.insert(unit_params(unit, input.overrides)?),
+            };
+            let ctx = RenderCtx::for_unit(unit, host, resolved_params);
+            let body = compile::render_with_inventory(artifact, &ctx, Some(inventory))?;
+            weaft_core::profiles::resolve(artifact, unit.info(), host)
+                .map_err(|error| miette::miette!("{error}"))?;
+            if !resolved.writes_file() {
+                continue;
+            }
+            let label = match unit.plugin_name() {
+                Some(plugin) => format!("[{plugin}] {}", artifact_label(artifact)),
+                None => artifact_label(artifact),
+            };
+            print_line(&label, &body, resolved.cell.budget, host);
+        }
+    }
+    Ok(())
 }

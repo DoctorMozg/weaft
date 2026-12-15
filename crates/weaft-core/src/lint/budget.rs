@@ -29,12 +29,13 @@ pub fn check(project: &Project, include: &dyn Fn(Option<&str>) -> bool) -> Vec<D
     if let Err(e) = params::resolve(&project.info.parameters, &[]) {
         return vec![Diagnostic::error(&rules::WLT001, e.to_string())];
     }
+    let mut inventories = std::collections::BTreeMap::new();
     project
         .units()
         .into_iter()
         .filter(|unit| include(unit.plugin_name()))
         .flat_map(|unit| {
-            check_unit(unit)
+            check_unit(unit, &mut inventories)
                 .into_iter()
                 .map(move |d| d.with_plugin(unit.plugin_name()))
         })
@@ -42,7 +43,13 @@ pub fn check(project: &Project, include: &dyn Fn(Option<&str>) -> bool) -> Vec<D
 }
 
 /// The pass for one unit; [`super::per_unit`] tags each finding with the unit's plugin.
-fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
+fn check_unit(
+    unit: Unit<'_>,
+    inventories: &mut std::collections::BTreeMap<
+        &'static str,
+        Result<crate::operations::Inventory, crate::WeftError>,
+    >,
+) -> Vec<Diagnostic> {
     let mut out = Vec::new();
 
     // Lint renders with declared defaults; CLI build may override with --param.
@@ -68,7 +75,21 @@ fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
             let Some(budget) = soft_token_budget(cell.cell.budget) else {
                 continue;
             };
-            match compile::render(artifact, &RenderCtx::for_unit(unit, host, &resolved)) {
+            let inventory = inventories
+                .entry(host.id)
+                .or_insert_with(|| crate::operations::Inventory::new(unit.project, host));
+            let inventory = match inventory {
+                Ok(inv) => inv,
+                Err(e) => {
+                    out.push(render_error(artifact, host.id, e));
+                    continue;
+                },
+            };
+            match compile::render_with_inventory(
+                artifact,
+                &RenderCtx::for_unit(unit, host, &resolved),
+                Some(inventory),
+            ) {
                 Ok(body) => out.extend(check_one(artifact, host.id, &budget, &body)),
                 Err(e) => out.push(render_error(artifact, host.id, &e)),
             }
@@ -129,7 +150,11 @@ fn check_one(
 }
 
 fn render_error(artifact: &Artifact, host_id: &str, e: &crate::diag::WeftError) -> Diagnostic {
-    Diagnostic::error(&rules::WLT001, format!("{e}"))
+    let message = match e {
+        crate::diag::WeftError::Render { source, .. } => format!("{e}: {source}"),
+        _ => e.to_string(),
+    };
+    Diagnostic::error(&rules::WLT001, message)
         .with_artifact(artifact.kind, &artifact.frontmatter.name)
         .with_host(host_id)
         .with_help("check `host.*` references and `{% include %}` paths")
@@ -186,6 +211,7 @@ mod soft_token_tests {
                 meta: Meta::default(),
                 targets: Targets::default(),
                 parameters: BTreeMap::new(),
+                model_profiles: BTreeMap::new(),
                 settings: None,
                 mcp_servers: BTreeMap::new(),
                 ignore: Vec::new(),

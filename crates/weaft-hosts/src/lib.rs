@@ -6,6 +6,7 @@
 pub mod budget;
 pub mod capability;
 pub mod kind;
+pub mod operations;
 pub mod rules;
 pub mod serfmt;
 pub mod sourcemap;

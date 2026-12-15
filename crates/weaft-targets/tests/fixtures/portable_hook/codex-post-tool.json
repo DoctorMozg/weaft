@@ -1,0 +1,10 @@
+{
+  "hook_event_name": "PostToolUse",
+  "session_id": "fixture-session",
+  "tool_name": "apply_patch",
+  "tool_use_id": "fixture-tool",
+  "tool_input": {
+    "command": "*** Begin Patch\n*** Add File: a.md\n+# Added\n*** Update File: ./a.md\n@@\n-# Added\n+# Updated\n*** Update File: old.txt\n*** Move to: b.MD\n@@\n-Old\n+New\n*** Delete File: removed.md\n*** Update File: old.md\n*** Move to: notes.txt\n@@\n-Old\n+Some text\n*** Add File: c.md\n+# Last\n*** End Patch\n"
+  },
+  "tool_response": "synthetic fixture; patch outcome provided by the replay harness"
+}

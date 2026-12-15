@@ -11,10 +11,12 @@ pub mod diag;
 pub mod fs;
 pub mod ir;
 pub mod lint;
+pub mod operations;
 pub mod params;
 pub mod parse;
 pub mod pipeline;
 pub mod plugin;
+pub mod profiles;
 
 pub use diag::{Diagnostic, Severity, WeftError};
 pub use ir::{

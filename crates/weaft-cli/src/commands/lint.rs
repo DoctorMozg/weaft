@@ -126,7 +126,7 @@ fn dry_run(
                 } else if !render_reported {
                     render_reported = true;
                     out.push(
-                        Diagnostic::error(&rules::WLT001, e.to_string())
+                        Diagnostic::error(&rules::WLT001, format!("{e:#}"))
                             .with_help("check `host.*` references and `{% include %}` paths"),
                     );
                 }

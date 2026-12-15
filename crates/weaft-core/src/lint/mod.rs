@@ -6,6 +6,7 @@ pub mod budget;
 mod config;
 pub mod layout;
 pub mod plugin;
+mod portable;
 mod represented;
 pub mod required;
 pub mod targets;
@@ -45,6 +46,7 @@ pub fn collect(
     out.extend(targets::check(project));
     out.extend(layout::check(project));
     out.extend(ask_user::check(project));
+    out.extend(portable::check(project));
     out.extend(represented::check(project));
     out.extend(unknown_field::check(project));
     out.extend(unused::check(project));
@@ -154,14 +156,18 @@ fn authored_position(rule: &FieldRule) -> Option<FieldPosition> {
 
 /// Discover canonical keys from the whole registry, including unselected hosts.
 fn known_fields(kind: ArtifactKind) -> BTreeSet<&'static str> {
-    capability::all()
+    let mut known: BTreeSet<_> = capability::all()
         .iter()
         .copied()
         .chain([&capability::PI_SUBAGENTS])
         .flat_map(|host| host.kinds.get(kind).field_map.0)
         .filter(|rule| authored_position(rule).is_some())
         .map(|rule| rule.canonical.key())
-        .collect()
+        .collect();
+    if kind == ArtifactKind::Subagent {
+        known.extend(crate::profiles::PROFILE_FIELDS);
+    }
+    known
 }
 
 /// Empty values and false flags carry no intent for the field lint rules.
@@ -253,6 +259,7 @@ mod layout_registration_tests {
                 meta: Meta::default(),
                 targets: Targets::default(),
                 parameters: BTreeMap::new(),
+                model_profiles: BTreeMap::new(),
                 settings: None,
                 mcp_servers: BTreeMap::new(),
                 ignore: Vec::new(),

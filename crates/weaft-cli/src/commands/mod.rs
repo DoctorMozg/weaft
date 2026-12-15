@@ -11,6 +11,7 @@ mod lint_embedded;
 mod package;
 pub mod pipeline;
 pub mod plugin_filter;
+mod portable_roles;
 pub mod preview;
 pub mod targets;
 pub mod tokens;

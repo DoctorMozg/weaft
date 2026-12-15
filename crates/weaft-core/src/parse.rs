@@ -933,14 +933,11 @@ pub(crate) mod template_tags {
                     .filter(|region| region.start < quote_end)
                 {
                     if region.end > quote_end {
-                        // On one line, expression punctuation supports the primary quote closure.
                         let raw_owns_closer = primary_raw.is_some_and(|raw| {
                             raw.start < region.end
                                 && raw.end >= region.end
                                 && !self.has_newline(start..raw.end)
-                                && source[end..raw.start]
-                                    .trim_ascii_start()
-                                    .starts_with(['+', '-', '*', '/', '%', '~', '|'])
+                                && continues_quoted_expression(&source[end..raw.start])
                         });
                         if !raw_owns_closer && !self.closer_has_owner(primary_region, end, region) {
                             return Some(region.start);
@@ -983,6 +980,18 @@ pub(crate) mod template_tags {
                 .get(first)
                 .is_some_and(|&offset| offset < range.end)
         }
+    }
+
+    fn continues_quoted_expression(gap: &str) -> bool {
+        let gap = gap.trim_ascii_start();
+        // Require an opening parenthesis after the operator to distinguish comment prose.
+        gap.starts_with(['+', '-', '*', '/', '%', '~', '|'])
+            || ["and", "or", "in", "==", "!=", "<=", ">=", "<", ">"]
+                .into_iter()
+                .any(|operator| {
+                    gap.strip_prefix(operator)
+                        .is_some_and(|rest| rest.trim_ascii_start().starts_with('('))
+                })
     }
 
     #[derive(Default)]

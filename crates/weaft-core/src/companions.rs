@@ -1060,6 +1060,10 @@ mod tests {
             "{{ \"unfinished {# \" note {% raw %} {% include 'example.md' %} #} {% include 'leaf.md' %} {% endraw %}",
         ),
         (
+            "companion-false-logical-word-in-recovered-comment",
+            "{{ \"unfinished {# \" and then (see this) {% raw %} {% include 'example.md' %} #} {% include 'leaf.md' %} {% endraw %}",
+        ),
+        (
             "companion-false-recovery-resumes-at-comment",
             "{{ \"literal {% include 'example.md' %}\n{# \" author note\n{{ \"{#\" }} #}\n{% include 'leaf.md' %}",
         ),
@@ -1082,10 +1086,23 @@ mod tests {
 
     #[test]
     fn malformed_companion_preserves_an_independent_raw_block_on_the_same_line() {
-        assert_omitted_malformed_companion(
-            "companion-false-same-line-raw",
-            "{{ \"literal {#\" + ( {% raw %} #} {% include 'example.md' %} {% endraw %}\n{% include 'leaf.md' %}",
-        );
+        for (name, continuation) in [
+            ("plus", "+ ("),
+            ("and", "and ("),
+            ("and-adjacent", "and("),
+            ("equal", "== ("),
+            ("not-equal", "!=("),
+            ("greater-equal", ">= ("),
+            ("in", "in ("),
+        ] {
+            let body = format!(
+                "{{{{ \"literal {{#\" {continuation} {{% raw %}} #}} {{% include 'example.md' %}} {{% endraw %}}\n{{% include 'leaf.md' %}}"
+            );
+            assert_omitted_malformed_companion(
+                &format!("companion-false-same-line-raw-{name}"),
+                &body,
+            );
+        }
     }
 
     fn assert_omitted_malformed_companion(tag: &str, body: &str) {

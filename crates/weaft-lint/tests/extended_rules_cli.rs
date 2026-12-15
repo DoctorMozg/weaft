@@ -479,6 +479,7 @@ fn parenthesized_relative_elisions_preserve_missing_root_warnings() {
             "Local artifact reference `<PLUGIN_ROOT>/missing.md` does not exist",
             "Local artifact reference `${CLAUDE_SKILL_DIR}/references/missing.md` does not exist",
             "Local artifact reference `<PLUGIN_ROOT>/terminal-neighbor.md` does not exist",
+            "Local artifact reference `<PLUGIN_ROOT>/terminal-neighbor.md (./references/...)` does not exist",
         ],
     );
 }
@@ -489,12 +490,16 @@ fn ambiguous_code_spans_keep_concrete_path_warnings() {
         concat!(
             "Read `<PLUGIN_ROOT>/v1.2 docs/missing.md`.\n",
             "Read `<PLUGIN_ROOT>/v1.2 docs/../../outside.md`.\n",
+            "Read `<PLUGIN_ROOT>/v1.2 (references/missing.md)`.\n",
+            "Read `<PLUGIN_ROOT>/v1.2 (references/../../outside.md)`.\n",
             "Compare `<PLUGIN_ROOT>/../before-implicit examples/.../notes.md`.\n",
             "Compare `<SKILL_DIR>/missing examples/.../notes.md`."
         ),
         &[
             "Local artifact reference `<PLUGIN_ROOT>/v1.2 docs/missing.md` does not exist",
             "Local artifact reference `<PLUGIN_ROOT>/v1.2 docs/../../outside.md` escapes its known root",
+            "Local artifact reference `<PLUGIN_ROOT>/v1.2 (references/missing.md)` does not exist",
+            "Local artifact reference `<PLUGIN_ROOT>/v1.2 (references/../../outside.md)` escapes its known root",
             "Local artifact reference `<PLUGIN_ROOT>/../before-implicit` escapes its known root",
             "Local artifact reference `<SKILL_DIR>/missing` does not exist",
         ],

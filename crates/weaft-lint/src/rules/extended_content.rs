@@ -2038,17 +2038,6 @@ fn starts_with_root_marker(path: &str) -> bool {
         .any(|(prefix, _)| path.starts_with(prefix))
 }
 
-fn has_explicit_code_path_neighbor(code: &str) -> bool {
-    code.split_whitespace().skip(1).any(|token| {
-        let path = token.trim_start_matches(['(', '[', '\'', '"']);
-        starts_with_root_marker(path)
-            || (path != token
-                && ["./", "../", "references/"]
-                    .iter()
-                    .any(|prefix| path.starts_with(prefix)))
-    })
-}
-
 fn code_elision_at(code: &str, candidate: &str) -> bool {
     let source = code.as_bytes().as_ptr_range();
     if !source.contains(&candidate.as_ptr()) {
@@ -2065,9 +2054,7 @@ fn prose_paths(line: &str) -> Vec<&str> {
     let mut found = Vec::new();
     for &(_, _, code) in &spans {
         let path = code.strip_prefix("./").unwrap_or(code);
-        if path.starts_with("references/")
-            || (starts_with_root_marker(path) && !has_explicit_code_path_neighbor(code))
-        {
+        if path.starts_with("references/") || starts_with_root_marker(path) {
             found.push(code);
         }
     }

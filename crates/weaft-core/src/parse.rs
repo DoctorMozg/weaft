@@ -701,11 +701,23 @@ pub(crate) mod template_tags {
     pub(crate) struct Blocks<'a> {
         source: &'a str,
         cursor: usize,
+        recover_inventory: bool,
     }
 
     impl<'a> Blocks<'a> {
-        pub(crate) fn new(source: &'a str) -> Self {
-            Self { source, cursor: 0 }
+        fn new(source: &'a str) -> Self {
+            Self {
+                source,
+                cursor: 0,
+                recover_inventory: false,
+            }
+        }
+
+        pub(crate) fn for_inventory(source: &'a str) -> Self {
+            Self {
+                recover_inventory: true,
+                ..Self::new(source)
+            }
         }
     }
 
@@ -722,17 +734,18 @@ pub(crate) mod template_tags {
                 } else if tail.starts_with('%') || tail.starts_with('{') {
                     let variable = tail.starts_with('{');
                     let body = start + 2 + usize::from(tail[1..].starts_with(['-', '+']));
-                    let (end, after) = match tag_end(self.source, body, variable)? {
-                        TagEnd::Closed(end, after) => (end, after),
-                        TagEnd::Resume(next) => {
-                            self.cursor = next;
-                            continue;
-                        },
-                    };
+                    let (end, after) =
+                        match tag_end(self.source, body, variable, self.recover_inventory)? {
+                            TagEnd::Closed(end, after) => (end, after),
+                            TagEnd::Resume(next) => {
+                                self.cursor = next;
+                                continue;
+                            },
+                        };
                     self.cursor = after;
                     if !variable {
                         let statement = &self.source[body..end];
-                        if statement.trim_matches(|ch: char| ch.is_ascii_whitespace()) == "raw" {
+                        if is_raw_tag(statement) {
                             self.cursor = raw_end(self.source, after)?;
                         } else {
                             return Some(body..end);
@@ -742,6 +755,10 @@ pub(crate) mod template_tags {
             }
             None
         }
+    }
+
+    fn is_raw_tag(statement: &str) -> bool {
+        statement.trim_matches(|ch: char| ch.is_ascii_whitespace()) == "raw"
     }
 
     fn raw_end(source: &str, from: usize) -> Option<usize> {
@@ -765,11 +782,17 @@ pub(crate) mod template_tags {
         Resume(usize),
     }
 
-    fn tag_end(source: &str, start: usize, variable: bool) -> Option<TagEnd> {
+    fn tag_end(
+        source: &str,
+        start: usize,
+        variable: bool,
+        recover_inventory: bool,
+    ) -> Option<TagEnd> {
         let bytes = source.as_bytes();
         let closing = if variable { b"}}" } else { b"%}" };
         let mut depth = 0isize;
         let mut cursor = start;
+        let mut recovery = None;
         while let Some(&ch) = bytes.get(cursor) {
             if depth == 0 {
                 if bytes[cursor..].starts_with(closing) {
@@ -781,14 +804,20 @@ pub(crate) mod template_tags {
             }
             if bytes[cursor..].starts_with(b"{%") {
                 // A statement cannot start inside an expression outside quotes.
-                return Some(TagEnd::Resume(cursor));
+                return Some(TagEnd::Resume(recovery.unwrap_or(cursor)));
             }
             match ch {
                 b'\'' | b'"' => {
                     let Some(end) = quoted_end(bytes, cursor) else {
                         // A malformed omitted body can still declare later include targets.
-                        return Some(TagEnd::Resume(cursor + 1));
+                        return Some(TagEnd::Resume(recovery.unwrap_or(cursor + 1)));
                     };
+                    if recover_inventory
+                        && recovery.is_none()
+                        && markup_crosses_quote(source, cursor + 1, end - 1)
+                    {
+                        recovery = Some(cursor + 1);
+                    }
                     cursor = end;
                     continue;
                 },
@@ -798,7 +827,40 @@ pub(crate) mod template_tags {
             }
             cursor += 1;
         }
-        None
+        recovery.map(TagEnd::Resume)
+    }
+
+    fn markup_crosses_quote(source: &str, mut cursor: usize, quote_end: usize) -> bool {
+        // A quote inside a complete region can look like the earlier string's closing quote.
+        while let Some(offset) = source[cursor..quote_end].find('{') {
+            let start = cursor + offset;
+            let tail = &source[start + 1..];
+            cursor = start + 1;
+            let end = if let Some(comment) = tail.strip_prefix('#') {
+                comment.find("#}").map(|offset| start + 4 + offset)
+            } else if tail.starts_with(['%', '{']) {
+                let body = start + 2 + usize::from(tail[1..].starts_with(['-', '+']));
+                let variable = tail.starts_with('{');
+                match tag_end(source, body, variable, false) {
+                    Some(TagEnd::Closed(end, after))
+                        if !variable && is_raw_tag(&source[body..end]) =>
+                    {
+                        raw_end(source, after)
+                    },
+                    Some(TagEnd::Closed(_, after)) => Some(after),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            if let Some(end) = end {
+                if end > quote_end {
+                    return true;
+                }
+                cursor = end;
+            }
+        }
+        false
     }
 
     fn quoted_end(bytes: &[u8], start: usize) -> Option<usize> {

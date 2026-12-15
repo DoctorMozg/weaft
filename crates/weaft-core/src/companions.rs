@@ -275,7 +275,7 @@ impl IncludeScan<'_> {
                 continue;
             };
             let mut depth = 0usize;
-            for block in Blocks::new(&source) {
+            for block in Blocks::for_inventory(&source) {
                 let (tag, argument) = split_tag(&source[block.clone()]);
                 match tag {
                     "if" => depth += 1,
@@ -984,15 +984,37 @@ mod tests {
         }
     }
 
+    const MALFORMED_GATED_BODIES: &[(&str, &str)] = &[
+        ("companion-false-malformed", "{% include 'leaf.md' %}\n{{"),
+        (
+            "companion-false-unmatched-quote",
+            "{{ \"unfinished\n{# {% include 'example.md' %} #}\n{% include 'leaf.md' %}",
+        ),
+        (
+            "companion-false-same-double-quote",
+            "{{ \"unfinished\n{% include \"leaf.md\" %}",
+        ),
+        (
+            "companion-false-same-single-quote",
+            "{{ 'unfinished\n{% include 'leaf.md' %}",
+        ),
+        (
+            "companion-false-quote-in-comment",
+            "{{ \"unfinished\n{# \" {% include 'example.md' %} #}\n{% include 'leaf.md' %}",
+        ),
+        (
+            "companion-false-quote-in-raw",
+            "{{ \"unfinished\n{% raw %}\" {% include 'example.md' %}{% endraw %}\n{% include 'leaf.md' %}",
+        ),
+        (
+            "companion-false-closed-string-before-error",
+            "{% include 'leaf.md' %}\n{{ \"literal\n{% include 'example.md' %}\nstill literal\" + (",
+        ),
+    ];
+
     #[test]
     fn false_resolved_parameter_omits_even_a_malformed_body_and_retains_its_expression() {
-        for (tag, body) in [
-            ("companion-false-malformed", "{% include 'leaf.md' %}\n{{"),
-            (
-                "companion-false-unmatched-quote",
-                "{{ \"unfinished\n{# {% include 'example.md' %} #}\n{% include 'leaf.md' %}",
-            ),
-        ] {
+        for &(tag, body) in MALFORMED_GATED_BODIES {
             let tree = tree(tag, "root");
             tree.file(
                 "skills/translate/phases/gated.md",

@@ -2038,28 +2038,39 @@ fn starts_with_root_marker(path: &str) -> bool {
         .any(|(prefix, _)| path.starts_with(prefix))
 }
 
-fn structured_elision_at(target: &str, candidate: &str) -> bool {
-    let source = target.as_bytes().as_ptr_range();
+fn rooted_code_path(code: &str) -> &str {
+    for (end, _) in code.match_indices(char::is_whitespace) {
+        let next = code[end..].split_whitespace().next().unwrap_or_default();
+        let path_start = next.trim_start_matches(['(', '[', '\'', '"']);
+        let explicit_path = starts_with_root_marker(path_start)
+            || ["./", "../", "references/", "/", "~/"]
+                .iter()
+                .any(|prefix| path_start.starts_with(prefix));
+        let punctuated_path = path_start != next && path_start.contains('/');
+        // A filename followed by another path is stronger evidence than a space in a directory name.
+        let filename = code[..end].rsplit('/').next().unwrap_or_default();
+        let next_to_filename = filename.trim_matches('.').contains('.') && path_start.contains('/');
+        if explicit_path || punctuated_path || next_to_filename {
+            return code[..end].trim_end();
+        }
+    }
+    code
+}
+
+fn code_elision_at(code: &str, candidate: &str) -> bool {
+    let source = code.as_bytes().as_ptr_range();
     if !source.contains(&candidate.as_ptr()) {
         return false;
     }
     let offset = candidate.as_ptr().addr() - source.start.addr();
-    let path = path_without_suffix(&target[offset..]);
-    let Some(relative) = ROOT_MARKERS
-        .iter()
-        .find_map(|(prefix, _)| path.strip_prefix(prefix))
-    else {
-        return false;
+    let tail = &code[offset..];
+    // A path literal can contain spaces. In command text each bare argument stands on its own.
+    let path = if starts_with_root_marker(code) {
+        rooted_code_path(tail)
+    } else {
+        tail.split_whitespace().next().unwrap_or_default()
     };
-    // A second root marker belongs to another reference, even inside punctuation.
-    let next_reference = ROOT_MARKERS
-        .iter()
-        .filter_map(|(prefix, _)| relative.find(prefix))
-        .min();
-    let relative = next_reference.map_or(relative, |end| {
-        relative[..end].trim_end_matches(|ch: char| ch.is_whitespace() || matches!(ch, '(' | '['))
-    });
-    has_elision(relative)
+    has_elision(path_without_suffix(path))
 }
 
 fn prose_paths(line: &str) -> Vec<&str> {
@@ -2067,7 +2078,9 @@ fn prose_paths(line: &str) -> Vec<&str> {
     let mut found = Vec::new();
     for &(_, _, code) in &spans {
         let path = code.strip_prefix("./").unwrap_or(code);
-        if path.starts_with("references/") || starts_with_root_marker(path) {
+        if path.starts_with("references/")
+            || (starts_with_root_marker(path) && rooted_code_path(code) == code)
+        {
             found.push(code);
         }
     }
@@ -2105,9 +2118,12 @@ fn prose_paths(line: &str) -> Vec<&str> {
         }
         if spans
             .iter()
-            .map(|&(_, _, code)| code)
-            .chain(found[link_paths_start..link_paths_end].iter().copied())
-            .any(|target| structured_elision_at(target, path))
+            .any(|&(_, _, code)| code_elision_at(code, path))
+            || found[link_paths_start..link_paths_end]
+                .iter()
+                .any(|target| {
+                    target.as_ptr() == path.as_ptr() && has_elision(path_without_suffix(target))
+                })
         {
             continue;
         }

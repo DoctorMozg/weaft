@@ -445,6 +445,38 @@ fn elisions_in_a_code_span_preserve_neighboring_concrete_references() {
 }
 
 #[test]
+fn command_arguments_with_relative_elisions_preserve_root_escape_warnings() {
+    assert_native_and_emitted_references(
+        concat!(
+            "Run `cat <PLUGIN_ROOT>/../outside.md ./references/.../example.md`.\n",
+            "Run `cat ${CLAUDE_PLUGIN_ROOT}/../outside.md ../references/.../example.md`.\n",
+            "Run `cat <SKILL_DIR>/missing-command.md examples/.../notes.md`."
+        ),
+        &[
+            "Local artifact reference `<PLUGIN_ROOT>/../outside.md` escapes its known root",
+            "Local artifact reference `${CLAUDE_PLUGIN_ROOT}/../outside.md` escapes its known root",
+            "Local artifact reference `<SKILL_DIR>/missing-command.md` does not exist",
+        ],
+    );
+}
+
+#[test]
+fn parenthesized_relative_elisions_preserve_missing_root_warnings() {
+    assert_native_and_emitted_references(
+        concat!(
+            "Compare `<PLUGIN_ROOT>/missing.md (./references/.../notes.md)`.\n",
+            "Compare `${CLAUDE_SKILL_DIR}/references/missing.md (references/.../notes.md)`.\n",
+            "Compare `<PLUGIN_ROOT>/terminal-neighbor.md (./references/...)`."
+        ),
+        &[
+            "Local artifact reference `<PLUGIN_ROOT>/missing.md` does not exist",
+            "Local artifact reference `${CLAUDE_SKILL_DIR}/references/missing.md` does not exist",
+            "Local artifact reference `<PLUGIN_ROOT>/terminal-neighbor.md` does not exist",
+        ],
+    );
+}
+
+#[test]
 fn emitted_punctuated_concrete_paths_still_warn() {
     let tree = repo();
     let path = "plugins/inspect/skills/check/SKILL.md";

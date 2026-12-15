@@ -409,6 +409,18 @@ fn elisions_in_a_code_span_preserve_neighboring_concrete_references() {
 }
 
 #[test]
+fn quoted_elisions_do_not_create_truncated_path_warnings() {
+    assert_native_and_emitted_references(
+        concat!(
+            "Open (`\"<SKILL_DIR>/with spaces/.../notes.md\"`).\n",
+            "Open (`'<PLUGIN_ROOT>/separate spaces/.../notes.md'`).\n",
+            "Run `cat \"<SKILL_DIR>/command spaces/.../notes.md\" <PLUGIN_ROOT>/../quoted-neighbor.md`."
+        ),
+        &["Local artifact reference `<PLUGIN_ROOT>/../quoted-neighbor.md` escapes its known root"],
+    );
+}
+
+#[test]
 fn command_arguments_with_relative_elisions_preserve_root_escape_warnings() {
     assert_native_and_emitted_references(
         concat!(

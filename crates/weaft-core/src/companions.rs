@@ -1056,6 +1056,10 @@ mod tests {
             "{{ \"unfinished {# \" {% raw %} {% include 'example.md' %} #}\n{% include 'leaf.md' %}\n{% endraw %}",
         ),
         (
+            "companion-false-complete-raw-example-in-recovered-comment",
+            "{{ \"unfinished {# \" note {% raw %} {% include 'example.md' %} #} {% include 'leaf.md' %} {% endraw %}",
+        ),
+        (
             "companion-false-recovery-resumes-at-comment",
             "{{ \"literal {% include 'example.md' %}\n{# \" author note\n{{ \"{#\" }} #}\n{% include 'leaf.md' %}",
         ),

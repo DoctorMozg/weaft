@@ -749,7 +749,7 @@ pub(crate) mod template_tags {
                         let index = self
                             .recovery
                             .get_or_insert_with(|| RecoveryIndex::new(self.source));
-                        if let Some(at) = index.resume(body, limit) {
+                        if let Some(at) = index.resume(self.source, body, limit) {
                             framing = Some(TagEnd::Resume(at));
                         }
                     }
@@ -900,8 +900,12 @@ pub(crate) mod template_tags {
             self.tags[index].1
         }
 
-        fn resume(&self, mut cursor: usize, limit: usize) -> Option<usize> {
+        fn resume(&self, source: &str, mut cursor: usize, limit: usize) -> Option<usize> {
             let primary_region = self.regions.partition_point(|region| region.start < limit);
+            let primary_raw = self
+                .regions
+                .get(primary_region)
+                .filter(|region| region.start == limit && region.kind == RegionKind::Raw);
             while cursor < limit {
                 let quote = self.quotes.partition_point(|&(start, _)| start < cursor);
                 let next_quote = self.quotes.get(quote).filter(|&&(start, _)| start < limit);
@@ -929,8 +933,16 @@ pub(crate) mod template_tags {
                     .filter(|region| region.start < quote_end)
                 {
                     if region.end > quote_end {
-                        // A protected closer only rules out recovery within this quote.
-                        if !self.closer_has_owner(primary_region, limit, start..end, region) {
+                        // On one line, expression punctuation supports the primary quote closure.
+                        let raw_owns_closer = primary_raw.is_some_and(|raw| {
+                            raw.start < region.end
+                                && raw.end >= region.end
+                                && !self.has_newline(start..raw.end)
+                                && source[end..raw.start]
+                                    .trim_ascii_start()
+                                    .starts_with(['+', '-', '*', '/', '%', '~', '|'])
+                        });
+                        if !raw_owns_closer && !self.closer_has_owner(primary_region, end, region) {
                             return Some(region.start);
                         }
                         break;
@@ -945,8 +957,7 @@ pub(crate) mod template_tags {
         fn closer_has_owner(
             &self,
             first: usize,
-            limit: usize,
-            quote: Range<usize>,
+            quote_after: usize,
             candidate: &FramedRegion,
         ) -> bool {
             let Some(owner) = self
@@ -961,11 +972,7 @@ pub(crate) mod template_tags {
             }
             (region.end == candidate.end && region.kind == candidate.kind)
                 || owner != first
-                || self.has_newline(quote.end..region.start)
-                // A complete raw block on the quote's line is stronger than a quoted opener.
-                || (region.kind == RegionKind::Raw
-                    && region.start == limit
-                    && !self.has_newline(quote.start..region.end))
+                || self.has_newline(quote_after..region.start)
         }
 
         fn has_newline(&self, range: Range<usize>) -> bool {

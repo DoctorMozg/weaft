@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 use weaft_targets::portable_hooks::{
     AdapterRequest, EventPolicy, EventSelection, HookEvent, HookFailure, PatchOutcome, RouteMode,
-    render_after_file_change, select_event,
+    render_after_file_change, render_after_file_change_routes, select_event,
 };
 
 fn request() -> AdapterRequest<'static> {
@@ -27,6 +27,95 @@ fn event() -> Value {
         serde_json::from_str(include_str!("fixtures/portable_hook/codex-post-tool.json")).unwrap();
     event["cwd"] = json!(workspace());
     event
+}
+
+#[test]
+fn route_set_replays_equivalent_aliases_once_per_handler_in_declaration_order() {
+    let routes = render_after_file_change_routes(&[
+        AdapterRequest {
+            matchers: &["Write"],
+            handler: "memory",
+            ..request()
+        },
+        AdapterRequest {
+            matchers: &["apply_patch"],
+            ..request()
+        },
+        AdapterRequest {
+            matchers: &["Edit", "apply_patch"],
+            handler: "memory",
+            ..request()
+        },
+        AdapterRequest {
+            matchers: &["Write"],
+            ..request()
+        },
+    ])
+    .unwrap();
+    let payload = event();
+    let mut invoked = Vec::new();
+    for route in routes {
+        route
+            .replay(
+                workspace(),
+                &payload,
+                PatchOutcome::Succeeded,
+                |input, _| {
+                    invoked.push(format!(
+                        "{}:{}",
+                        input["handler"].as_str().unwrap(),
+                        input["path"].as_str().unwrap()
+                    ));
+                    Ok(json!({"version": 1}))
+                },
+            )
+            .unwrap();
+    }
+    assert_eq!(
+        invoked,
+        [
+            "memory:a.md",
+            "memory:b.MD",
+            "memory:c.md",
+            "knowledge:a.md",
+            "knowledge:b.MD",
+            "knowledge:c.md",
+        ]
+    );
+}
+
+#[test]
+fn route_set_rejects_overlapping_aliases_with_conflicting_timeouts() {
+    let error = render_after_file_change_routes(&[
+        AdapterRequest {
+            matchers: &["Edit"],
+            ..request()
+        },
+        AdapterRequest {
+            matchers: &["Write"],
+            timeout: Duration::from_secs(2),
+            ..request()
+        },
+    ])
+    .err()
+    .expect("conflicting routes must fail");
+    for detail in ["codex", "apply_patch", "knowledge", "1s", "2s"] {
+        assert!(error.contains(detail), "{error}");
+    }
+}
+
+#[test]
+fn route_set_checks_every_request_for_replay_eligibility() {
+    assert!(
+        render_after_file_change_routes(&[
+            request(),
+            AdapterRequest {
+                mode: RouteMode::Package,
+                ..request()
+            },
+        ])
+        .is_err()
+    );
 }
 
 #[test]
@@ -299,6 +388,71 @@ fn rejects_replacements_without_eligible_evidence_and_invalid_adapter_settings()
                 EventPolicy::Replace(HookEvent::AfterFileChange),
             )
             .is_err()
+        );
+    }
+}
+
+fn recorded_event() -> Value {
+    let mut event: Value =
+        serde_json::from_str(include_str!("fixtures/portable_hook/codex-0.177.4.json")).unwrap();
+    event["cwd"] = json!(workspace());
+    event
+}
+
+#[test]
+fn recorded_codex_move_and_add_follow_patch_order_even_when_output_groups_by_action() {
+    let adapter = render_after_file_change(&request()).unwrap();
+    let mut paths = Vec::new();
+    let result = adapter
+        .replay_recorded(workspace(), "0.177.4", &recorded_event(), |input, _| {
+            paths.push(input["path"].as_str().unwrap().to_owned());
+            Ok(json!({"version":1}))
+        })
+        .unwrap();
+    assert!(result.failures.is_empty());
+    assert_eq!(paths, ["a.md", "b.MD"]);
+}
+
+#[test]
+fn recorded_replay_requires_matching_local_patch_evidence_before_invocation() {
+    let adapter = render_after_file_change(&request()).unwrap();
+    let original = recorded_event();
+    let response = original["tool_response"].as_str().unwrap();
+    for (version, remote, output) in [
+        ("0.177.5", false, json!(response)),
+        ("0.177.4", true, json!(response)),
+        ("0.177.4", false, Value::Null),
+        (
+            "0.177.4",
+            false,
+            json!(response.replace("code: 0", "code: 1")),
+        ),
+        (
+            "0.177.4",
+            false,
+            json!(response.replace("M a.md", "M c.md")),
+        ),
+        (
+            "0.177.4",
+            false,
+            json!(response.replace("M a.md", "D a.md")),
+        ),
+        (
+            "0.177.4",
+            false,
+            json!(response.replace("M a.md", "A a.md")),
+        ),
+        ("0.177.4", false, json!(response.replace("M a.md\n", ""))),
+    ] {
+        let mut event = original.clone();
+        event["tool_target_is_remote"] = json!(remote);
+        event["tool_response"] = output;
+        assert!(
+            adapter
+                .replay_recorded(workspace(), version, &event, |_, _| panic!(
+                    "unverified event dispatched"
+                ))
+                .is_err()
         );
     }
 }

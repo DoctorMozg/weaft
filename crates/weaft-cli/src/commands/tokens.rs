@@ -110,7 +110,7 @@ fn print_roles(
     let host = target.capabilities();
     for emission in super::portable_roles::render(input, target, inventory)? {
         print_line(
-            &emission.file.relative_path.display().to_string(),
+            &super::build::normalize_separators(&emission.file.relative_path),
             std::str::from_utf8(&emission.file.contents).map_err(|e| miette::miette!("{e}"))?,
             host.kinds
                 .get(weaft_hosts::kind::ArtifactKind::Subagent)

@@ -1,6 +1,6 @@
 //! Replay-only adapters for portable command hooks (ADR-0038).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -145,6 +145,36 @@ pub fn render_after_file_change(request: &AdapterRequest<'_>) -> Result<ReplayAd
     render_codex_after_file_change(request)
 }
 
+/// Render one replay route per handler in first declaration order.
+/// Codex matcher aliases share a route and must agree on its timeout.
+pub fn render_after_file_change_routes(
+    requests: &[AdapterRequest<'_>],
+) -> Result<Vec<ReplayAdapter>, String> {
+    let mut timeouts = HashMap::new();
+    let mut routes = Vec::new();
+    for request in requests {
+        let adapter = render_after_file_change(request)?;
+        match timeouts.entry(request.handler) {
+            Entry::Vacant(entry) => {
+                entry.insert(request.timeout);
+                routes.push(adapter);
+            },
+            Entry::Occupied(entry) if *entry.get() != request.timeout => {
+                return Err(format!(
+                    "overlapping {} {} route for handler {:?} has conflicting timeouts {:?} and {:?}",
+                    request.host,
+                    adapter.wrapper["matcher"],
+                    request.handler,
+                    entry.get(),
+                    request.timeout
+                ));
+            },
+            Entry::Occupied(_) => {},
+        }
+    }
+    Ok(routes)
+}
+
 fn check_event_evidence(request: &AdapterRequest<'_>, event: HookEvent) -> Result<(), String> {
     if request.mode == RouteMode::Package {
         return Err(format!(
@@ -204,6 +234,29 @@ impl ReplayAdapter {
     /// The rendered wrapper is data passed to the replay runner.
     pub fn wrapper_json(&self) -> &str {
         &self.rendered
+    }
+
+    /// Validate a recorded local Codex event before replay. The caller supplies the CLI version.
+    pub fn replay_recorded(
+        &self,
+        workspace: &Path,
+        version: &str,
+        native: &Value,
+        invoke: impl FnMut(&Value, Duration) -> Result<Value, HookFailure>,
+    ) -> Result<ReplayResult, String> {
+        if version != "0.177.4" || native["tool_target_is_remote"] != false {
+            return Err(format!(
+                "expected local Codex 0.177.4 patch evidence, received {version}"
+            ));
+        }
+        let patch = native["tool_input"]["command"]
+            .as_str()
+            .ok_or("missing patch command")?;
+        let response = native["tool_response"]
+            .as_str()
+            .ok_or("missing patch response")?;
+        verify_response(response, &patch_edits(patch)?)?;
+        self.replay(workspace, native, PatchOutcome::Succeeded, invoke)
     }
 
     /// Replay a single observed patch event using the versioned JSON handler input and output.
@@ -283,7 +336,14 @@ fn codex_event_destinations(workspace: &Path, native: &Value) -> Result<Vec<Stri
         .map(Path::new)
         .filter(|cwd| cwd.is_absolute())
         .ok_or("apply_patch event requires an absolute cwd")?;
-    markdown_destinations(workspace, cwd, &patch_destinations(patch)?)
+    let paths = patch_edits(patch)?
+        .into_iter()
+        .filter_map(|edit| match edit {
+            Edit::Add(file) | Edit::Update(file) => Some(file),
+            Edit::Delete(_) => None,
+        })
+        .collect::<Vec<_>>();
+    markdown_destinations(workspace, cwd, &paths)
 }
 
 fn read_context(output: &Value, version: &Value) -> Result<Option<String>, HookFailure> {
@@ -301,10 +361,10 @@ fn read_context(output: &Value, version: &Value) -> Result<Option<String>, HookF
 enum Edit<'a> {
     Add(&'a str),
     Update(&'a str),
-    Delete,
+    Delete(&'a str),
 }
 
-fn patch_destinations(command: &str) -> Result<Vec<&str>, String> {
+fn patch_edits(command: &str) -> Result<Vec<Edit<'_>>, String> {
     let mut lines = command.lines();
     if lines.next() != Some("*** Begin Patch") {
         return Err("apply_patch is missing its opening marker".to_owned());
@@ -328,10 +388,9 @@ fn patch_destinations(command: &str) -> Result<Vec<&str>, String> {
                 .unwrap_or(path);
             Edit::Update(path)
         } else if let Some(path) = line.strip_prefix("*** Delete File: ") {
-            validate_patch_path(path)?;
-            Edit::Delete
+            Edit::Delete(validate_patch_path(path)?)
         } else if line == "*** End Patch" && lines.next().is_none() && edit.is_some() {
-            push_destination(&mut destinations, edit);
+            destinations.extend(edit);
             return Ok(destinations);
         } else if match edit {
             Some(Edit::Add(_)) => line.starts_with('+'),
@@ -347,15 +406,41 @@ fn patch_destinations(command: &str) -> Result<Vec<&str>, String> {
         } else {
             return Err(format!("unexpected apply_patch line: {line:?}"));
         };
-        push_destination(&mut destinations, edit.replace(next));
+        destinations.extend(edit.replace(next));
     }
     Err("apply_patch is missing its closing marker".to_owned())
 }
 
-fn push_destination<'a>(destinations: &mut Vec<&'a str>, edit: Option<Edit<'a>>) {
-    if let Some(Edit::Add(path) | Edit::Update(path)) = edit {
-        destinations.push(path);
+fn verify_response(response: &str, edits: &[Edit<'_>]) -> Result<(), String> {
+    let mut lines = response.lines();
+    if lines.next() != Some("Exit code: 0")
+        || !lines.next().is_some_and(|line| {
+            line.strip_prefix("Wall time: ")
+                .and_then(|value| value.strip_suffix(" seconds"))
+                .and_then(|value| value.parse::<f64>().ok())
+                .is_some_and(|seconds| seconds.is_finite() && seconds >= 0.0)
+        })
+        || lines.next() != Some("Output:")
+        || lines.next() != Some("Success. Updated the following files:")
+    {
+        return Err("unrecognized or unsuccessful Codex patch response".into());
     }
+    // Codex groups by action in its response. Dispatch order still follows the patch.
+    let mut expected = edits
+        .iter()
+        .map(|edit| match edit {
+            Edit::Add(path) => format!("A {path}"),
+            Edit::Update(path) => format!("M {path}"),
+            Edit::Delete(path) => format!("D {path}"),
+        })
+        .collect::<Vec<_>>();
+    let mut observed = lines.collect::<Vec<_>>();
+    expected.sort_unstable();
+    observed.sort_unstable();
+    if expected != observed {
+        return Err("Codex patch response does not match the requested edits".into());
+    }
+    Ok(())
 }
 
 fn validate_patch_path(path: &str) -> Result<&str, String> {

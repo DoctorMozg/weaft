@@ -31,7 +31,7 @@ pub(super) fn render(
                 if previous != &owner {
                     bail!(
                         "Codex role path {} in plugin {beneficiary} is claimed by plugins {previous} and {owner}",
-                        path.display()
+                        super::build::normalize_separators(&path)
                     );
                 }
                 continue;

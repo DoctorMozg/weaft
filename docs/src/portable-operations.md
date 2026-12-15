@@ -189,8 +189,45 @@ The test runner passes versioned JSON with `version`, `event`, `handler`,
 handler failures, invalid responses and timeouts.
 
 Portable hook packaging requires pinned host evidence. Replay establishes the
-adapter's behavior for fixtures. Installation, host payloads, timeout
-enforcement and live event semantics still require verification.
+adapter's behavior for fixtures. Normal installation, host-enforced timeouts and the remaining event
+contracts still require verification.
 Keep using verified native hook variants for production routes. Treat prompt
 submission and answer receipt, or a stop attempt and session end, as distinct
 events.
+
+### Reproduce the hook checks
+
+Run these from the repository root on Linux with a trusted checkout of
+`mozg-pipelines-weaft` next to this repository. The commands execute its
+scripts under your account. They use temporary directories and synthetic
+notes, tasks and transcripts. They need Python 3.10+, Bash, Git, jq, awk
+and GNU coreutils. The checked Mozg revision was `4c2c86b`.
+
+```sh
+cargo test -p weaft-targets --test portable_hooks
+cargo run -p weaft-targets --example replay_knowledge -- ../mozg-pipelines-weaft/plugins/mz-knowledge
+python3 scripts/replay-mozg-hooks.py --plugins ../mozg-pipelines-weaft/plugins
+```
+
+- The knowledge example copies the normalizer and its AWK helper, runs the
+  local command and checks the changed bytes and combined context. Disposable
+  stand-ins exercise nonzero exit and timeout handling.
+- The Python check copies the native memory and handoff registrations and
+  scripts. It checks prompt injection, answer journaling, recursive Stop,
+  compaction and session-end capture. It disables memory compression.
+- `render_after_file_change_routes` coalesces equivalent matcher aliases per
+  handler in declaration order. Overlapping registrations for one handler
+  with conflicting deadlines fail before replay.
+
+The recorded fixture comes from Codex CLI 0.177.4 on Linux. A local fixture
+server supplied scripted tool calls to an ephemeral CLI session. A temporary
+recording hook captured the CLI's own events with the automation hook trust
+override. Session identifiers and local paths were replaced. The successful
+patch moved one file and added another. Its response listed the addition
+first. A subsequent failed patch emitted only the pre-tool event.
+
+`ReplayAdapter::replay_recorded` checks that version, a local target, a
+successful response and a matching list of actions and paths. It preserves
+patch order for dispatch. Use `replay` for synthetic outcomes. Neither check
+establishes normal plugin trust, installation from compiler output or
+equivalence on another CLI version.

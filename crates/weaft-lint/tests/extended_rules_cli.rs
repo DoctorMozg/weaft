@@ -364,6 +364,12 @@ fn structured_path_elisions_are_not_rechecked_as_bare_paths() {
         "Local artifact reference `<SKILL_DIR>/references/bare-missing.md` does not exist",
         "Local artifact reference `<SKILL_DIR>/references/missing.md` does not exist",
         "Local artifact reference `<PLUGIN_ROOT>/../outside.md` escapes its known root",
+        "Local artifact reference `<SKILL_DIR>/references/after-elision.md` does not exist",
+        "Local artifact reference `<SKILL_DIR>/../after-elision.md` escapes its known root",
+        "Local artifact reference `<SKILL_DIR>/references/before-elision.md` does not exist",
+        "Local artifact reference `<PLUGIN_ROOT>/../before-elision.md` escapes its known root",
+        "Local artifact reference `<PLUGIN_ROOT>/query.md?sample=/` does not exist",
+        "Local artifact reference `<PLUGIN_ROOT>/%2E%2E/anchor.md#sample=/` escapes its known root",
     ];
 
     for (prefix, args) in [
@@ -391,7 +397,13 @@ fn structured_path_elisions_are_not_rechecked_as_bare_paths() {
                 "Read the [example]( <PLUGIN_ROOT>/linked/...).\n",
                 "Read `<PLUGIN_ROOT>/shared/worker.md`.\n",
                 "Read the [missing notes](<SKILL_DIR>/references/missing.md).\n",
-                "Read `<PLUGIN_ROOT>/../outside.md`."
+                "Read `<PLUGIN_ROOT>/../outside.md`.\n",
+                "Compare `<SKILL_DIR>/with spaces/... <SKILL_DIR>/references/after-elision.md`\n",
+                "Compare `<SKILL_DIR>/examples/.../worker.md <SKILL_DIR>/../after-elision.md`\n",
+                "Compare `<SKILL_DIR>/references/before-elision.md <SKILL_DIR>/other spaces/.../worker.md`\n",
+                "Compare `<PLUGIN_ROOT>/../before-elision.md <SKILL_DIR>/examples/.../worker.md`\n",
+                "Open <PLUGIN_ROOT>/query.md?sample=/...\n",
+                "Open <PLUGIN_ROOT>/%2E%2E/anchor.md#sample=/..."
             ),
         );
 

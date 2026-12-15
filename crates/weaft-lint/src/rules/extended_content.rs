@@ -2030,16 +2030,39 @@ fn concrete_path(path: &str) -> Option<String> {
     (!path.starts_with('/') && !path.contains(['\\', ':', '\0'])).then_some(path)
 }
 
+const BARE_PATH_PUNCTUATION: [char; 7] = ['`', '\'', '"', '*', ',', '.', ';'];
+
+fn starts_with_root_marker(path: &str) -> bool {
+    ROOT_MARKERS
+        .iter()
+        .any(|(prefix, _)| path.starts_with(prefix))
+}
+
+fn structured_elision_at(target: &str, candidate: &str) -> bool {
+    let source = target.as_bytes().as_ptr_range();
+    if !source.contains(&candidate.as_ptr()) {
+        return false;
+    }
+    let offset = candidate.as_ptr().addr() - source.start.addr();
+    let path = path_without_suffix(&target[offset..]);
+    // An inline code span can contain two explicit references, even if either path contains spaces.
+    let end = path
+        .char_indices()
+        .find(|&(offset, character)| {
+            !character.is_whitespace()
+                && path[..offset].ends_with(char::is_whitespace)
+                && starts_with_root_marker(path[offset..].trim_start_matches(BARE_PATH_PUNCTUATION))
+        })
+        .map_or(path.len(), |(offset, _)| offset);
+    has_elision(path[..end].trim_end())
+}
+
 fn prose_paths(line: &str) -> Vec<&str> {
     let spans = code_spans(line);
     let mut found = Vec::new();
     for &(_, _, code) in &spans {
         let path = code.strip_prefix("./").unwrap_or(code);
-        if path.starts_with("references/")
-            || ROOT_MARKERS
-                .iter()
-                .any(|(prefix, _)| path.starts_with(prefix))
-        {
+        if path.starts_with("references/") || starts_with_root_marker(path) {
             found.push(code);
         }
     }
@@ -2060,25 +2083,24 @@ fn prose_paths(line: &str) -> Vec<&str> {
     }
     let structured_path_count = found.len();
     for part in line.split_whitespace() {
-        let punctuation = ['`', '\'', '"', '*', ',', '.', ';'];
-        let part = part.trim_start_matches(punctuation);
-        let path = part.trim_end_matches(punctuation);
+        let part = part.trim_start_matches(BARE_PATH_PUNCTUATION);
+        let path = part.trim_end_matches(BARE_PATH_PUNCTUATION);
         let suffix = &part[path.len()..];
         // A terminal elision would otherwise look like a concrete parent path.
-        if path.ends_with('/') && suffix.starts_with("...") && !suffix.starts_with("....") {
-            continue;
-        }
-        if !ROOT_MARKERS
-            .iter()
-            .any(|(prefix, _)| path.starts_with(prefix))
+        if path.ends_with('/')
+            && suffix.starts_with("...")
+            && !suffix.starts_with("....")
+            && path_without_suffix(path) == path
         {
             continue;
         }
-        // Punctuation or whitespace can change the bare slice of a structured elision.
-        if found[..structured_path_count].iter().any(|target| {
-            let source = target.as_bytes().as_ptr_range();
-            source.contains(&path.as_ptr()) && has_elision(path_without_suffix(target))
-        }) {
+        if !starts_with_root_marker(path) {
+            continue;
+        }
+        if found[..structured_path_count]
+            .iter()
+            .any(|target| structured_elision_at(target, path))
+        {
             continue;
         }
         found.push(path);

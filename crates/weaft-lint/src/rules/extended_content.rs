@@ -1993,12 +1993,19 @@ fn within(path: &str, root: &str) -> bool {
             .is_some_and(|suffix| suffix.starts_with('/'))
 }
 
+fn path_without_suffix(path: &str) -> &str {
+    path.split_once(['#', '?']).map_or(path, |(path, _)| path)
+}
+
+fn has_elision(path: &str) -> bool {
+    path.split('/').any(|segment| segment == "...")
+}
+
 fn concrete_path(path: &str) -> Option<String> {
-    let path = path.split_once('#').map_or(path, |(path, _)| path);
-    let path = path.split_once('?').map_or(path, |(path, _)| path);
+    let path = path_without_suffix(path);
     if path.is_empty()
         || path.starts_with(['/', '~', '#'])
-        || path.split('/').any(|segment| segment == "...")
+        || has_elision(path)
         || path.contains([':', '<', '>', '{', '}', '*', '$', '\\', '&'])
     {
         return None;
@@ -2051,6 +2058,7 @@ fn prose_paths(line: &str) -> Vec<&str> {
             found.push(target);
         }
     }
+    let structured_path_count = found.len();
     for part in line.split_whitespace() {
         let punctuation = ['`', '\'', '"', '*', ',', '.', ';'];
         let part = part.trim_start_matches(punctuation);
@@ -2066,13 +2074,10 @@ fn prose_paths(line: &str) -> Vec<&str> {
         {
             continue;
         }
-        // The code span already supplied the elision without its closing ticks and punctuation.
-        if spans.iter().any(|&(_, end, code)| {
-            code.ends_with("/...")
-                && line[end..].starts_with(['!', '?'])
-                && path
-                    .get(..code.len())
-                    .is_some_and(|prefix| std::ptr::eq(prefix, code))
+        // Punctuation or whitespace can change the bare slice of a structured elision.
+        if found[..structured_path_count].iter().any(|target| {
+            let source = target.as_bytes().as_ptr_range();
+            source.contains(&path.as_ptr()) && has_elision(path_without_suffix(target))
         }) {
             continue;
         }

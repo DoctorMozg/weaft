@@ -358,6 +358,65 @@ fn emitted_paths_with_nested_elision_segments_do_not_warn() {
 }
 
 #[test]
+fn structured_path_elisions_are_not_rechecked_as_bare_paths() {
+    let path = "plugins/inspect/skills/check/SKILL.md";
+    let expected = [
+        "Local artifact reference `<SKILL_DIR>/references/bare-missing.md` does not exist",
+        "Local artifact reference `<SKILL_DIR>/references/missing.md` does not exist",
+        "Local artifact reference `<PLUGIN_ROOT>/../outside.md` escapes its known root",
+    ];
+
+    for (prefix, args) in [
+        ("", &[][..]),
+        ("out/", &["--emitted", "claude-code", "out"][..]),
+    ] {
+        let tree = repo();
+        tree.file(
+            &format!("{prefix}plugins/inspect/.claude-plugin/plugin.json"),
+            r#"{"name":"inspect"}"#,
+        );
+        tree.file(
+            &format!("{prefix}plugins/inspect/shared/worker.md"),
+            "# Worker\n",
+        );
+        prompt(
+            &tree,
+            &format!("{prefix}{path}"),
+            "check",
+            "",
+            concat!(
+                "See (for example `<PLUGIN_ROOT>/parenthesized/...`) and <SKILL_DIR>/references/bare-missing.md;\n",
+                "Read \"`<SKILL_DIR>/quoted/...`\"?\n",
+                "Read `<SKILL_DIR>/with spaces/.../notes.md`.\n",
+                "Read the [example]( <PLUGIN_ROOT>/linked/...).\n",
+                "Read `<PLUGIN_ROOT>/shared/worker.md`.\n",
+                "Read the [missing notes](<SKILL_DIR>/references/missing.md).\n",
+                "Read `<PLUGIN_ROOT>/../outside.md`."
+            ),
+        );
+
+        let scan = lint(&tree, args, 0);
+        let actual = findings(&scan, "WLX006");
+        for message in expected {
+            assert!(
+                actual.iter().any(|item| {
+                    item["message"] == message
+                        && item["path"] == path
+                        && item["severity"] == "warning"
+                        && item["host"] == "claude-code"
+                }),
+                "missing diagnostic {message} for {args:?}\n{scan}"
+            );
+        }
+        assert_eq!(
+            actual.len(),
+            expected.len(),
+            "unexpected diagnostics for {args:?}\n{scan}"
+        );
+    }
+}
+
+#[test]
 fn emitted_punctuated_concrete_paths_still_warn() {
     let tree = repo();
     let path = "plugins/inspect/skills/check/SKILL.md";

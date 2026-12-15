@@ -6,6 +6,7 @@
 //! as the build driver does. The `.snap` files are the byte oracle: the v2 path must reproduce
 //! the v1 bytes they pin.
 
+use std::fs;
 use std::path::PathBuf;
 use weaft_core::compile::{self, RenderCtx};
 use weaft_core::ir::Artifact;
@@ -13,6 +14,7 @@ use weaft_core::params::{self, ParamValues};
 use weaft_core::parse;
 use weaft_core::pipeline::map::map_fields;
 use weaft_core::pipeline::resolve::{Scope, resolve};
+use weaft_hosts::capability::{AGENTS_MD, HostCapabilities};
 use weaft_hosts::kind::ArtifactKind;
 use weaft_targets::target_by_id;
 
@@ -46,13 +48,32 @@ fn find_artifact<'a>(
 /// Mirrors the build driver: resolve → render → `map_fields` → `frame_artifact` →
 /// `emit_artifact`.
 fn compile_artifact(target_id: &str, kind: ArtifactKind, name: &str) -> String {
-    let project = project();
+    compile_project_artifact(&project(), target_id, kind, name)
+}
+
+fn compile_project_artifact(
+    project: &weaft_core::ir::Project,
+    target_id: &str,
+    kind: ArtifactKind,
+    name: &str,
+) -> String {
     let target = target_by_id(target_id).expect("target exists");
     let host = target.capabilities();
-    let params = defaults(&project);
-
-    let artifact = find_artifact(&project, kind, name);
+    let artifact = find_artifact(project, kind, name);
     let resolved = resolve(artifact, host, Scope::Project);
+    let body = render_project_artifact(project, artifact, host);
+    let mapped = map_fields(&resolved, artifact, target.field_transforms());
+    let framed = target.frame_artifact(&resolved, mapped, &body);
+    let file = target.emit_artifact(&resolved, &artifact.frontmatter.name, framed);
+    String::from_utf8(file.contents).unwrap()
+}
+
+fn render_project_artifact(
+    project: &weaft_core::ir::Project,
+    artifact: &Artifact,
+    host: &HostCapabilities,
+) -> String {
+    let params = defaults(project);
     let ctx = RenderCtx {
         project: &project.info,
         host,
@@ -61,11 +82,7 @@ fn compile_artifact(target_id: &str, kind: ArtifactKind, name: &str) -> String {
         source_dir: &project.root,
         plugin: None,
     };
-    let body = compile::render(artifact, &ctx).unwrap();
-    let mapped = map_fields(&resolved, artifact, target.field_transforms());
-    let framed = target.frame_artifact(&resolved, mapped, &body);
-    let file = target.emit_artifact(&resolved, &artifact.frontmatter.name, framed);
-    String::from_utf8(file.contents).unwrap()
+    compile::render(artifact, &ctx).unwrap()
 }
 
 /// Render + emit a skill for a target and return the primary file's text.
@@ -81,6 +98,86 @@ fn agent_output(target_id: &str, agent_name: &str) -> String {
 /// Render + emit an instruction for a target and return the merged file's text.
 fn instruction_output(target_id: &str, instruction_name: &str) -> String {
     compile_artifact(target_id, ArtifactKind::Instruction, instruction_name)
+}
+
+fn newline_fixture(
+    body: &str,
+    includes: &[(&str, &str)],
+) -> (tempfile::TempDir, weaft_core::ir::Project) {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path();
+    fs::write(
+        root.join("weaft.yaml"),
+        "name: newline-fixture\nversion: 0.1.0\n",
+    )
+    .unwrap();
+    let skill = root.join("skills/newlines");
+    fs::create_dir_all(&skill).unwrap();
+    fs::write(
+        skill.join("SKILL.md"),
+        format!("---\nname: newlines\ndescription: Newline fixture.\n---\n{body}"),
+    )
+    .unwrap();
+    for (path, contents) in includes {
+        let file = root.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, contents).unwrap();
+    }
+
+    let project = parse::load_project(root).unwrap();
+    (scratch, project)
+}
+
+fn render_newline_fixture(body: &str, includes: &[(&str, &str)]) -> String {
+    let (_scratch, project) = newline_fixture(body, includes);
+    let skill = find_artifact(&project, ArtifactKind::Skill, "newlines");
+    render_project_artifact(&project, skill, &AGENTS_MD)
+}
+
+#[test]
+fn phase_include_preserves_trailing_newlines_inside_skill() {
+    let out = render_newline_fixture(
+        "Before\n{% include \"phases/step.md\" %}After",
+        &[(
+            "skills/newlines/phases/step.md",
+            "Phase {{ project.name }}\n\n",
+        )],
+    );
+    assert_eq!(out.as_bytes(), b"Before\nPhase newline-fixture\n\nAfter");
+}
+
+#[test]
+fn fragment_includes_preserve_authored_trailing_newlines_inside_skill() {
+    let out = render_newline_fixture(
+        "Before\n{% include \"fragments/spaced.md\" %}{% include \"fragments/inline.md\" %}After",
+        &[
+            ("fragments/spaced.md", "Shared {{ project.name }}\n\n"),
+            ("fragments/inline.md", "Inline "),
+        ],
+    );
+    assert_eq!(
+        out.as_bytes(),
+        b"Before\nShared newline-fixture\n\nInline After"
+    );
+}
+
+#[test]
+fn root_template_preserves_its_trailing_newline() {
+    let out = render_newline_fixture("Hello {{ project.name }}\n", &[]);
+    assert_eq!(out.as_bytes(), b"Hello newline-fixture\n");
+}
+
+#[test]
+fn explicit_trim_operators_remove_whitespace_and_final_newlines() {
+    let out = render_newline_fixture("{% if true -%}\n  Trimmed \n{%- endif -%}\n\n", &[]);
+    assert_eq!(out.as_bytes(), b"Trimmed");
+}
+
+#[test]
+fn agents_md_plain_markdown_emits_exactly_one_trailing_newline() {
+    let (_scratch, project) = newline_fixture("Hello {{ project.name }} \n\t\n\n", &[]);
+    let out = compile_project_artifact(&project, "agents-md", ArtifactKind::Skill, "newlines");
+    assert_eq!(out.as_bytes(), b"Hello newline-fixture\n");
 }
 
 #[test]

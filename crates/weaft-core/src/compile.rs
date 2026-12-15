@@ -185,16 +185,10 @@ fn register_fragment_file(
     // Project-root-relative, forward-slash name (e.g. "fragments/footer.md.j2"). The
     // prefix always strips since file_path is under project_root/fragments.
     let name = relative_display(project_root, file_path);
-    let mut body = std::fs::read_to_string(file_path).map_err(|source| WeftError::Read {
+    let body = std::fs::read_to_string(file_path).map_err(|source| WeftError::Read {
         path: file_path.to_path_buf(),
         source,
     })?;
-    // minijinja strips one trailing newline from every template at lex time. A fragment is
-    // prose included into a larger document, so its final newline is content — double it so
-    // the strip leaves the file's own trailing newline intact.
-    if body.ends_with('\n') {
-        body.push('\n');
-    }
     env.add_template_owned(name.clone(), body)
         .map_err(|source| WeftError::Render {
             artifact: name,
@@ -247,6 +241,7 @@ fn environment(
 ) -> Result<Environment<'static>, WeftError> {
     let mut env = Environment::new();
     env.set_undefined_behavior(UndefinedBehavior::Strict);
+    env.set_keep_trailing_newline(true);
     set_template_loader(&mut env, loader_root, project_root, enforce_containment);
     // A parse error here is a weaft bug, not user input — fail loudly at first render.
     env.add_template("weaft/ask.j2", ASK_J2)

@@ -459,6 +459,7 @@ fn encoded_agent_prompts_and_sourcemap_match_across_line_endings() {
     let root = scratch.path();
     let plugin = root.join("plugins/reviewer");
     fs::create_dir_all(plugin.join("agents")).unwrap();
+    fs::create_dir_all(plugin.join("phases")).unwrap();
     fs::write(
         root.join("weaft.yaml"),
         "name: newline-fixture\nversion: 0.1.0\nplugins_dir: plugins\ntargets:\n  supported: [codex, opencode]\n",
@@ -471,13 +472,14 @@ fn encoded_agent_prompts_and_sourcemap_match_across_line_endings() {
     .unwrap();
 
     let build = |ending: &str, output_name: &str| {
-        fs::write(
-            plugin.join("agents/review.md"),
-            format!(
-                "---\nname: review\ndescription: Review changes.\n---\nReview changes.{ending}"
-            ),
-        )
-        .unwrap();
+        fs::write(plugin.join("phases/check.md"), format!("Phase{ending}")).unwrap();
+        let source = concat!(
+            "---\nname: review\ndescription: Review changes.\n---\n",
+            "Review changes.\n",
+            "{% set phase %}{% include 'phases/check.md' %}{% endset %}",
+            "Captured: {{ phase | length }}",
+        );
+        fs::write(plugin.join("agents/review.md"), format!("{source}{ending}")).unwrap();
         let out = root.join(output_name);
         weaft()
             .args(["build", "--sourcemap", "--manifest-path"])
@@ -494,13 +496,15 @@ fn encoded_agent_prompts_and_sourcemap_match_across_line_endings() {
     let codex_path = "codex/.codex/agents/review.toml";
     let codex_lf = fs::read_to_string(lf.join(codex_path)).unwrap();
     let codex_crlf = fs::read_to_string(crlf.join(codex_path)).unwrap();
-    assert!(codex_lf.contains("developer_instructions = \"\"\"\nReview changes.\n\"\"\""));
+    assert!(
+        codex_lf.contains("developer_instructions = \"\"\"\nReview changes.\nCaptured: 6\n\"\"\"")
+    );
     assert_eq!(codex_crlf, codex_lf);
 
     let opencode_path = "opencode/plugins/reviewer/index.ts";
     let opencode_lf = fs::read_to_string(lf.join(opencode_path)).unwrap();
     let opencode_crlf = fs::read_to_string(crlf.join(opencode_path)).unwrap();
-    assert!(opencode_lf.contains(r#"system: "Review changes.\n""#));
+    assert!(opencode_lf.contains(r#"system: "Review changes.\nCaptured: 6\n""#));
     assert_eq!(opencode_crlf, opencode_lf);
 
     let read_map = |out| {
@@ -574,12 +578,12 @@ fn codex_merged_sections_with_newlines_pass_at_cap() {
 
 #[test]
 fn codex_frontmatter_blank_line_keeps_lf_and_crlf_at_cap() {
-    let scratch = tempfile::tempdir().unwrap();
-    let root = scratch.path();
-    std::fs::create_dir(root.join("instructions")).unwrap();
     let body = "x".repeat(32_767);
     let expected = format!("{body}\n");
     for ending in ["\n", "\r\n"] {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        std::fs::create_dir(root.join("instructions")).unwrap();
         let source = [
             "---",
             "name: boundary",

@@ -2082,7 +2082,8 @@ fn quoted_rooted_paths(code: &str) -> impl Iterator<Item = (&str, &str)> {
         chars.next();
         chars.next_back();
         let path = chars.as_str();
-        starts_with_root_marker(path).then_some((quoted, path))
+        // The quote scan can stop at an escaped delimiter, so keep the bare check in that case.
+        (starts_with_root_marker(path) && !path.contains('\\')).then_some((quoted, path))
     })
 }
 

@@ -442,6 +442,18 @@ fn adjacent_text_keeps_quoted_fragments_eligible_for_path_warnings() {
 }
 
 #[test]
+fn escaped_quotes_leave_concrete_path_warnings_eligible() {
+    assert_native_and_emitted_references(
+        concat!(
+            r#"Run `cat "<PLUGIN_ROOT>/../outside folder/...\" backup"`."#,
+            "\n",
+            r#"Run `cat "<PLUGIN_ROOT>/../quiet folder/..."`."#,
+        ),
+        &["Local artifact reference `<PLUGIN_ROOT>/../outside` escapes its known root"],
+    );
+}
+
+#[test]
 fn command_arguments_with_relative_elisions_preserve_root_escape_warnings() {
     assert_native_and_emitted_references(
         concat!(

@@ -2045,16 +2045,21 @@ fn structured_elision_at(target: &str, candidate: &str) -> bool {
     }
     let offset = candidate.as_ptr().addr() - source.start.addr();
     let path = path_without_suffix(&target[offset..]);
-    // An inline code span can contain two explicit references, even if either path contains spaces.
-    let end = path
-        .char_indices()
-        .find(|&(offset, character)| {
-            !character.is_whitespace()
-                && path[..offset].ends_with(char::is_whitespace)
-                && starts_with_root_marker(path[offset..].trim_start_matches(BARE_PATH_PUNCTUATION))
-        })
-        .map_or(path.len(), |(offset, _)| offset);
-    has_elision(path[..end].trim_end())
+    let Some(relative) = ROOT_MARKERS
+        .iter()
+        .find_map(|(prefix, _)| path.strip_prefix(prefix))
+    else {
+        return false;
+    };
+    // A second root marker belongs to another reference, even inside punctuation.
+    let next_reference = ROOT_MARKERS
+        .iter()
+        .filter_map(|(prefix, _)| relative.find(prefix))
+        .min();
+    let relative = next_reference.map_or(relative, |end| {
+        relative[..end].trim_end_matches(|ch: char| ch.is_whitespace() || matches!(ch, '(' | '['))
+    });
+    has_elision(relative)
 }
 
 fn prose_paths(line: &str) -> Vec<&str> {
@@ -2066,6 +2071,7 @@ fn prose_paths(line: &str) -> Vec<&str> {
             found.push(code);
         }
     }
+    let link_paths_start = found.len();
     let quotations = quote_spans(line);
     for (index, _) in line.match_indices("](") {
         if quotations.iter().any(|quote| quote.contains(&index))
@@ -2081,7 +2087,7 @@ fn prose_paths(line: &str) -> Vec<&str> {
             found.push(target);
         }
     }
-    let structured_path_count = found.len();
+    let link_paths_end = found.len();
     for part in line.split_whitespace() {
         let part = part.trim_start_matches(BARE_PATH_PUNCTUATION);
         let path = part.trim_end_matches(BARE_PATH_PUNCTUATION);
@@ -2097,8 +2103,10 @@ fn prose_paths(line: &str) -> Vec<&str> {
         if !starts_with_root_marker(path) {
             continue;
         }
-        if found[..structured_path_count]
+        if spans
             .iter()
+            .map(|&(_, _, code)| code)
+            .chain(found[link_paths_start..link_paths_end].iter().copied())
             .any(|target| structured_elision_at(target, path))
         {
             continue;

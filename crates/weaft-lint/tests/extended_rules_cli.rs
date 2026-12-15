@@ -357,21 +357,8 @@ fn emitted_paths_with_nested_elision_segments_do_not_warn() {
     assert_eq!(actual.len(), expected.len(), "{scan}");
 }
 
-#[test]
-fn structured_path_elisions_are_not_rechecked_as_bare_paths() {
+fn assert_native_and_emitted_references(body: &str, expected: &[&str]) {
     let path = "plugins/inspect/skills/check/SKILL.md";
-    let expected = [
-        "Local artifact reference `<SKILL_DIR>/references/bare-missing.md` does not exist",
-        "Local artifact reference `<SKILL_DIR>/references/missing.md` does not exist",
-        "Local artifact reference `<PLUGIN_ROOT>/../outside.md` escapes its known root",
-        "Local artifact reference `<SKILL_DIR>/references/after-elision.md` does not exist",
-        "Local artifact reference `<SKILL_DIR>/../after-elision.md` escapes its known root",
-        "Local artifact reference `<SKILL_DIR>/references/before-elision.md` does not exist",
-        "Local artifact reference `<PLUGIN_ROOT>/../before-elision.md` escapes its known root",
-        "Local artifact reference `<PLUGIN_ROOT>/query.md?sample=/` does not exist",
-        "Local artifact reference `<PLUGIN_ROOT>/%2E%2E/anchor.md#sample=/` escapes its known root",
-    ];
-
     for (prefix, args) in [
         ("", &[][..]),
         ("out/", &["--emitted", "claude-code", "out"][..]),
@@ -385,31 +372,11 @@ fn structured_path_elisions_are_not_rechecked_as_bare_paths() {
             &format!("{prefix}plugins/inspect/shared/worker.md"),
             "# Worker\n",
         );
-        prompt(
-            &tree,
-            &format!("{prefix}{path}"),
-            "check",
-            "",
-            concat!(
-                "See (for example `<PLUGIN_ROOT>/parenthesized/...`) and <SKILL_DIR>/references/bare-missing.md;\n",
-                "Read \"`<SKILL_DIR>/quoted/...`\"?\n",
-                "Read `<SKILL_DIR>/with spaces/.../notes.md`.\n",
-                "Read the [example]( <PLUGIN_ROOT>/linked/...).\n",
-                "Read `<PLUGIN_ROOT>/shared/worker.md`.\n",
-                "Read the [missing notes](<SKILL_DIR>/references/missing.md).\n",
-                "Read `<PLUGIN_ROOT>/../outside.md`.\n",
-                "Compare `<SKILL_DIR>/with spaces/... <SKILL_DIR>/references/after-elision.md`\n",
-                "Compare `<SKILL_DIR>/examples/.../worker.md <SKILL_DIR>/../after-elision.md`\n",
-                "Compare `<SKILL_DIR>/references/before-elision.md <SKILL_DIR>/other spaces/.../worker.md`\n",
-                "Compare `<PLUGIN_ROOT>/../before-elision.md <SKILL_DIR>/examples/.../worker.md`\n",
-                "Open <PLUGIN_ROOT>/query.md?sample=/...\n",
-                "Open <PLUGIN_ROOT>/%2E%2E/anchor.md#sample=/..."
-            ),
-        );
+        prompt(&tree, &format!("{prefix}{path}"), "check", "", body);
 
         let scan = lint(&tree, args, 0);
         let actual = findings(&scan, "WLX006");
-        for message in expected {
+        for &message in expected {
             assert!(
                 actual.iter().any(|item| {
                     item["message"] == message
@@ -426,6 +393,55 @@ fn structured_path_elisions_are_not_rechecked_as_bare_paths() {
             "unexpected diagnostics for {args:?}\n{scan}"
         );
     }
+}
+
+#[test]
+fn structured_path_elisions_are_not_rechecked_as_bare_paths() {
+    assert_native_and_emitted_references(
+        concat!(
+            "See (for example `<PLUGIN_ROOT>/parenthesized/...`) and <SKILL_DIR>/references/bare-missing.md;\n",
+            "Read \"`<SKILL_DIR>/quoted/...`\"?\n",
+            "Read `<SKILL_DIR>/with spaces/.../notes.md`.\n",
+            "Read the [example]( <PLUGIN_ROOT>/linked/...).\n",
+            "Read `<PLUGIN_ROOT>/shared/worker.md`.\n",
+            "Read the [missing notes](<SKILL_DIR>/references/missing.md).\n",
+            "Read `<PLUGIN_ROOT>/../outside.md`.\n",
+            "Run `cat <PLUGIN_ROOT>/unshipped/...`!\n",
+            "Run `cat <PLUGIN_ROOT>/shared/missing-command.md`\n",
+            "Open <PLUGIN_ROOT>/query.md?sample=/...\n",
+            "Open <PLUGIN_ROOT>/%2E%2E/anchor.md#sample=/..."
+        ),
+        &[
+            "Local artifact reference `<SKILL_DIR>/references/bare-missing.md` does not exist",
+            "Local artifact reference `<SKILL_DIR>/references/missing.md` does not exist",
+            "Local artifact reference `<PLUGIN_ROOT>/../outside.md` escapes its known root",
+            "Local artifact reference `<PLUGIN_ROOT>/shared/missing-command.md` does not exist",
+            "Local artifact reference `<PLUGIN_ROOT>/query.md?sample=/` does not exist",
+            "Local artifact reference `<PLUGIN_ROOT>/%2E%2E/anchor.md#sample=/` escapes its known root",
+        ],
+    );
+}
+
+#[test]
+fn elisions_in_a_code_span_preserve_neighboring_concrete_references() {
+    assert_native_and_emitted_references(
+        concat!(
+            "Compare `<SKILL_DIR>/with spaces/... <SKILL_DIR>/references/after-elision.md`\n",
+            "Compare `<SKILL_DIR>/examples/.../worker.md <SKILL_DIR>/../after-elision.md`\n",
+            "Compare `<SKILL_DIR>/references/before-elision.md <SKILL_DIR>/other spaces/.../worker.md`\n",
+            "Compare `<PLUGIN_ROOT>/../before-elision.md <SKILL_DIR>/examples/.../worker.md`\n",
+            "Compare `<PLUGIN_ROOT>/parent-before.md (<SKILL_DIR>/references/.../notes.md)`.\n",
+            "Compare `<PLUGIN_ROOT>/../parent-before.md (<SKILL_DIR>/references/.../notes.md)`."
+        ),
+        &[
+            "Local artifact reference `<SKILL_DIR>/references/after-elision.md` does not exist",
+            "Local artifact reference `<SKILL_DIR>/../after-elision.md` escapes its known root",
+            "Local artifact reference `<SKILL_DIR>/references/before-elision.md` does not exist",
+            "Local artifact reference `<PLUGIN_ROOT>/../before-elision.md` escapes its known root",
+            "Local artifact reference `<PLUGIN_ROOT>/parent-before.md` does not exist",
+            "Local artifact reference `<PLUGIN_ROOT>/../parent-before.md` escapes its known root",
+        ],
+    );
 }
 
 #[test]

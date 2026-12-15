@@ -3,8 +3,7 @@
 //!
 //! These helpers drive the generic v2 pipeline directly — find the kind-tagged
 //! artifact, then `resolve → render → map_fields → frame_artifact → emit_artifact` — exactly
-//! as the build driver does. The `.snap` files are the byte oracle: the v2 path must reproduce
-//! the v1 bytes they pin.
+//! as the build driver does. The `.snap` files pin the current rendered output byte for byte.
 
 use std::fs;
 use std::path::PathBuf;
@@ -159,6 +158,29 @@ fn fragment_includes_preserve_authored_trailing_newlines_inside_skill() {
         out.as_bytes(),
         b"Before\nShared newline-fixture\n\nInline After"
     );
+}
+
+#[test]
+fn captured_template_newlines_match_across_line_endings() {
+    let body = concat!(
+        "{% set phase %}{% include \"phases/step.md\" %}{% endset %}",
+        "{% set fragment %}{% include \"fragments/step.md\" %}{% endset %}",
+        "{% set root %}Root\n{% endset %}",
+        "{{ phase | length }},{{ fragment | length }},{{ root | length }}\n",
+    );
+    for ending in ["\n", "\r\n"] {
+        let body = body.replace('\n', ending);
+        let phase = format!("Phase{ending}");
+        let fragment = format!("Fragment{ending}");
+        let out = render_newline_fixture(
+            &body,
+            &[
+                ("skills/newlines/phases/step.md", &phase),
+                ("fragments/step.md", &fragment),
+            ],
+        );
+        assert_eq!(out, "6,9,5\n", "line ending: {ending:?}");
+    }
 }
 
 #[test]

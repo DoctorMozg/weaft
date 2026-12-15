@@ -17,6 +17,7 @@ use crate::ir::{Agent, Artifact, ProjectInfo, Skill, Unit};
 use crate::params::ParamValues;
 use minijinja::{Environment, ErrorKind, UndefinedBehavior, context, path_loader};
 use serde::Serialize;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -122,7 +123,11 @@ fn set_template_loader(
     enforce_containment: bool,
 ) {
     if !enforce_containment {
-        env.set_loader(path_loader(loader_root));
+        let load = path_loader(loader_root);
+        env.set_loader(move |name| {
+            let source = load(name)?;
+            Ok(source.map(|body| normalize_template_newlines(body.into()).into_owned()))
+        });
         return;
     }
     let loader_root_buf = loader_root.to_path_buf();
@@ -169,12 +174,21 @@ fn set_template_loader(
             ));
         }
         match std::fs::read_to_string(canonical_candidate) {
-            Ok(body) => Ok(Some(body)),
+            Ok(body) => Ok(Some(normalize_template_newlines(body.into()).into_owned())),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(err) => Err(minijinja::Error::new(ErrorKind::InvalidOperation, "could not read template")
                 .with_source(err)),
         }
     });
+}
+
+// Captures and filters observe line endings before host serializers see the rendered body.
+fn normalize_template_newlines(source: Cow<'_, str>) -> Cow<'_, str> {
+    if source.contains("\r\n") {
+        Cow::Owned(source.replace("\r\n", "\n"))
+    } else {
+        source
+    }
 }
 
 fn register_fragment_file(
@@ -189,11 +203,14 @@ fn register_fragment_file(
         path: file_path.to_path_buf(),
         source,
     })?;
-    env.add_template_owned(name.clone(), body)
-        .map_err(|source| WeftError::Render {
-            artifact: name,
-            source: Box::new(source),
-        })
+    env.add_template_owned(
+        name.clone(),
+        normalize_template_newlines(body.into()).into_owned(),
+    )
+    .map_err(|source| WeftError::Render {
+        artifact: name,
+        source: Box::new(source),
+    })
 }
 
 fn register_fragments(
@@ -256,8 +273,9 @@ fn render_body(
     body: &str,
     ctx: minijinja::Value,
 ) -> Result<String, WeftError> {
+    let body = normalize_template_newlines(body.into());
     let tmpl = env
-        .template_from_str(body)
+        .template_from_str(&body)
         .map_err(|source| WeftError::Render {
             artifact: label.to_string(),
             source: Box::new(source),
@@ -273,9 +291,7 @@ fn render_body(
 /// artifact being rendered (`host.kind.disposition`, `host.kind.format`), and a
 /// `host.supports.<kind>` map answering whether the host can represent each kind.
 ///
-/// Authored here rather than in `capability.rs`: it is a render-context projection, and the v1
-/// `{{ host.* }}` contract (the flattened host fields) is preserved exactly so existing
-/// templates and snapshots keep rendering byte-identically.
+/// The flattened host fields preserve the v1 template interface.
 #[derive(Serialize)]
 struct HostView<'a> {
     #[serde(flatten)]
@@ -443,17 +459,8 @@ fn render_instruction(artifact: &Artifact, ctx: &RenderCtx<'_>) -> Result<String
     render_body(&env, &artifact.frontmatter.name, &artifact.body, context)
 }
 
-/// Render any artifact's body, dispatching on its kind to the kind-scoped context.
-///
-/// The generic pipeline driver renders every artifact regardless of kind, so this is the
-/// single entry the driver calls. `Skill` and `Subagent` delegate to `render_skill` /
-/// `render_agent` (reconstructing the v1 [`Skill`] / [`Agent`] view via the lossless
-/// `to_skill_meta` / `to_agent_meta` round-trip) so their rendered bodies stay byte-identical
-/// to v1 — the contract that keeps the snapshots valid. `Instruction` is also a file-backed
-/// prose kind: its body is rendered via `render_instruction` and merged into a shared file
-/// (`AGENTS.md` / `CLAUDE.md`). The remaining kinds are singleton config whose payload lives
-/// entirely in frontmatter (an empty Jinja body), so rendering yields the empty string without
-/// invoking the template engine.
+/// Render file-backed prose with its kind-scoped context, preserving authored trailing newlines as
+/// LF unless the template trims them. Config-only kinds have no body.
 pub fn render(artifact: &Artifact, ctx: &RenderCtx<'_>) -> Result<String, WeftError> {
     match artifact.kind {
         ArtifactKind::Skill => {

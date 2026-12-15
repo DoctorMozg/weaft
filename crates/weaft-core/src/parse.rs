@@ -542,8 +542,14 @@ fn split_frontmatter<'a>(path: &Path, src: &'a str) -> Result<(&'a str, String),
     })?;
 
     let fm = &rest[..close.start];
-    let body = rest[close.end..].trim_start_matches('\n').to_string();
-    Ok((fm, body))
+    let mut body = &rest[close.end..];
+    while let Some(after_blank) = body
+        .strip_prefix('\n')
+        .or_else(|| body.strip_prefix("\r\n"))
+    {
+        body = after_blank;
+    }
+    Ok((fm, body.to_string()))
 }
 
 struct Fence {

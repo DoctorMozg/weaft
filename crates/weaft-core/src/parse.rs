@@ -576,6 +576,7 @@ fn find_closing_fence(s: &str) -> Option<Fence> {
 pub(crate) mod template_tags {
     use minijinja::Environment;
     use std::borrow::Cow;
+    use std::collections::BTreeMap;
     use std::ops::Range;
 
     pub(crate) const INCLUDE_GUARD: &str = "__weaft_include_guard";
@@ -702,6 +703,7 @@ pub(crate) mod template_tags {
         source: &'a str,
         cursor: usize,
         recover_inventory: bool,
+        recovery: Option<RecoveryIndex>,
     }
 
     impl<'a> Blocks<'a> {
@@ -710,6 +712,7 @@ pub(crate) mod template_tags {
                 source,
                 cursor: 0,
                 recover_inventory: false,
+                recovery: None,
             }
         }
 
@@ -733,14 +736,20 @@ pub(crate) mod template_tags {
                     self.cursor += 1 + comment.find("#}")? + 2;
                 } else if tail.starts_with('%') || tail.starts_with('{') {
                     let variable = tail.starts_with('{');
-                    let body = start + 2 + usize::from(tail[1..].starts_with(['-', '+']));
-                    let mut framing = tag_end(self.source, body, variable);
+                    let body = tag_body(self.source, start);
+                    let mut framing = match &self.recovery {
+                        Some(index) => index.tag_end(start),
+                        None => tag_end(self.source, body, variable),
+                    };
                     if self.recover_inventory && !matches!(framing, Some(TagEnd::Closed(..))) {
                         let limit = match framing {
                             Some(TagEnd::Resume(at)) => at,
                             _ => self.source.len(),
                         };
-                        if let Some(at) = inventory_recovery(self.source, body, limit) {
+                        let index = self
+                            .recovery
+                            .get_or_insert_with(|| RecoveryIndex::new(self.source));
+                        if let Some(at) = index.resume(body, limit) {
                             framing = Some(TagEnd::Resume(at));
                         }
                     }
@@ -770,22 +779,31 @@ pub(crate) mod template_tags {
         statement.trim_matches(|ch: char| ch.is_ascii_whitespace()) == "raw"
     }
 
+    fn tag_body(source: &str, start: usize) -> usize {
+        let after = start + 2;
+        after + usize::from(source[after..].starts_with(['-', '+']))
+    }
+
     fn raw_end(source: &str, from: usize) -> Option<usize> {
         for (offset, _) in source[from..].match_indices("{%") {
-            let tail = &source[from + offset + 2..];
-            let tail = tail.strip_prefix(['-', '+']).unwrap_or(tail);
-            let tail = tail.trim_start_matches(|ch: char| ch.is_ascii_whitespace());
-            if let Some(rest) = tail.strip_prefix("endraw") {
-                let rest = rest.trim_start_matches(|ch: char| ch.is_ascii_whitespace());
-                let rest = rest.strip_prefix(['-', '+']).unwrap_or(rest);
-                if let Some(after) = rest.strip_prefix("%}") {
-                    return Some(source.len() - after.len());
-                }
+            if let Some(after) = raw_closer(&source[from + offset + 2..]) {
+                return Some(source.len() - after.len());
             }
         }
         None
     }
 
+    fn raw_closer(tail: &str) -> Option<&str> {
+        let tail = tail.strip_prefix(['-', '+']).unwrap_or(tail);
+        let tail = tail.trim_start_matches(|ch: char| ch.is_ascii_whitespace());
+        let rest = tail.strip_prefix("endraw")?;
+        let rest = rest.trim_start_matches(|ch: char| ch.is_ascii_whitespace());
+        rest.strip_prefix(['-', '+'])
+            .unwrap_or(rest)
+            .strip_prefix("%}")
+    }
+
+    #[derive(Clone, Copy)]
     enum TagEnd {
         Closed(usize, usize),
         Resume(usize),
@@ -827,87 +845,314 @@ pub(crate) mod template_tags {
         None
     }
 
-    fn inventory_recovery(source: &str, mut cursor: usize, limit: usize) -> Option<usize> {
-        // Search for crossing regions only after the enclosing tag fails to close.
-        let bytes = source.as_bytes();
-        while cursor < limit {
-            let offset = bytes[cursor..limit]
-                .iter()
-                .position(|&ch| matches!(ch, b'\'' | b'"'))?;
-            let start = cursor + offset;
-            let end = quoted_end(bytes, start)?;
-            if end > limit {
-                return None;
-            }
-            match crossing_region(source, start + 1, end - 1, limit) {
-                Some(QuoteRecovery::Resume(opener)) => return Some(opener),
-                Some(QuoteRecovery::KeepPrimary) => return None,
-                None => cursor = end,
-            }
-        }
-        None
+    struct RecoveryIndex {
+        quotes: Vec<(usize, Option<usize>)>,
+        tags: Vec<(usize, Option<TagEnd>)>,
+        newlines: Vec<usize>,
+        regions: Vec<FramedRegion>,
+        paths: RegionPaths,
     }
 
-    enum QuoteRecovery {
-        Resume(usize),
-        KeepPrimary,
-    }
-
-    fn crossing_region(
-        source: &str,
-        mut cursor: usize,
-        quote_end: usize,
-        primary_resume: usize,
-    ) -> Option<QuoteRecovery> {
-        while let Some(offset) = source[cursor..quote_end].find('{') {
-            let start = cursor + offset;
-            cursor = start + 1;
-            if let Some(region) = framed_region(source, start) {
-                if region.end <= quote_end {
-                    cursor = region.end;
-                } else {
-                    if closer_has_owner(source, primary_resume, quote_end, region) {
-                        return Some(QuoteRecovery::KeepPrimary);
+    impl RecoveryIndex {
+        fn new(source: &str) -> Self {
+            let LexicalFrames {
+                quotes,
+                tag_openers,
+                newlines,
+                mut regions,
+                raw_closers,
+                mut sites,
+            } = LexicalFrames::new(source);
+            resolve_tag_ends(&mut sites);
+            let tags = tag_openers
+                .into_iter()
+                .map(|(start, variable)| {
+                    let body = tag_body(source, start);
+                    let site = sites.partition_point(|site| site.offset >= body) - 1;
+                    let framing = sites[site].tags[usize::from(variable)];
+                    if let Some(TagEnd::Closed(end, after)) = framing {
+                        regions.extend(tag_region(
+                            &source[body..end],
+                            variable,
+                            start..after,
+                            &raw_closers,
+                        ));
                     }
-                    // Restart at the region, leaving earlier quoted examples literal.
-                    return Some(QuoteRecovery::Resume(start));
-                }
+                    (start, framing)
+                })
+                .collect();
+            regions.sort_unstable_by_key(|region| region.start);
+            let paths = RegionPaths::new(&regions);
+            Self {
+                quotes,
+                tags,
+                newlines,
+                regions,
+                paths,
             }
         }
-        None
-    }
 
-    fn closer_has_owner(
-        source: &str,
-        mut cursor: usize,
-        quote_end: usize,
-        candidate: FramedRegion,
-    ) -> bool {
-        let mut framed_before = false;
-        while cursor < candidate.end {
-            let Some(offset) = source[cursor..candidate.end].find('{') else {
-                break;
-            };
-            let start = cursor + offset;
-            cursor = match framed_region(source, start) {
-                Some(region) if region.end >= candidate.end => {
-                    // An inline opener in the recovered body can itself be an example.
-                    return region == candidate
-                        || framed_before
-                        || source[quote_end + 1..start].contains('\n');
-                },
-                Some(region) => {
-                    framed_before = true;
-                    region.end
-                },
-                None => start + 1,
-            };
+        fn tag_end(&self, start: usize) -> Option<TagEnd> {
+            let index = self
+                .tags
+                .binary_search_by_key(&start, |&(opener, _)| opener)
+                .ok()?;
+            self.tags[index].1
         }
-        false
+
+        fn resume(&self, from: usize, limit: usize) -> Option<usize> {
+            let mut quote = self.quotes.partition_point(|&(start, _)| start < from);
+            let primary_region = self.regions.partition_point(|region| region.start < limit);
+            while let Some(&(start, end)) =
+                self.quotes.get(quote).filter(|&&(start, _)| start < limit)
+            {
+                let end = end.filter(|&end| end <= limit)?;
+                let quote_end = end - 1;
+                let mut index = self.regions.partition_point(|region| region.start <= start);
+                while let Some(region) = self
+                    .regions
+                    .get(index)
+                    .filter(|region| region.start < quote_end)
+                {
+                    if region.end > quote_end {
+                        // A protected closer only rules out recovery within this quote.
+                        if !self.closer_has_owner(primary_region, quote_end, region) {
+                            return Some(region.start);
+                        }
+                        break;
+                    }
+                    index = self.paths.next[index];
+                }
+                quote += 1 + self.quotes[quote + 1..].partition_point(|&(start, _)| start < end);
+            }
+            None
+        }
+
+        fn closer_has_owner(
+            &self,
+            first: usize,
+            quote_end: usize,
+            candidate: &FramedRegion,
+        ) -> bool {
+            let Some(owner) = self
+                .paths
+                .first_reaching(&self.regions, first, candidate.end)
+            else {
+                return false;
+            };
+            let region = &self.regions[owner];
+            if region.start >= candidate.end {
+                return false;
+            }
+            let newline = self.newlines.partition_point(|&offset| offset <= quote_end);
+            (region.end == candidate.end && region.kind == candidate.kind)
+                || owner != first
+                || self
+                    .newlines
+                    .get(newline)
+                    .is_some_and(|&offset| offset < region.start)
+        }
     }
 
-    #[derive(Clone, Copy, PartialEq, Eq)]
+    #[derive(Default)]
+    struct LexicalFrames {
+        quotes: Vec<(usize, Option<usize>)>,
+        tag_openers: Vec<(usize, bool)>,
+        newlines: Vec<usize>,
+        regions: Vec<FramedRegion>,
+        raw_closers: Vec<(usize, usize)>,
+        sites: Vec<FrameSite>,
+    }
+
+    impl LexicalFrames {
+        fn new(source: &str) -> Self {
+            let bytes = source.as_bytes();
+            let mut index = Self::default();
+            index.sites.push(FrameSite {
+                offset: bytes.len(),
+                ..FrameSite::default()
+            });
+            let mut next_quote = [None; 2];
+            let mut comment_closers = [None; 2];
+            for (offset, &byte) in bytes.iter().enumerate().rev() {
+                let mut parent = index.sites.len() - 1;
+                let mut site = FrameSite {
+                    offset,
+                    ..FrameSite::default()
+                };
+                site.depth = match bytes[offset..] {
+                    [b'{', ..] => {
+                        if index.record_opener(source, offset, comment_closers) {
+                            parent = 0;
+                            site.resume = Some(offset);
+                            0
+                        } else {
+                            1
+                        }
+                    },
+                    [b'#', b'}', ..] => {
+                        comment_closers = [Some(offset + 2), comment_closers[0]];
+                        continue;
+                    },
+                    [b'\n', ..] => {
+                        index.newlines.push(offset);
+                        continue;
+                    },
+                    [b'\'' | b'"', ..] => {
+                        if let Some(end) = index.record_quote(bytes, offset, &mut next_quote) {
+                            parent = index.sites.partition_point(|site| site.offset >= end) - 1;
+                        } else {
+                            parent = 0;
+                            site.resume = Some(offset + 1);
+                        }
+                        0
+                    },
+                    [b'(' | b'[', ..] => 1,
+                    [b')' | b']' | b'}', ..] => -1,
+                    _ => 0,
+                };
+                let close = offset + usize::from(matches!(byte, b'-' | b'+'));
+                site.closer = match bytes[close..] {
+                    [b'%', b'}', ..] => Some((0, TagEnd::Closed(offset, close + 2))),
+                    [b'}', b'}', ..] => Some((1, TagEnd::Closed(offset, close + 2))),
+                    _ => None,
+                };
+                index.record_site(parent, site);
+            }
+            index.quotes.reverse();
+            index.tag_openers.reverse();
+            index.newlines.reverse();
+            index.raw_closers.reverse();
+            index
+        }
+
+        fn record_site(&mut self, parent: usize, mut site: FrameSite) {
+            let node = self.sites.len();
+            if site.depth == 0
+                && site.closer.is_none()
+                && site.resume.is_none()
+                && parent == node - 1
+            {
+                return;
+            }
+            site.depth += self.sites[parent].depth;
+            site.sibling = self.sites[parent].child.replace(node);
+            self.sites.push(site);
+        }
+
+        fn record_opener(
+            &mut self,
+            source: &str,
+            offset: usize,
+            comment_closers: [Option<usize>; 2],
+        ) -> bool {
+            match source.as_bytes().get(offset + 1) {
+                Some(b'%') => {
+                    self.tag_openers.push((offset, false));
+                    if let Some(after) = raw_closer(&source[offset + 2..]) {
+                        self.raw_closers.push((offset, source.len() - after.len()));
+                    }
+                    return true;
+                },
+                Some(b'{') => self.tag_openers.push((offset, true)),
+                Some(b'#') => {
+                    // In `{#}`, the opener's own hash cannot close the comment.
+                    if let Some(end) = comment_closers
+                        .into_iter()
+                        .flatten()
+                        .find(|&end| end >= offset + 4)
+                    {
+                        self.regions.push(FramedRegion {
+                            start: offset,
+                            end,
+                            kind: RegionKind::Comment,
+                        });
+                    }
+                },
+                _ => {},
+            }
+            false
+        }
+
+        fn record_quote(
+            &mut self,
+            bytes: &[u8],
+            offset: usize,
+            next_quote: &mut [Option<usize>; 2],
+        ) -> Option<usize> {
+            let delimiter = usize::from(bytes[offset] == b'"');
+            let end = next_quote[delimiter];
+            self.quotes.push((offset, end));
+            let escapes = bytes[..offset]
+                .iter()
+                .rev()
+                .take_while(|&&ch| ch == b'\\')
+                .count();
+            if escapes % 2 == 0 {
+                next_quote[delimiter] = Some(offset + 1);
+            }
+            end
+        }
+    }
+
+    #[derive(Default)]
+    struct FrameSite {
+        offset: usize,
+        depth: isize,
+        child: Option<usize>,
+        sibling: Option<usize>,
+        resume: Option<usize>,
+        closer: Option<(usize, TagEnd)>,
+        tags: [Option<TagEnd>; 2],
+    }
+
+    enum Visit {
+        Enter,
+        Leave(Option<TagEnd>),
+    }
+
+    fn resolve_tag_ends(sites: &mut [FrameSite]) {
+        // Lexical advances point toward EOF or an interruption. Along that path,
+        // equal remaining depth identifies the closest delimiter at the starting depth.
+        let mut nearest = [BTreeMap::new(), BTreeMap::new()];
+        let mut visits = vec![(0, None, Visit::Enter)];
+        while let Some((node, inherited_resume, visit)) = visits.pop() {
+            let site = &mut sites[node];
+            match visit {
+                Visit::Enter => {
+                    let resume = site.resume.or(inherited_resume);
+                    let replaced = site
+                        .closer
+                        .and_then(|(kind, tag)| nearest[kind].insert(site.depth, tag));
+                    site.tags = std::array::from_fn(|kind| {
+                        nearest[kind]
+                            .get(&site.depth)
+                            .copied()
+                            .or_else(|| resume.map(TagEnd::Resume))
+                    });
+                    visits.push((node, inherited_resume, Visit::Leave(replaced)));
+                    if let Some(child) = site.child {
+                        visits.push((child, resume, Visit::Enter));
+                    }
+                },
+                Visit::Leave(replaced) => {
+                    if let Some((kind, _)) = site.closer {
+                        if let Some(previous) = replaced {
+                            nearest[kind].insert(site.depth, previous);
+                        } else {
+                            nearest[kind].remove(&site.depth);
+                        }
+                    }
+                    if let Some(sibling) = site.sibling {
+                        visits.push((sibling, inherited_resume, Visit::Enter));
+                    }
+                },
+            }
+        }
+    }
+
     struct FramedRegion {
+        start: usize,
         end: usize,
         kind: RegionKind,
     }
@@ -919,38 +1164,98 @@ pub(crate) mod template_tags {
         Tag,
     }
 
-    fn framed_region(source: &str, start: usize) -> Option<FramedRegion> {
-        let tail = &source[start + 1..];
-        if let Some(comment) = tail.strip_prefix('#') {
-            return Some(FramedRegion {
-                end: start + 4 + comment.find("#}")?,
-                kind: RegionKind::Comment,
-            });
-        }
-        if !tail.starts_with(['%', '{']) {
+    fn tag_region(
+        body: &str,
+        variable: bool,
+        range: Range<usize>,
+        raw_closers: &[(usize, usize)],
+    ) -> Option<FramedRegion> {
+        let keyword = body.trim_start_matches(|ch: char| ch.is_ascii_whitespace());
+        let is_keyword = |name| {
+            keyword
+                .strip_prefix(name)
+                .is_some_and(|tail| tail.bytes().all(|byte| byte.is_ascii_whitespace()))
+        };
+        let (end, kind) = if !variable && is_keyword("raw") {
+            let closer = raw_closers.partition_point(|&(offset, _)| offset < range.end);
+            (raw_closers.get(closer)?.1, RegionKind::Raw)
+        } else if !variable && is_keyword("endraw") {
             return None;
-        }
-        let body = start + 2 + usize::from(tail[1..].starts_with(['-', '+']));
-        let variable = tail.starts_with('{');
-        match tag_end(source, body, variable) {
-            Some(TagEnd::Closed(end, after)) if !variable && is_raw_tag(&source[body..end]) => {
-                Some(FramedRegion {
-                    end: raw_end(source, after)?,
-                    kind: RegionKind::Raw,
-                })
-            },
-            Some(TagEnd::Closed(end, _))
-                if !variable
-                    && source[body..end].trim_matches(|ch: char| ch.is_ascii_whitespace())
-                        == "endraw" =>
+        } else {
+            (range.end, RegionKind::Tag)
+        };
+        Some(FramedRegion {
+            start: range.start,
+            end,
+            kind,
+        })
+    }
+
+    struct RegionPaths {
+        next: Vec<usize>,
+        chains: Vec<Range<usize>>,
+        order: Vec<usize>,
+    }
+
+    impl RegionPaths {
+        fn new(regions: &[FramedRegion]) -> Self {
+            let count = regions.len();
+            let next: Vec<_> = regions
+                .iter()
+                .map(|region| regions.partition_point(|next| next.start < region.end))
+                .collect();
+            let mut sizes = vec![1; count];
+            let mut largest = vec![count; count];
+            for (node, &parent) in next
+                .iter()
+                .enumerate()
+                .filter(|&(_, &parent)| parent < count)
             {
-                None
-            },
-            Some(TagEnd::Closed(_, after)) => Some(FramedRegion {
-                end: after,
-                kind: RegionKind::Tag,
-            }),
-            _ => None,
+                sizes[parent] += sizes[node];
+                let sibling = largest[parent];
+                if sibling == count || sizes[node] > sizes[sibling] {
+                    largest[parent] = node;
+                }
+            }
+            let mut chains = vec![0..0; count];
+            let mut order = Vec::with_capacity(count);
+            for node in (0..count).rev() {
+                if !chains[node].is_empty() {
+                    continue;
+                }
+                let start = order.len();
+                let mut link = node;
+                while link < count {
+                    order.push(link);
+                    chains[link] = start..order.len();
+                    link = largest[link];
+                }
+            }
+            Self {
+                next,
+                chains,
+                order,
+            }
+        }
+
+        fn first_reaching(
+            &self,
+            regions: &[FramedRegion],
+            mut node: usize,
+            end: usize,
+        ) -> Option<usize> {
+            // Following the largest subtree keeps a chain contiguous in the index.
+            // Stepping out of a chain at least doubles the subtree size.
+            while let Some(chain) = self.chains.get(node) {
+                let ancestors = &self.order[chain.clone()];
+                let head = ancestors[0];
+                if regions[head].end >= end {
+                    let matching = ancestors.partition_point(|&index| regions[index].end >= end);
+                    return Some(ancestors[matching - 1]);
+                }
+                node = self.next[head];
+            }
+            None
         }
     }
 

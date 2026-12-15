@@ -1077,6 +1077,43 @@ mod tests {
     }
 
     #[test]
+    fn malformed_companion_recovers_includes_after_a_separate_closed_quote() {
+        let tree = tree("companion-separate-interrupted-quote", "root");
+        tree.file(
+            "skills/translate/gated.md",
+            concat!(
+                "---\nwhen: params.flag\n---\n",
+                "{{ \"literal {#\" + \"unfinished\n",
+                "{% include \"first.md\" %}\n",
+                "{% include 'second.md' %}\n",
+                "{# {% include 'example.md' %} #}",
+            ),
+        )
+        .file("skills/translate/first.md", "Source only")
+        .file("skills/translate/second.md", "Source only")
+        .file("skills/translate/example.md", "Standalone");
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let owner = owner(unit);
+        let discovery = discover(owner, unit).unwrap();
+        assert_eq!(paths(&discovery), ["example.md", "gated.md"]);
+        let file = candidate(&discovery, "gated.md");
+        let defaults = resolve(&unit.info().parameters, &[]).unwrap();
+        let context = RenderCtx::for_unit(unit, &CODEX, &defaults);
+        assert!(matches!(
+            render_companion(owner, file, &context).unwrap(),
+            CompanionRender::Omitted { .. }
+        ));
+        let overrides = [("flag".into(), "true".into())];
+        let params = resolve(&unit.info().parameters, &overrides).unwrap();
+        let context = RenderCtx::for_unit(unit, &CODEX, &params);
+        assert!(matches!(
+            render_companion(owner, file, &context),
+            Err(WeftError::Render { source, .. }) if source.kind() == ErrorKind::SyntaxError
+        ));
+    }
+
+    #[test]
     fn strict_conditions_preserve_valid_short_circuit_and_undefined_membership_semantics() {
         let tree = tree("companion-strict-valid", "root");
         for (name, expression) in [

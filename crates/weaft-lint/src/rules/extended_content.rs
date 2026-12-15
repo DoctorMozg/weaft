@@ -2086,17 +2086,11 @@ fn quoted_rooted_paths(code: &str) -> impl Iterator<Item = (&str, &str)> {
             .iter()
             .find_map(|(prefix, _)| path.strip_prefix(prefix))?;
         let trailing_backslashes = path.len() - path.trim_end_matches('\\').len();
-        let pathname = path_without_suffix(relative);
-        let suffix = &relative[pathname.len()..];
-        // A query or fragment can conceal a separate rooted word from normalization.
-        if trailing_backslashes % 2 != 0
-            || suffix
-                .split_whitespace()
-                .any(|word| bare_rooted_path(word).is_some())
-        {
+        if trailing_backslashes % 2 != 0 {
             return None;
         }
-        concrete_path(pathname).map(|_| (quoted, path))
+        // Only the portion used to check the file can claim its bare references.
+        concrete_path(relative).map(|_| (path_without_suffix(quoted), path))
     })
 }
 

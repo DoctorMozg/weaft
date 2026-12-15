@@ -480,11 +480,15 @@ fn quoted_path_fallback_keeps_concrete_escape_warnings() {
             r#"Run `show "<PLUGIN_ROOT>/../Research & Development.md" "<SKILL_DIR>/quiet folder/..."`."#,
             "\n",
             r#"Run `show "<PLUGIN_ROOT>/../Quarterly 100% Margin.txt" "<SKILL_DIR>/quiet folder/..."`."#,
+            "\n",
+            r#"Run `show "<PLUGIN_ROOT>/shared/worker.md variant/../../../second-outside.md?view=short or <SKILL_DIR>/suffix-missing.md" "<SKILL_DIR>/quiet folder/..."`."#,
         ),
         &[
             r"Local artifact reference `<PLUGIN_ROOT>/shared/worker.md extra/../../../outside.md?tag=\draft` escapes its known root",
             "Local artifact reference `<PLUGIN_ROOT>/../Research` escapes its known root",
             "Local artifact reference `<PLUGIN_ROOT>/../Quarterly` escapes its known root",
+            "Local artifact reference `<PLUGIN_ROOT>/shared/worker.md variant/../../../second-outside.md?view=short or <SKILL_DIR>/suffix-missing.md` escapes its known root",
+            "Local artifact reference `<SKILL_DIR>/suffix-missing.md` does not exist",
         ],
     );
 }

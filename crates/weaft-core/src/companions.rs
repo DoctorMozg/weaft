@@ -1019,6 +1019,18 @@ mod tests {
             "{{ \"literal {% include 'example.md' %} {% raw %}\" + (\n{% include 'leaf.md' %}\n{% raw %}author note{% endraw %}",
         ),
         (
+            "companion-false-comment-marker-before-raw-block",
+            "{{ \"literal {#\" + (\n{% include 'leaf.md' %}\n{% raw %} #} {% include 'example.md' %} {% endraw %}",
+        ),
+        (
+            "companion-false-raw-opener-before-comment",
+            "{{ \"literal {% raw %}\" + (\n{% include 'leaf.md' %}\n{# {% endraw %} {% include 'example.md' %} #}",
+        ),
+        (
+            "companion-false-inline-raw-example-in-recovered-comment",
+            "{{ \"unfinished\n{# \" {% raw %} {% include 'example.md' %} #}\n{% include 'leaf.md' %}\n{% endraw %}",
+        ),
+        (
             "companion-false-recovery-resumes-at-comment",
             "{{ \"literal {% include 'example.md' %}\n{# \" author note\n{{ \"{#\" }} #}\n{% include 'leaf.md' %}",
         ),

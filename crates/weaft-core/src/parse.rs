@@ -836,12 +836,21 @@ pub(crate) mod template_tags {
                 .position(|&ch| matches!(ch, b'\'' | b'"'))?;
             let start = cursor + offset;
             let end = quoted_end(bytes, start)?;
-            if let Some(opener) = crossing_region(source, start + 1, end - 1, limit) {
-                return Some(opener);
+            if end > limit {
+                return None;
             }
-            cursor = end;
+            match crossing_region(source, start + 1, end - 1, limit) {
+                Some(QuoteRecovery::Resume(opener)) => return Some(opener),
+                Some(QuoteRecovery::KeepPrimary) => return None,
+                None => cursor = end,
+            }
         }
         None
+    }
+
+    enum QuoteRecovery {
+        Resume(usize),
+        KeepPrimary,
     }
 
     fn crossing_region(
@@ -849,24 +858,32 @@ pub(crate) mod template_tags {
         mut cursor: usize,
         quote_end: usize,
         primary_resume: usize,
-    ) -> Option<usize> {
+    ) -> Option<QuoteRecovery> {
         while let Some(offset) = source[cursor..quote_end].find('{') {
             let start = cursor + offset;
             cursor = start + 1;
             if let Some(region) = framed_region(source, start) {
                 if region.end <= quote_end {
                     cursor = region.end;
-                } else if !closer_has_owner(source, primary_resume, region) {
+                } else {
+                    if closer_has_owner(source, primary_resume, quote_end, region) {
+                        return Some(QuoteRecovery::KeepPrimary);
+                    }
                     // Restart at the region, leaving earlier quoted examples literal.
-                    return Some(start);
+                    return Some(QuoteRecovery::Resume(start));
                 }
             }
         }
         None
     }
 
-    fn closer_has_owner(source: &str, mut cursor: usize, candidate: FramedRegion) -> bool {
-        // A recovery candidate cannot borrow the closer of a later, independently framed region.
+    fn closer_has_owner(
+        source: &str,
+        mut cursor: usize,
+        quote_end: usize,
+        candidate: FramedRegion,
+    ) -> bool {
+        let mut framed_before = false;
         while cursor < candidate.end {
             let Some(offset) = source[cursor..candidate.end].find('{') else {
                 break;
@@ -874,9 +891,15 @@ pub(crate) mod template_tags {
             let start = cursor + offset;
             cursor = match framed_region(source, start) {
                 Some(region) if region.end >= candidate.end => {
-                    return region == candidate;
+                    // An inline opener in the recovered body can itself be an example.
+                    return region == candidate
+                        || framed_before
+                        || source[quote_end + 1..start].contains('\n');
                 },
-                Some(region) => region.end,
+                Some(region) => {
+                    framed_before = true;
+                    region.end
+                },
                 None => start + 1,
             };
         }
@@ -915,6 +938,13 @@ pub(crate) mod template_tags {
                     end: raw_end(source, after)?,
                     kind: RegionKind::Raw,
                 })
+            },
+            Some(TagEnd::Closed(end, _))
+                if !variable
+                    && source[body..end].trim_matches(|ch: char| ch.is_ascii_whitespace())
+                        == "endraw" =>
+            {
+                None
             },
             Some(TagEnd::Closed(_, after)) => Some(FramedRegion {
                 end: after,

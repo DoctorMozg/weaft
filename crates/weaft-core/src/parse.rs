@@ -836,45 +836,92 @@ pub(crate) mod template_tags {
                 .position(|&ch| matches!(ch, b'\'' | b'"'))?;
             let start = cursor + offset;
             let end = quoted_end(bytes, start)?;
-            if markup_crosses_quote(source, start + 1, end - 1) {
-                return Some(start + 1);
+            if let Some(opener) = crossing_region(source, start + 1, end - 1, limit) {
+                return Some(opener);
             }
             cursor = end;
         }
         None
     }
 
-    fn markup_crosses_quote(source: &str, mut cursor: usize, quote_end: usize) -> bool {
-        // A quote inside a complete region can look like the earlier string's closing quote.
+    fn crossing_region(
+        source: &str,
+        mut cursor: usize,
+        quote_end: usize,
+        primary_resume: usize,
+    ) -> Option<usize> {
         while let Some(offset) = source[cursor..quote_end].find('{') {
             let start = cursor + offset;
-            let tail = &source[start + 1..];
             cursor = start + 1;
-            let end = if let Some(comment) = tail.strip_prefix('#') {
-                comment.find("#}").map(|offset| start + 4 + offset)
-            } else if tail.starts_with(['%', '{']) {
-                let body = start + 2 + usize::from(tail[1..].starts_with(['-', '+']));
-                let variable = tail.starts_with('{');
-                match tag_end(source, body, variable) {
-                    Some(TagEnd::Closed(end, after))
-                        if !variable && is_raw_tag(&source[body..end]) =>
-                    {
-                        raw_end(source, after)
-                    },
-                    Some(TagEnd::Closed(_, after)) => Some(after),
-                    _ => None,
+            if let Some(region) = framed_region(source, start) {
+                if region.end <= quote_end {
+                    cursor = region.end;
+                } else if !closer_has_owner(source, primary_resume, region) {
+                    // Restart at the region, leaving earlier quoted examples literal.
+                    return Some(start);
                 }
-            } else {
-                None
-            };
-            if let Some(end) = end {
-                if end > quote_end {
-                    return true;
-                }
-                cursor = end;
             }
         }
+        None
+    }
+
+    fn closer_has_owner(source: &str, mut cursor: usize, candidate: FramedRegion) -> bool {
+        // A recovery candidate cannot borrow the closer of a later, independently framed region.
+        while cursor < candidate.end {
+            let Some(offset) = source[cursor..candidate.end].find('{') else {
+                break;
+            };
+            let start = cursor + offset;
+            cursor = match framed_region(source, start) {
+                Some(region) if region.end >= candidate.end => {
+                    return region == candidate;
+                },
+                Some(region) => region.end,
+                None => start + 1,
+            };
+        }
         false
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    struct FramedRegion {
+        end: usize,
+        kind: RegionKind,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum RegionKind {
+        Comment,
+        Raw,
+        Tag,
+    }
+
+    fn framed_region(source: &str, start: usize) -> Option<FramedRegion> {
+        let tail = &source[start + 1..];
+        if let Some(comment) = tail.strip_prefix('#') {
+            return Some(FramedRegion {
+                end: start + 4 + comment.find("#}")?,
+                kind: RegionKind::Comment,
+            });
+        }
+        if !tail.starts_with(['%', '{']) {
+            return None;
+        }
+        let body = start + 2 + usize::from(tail[1..].starts_with(['-', '+']));
+        let variable = tail.starts_with('{');
+        match tag_end(source, body, variable) {
+            Some(TagEnd::Closed(end, after)) if !variable && is_raw_tag(&source[body..end]) => {
+                Some(FramedRegion {
+                    end: raw_end(source, after)?,
+                    kind: RegionKind::Raw,
+                })
+            },
+            Some(TagEnd::Closed(_, after)) => Some(FramedRegion {
+                end: after,
+                kind: RegionKind::Tag,
+            }),
+            _ => None,
+        }
     }
 
     fn quoted_end(bytes: &[u8], start: usize) -> Option<usize> {

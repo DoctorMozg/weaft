@@ -1010,6 +1010,18 @@ mod tests {
             "companion-false-closed-string-before-error",
             "{% include 'leaf.md' %}\n{{ \"literal\n{% include 'example.md' %}\nstill literal\" + (",
         ),
+        (
+            "companion-false-independent-comment",
+            "{{ \"literal {% include 'example.md' %} {#\" + (\n{% include 'leaf.md' %}\n{# author note #}",
+        ),
+        (
+            "companion-false-independent-raw-block",
+            "{{ \"literal {% include 'example.md' %} {% raw %}\" + (\n{% include 'leaf.md' %}\n{% raw %}author note{% endraw %}",
+        ),
+        (
+            "companion-false-recovery-resumes-at-comment",
+            "{{ \"literal {% include 'example.md' %}\n{# \" author note\n{{ \"{#\" }} #}\n{% include 'leaf.md' %}",
+        ),
     ];
 
     #[test]

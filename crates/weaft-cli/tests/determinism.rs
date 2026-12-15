@@ -450,6 +450,13 @@ fn build_newline_fixture(root: &Path, host: &str) -> Command {
     cmd
 }
 
+const REVIEW_AGENT_PHASE_FIXTURE: &str = concat!(
+    "---\nname: review\ndescription: Review changes.\n---\n",
+    "Review changes.\n",
+    "{% set phase %}{% include 'phases/check.md' %}{% endset %}",
+    "Captured: {{ phase | length }}",
+);
+
 #[test]
 fn encoded_agent_prompts_and_sourcemap_match_across_line_endings() {
     use std::fs;
@@ -473,13 +480,11 @@ fn encoded_agent_prompts_and_sourcemap_match_across_line_endings() {
 
     let build = |ending: &str, output_name: &str| {
         fs::write(plugin.join("phases/check.md"), format!("Phase{ending}")).unwrap();
-        let source = concat!(
-            "---\nname: review\ndescription: Review changes.\n---\n",
-            "Review changes.\n",
-            "{% set phase %}{% include 'phases/check.md' %}{% endset %}",
-            "Captured: {{ phase | length }}",
-        );
-        fs::write(plugin.join("agents/review.md"), format!("{source}{ending}")).unwrap();
+        fs::write(
+            plugin.join("agents/review.md"),
+            format!("{REVIEW_AGENT_PHASE_FIXTURE}{ending}"),
+        )
+        .unwrap();
         let out = root.join(output_name);
         weaft()
             .args(["build", "--sourcemap", "--manifest-path"])

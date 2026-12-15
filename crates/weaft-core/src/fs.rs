@@ -122,15 +122,6 @@ pub(crate) fn companion_files(
             if !visible_companion(&canonical_root, &path, &target)? {
                 continue;
             }
-            if name == "SKILL.md" {
-                return Err(read_error(
-                    &path,
-                    std::io::Error::new(
-                        ErrorKind::InvalidData,
-                        "nested SKILL.md in skill directory",
-                    ),
-                ));
-            }
             let metadata = std::fs::metadata(&target).map_err(|err| read_error(&path, err))?;
             if metadata.is_dir() {
                 if ancestors.contains(&target) {
@@ -141,6 +132,15 @@ pub(crate) fn companion_files(
                 }
                 dirs.push((path, target, ancestors.clone()));
             } else if metadata.is_file() {
+                if name == "SKILL.md" {
+                    return Err(read_error(
+                        &path,
+                        std::io::Error::new(
+                            ErrorKind::InvalidData,
+                            "nested SKILL.md in skill directory",
+                        ),
+                    ));
+                }
                 files.push(CompanionFile {
                     authored: path,
                     target,

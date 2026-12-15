@@ -900,12 +900,26 @@ pub(crate) mod template_tags {
             self.tags[index].1
         }
 
-        fn resume(&self, from: usize, limit: usize) -> Option<usize> {
-            let mut quote = self.quotes.partition_point(|&(start, _)| start < from);
+        fn resume(&self, mut cursor: usize, limit: usize) -> Option<usize> {
             let primary_region = self.regions.partition_point(|region| region.start < limit);
-            while let Some(&(start, end)) =
-                self.quotes.get(quote).filter(|&&(start, _)| start < limit)
-            {
+            while cursor < limit {
+                let quote = self.quotes.partition_point(|&(start, _)| start < cursor);
+                let next_quote = self.quotes.get(quote).filter(|&&(start, _)| start < limit);
+                let gap_end = next_quote.map_or(limit, |&(start, _)| start);
+                let region = self.regions.partition_point(|region| region.start < cursor);
+                if let Some(comment) = self.regions[region..]
+                    .iter()
+                    .take_while(|region| region.start < gap_end)
+                    .find(|region| region.kind == RegionKind::Comment)
+                {
+                    // A comment opening outside a quote owns its contents, including any resume.
+                    if comment.end > limit {
+                        return Some(comment.start);
+                    }
+                    cursor = comment.end;
+                    continue;
+                }
+                let &(start, end) = next_quote?;
                 let end = end.filter(|&end| end <= limit)?;
                 let quote_end = end - 1;
                 let mut index = self.regions.partition_point(|region| region.start <= start);
@@ -916,14 +930,14 @@ pub(crate) mod template_tags {
                 {
                     if region.end > quote_end {
                         // A protected closer only rules out recovery within this quote.
-                        if !self.closer_has_owner(primary_region, quote_end, region) {
+                        if !self.closer_has_owner(primary_region, limit, start..end, region) {
                             return Some(region.start);
                         }
                         break;
                     }
                     index = self.paths.next[index];
                 }
-                quote += 1 + self.quotes[quote + 1..].partition_point(|&(start, _)| start < end);
+                cursor = end;
             }
             None
         }
@@ -931,7 +945,8 @@ pub(crate) mod template_tags {
         fn closer_has_owner(
             &self,
             first: usize,
-            quote_end: usize,
+            limit: usize,
+            quote: Range<usize>,
             candidate: &FramedRegion,
         ) -> bool {
             let Some(owner) = self
@@ -944,13 +959,22 @@ pub(crate) mod template_tags {
             if region.start >= candidate.end {
                 return false;
             }
-            let newline = self.newlines.partition_point(|&offset| offset <= quote_end);
             (region.end == candidate.end && region.kind == candidate.kind)
                 || owner != first
-                || self
-                    .newlines
-                    .get(newline)
-                    .is_some_and(|&offset| offset < region.start)
+                || self.has_newline(quote.end..region.start)
+                // A complete raw block on the quote's line is stronger than a quoted opener.
+                || (region.kind == RegionKind::Raw
+                    && region.start == limit
+                    && !self.has_newline(quote.start..region.end))
+        }
+
+        fn has_newline(&self, range: Range<usize>) -> bool {
+            let first = self
+                .newlines
+                .partition_point(|&offset| offset < range.start);
+            self.newlines
+                .get(first)
+                .is_some_and(|&offset| offset < range.end)
         }
     }
 

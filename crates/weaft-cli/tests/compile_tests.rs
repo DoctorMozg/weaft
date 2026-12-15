@@ -161,6 +161,29 @@ fn fragment_includes_preserve_authored_trailing_newlines_inside_skill() {
 }
 
 #[test]
+fn captured_template_newlines_match_across_line_endings() {
+    let body = concat!(
+        "{% set phase %}{% include \"phases/step.md\" %}{% endset %}",
+        "{% set fragment %}{% include \"fragments/step.md\" %}{% endset %}",
+        "{% set root %}Root\n{% endset %}",
+        "{{ phase | length }},{{ fragment | length }},{{ root | length }}\n",
+    );
+    for ending in ["\n", "\r\n"] {
+        let body = body.replace('\n', ending);
+        let phase = format!("Phase{ending}");
+        let fragment = format!("Fragment{ending}");
+        let out = render_newline_fixture(
+            &body,
+            &[
+                ("skills/newlines/phases/step.md", &phase),
+                ("fragments/step.md", &fragment),
+            ],
+        );
+        assert_eq!(out, "6,9,5\n", "line ending: {ending:?}");
+    }
+}
+
+#[test]
 fn root_template_preserves_its_trailing_newline() {
     let out = render_newline_fixture("Hello {{ project.name }}\n", &[]);
     assert_eq!(out.as_bytes(), b"Hello newline-fixture\n");

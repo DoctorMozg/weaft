@@ -273,6 +273,131 @@ fn markdown_rules_respect_fence_delimiters_and_resolve_local_links() {
 }
 
 #[test]
+fn native_root_marker_path_elisions_do_not_warn() {
+    let tree = repo();
+    let path = "plugins/inspect/skills/check/SKILL.md";
+    plugin(&tree, "inspect", &json!({"name": "inspect"}));
+    prompt(
+        &tree,
+        path,
+        "check",
+        "",
+        "Use `<PLUGIN_ROOT>/...` or `<SKILL_DIR>/...`.",
+    );
+
+    let scan = lint(&tree, &[], 0);
+    assert!(
+        scan["files_checked"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["path"] == path),
+        "{scan}"
+    );
+    assert!(findings(&scan, "WLX006").is_empty(), "{scan}");
+}
+
+#[test]
+fn emitted_paths_with_nested_elision_segments_do_not_warn() {
+    let tree = repo();
+    let path = "plugins/inspect/skills/check/SKILL.md";
+    tree.file(
+        "out/plugins/inspect/.claude-plugin/plugin.json",
+        r#"{"name":"inspect"}"#,
+    );
+    prompt(
+        &tree,
+        &format!("out/{path}"),
+        "check",
+        "",
+        concat!(
+            "See `<PLUGIN_ROOT>/shared/.../worker.md` or the [example](<SKILL_DIR>/references/.../notes.md).\n",
+            "Browse <PLUGIN_ROOT>/unshipped/...\n",
+            "Browse <PLUGIN_ROOT>/unshipped/README.md\n",
+            "Browse `<SKILL_DIR>/unshipped/...`.\n",
+            "Read `<PLUGIN_ROOT>/shared/missing.md`.\n",
+            "Read the [missing notes](<SKILL_DIR>/references/missing.md)."
+        ),
+    );
+
+    let scan = lint(&tree, &["--emitted", "claude-code", "out"], 0);
+    assert!(
+        scan["files_checked"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["path"] == path),
+        "{scan}"
+    );
+    let actual = findings(&scan, "WLX006");
+    let expected = [
+        "Local artifact reference `<PLUGIN_ROOT>/unshipped/README.md` does not exist",
+        "Local artifact reference `<PLUGIN_ROOT>/shared/missing.md` does not exist",
+        "Local artifact reference `<SKILL_DIR>/references/missing.md` does not exist",
+    ];
+    for message in expected {
+        assert!(
+            actual.iter().any(|item| {
+                item["message"] == message
+                    && item["path"] == path
+                    && item["severity"] == "warning"
+                    && item["host"] == "claude-code"
+            }),
+            "missing diagnostic {message}\n{scan}"
+        );
+    }
+    assert_eq!(actual.len(), expected.len(), "{scan}");
+}
+
+#[test]
+fn concrete_root_marker_paths_still_warn_only_when_missing_or_escaping() {
+    let tree = repo();
+    let path = "plugins/inspect/skills/check/SKILL.md";
+    plugin(&tree, "inspect", &json!({"name": "inspect"}));
+    tree.file("plugins/inspect/shared/worker.md", "# Worker\n");
+    tree.file(
+        "plugins/inspect/skills/check/references/notes.md",
+        "# Notes\n",
+    );
+    tree.file("plugins/outside.md", "# Outside the plugin\n");
+    tree.file("plugins/inspect/skills/outside.md", "# Outside the skill\n");
+    prompt(
+        &tree,
+        path,
+        "check",
+        "",
+        concat!(
+            "Read `<PLUGIN_ROOT>/shared/worker.md` and `<SKILL_DIR>/references/notes.md`.\n",
+            "Read `<PLUGIN_ROOT>/shared/missing.md` and `<SKILL_DIR>/references/notes...draft.md`.\n",
+            "Read `<PLUGIN_ROOT>/shared/..../worker.md`.\n",
+            "Read `<PLUGIN_ROOT>/../outside.md` and `<SKILL_DIR>/../outside.md`."
+        ),
+    );
+
+    let scan = lint(&tree, &[], 0);
+    let actual = findings(&scan, "WLX006");
+    let expected = [
+        "Local artifact reference `<PLUGIN_ROOT>/shared/missing.md` does not exist",
+        "Local artifact reference `<SKILL_DIR>/references/notes...draft.md` does not exist",
+        "Local artifact reference `<PLUGIN_ROOT>/shared/..../worker.md` does not exist",
+        "Local artifact reference `<PLUGIN_ROOT>/../outside.md` escapes its known root",
+        "Local artifact reference `<SKILL_DIR>/../outside.md` escapes its known root",
+    ];
+    assert_eq!(actual.len(), expected.len(), "{scan}");
+    for message in expected {
+        assert!(
+            actual.iter().any(|item| {
+                item["message"] == message
+                    && item["path"] == path
+                    && item["severity"] == "warning"
+                    && item["host"] == "claude-code"
+            }),
+            "missing diagnostic {message}\n{scan}"
+        );
+    }
+}
+
+#[test]
 fn plugin_dispatch_resolves_marketplace_identity_and_component_names() {
     let tree = repo();
     let missing_declaration = "plugins/caller/agents/dispatch.md";

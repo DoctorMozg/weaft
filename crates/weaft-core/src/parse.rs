@@ -724,7 +724,7 @@ pub(crate) mod template_tags {
                     let body = start + 2 + usize::from(tail[1..].starts_with(['-', '+']));
                     let (end, after) = match tag_end(self.source, body, variable)? {
                         TagEnd::Closed(end, after) => (end, after),
-                        TagEnd::NextBlock(next) => {
+                        TagEnd::Resume(next) => {
                             self.cursor = next;
                             continue;
                         },
@@ -762,7 +762,7 @@ pub(crate) mod template_tags {
 
     enum TagEnd {
         Closed(usize, usize),
-        NextBlock(usize),
+        Resume(usize),
     }
 
     fn tag_end(source: &str, start: usize, variable: bool) -> Option<TagEnd> {
@@ -781,11 +781,15 @@ pub(crate) mod template_tags {
             }
             if bytes[cursor..].starts_with(b"{%") {
                 // A statement cannot start inside an expression outside quotes.
-                return Some(TagEnd::NextBlock(cursor));
+                return Some(TagEnd::Resume(cursor));
             }
             match ch {
                 b'\'' | b'"' => {
-                    cursor = quoted_end(bytes, cursor)?;
+                    let Some(end) = quoted_end(bytes, cursor) else {
+                        // A malformed omitted body can still declare later include targets.
+                        return Some(TagEnd::Resume(cursor + 1));
+                    };
+                    cursor = end;
                     continue;
                 },
                 b'(' | b'[' | b'{' => depth += 1,

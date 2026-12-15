@@ -644,7 +644,7 @@ pub fn render_companion(
     })
 }
 
-fn companion_header<'a>(
+pub(crate) fn companion_header<'a>(
     path: &Path,
     source: &'a str,
 ) -> Result<(Option<String>, &'a str), WeftError> {

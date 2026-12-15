@@ -1,7 +1,8 @@
 //! Discover the file inventory of a directory skill before any host-specific rendering.
 
 use crate::compile::{
-    ASK_NAME, check_fragment_root, declares_when, fragment_files, relative_display, safe_join,
+    ASK_NAME, check_fragment_root, companion_header, declares_when, fragment_files,
+    relative_display, safe_join,
 };
 use crate::diag::WeftError;
 use crate::fs::companion_files;
@@ -217,13 +218,11 @@ impl IncludeScan<'_> {
             // An unrendered reference can point to an unavailable or invalid template.
             Cow::Owned(std::fs::read_to_string(path).ok()?)
         };
-        let skip_header = mode == TemplateSource::Standalone
-            || (mode == TemplateSource::Included && declares_when(&source));
-        if !skip_header {
-            return Some(source);
-        }
-        let Some((_, body)) = leading_frontmatter(&source) else {
-            return Some(source);
+        let body = match mode {
+            // A legacy fence may be template text when reached, but cannot render standalone.
+            TemplateSource::Standalone => companion_header(path, &source).ok()?.1,
+            TemplateSource::Included if declares_when(&source) => leading_frontmatter(&source)?.1,
+            _ => return Some(source),
         };
         let offset = source.len() - body.len();
         Some(match source {
@@ -987,35 +986,48 @@ mod tests {
 
     #[test]
     fn false_resolved_parameter_omits_even_a_malformed_body_and_retains_its_expression() {
-        let tree = tree("companion-false-malformed", "root");
-        tree.file(
-            "skills/translate/phases/gated.md",
-            "---\nwhen: params.flag\n---\n{% include 'leaf.md' %}\n{{",
-        )
-        .file("skills/translate/leaf.md", "Source only");
-        let project = tree.load().unwrap();
-        let unit = project.units()[0];
-        let owner = owner(unit);
-        let discovery = discover(owner, unit).unwrap();
-        assert_eq!(paths(&discovery), ["phases/gated.md"]);
-        let file = candidate(&discovery, "phases/gated.md");
-        assert_eq!(
-            file.source_path,
-            Path::new("skills/translate/phases/gated.md")
-        );
-        let defaults = resolve(&unit.info().parameters, &[]).unwrap();
-        let context = RenderCtx::for_unit(unit, &CODEX, &defaults);
-        assert!(matches!(
-            render_companion(owner, file, &context).unwrap(),
-            CompanionRender::Omitted { when } if when == "params.flag"
-        ));
-        let overrides = [("flag".into(), "true".into())];
-        let params = resolve(&unit.info().parameters, &overrides).unwrap();
-        let context = RenderCtx::for_unit(unit, &CODEX, &params);
-        assert!(matches!(
-            render_companion(owner, file, &context),
-            Err(WeftError::Render { source, .. }) if source.kind() == ErrorKind::SyntaxError
-        ));
+        for (tag, body) in [
+            ("companion-false-malformed", "{% include 'leaf.md' %}\n{{"),
+            (
+                "companion-false-unmatched-quote",
+                "{{ \"unfinished\n{# {% include 'example.md' %} #}\n{% include 'leaf.md' %}",
+            ),
+        ] {
+            let tree = tree(tag, "root");
+            tree.file(
+                "skills/translate/phases/gated.md",
+                &format!("---\nwhen: params.flag\n---\n{body}"),
+            )
+            .file("skills/translate/leaf.md", "Source only")
+            .file("skills/translate/example.md", "Standalone");
+            let project = tree.load().unwrap();
+            let unit = project.units()[0];
+            let owner = owner(unit);
+            let discovery = discover(owner, unit).unwrap();
+            assert_eq!(
+                paths(&discovery),
+                ["example.md", "phases/gated.md"],
+                "{tag}"
+            );
+            let file = candidate(&discovery, "phases/gated.md");
+            assert_eq!(
+                file.source_path,
+                Path::new("skills/translate/phases/gated.md")
+            );
+            let defaults = resolve(&unit.info().parameters, &[]).unwrap();
+            let context = RenderCtx::for_unit(unit, &CODEX, &defaults);
+            assert!(matches!(
+                render_companion(owner, file, &context).unwrap(),
+                CompanionRender::Omitted { when } if when == "params.flag"
+            ));
+            let overrides = [("flag".into(), "true".into())];
+            let params = resolve(&unit.info().parameters, &overrides).unwrap();
+            let context = RenderCtx::for_unit(unit, &CODEX, &params);
+            assert!(matches!(
+                render_companion(owner, file, &context),
+                Err(WeftError::Render { source, .. }) if source.kind() == ErrorKind::SyntaxError
+            ));
+        }
     }
 
     #[test]
@@ -1347,6 +1359,36 @@ mod tests {
         let params = ParamValues::new();
         let rendered = render(owner, &RenderCtx::for_unit(unit, &CODEX, &params)).unwrap();
         assert!(rendered.contains("Inlined leaf."), "{rendered}");
+    }
+
+    #[test]
+    fn reached_legacy_raw_block_preserves_runtime_companion() {
+        let tree = tree("companion-legacy-raw", "{% include 'legacy.md' %}");
+        tree.file(
+            "skills/translate/legacy.md",
+            concat!(
+                "---\nlabel: \"{% raw %}\"\n---\n",
+                "{% include 'keep.md' %}\n{% endraw %}\n",
+                "{% include 'leaf.md' %}",
+            ),
+        )
+        .file("skills/translate/keep.md", "Standalone runtime file.")
+        .file("skills/translate/leaf.md", "Inlined leaf.");
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let owner = owner(unit);
+        let params = ParamValues::new();
+        let context = RenderCtx::for_unit(unit, &CODEX, &params);
+        assert_eq!(
+            render(owner, &context).unwrap(),
+            "---\nlabel: \"\"\n---\n{% include 'keep.md' %}\n\nInlined leaf."
+        );
+        let discovery = discover(owner, unit).unwrap();
+        assert_eq!(paths(&discovery), ["keep.md"]);
+        assert!(discovery.findings.is_empty(), "{discovery:?}");
+        let (bytes, _) =
+            emitted(render_companion(owner, candidate(&discovery, "keep.md"), &context).unwrap());
+        assert_eq!(bytes, b"Standalone runtime file.");
     }
 
     #[test]

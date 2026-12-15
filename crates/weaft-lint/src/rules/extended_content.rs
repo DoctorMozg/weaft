@@ -2060,12 +2060,23 @@ fn prose_paths(line: &str) -> Vec<&str> {
         if path.ends_with('/') && suffix.starts_with("...") && !suffix.starts_with("....") {
             continue;
         }
-        if ROOT_MARKERS
+        if !ROOT_MARKERS
             .iter()
             .any(|(prefix, _)| path.starts_with(prefix))
         {
-            found.push(path);
+            continue;
         }
+        // The code span already supplied the elision without its closing ticks and punctuation.
+        if spans.iter().any(|&(_, end, code)| {
+            code.ends_with("/...")
+                && line[end..].starts_with(['!', '?'])
+                && path
+                    .get(..code.len())
+                    .is_some_and(|prefix| std::ptr::eq(prefix, code))
+        }) {
+            continue;
+        }
+        found.push(path);
     }
     found
 }

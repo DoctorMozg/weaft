@@ -573,6 +573,29 @@ fn codex_merged_sections_with_newlines_pass_at_cap() {
 }
 
 #[test]
+fn codex_frontmatter_blank_line_keeps_lf_and_crlf_at_cap() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path();
+    std::fs::create_dir(root.join("instructions")).unwrap();
+    let body = "x".repeat(32_767);
+    let expected = format!("{body}\n");
+    for ending in ["\n", "\r\n"] {
+        let source = [
+            "---",
+            "name: boundary",
+            "description: Boundary section.",
+            "---",
+            "",
+            &body,
+            "",
+        ]
+        .join(ending);
+        std::fs::write(root.join("instructions/boundary.md"), source).unwrap();
+        assert_newline_boundary(root, "codex", "AGENTS.md", &expected, 32_768);
+    }
+}
+
+#[test]
 fn codex_merged_sections_with_newlines_fail_one_byte_over_cap() {
     assert_codex_newline_boundary(32_769);
 }

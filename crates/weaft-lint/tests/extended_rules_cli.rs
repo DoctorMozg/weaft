@@ -273,43 +273,13 @@ fn markdown_rules_respect_fence_delimiters_and_resolve_local_links() {
 }
 
 #[test]
-fn native_root_marker_path_elisions_do_not_warn() {
-    let tree = repo();
-    let path = "plugins/inspect/skills/check/SKILL.md";
-    plugin(&tree, "inspect", &json!({"name": "inspect"}));
-    prompt(
-        &tree,
-        path,
-        "check",
-        "",
-        "Use `<PLUGIN_ROOT>/...` or `<SKILL_DIR>/...`.",
-    );
-
-    let scan = lint(&tree, &[], 0);
-    assert!(
-        scan["files_checked"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|entry| entry["path"] == path),
-        "{scan}"
-    );
-    assert!(findings(&scan, "WLX006").is_empty(), "{scan}");
+fn root_marker_path_elisions_do_not_warn() {
+    assert_native_and_emitted_references("Use `<PLUGIN_ROOT>/...` or `<SKILL_DIR>/...`.", &[]);
 }
 
 #[test]
-fn emitted_paths_with_nested_elision_segments_do_not_warn() {
-    let tree = repo();
-    let path = "plugins/inspect/skills/check/SKILL.md";
-    tree.file(
-        "out/plugins/inspect/.claude-plugin/plugin.json",
-        r#"{"name":"inspect"}"#,
-    );
-    prompt(
-        &tree,
-        &format!("out/{path}"),
-        "check",
-        "",
+fn paths_with_nested_elision_segments_do_not_warn() {
+    assert_native_and_emitted_references(
         concat!(
             "See `<PLUGIN_ROOT>/shared/.../worker.md` or the [example](<SKILL_DIR>/references/.../notes.md).\n",
             "Browse <PLUGIN_ROOT>/unshipped/...\n",
@@ -326,35 +296,12 @@ fn emitted_paths_with_nested_elision_segments_do_not_warn() {
             "Browse `<SKILL_DIR>/...`!\n",
             "Where is `<SKILL_DIR>/...`?"
         ),
+        &[
+            "Local artifact reference `<PLUGIN_ROOT>/unshipped/README.md` does not exist",
+            "Local artifact reference `<PLUGIN_ROOT>/shared/missing.md` does not exist",
+            "Local artifact reference `<SKILL_DIR>/references/missing.md` does not exist",
+        ],
     );
-
-    let scan = lint(&tree, &["--emitted", "claude-code", "out"], 0);
-    assert!(
-        scan["files_checked"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|entry| entry["path"] == path),
-        "{scan}"
-    );
-    let actual = findings(&scan, "WLX006");
-    let expected = [
-        "Local artifact reference `<PLUGIN_ROOT>/unshipped/README.md` does not exist",
-        "Local artifact reference `<PLUGIN_ROOT>/shared/missing.md` does not exist",
-        "Local artifact reference `<SKILL_DIR>/references/missing.md` does not exist",
-    ];
-    for message in expected {
-        assert!(
-            actual.iter().any(|item| {
-                item["message"] == message
-                    && item["path"] == path
-                    && item["severity"] == "warning"
-                    && item["host"] == "claude-code"
-            }),
-            "missing diagnostic {message}\n{scan}"
-        );
-    }
-    assert_eq!(actual.len(), expected.len(), "{scan}");
 }
 
 fn assert_native_and_emitted_references(body: &str, expected: &[&str]) {
@@ -379,6 +326,14 @@ fn assert_native_and_emitted_references(body: &str, expected: &[&str]) {
         prompt(&tree, &format!("{prefix}{path}"), "check", "", body);
 
         let scan = lint(&tree, args, 0);
+        assert!(
+            scan["files_checked"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["path"] == path),
+            "fixture was not checked for {args:?}\n{scan}"
+        );
         let actual = findings(&scan, "WLX006");
         for &message in expected {
             assert!(

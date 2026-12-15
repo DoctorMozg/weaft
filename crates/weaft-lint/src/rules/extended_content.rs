@@ -2064,7 +2064,29 @@ fn code_elision_at(code: &str, candidate: &str) -> bool {
     has_elision(path)
 }
 
-fn in_quoted_elision(quotes: &[&str], path: &str) -> bool {
+fn quoted_rooted_paths(code: &str) -> impl Iterator<Item = (&str, &str)> {
+    let separates_words =
+        |ch: char| ch.is_whitespace() || matches!(ch, ';' | '|' | '&' | '(' | ')');
+    quote_spans(code).into_iter().filter_map(move |range| {
+        // Adjacent text may extend a quoted fragment into a larger path.
+        if !code[..range.start]
+            .chars()
+            .next_back()
+            .is_none_or(separates_words)
+            || !code[range.end..].chars().next().is_none_or(separates_words)
+        {
+            return None;
+        }
+        let quoted = &code[range];
+        let mut chars = quoted.chars();
+        chars.next();
+        chars.next_back();
+        let path = chars.as_str();
+        starts_with_root_marker(path).then_some((quoted, path))
+    })
+}
+
+fn in_quoted_path(quotes: &[&str], path: &str) -> bool {
     let address = path.as_ptr().addr();
     let index = quotes.partition_point(|quote| quote.as_ptr().addr() + quote.len() <= address);
     quotes
@@ -2076,7 +2098,7 @@ fn prose_paths(line: &str) -> Vec<&str> {
     let spans = code_spans(line);
     let may_have_elisions = line.contains("...");
     let mut found = Vec::new();
-    let mut quoted_elisions = Vec::new();
+    let mut quoted_paths = Vec::new();
     for &(_, _, code) in &spans {
         let path = code.strip_prefix("./").unwrap_or(code);
         let elided = may_have_elisions && has_elision(path);
@@ -2086,23 +2108,24 @@ fn prose_paths(line: &str) -> Vec<&str> {
         {
             found.push(code);
         }
-        let first_quote = quoted_elisions.len();
+        let first_quote = quoted_paths.len();
+        let mut quoted_elision = false;
         if may_have_elisions && code.contains("...") {
-            quoted_elisions.extend(quote_spans(code).into_iter().filter_map(|range| {
-                let quoted = &code[range];
-                let mut chars = quoted.chars();
-                chars.next();
-                chars.next_back();
-                let path = chars.as_str();
-                (starts_with_root_marker(path) && has_elision(path)).then_some(quoted)
-            }));
+            for (quoted, path) in quoted_rooted_paths(code) {
+                quoted_paths.push(quoted);
+                if has_elision(path) {
+                    quoted_elision = true;
+                } else {
+                    found.push(path);
+                }
+            }
         }
-        let quotes = &quoted_elisions[first_quote..];
-        if elided || !quotes.is_empty() {
+        let quotes = &quoted_paths[first_quote..];
+        if elided || quoted_elision {
             found.extend(
                 code.split_whitespace()
                     .filter_map(bare_rooted_path)
-                    .filter(|path| !in_quoted_elision(quotes, path)),
+                    .filter(|path| !in_quoted_path(quotes, path)),
             );
         }
     }
@@ -2118,7 +2141,7 @@ fn prose_paths(line: &str) -> Vec<&str> {
         if spans
             .get(span)
             .is_some_and(|&(_, _, code)| code_elision_at(code, path))
-            || in_quoted_elision(&quoted_elisions, path)
+            || in_quoted_path(&quoted_paths, path)
             || elided_link_starts.binary_search(&address).is_ok()
         {
             continue;

@@ -320,6 +320,10 @@ fn assert_native_and_emitted_references(body: &str, expected: &[&str]) {
             "# Worker\n",
         );
         tree.file(
+            &format!("{prefix}plugins/inspect/working file.md"),
+            "Present.",
+        );
+        tree.file(
             &format!("{prefix}plugins/inspect/v1.2/present.txt"),
             "Present.",
         );
@@ -414,9 +418,26 @@ fn quoted_elisions_do_not_create_truncated_path_warnings() {
         concat!(
             "Open (`\"<SKILL_DIR>/with spaces/.../notes.md\"`).\n",
             "Open (`'<PLUGIN_ROOT>/separate spaces/.../notes.md'`).\n",
-            "Run `cat \"<SKILL_DIR>/command spaces/.../notes.md\" <PLUGIN_ROOT>/../quoted-neighbor.md`."
+            "Run `cat \"<SKILL_DIR>/command spaces/.../notes.md\" <PLUGIN_ROOT>/../quoted-neighbor.md`.\n",
+            "Open (`\"<PLUGIN_ROOT>/working file.md\" \"<SKILL_DIR>/terminal spaces/...\"`).\n",
+            "Open (`\"<PLUGIN_ROOT>/missing file.md\" \"<SKILL_DIR>/terminal spaces/...\"`).\n",
+            "Run `cat \"<PLUGIN_ROOT>/working file.md\"; cat \"<SKILL_DIR>/terminal spaces/...\"`."
         ),
-        &["Local artifact reference `<PLUGIN_ROOT>/../quoted-neighbor.md` escapes its known root"],
+        &[
+            "Local artifact reference `<PLUGIN_ROOT>/../quoted-neighbor.md` escapes its known root",
+            "Local artifact reference `<PLUGIN_ROOT>/missing file.md` does not exist",
+        ],
+    );
+}
+
+#[test]
+fn adjacent_text_keeps_quoted_fragments_eligible_for_path_warnings() {
+    assert_native_and_emitted_references(
+        concat!(
+            "Run `cat \"<PLUGIN_ROOT>/../outside folder/...\"backup`.\n",
+            "Run `cat \"<PLUGIN_ROOT>/../quiet folder/...\"`."
+        ),
+        &["Local artifact reference `<PLUGIN_ROOT>/../outside` escapes its known root"],
     );
 }
 

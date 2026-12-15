@@ -1,6 +1,8 @@
 //! Discover the file inventory of a directory skill before any host-specific rendering.
 
-use crate::compile::{ASK_NAME, fragment_files, relative_display, safe_join};
+use crate::compile::{
+    ASK_NAME, check_fragment_root, declares_when, fragment_files, relative_display, safe_join,
+};
 use crate::diag::WeftError;
 use crate::fs::companion_files;
 use crate::ir::{Artifact, Unit};
@@ -32,7 +34,7 @@ pub struct CompanionCandidate {
 #[derive(Debug)]
 pub enum CompanionContent {
     Raw(Vec<u8>),
-    Markdown(String),
+    Markdown(Vec<u8>),
 }
 
 #[derive(Debug)]
@@ -52,6 +54,7 @@ pub fn discover(owner: &Artifact, unit: Unit<'_>) -> Result<CompanionDiscovery, 
         return Ok(discovery);
     };
     let project_root = &unit.project.root;
+    let fragments = checked_fragments(unit)?;
     let owner_source_path = project_relative(project_root, &owner.source_path).to_path_buf();
     let mut files = BTreeMap::new();
     let (canonical_unit, sources) = companion_files(unit.source_dir(), root)?;
@@ -62,7 +65,6 @@ pub fn discover(owner: &Artifact, unit: Unit<'_>) -> Result<CompanionDiscovery, 
         })?;
         files.insert(file.authored, bytes);
     }
-    let fragments = fragment_files(project_root)?.into_iter().collect();
     let scan = IncludeScan {
         root,
         canonical_unit: &canonical_unit,
@@ -102,6 +104,17 @@ pub fn discover(owner: &Artifact, unit: Unit<'_>) -> Result<CompanionDiscovery, 
     Ok(discovery)
 }
 
+fn checked_fragments(unit: Unit<'_>) -> Result<BTreeMap<String, PathBuf>, WeftError> {
+    let root = &unit.project.root;
+    check_fragment_root(root, unit.project.info.plugins_dir.is_some()).map_err(|source| {
+        WeftError::Read {
+            path: root.join("fragments"),
+            source,
+        }
+    })?;
+    Ok(fragment_files(root)?.into_iter().collect())
+}
+
 fn companion_candidate(
     (root, project_root): (&Path, &Path),
     owner_source_path: &Path,
@@ -118,10 +131,7 @@ fn companion_candidate(
     let relative_path = relative_display(root, &path);
     let source_path = project_relative(project_root, &path).to_path_buf();
     let content = if markdown(&path) {
-        CompanionContent::Markdown(String::from_utf8(bytes).map_err(|source| WeftError::Read {
-            path,
-            source: Error::new(ErrorKind::InvalidData, source),
-        })?)
+        CompanionContent::Markdown(bytes)
     } else {
         CompanionContent::Raw(bytes)
     };
@@ -151,6 +161,23 @@ struct IncludeScan<'a> {
 
 type DynamicSites = BTreeSet<(PathBuf, usize, String)>;
 
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum TemplateSource {
+    Standalone,
+    Included,
+    Reached,
+}
+
+impl TemplateSource {
+    fn for_dependency(tag: &str) -> Self {
+        if tag == "include" {
+            Self::Included
+        } else {
+            Self::Reached
+        }
+    }
+}
+
 impl IncludeScan<'_> {
     fn target(&self, name: &str) -> Option<(PathBuf, bool)> {
         if name == ASK_NAME {
@@ -174,45 +201,77 @@ impl IncludeScan<'_> {
             .then_some((local, false))
     }
 
-    fn source<'a>(&'a self, owner: &'a Artifact, path: &Path) -> Option<Cow<'a, str>> {
-        if path == owner.source_path {
+    fn source<'a>(
+        &'a self,
+        owner: &'a Artifact,
+        path: &Path,
+        mode: TemplateSource,
+    ) -> Option<Cow<'a, str>> {
+        if path == owner.source_path && mode == TemplateSource::Standalone {
             return Some(Cow::Borrowed(&owner.body));
         }
-        if let Some(bytes) = self.files.get(path) {
-            let body = std::str::from_utf8(bytes).ok()?;
-            return Some(Cow::Borrowed(if markdown(path) {
-                leading_frontmatter(body).map_or(body, |(_, body)| body)
-            } else {
-                body
-            }));
+        let source = if let Some(bytes) = self.files.get(path) {
+            Cow::Borrowed(std::str::from_utf8(bytes).ok()?)
+        } else {
+            // An unrendered reference can point to an unavailable or invalid template.
+            Cow::Owned(std::fs::read_to_string(path).ok()?)
+        };
+        let skip_header = mode == TemplateSource::Standalone
+            || (mode == TemplateSource::Included && declares_when(&source));
+        if !skip_header {
+            return Some(source);
         }
-        // An unrendered reference can point to an unavailable or invalid template.
-        std::fs::read_to_string(path).ok().map(Cow::Owned)
+        let Some((_, body)) = leading_frontmatter(&source) else {
+            return Some(source);
+        };
+        let offset = source.len() - body.len();
+        Some(match source {
+            Cow::Borrowed(source) => Cow::Borrowed(&source[offset..]),
+            Cow::Owned(mut source) => Cow::Owned(source.split_off(offset)),
+        })
     }
 
     fn inventory(&self, owner: &Artifact) -> (BTreeMap<PathBuf, bool>, DynamicSites) {
-        let mut pending = VecDeque::from([(owner.source_path.clone(), false)]);
+        let (mut withheld, dynamic) = self.scan(owner, |_| true);
+        if !withheld.is_empty() {
+            // Include-only files contribute source edges but cannot run as standalone companions.
+            let (reachable, _) = self.scan(owner, |path| !withheld.contains_key(path));
+            for (path, conditional) in &mut withheld {
+                *conditional = reachable.get(path) == Some(&true);
+            }
+        }
+        (withheld, dynamic)
+    }
+
+    fn scan(
+        &self,
+        owner: &Artifact,
+        standalone: impl Fn(&Path) -> bool,
+    ) -> (BTreeMap<PathBuf, bool>, DynamicSites) {
+        let mut pending =
+            VecDeque::from([(owner.source_path.clone(), TemplateSource::Standalone, false)]);
         pending.extend(
             self.files
                 .keys()
-                .filter(|path| markdown(path))
-                .map(|path| (path.clone(), false)),
+                .filter(|path| markdown(path) && standalone(path))
+                .map(|path| (path.clone(), TemplateSource::Standalone, false)),
         );
-        let mut scanned: BTreeMap<PathBuf, bool> = BTreeMap::new();
+        let mut scanned = BTreeMap::<(PathBuf, TemplateSource), bool>::new();
         let mut withheld = BTreeMap::new();
         let mut dynamic = BTreeSet::new();
-        while let Some((path, conditional_parent)) = pending.pop_front() {
+        let expressions = Environment::new();
+        while let Some((path, mode, conditional_parent)) = pending.pop_front() {
+            let key = (path.clone(), mode);
             if scanned
-                .get(&path)
+                .get(&key)
                 .is_some_and(|&previous| !previous || conditional_parent)
             {
                 continue;
             }
-            scanned.insert(path.clone(), conditional_parent);
-            let Some(source) = self.source(owner, &path) else {
+            scanned.insert(key, conditional_parent);
+            let Some(source) = self.source(owner, &path, mode) else {
                 continue;
             };
-            let expressions = Environment::new();
             let mut depth = 0usize;
             for block in Blocks::new(&source) {
                 let (tag, argument) = split_tag(&source[block.clone()]);
@@ -233,13 +292,14 @@ impl IncludeScan<'_> {
                             continue;
                         };
                         let conditional = conditional_parent || depth > 0;
-                        if tag == "include" && companion {
+                        let mode = TemplateSource::for_dependency(tag);
+                        if mode == TemplateSource::Included && companion {
                             withheld
                                 .entry(target.clone())
                                 .and_modify(|all| *all &= conditional)
                                 .or_insert(conditional);
                         }
-                        pending.push_back((target, conditional));
+                        pending.push_back((target, mode, conditional));
                     },
                     _ => {},
                 }
@@ -249,7 +309,6 @@ impl IncludeScan<'_> {
     }
 }
 
-// BEGIN D1D3 COMPANION CANDIDATE TESTS
 #[cfg(test)]
 mod tests {
     use super::{
@@ -267,9 +326,7 @@ mod tests {
     use weaft_hosts::capability::{CLAUDE_CODE, CODEX, known_ids};
     use weaft_hosts::kind::ArtifactKind;
 
-    const PLACEHOLDER_PATTERNS: &str = include_str!(
-        "../../weaft-cli/tests/fixtures/port_companions/render/placeholder-patterns.md"
-    );
+    const PLACEHOLDER_PATTERNS: &str = "{% include \"references/missing-pattern.md\" %}\n";
 
     fn tree(tag: &str, body: &str) -> Tree {
         let tree = Tree::new(
@@ -447,7 +504,7 @@ mod tests {
         }
         assert!(matches!(
             &candidate(&discovery, "references/a.md").content,
-            CompanionContent::Markdown(body) if body == "{{ host.id }}\n"
+            CompanionContent::Markdown(body) if body == b"{{ host.id }}\n"
         ));
     }
 
@@ -690,11 +747,18 @@ mod tests {
         use std::os::unix::fs::symlink;
 
         let outside = Tree::new("companion-fragment-escape-target", "");
+        outside.file("external.j2", "{% include 'local.md' %}");
         let tree = Tree::collection("companion-fragment-containment-error", "");
-        tree.prose("plugins/alpha/skills/translate/SKILL.md");
+        tree.file(
+            "plugins/alpha/skills/translate/SKILL.md",
+            "---\nname: translate\ndescription: Translate.\n---\n{% include 'fragments/external.j2' %}",
+        )
+        .file("plugins/alpha/skills/translate/local.md", "Local companion.");
         symlink(outside.root(), tree.root().join("fragments")).unwrap();
         let project = tree.load().unwrap();
         let unit = project.units()[1];
+        let discovery_error = discover(owner(unit), unit).unwrap_err();
+        assert!(error_chain(&discovery_error).contains("resolves outside the project"));
         let params = ParamValues::new();
         let context = RenderCtx::for_unit(unit, &CLAUDE_CODE, &params);
         let error = render(owner(unit), &context).unwrap_err();
@@ -744,12 +808,17 @@ mod tests {
     }
 
     #[test]
-    fn invalid_utf8_markdown_fails_with_its_authored_filename() {
+    fn invalid_utf8_markdown_keeps_inventory_and_fails_when_rendered() {
         let tree = tree("companion-invalid-utf8", "root");
         std::fs::write(tree.root().join("skills/translate/invalid.md"), [0xff]).unwrap();
         let project = tree.load().unwrap();
         let unit = project.units()[0];
-        let Err(WeftError::Read { path, source }) = discover(owner(unit), unit) else {
+        let owner = owner(unit);
+        let discovery = discover(owner, unit).unwrap();
+        let file = candidate(&discovery, "invalid.md");
+        let params = ParamValues::new();
+        let ctx = RenderCtx::for_unit(unit, &CODEX, &params);
+        let Err(WeftError::Read { path, source }) = render_companion(owner, file, &ctx) else {
             panic!("invalid UTF-8 in Markdown did not yield a read error");
         };
         assert!(path.ends_with("skills/translate/invalid.md"), "{path:?}");
@@ -1131,6 +1200,27 @@ mod tests {
     }
 
     #[test]
+    fn reached_legacy_markdown_keeps_literal_includes_in_its_fence() {
+        let tree = tree(
+            "companion-reached-legacy-fence",
+            "{% include 'legacy.md' %}",
+        );
+        tree.file(
+            "skills/translate/legacy.md",
+            "---\nlabel: \"{% include 'leaf.md' %}\"\n---\nLegacy body.",
+        )
+        .file("skills/translate/leaf.md", "Inlined leaf.");
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let owner = owner(unit);
+        let discovery = discover(owner, unit).unwrap();
+        assert!(paths(&discovery).is_empty(), "{discovery:?}");
+        let params = ParamValues::new();
+        let rendered = render(owner, &RenderCtx::for_unit(unit, &CODEX, &params)).unwrap();
+        assert!(rendered.contains("Inlined leaf."), "{rendered}");
+    }
+
+    #[test]
     fn static_scan_warns_for_dynamic_and_only_conditionally_included_targets() {
         let tree = tree(
             "companion-static-advisories",
@@ -1141,15 +1231,19 @@ mod tests {
                 "{% set chosen = 'dynamic.md' %}{% include chosen %}",
             ),
         );
-        tree.file("skills/translate/conditional.md", "codex branch\n")
-            .file("skills/translate/always.md", "every host\n")
-            .file("skills/translate/dynamic.md", "dynamic\n");
+        tree.file(
+            "skills/translate/conditional.md",
+            "codex branch\n{% include 'conditional-leaf.md' %}",
+        )
+        .file("skills/translate/conditional-leaf.md", "codex leaf\n")
+        .file("skills/translate/always.md", "every host\n")
+        .file("skills/translate/dynamic.md", "dynamic\n");
         let project = tree.load().unwrap();
         let unit = project.units()[0];
         let owner = owner(unit);
         let discovery = discover(owner, unit).unwrap();
         assert_eq!(paths(&discovery), ["dynamic.md"]);
-        assert_eq!(discovery.findings.len(), 2, "{:?}", discovery.findings);
+        assert_eq!(discovery.findings.len(), 3, "{:?}", discovery.findings);
         assert!(
             discovery.findings.iter().any(|finding| matches!(
                 finding,
@@ -1169,9 +1263,13 @@ mod tests {
             "{:?}",
             discovery.findings
         );
+        assert!(discovery.findings.iter().any(|finding| matches!(
+            finding,
+            CompanionFinding::ConditionalInclude { message } if message.contains("conditional-leaf.md")
+        )));
         let params = resolve(&unit.info().parameters, &[]).unwrap();
         for (host, expected) in [
-            (&CODEX, "codex branch\nevery host\ndynamic\n"),
+            (&CODEX, "codex branch\ncodex leaf\nevery host\ndynamic\n"),
             (&CLAUDE_CODE, "every host\ndynamic\n"),
         ] {
             let context = RenderCtx::for_unit(unit, host, &params);
@@ -1281,4 +1379,3 @@ mod tests {
         assert!(findings.is_empty());
     }
 }
-// END D1D3 COMPANION CANDIDATE TESTS

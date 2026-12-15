@@ -69,14 +69,6 @@ fn normalize_root(project_root: &Path) -> &Path {
     }
 }
 
-fn canonicalize_root(project_root: &Path) -> Result<PathBuf, WeftError> {
-    let root = normalize_root(project_root);
-    std::fs::canonicalize(root).map_err(|source| WeftError::Read {
-        path: root.to_path_buf(),
-        source,
-    })
-}
-
 /// Match `minijinja::path_loader`'s path join rules without broadening accepted template paths.
 pub(crate) fn safe_join(base: &Path, template: &str) -> Option<PathBuf> {
     let mut rv = base.to_path_buf();
@@ -99,30 +91,25 @@ pub(crate) fn relative_display(root: &Path, path: &Path) -> String {
         .join("/")
 }
 
-/// Refuse a `fragments/` path that resolves outside `canonical_root`.
-fn check_fragment_containment(
-    rel: &str,
-    candidate: &Path,
-    canonical_root: &Path,
-    host: &'static str,
-) -> Result<(), WeftError> {
-    let target = std::fs::canonicalize(candidate).map_err(|_| WeftError::Render {
-        host,
-        artifact: rel.to_owned(),
-        source: Box::new(Error::new(
-            ErrorKind::InvalidOperation,
-            format!("`{rel}` is a symlink that cannot be resolved inside the project"),
-        )),
+pub(crate) fn check_fragment_root(project_root: &Path, contained: bool) -> std::io::Result<()> {
+    let fragments = project_root.join("fragments");
+    if !contained || !fragments.is_symlink() {
+        return Ok(());
+    }
+    let root = std::fs::canonicalize(normalize_root(project_root))?;
+    let target = std::fs::canonicalize(fragments).map_err(|source| {
+        std::io::Error::new(
+            source.kind(),
+            format!(
+                "`fragments` is a symlink that cannot be resolved inside the project: {source}"
+            ),
+        )
     })?;
-    if !target.starts_with(canonical_root) {
-        return Err(WeftError::Render {
-            host,
-            artifact: rel.to_owned(),
-            source: Box::new(Error::new(
-                ErrorKind::InvalidOperation,
-                format!("resolves outside the project: `{rel}`"),
-            )),
-        });
+    if !target.starts_with(root) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "resolves outside the project: `fragments`",
+        ));
     }
     Ok(())
 }
@@ -239,7 +226,7 @@ pub(crate) fn fragment_files(project_root: &Path) -> Result<Vec<(String, PathBuf
     Ok(files)
 }
 
-fn declares_when(src: &str) -> bool {
+pub(crate) fn declares_when(src: &str) -> bool {
     leading_frontmatter(src)
         .and_then(|(header, _)| parse_yaml::<yaml_serde::Mapping>(header).ok())
         .is_some_and(|header| header.contains_key("when"))
@@ -302,13 +289,10 @@ fn environment(loader_root: &Path, ctx: &RenderCtx<'_>) -> Result<Environment<'s
     // A parse error here is a weaft bug, not user input — fail loudly at first render.
     env.add_template(ASK_NAME, ASK_J2)
         .expect("built-in weaft/ask.j2 macro template must compile");
-    let fragments_dir = project_root.join("fragments");
-    if enforce_containment
-        && std::fs::symlink_metadata(&fragments_dir).is_ok_and(|meta| meta.file_type().is_symlink())
-    {
-        let root = canonicalize_root(project_root)?;
-        check_fragment_containment("fragments", &fragments_dir, &root, host)?;
-    }
+    check_fragment_root(project_root, enforce_containment).map_err(|source| {
+        let error = Error::new(ErrorKind::InvalidOperation, source.to_string()).with_source(source);
+        render_error(host, "fragments", error)
+    })?;
     let mut deferred = BTreeMap::new();
     for (name, path) in fragment_files(project_root)? {
         if let Some(body) = register_fragment_file(&mut env, &name, &path, host)? {
@@ -613,7 +597,12 @@ pub fn render_companion(
                 findings: Vec::new(),
             });
         },
-        CompanionContent::Markdown(source) => source,
+        CompanionContent::Markdown(bytes) => {
+            std::str::from_utf8(bytes).map_err(|source| WeftError::Read {
+                path: ctx.project_root.join(&candidate.source_path),
+                source: std::io::Error::new(std::io::ErrorKind::InvalidData, source),
+            })?
+        },
     };
     let (when, body) = companion_header(&candidate.source_path, source)?;
     let label = format!("{}/{}", owner.frontmatter.name, candidate.relative_path);
@@ -1013,7 +1002,6 @@ mod tests {
         assert!(out.contains("Pick one"));
     }
 
-    // BEGIN D1D3 COMPANION COMPILE TESTS
     mod companion_contract {
         use super::super::{
             Artifact, CompanionRender, HostCapabilities, RenderCtx, WeftError, render,
@@ -1027,8 +1015,11 @@ mod tests {
         use std::fmt::Write as _;
         use weaft_hosts::capability::{CLAUDE_CODE, CODEX, known_ids};
 
-        const ANNOTATED: &str =
-            include_str!("../../weaft-cli/tests/fixtures/port_companions/annotations/annotated.md");
+        const ANNOTATED: &str = concat!(
+            "---\nwhen: params.unavailable\n---\n",
+            "{% macro marker() %}macro reached{% endmacro %}\n",
+            "{% block content %}base reached{% endblock %}\n",
+        );
 
         fn render_loaded(
             tag: &str,
@@ -1234,7 +1225,6 @@ mod tests {
             assert!(source.to_string().contains("references/missing-pattern.md"));
         }
     }
-    // END D1D3 COMPANION COMPILE TESTS
 }
 
 /// Kind-scoped template context: host-wide facts plus `host.kind.*` cell facts plus

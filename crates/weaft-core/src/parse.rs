@@ -734,14 +734,23 @@ pub(crate) mod template_tags {
                 } else if tail.starts_with('%') || tail.starts_with('{') {
                     let variable = tail.starts_with('{');
                     let body = start + 2 + usize::from(tail[1..].starts_with(['-', '+']));
-                    let (end, after) =
-                        match tag_end(self.source, body, variable, self.recover_inventory)? {
-                            TagEnd::Closed(end, after) => (end, after),
-                            TagEnd::Resume(next) => {
-                                self.cursor = next;
-                                continue;
-                            },
+                    let mut framing = tag_end(self.source, body, variable);
+                    if self.recover_inventory && !matches!(framing, Some(TagEnd::Closed(..))) {
+                        let limit = match framing {
+                            Some(TagEnd::Resume(at)) => at,
+                            _ => self.source.len(),
                         };
+                        if let Some(at) = inventory_recovery(self.source, body, limit) {
+                            framing = Some(TagEnd::Resume(at));
+                        }
+                    }
+                    let (end, after) = match framing? {
+                        TagEnd::Closed(end, after) => (end, after),
+                        TagEnd::Resume(next) => {
+                            self.cursor = next;
+                            continue;
+                        },
+                    };
                     self.cursor = after;
                     if !variable {
                         let statement = &self.source[body..end];
@@ -782,17 +791,11 @@ pub(crate) mod template_tags {
         Resume(usize),
     }
 
-    fn tag_end(
-        source: &str,
-        start: usize,
-        variable: bool,
-        recover_inventory: bool,
-    ) -> Option<TagEnd> {
+    fn tag_end(source: &str, start: usize, variable: bool) -> Option<TagEnd> {
         let bytes = source.as_bytes();
         let closing = if variable { b"}}" } else { b"%}" };
         let mut depth = 0isize;
         let mut cursor = start;
-        let mut recovery = None;
         while let Some(&ch) = bytes.get(cursor) {
             if depth == 0 {
                 if bytes[cursor..].starts_with(closing) {
@@ -804,20 +807,14 @@ pub(crate) mod template_tags {
             }
             if bytes[cursor..].starts_with(b"{%") {
                 // A statement cannot start inside an expression outside quotes.
-                return Some(TagEnd::Resume(recovery.unwrap_or(cursor)));
+                return Some(TagEnd::Resume(cursor));
             }
             match ch {
                 b'\'' | b'"' => {
                     let Some(end) = quoted_end(bytes, cursor) else {
                         // A malformed omitted body can still declare later include targets.
-                        return Some(TagEnd::Resume(recovery.unwrap_or(cursor + 1)));
+                        return Some(TagEnd::Resume(cursor + 1));
                     };
-                    if recover_inventory
-                        && recovery.is_none()
-                        && markup_crosses_quote(source, cursor + 1, end - 1)
-                    {
-                        recovery = Some(cursor + 1);
-                    }
                     cursor = end;
                     continue;
                 },
@@ -827,7 +824,24 @@ pub(crate) mod template_tags {
             }
             cursor += 1;
         }
-        recovery.map(TagEnd::Resume)
+        None
+    }
+
+    fn inventory_recovery(source: &str, mut cursor: usize, limit: usize) -> Option<usize> {
+        // Search for crossing regions only after the enclosing tag fails to close.
+        let bytes = source.as_bytes();
+        while cursor < limit {
+            let offset = bytes[cursor..limit]
+                .iter()
+                .position(|&ch| matches!(ch, b'\'' | b'"'))?;
+            let start = cursor + offset;
+            let end = quoted_end(bytes, start)?;
+            if markup_crosses_quote(source, start + 1, end - 1) {
+                return Some(start + 1);
+            }
+            cursor = end;
+        }
+        None
     }
 
     fn markup_crosses_quote(source: &str, mut cursor: usize, quote_end: usize) -> bool {
@@ -841,7 +855,7 @@ pub(crate) mod template_tags {
             } else if tail.starts_with(['%', '{']) {
                 let body = start + 2 + usize::from(tail[1..].starts_with(['-', '+']));
                 let variable = tail.starts_with('{');
-                match tag_end(source, body, variable, false) {
+                match tag_end(source, body, variable) {
                     Some(TagEnd::Closed(end, after))
                         if !variable && is_raw_tag(&source[body..end]) =>
                     {

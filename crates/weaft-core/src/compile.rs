@@ -262,9 +262,15 @@ fn render_body(
             artifact: label.to_string(),
             source: Box::new(source),
         })?;
-    tmpl.render(ctx).map_err(|source| WeftError::Render {
+    let rendered = tmpl.render(ctx).map_err(|source| WeftError::Render {
         artifact: label.to_string(),
         source: Box::new(source),
+    })?;
+    // Normalize before TOML and JSON string encoders can escape a carriage return.
+    Ok(if rendered.contains("\r\n") {
+        rendered.replace("\r\n", "\n")
+    } else {
+        rendered
     })
 }
 
@@ -273,9 +279,7 @@ fn render_body(
 /// artifact being rendered (`host.kind.disposition`, `host.kind.format`), and a
 /// `host.supports.<kind>` map answering whether the host can represent each kind.
 ///
-/// Authored here rather than in `capability.rs`: it is a render-context projection, and the v1
-/// `{{ host.* }}` contract (the flattened host fields) is preserved exactly so existing
-/// templates and snapshots keep rendering byte-identically.
+/// The flattened host fields preserve the v1 template interface.
 #[derive(Serialize)]
 struct HostView<'a> {
     #[serde(flatten)]
@@ -443,17 +447,8 @@ fn render_instruction(artifact: &Artifact, ctx: &RenderCtx<'_>) -> Result<String
     render_body(&env, &artifact.frontmatter.name, &artifact.body, context)
 }
 
-/// Render any artifact's body, dispatching on its kind to the kind-scoped context.
-///
-/// The generic pipeline driver renders every artifact regardless of kind, so this is the
-/// single entry the driver calls. `Skill` and `Subagent` delegate to `render_skill` /
-/// `render_agent` (reconstructing the v1 [`Skill`] / [`Agent`] view via the lossless
-/// `to_skill_meta` / `to_agent_meta` round-trip) so their rendered bodies stay byte-identical
-/// to v1 — the contract that keeps the snapshots valid. `Instruction` is also a file-backed
-/// prose kind: its body is rendered via `render_instruction` and merged into a shared file
-/// (`AGENTS.md` / `CLAUDE.md`). The remaining kinds are singleton config whose payload lives
-/// entirely in frontmatter (an empty Jinja body), so rendering yields the empty string without
-/// invoking the template engine.
+/// Render file-backed prose with its kind-scoped context, preserving authored trailing newlines as
+/// LF unless the template trims them. Config-only kinds have no body.
 pub fn render(artifact: &Artifact, ctx: &RenderCtx<'_>) -> Result<String, WeftError> {
     match artifact.kind {
         ArtifactKind::Skill => {

@@ -3,8 +3,7 @@
 //!
 //! These helpers drive the generic v2 pipeline directly — find the kind-tagged
 //! artifact, then `resolve → render → map_fields → frame_artifact → emit_artifact` — exactly
-//! as the build driver does. The `.snap` files are the byte oracle: the v2 path must reproduce
-//! the v1 bytes they pin.
+//! as the build driver does. The `.snap` files pin the current rendered output byte for byte.
 
 use std::fs;
 use std::path::PathBuf;

@@ -316,7 +316,15 @@ fn emitted_paths_with_nested_elision_segments_do_not_warn() {
             "Browse <PLUGIN_ROOT>/unshipped/README.md\n",
             "Browse `<SKILL_DIR>/unshipped/...`.\n",
             "Read `<PLUGIN_ROOT>/shared/missing.md`.\n",
-            "Read the [missing notes](<SKILL_DIR>/references/missing.md)."
+            "Read the [missing notes](<SKILL_DIR>/references/missing.md).\n",
+            "Browse `<PLUGIN_ROOT>/unshipped/...`!\n",
+            "Where is `<PLUGIN_ROOT>/unshipped/...`?\n",
+            "Browse `<SKILL_DIR>/references/...`!\n",
+            "Where is `<SKILL_DIR>/references/...`?\n",
+            "Browse `<PLUGIN_ROOT>/...`!\n",
+            "Where is `<PLUGIN_ROOT>/...`?\n",
+            "Browse `<SKILL_DIR>/...`!\n",
+            "Where is `<SKILL_DIR>/...`?"
         ),
     );
 
@@ -347,6 +355,48 @@ fn emitted_paths_with_nested_elision_segments_do_not_warn() {
         );
     }
     assert_eq!(actual.len(), expected.len(), "{scan}");
+}
+
+#[test]
+fn emitted_punctuated_concrete_paths_still_warn() {
+    let tree = repo();
+    let path = "plugins/inspect/skills/check/SKILL.md";
+    tree.file(
+        "out/plugins/inspect/.claude-plugin/plugin.json",
+        r#"{"name":"inspect"}"#,
+    );
+    prompt(
+        &tree,
+        &format!("out/{path}"),
+        "check",
+        "",
+        concat!(
+            "Read `<PLUGIN_ROOT>/shared/missing.md`!\n",
+            "Read `<SKILL_DIR>/references/missing.md`!\n",
+            "Where is `<PLUGIN_ROOT>/../outside.md`?\n",
+            "Where is `<SKILL_DIR>/../outside.md`?"
+        ),
+    );
+
+    let scan = lint(&tree, &["--emitted", "claude-code", "out"], 0);
+    let actual = findings(&scan, "WLX006");
+    let expected = [
+        "Local artifact reference `<PLUGIN_ROOT>/shared/missing.md` does not exist",
+        "Local artifact reference `<SKILL_DIR>/references/missing.md` does not exist",
+        "Local artifact reference `<PLUGIN_ROOT>/../outside.md` escapes its known root",
+        "Local artifact reference `<SKILL_DIR>/../outside.md` escapes its known root",
+    ];
+    for message in expected {
+        assert!(
+            actual.iter().any(|item| {
+                item["message"] == message
+                    && item["path"] == path
+                    && item["severity"] == "warning"
+                    && item["host"] == "claude-code"
+            }),
+            "missing diagnostic {message}\n{scan}"
+        );
+    }
 }
 
 #[test]

@@ -64,9 +64,10 @@ pub enum WeftError {
     )]
     NoFrontmatter { path: PathBuf },
 
-    #[error("template render failed for {artifact}")]
+    #[error("template render failed for {host}: {artifact}")]
     #[diagnostic(code(weaft::compile::render))]
     Render {
+        host: &'static str,
         artifact: String,
         #[source]
         source: Box<minijinja::Error>,

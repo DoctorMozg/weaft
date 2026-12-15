@@ -527,29 +527,28 @@ fn parse_agent(path: &Path, src: &str) -> Result<Agent, WeftError> {
 /// Split a Markdown source into its leading `---`-fenced YAML frontmatter and the
 /// remaining body. Returns `(frontmatter_yaml, body)`.
 fn split_frontmatter<'a>(path: &Path, src: &'a str) -> Result<(&'a str, String), WeftError> {
-    // Editors on Windows often save a UTF-8 BOM; it must not hide the `---` opener.
-    let src = src.strip_prefix('\u{feff}').unwrap_or(src);
-    let rest = src
-        .strip_prefix("---\n")
-        .or_else(|| src.strip_prefix("---\r\n"))
-        .ok_or_else(|| WeftError::NoFrontmatter {
-            path: path.to_path_buf(),
-        })?;
-
-    // Find the closing fence on its own line.
-    let close = find_closing_fence(rest).ok_or_else(|| WeftError::NoFrontmatter {
+    let (fm, mut body) = leading_frontmatter(src).ok_or_else(|| WeftError::NoFrontmatter {
         path: path.to_path_buf(),
     })?;
-
-    let fm = &rest[..close.start];
-    let mut body = &rest[close.end..];
     while let Some(after_blank) = body
         .strip_prefix('\n')
         .or_else(|| body.strip_prefix("\r\n"))
     {
         body = after_blank;
     }
-    Ok((fm, body.to_string()))
+    Ok((fm, body.to_owned()))
+}
+
+pub(crate) fn leading_frontmatter(src: &str) -> Option<(&str, &str)> {
+    // Editors on Windows often save a UTF-8 BOM; it must not hide the `---` opener.
+    let src = src.strip_prefix('\u{feff}').unwrap_or(src);
+    let rest = src
+        .strip_prefix("---\n")
+        .or_else(|| src.strip_prefix("---\r\n"))?;
+
+    // Find the closing fence on its own line.
+    let close = find_closing_fence(rest)?;
+    Some((&rest[..close.start], &rest[close.end..]))
 }
 
 struct Fence {
@@ -571,6 +570,238 @@ fn find_closing_fence(s: &str) -> Option<Fence> {
         offset += line.len();
     }
     None
+}
+
+// Boundaries for the default MiniJinja block syntax. The engine still parses expressions.
+pub(crate) mod template_tags {
+    use minijinja::Environment;
+    use std::borrow::Cow;
+    use std::ops::Range;
+
+    pub(crate) const INCLUDE_GUARD: &str = "__weaft_include_guard";
+
+    pub(crate) fn guard_includes(source: &str) -> Cow<'_, str> {
+        let mut rendered = String::new();
+        let mut copied = 0;
+        // The VM shares its Include instruction with imports, so guard just the include operand.
+        let expressions = Environment::new();
+        for block in Blocks::new(source) {
+            let body = &source[block.clone()];
+            let (tag, argument) = split_tag(body);
+            if tag != "include" {
+                continue;
+            }
+            let Some(operand) = include_operand(&expressions, argument) else {
+                // The original template parser owns the error for a malformed statement.
+                continue;
+            };
+            let start = block.end - argument.len();
+            let end = start + operand.len();
+            rendered.push_str(&source[copied..start]);
+            rendered.push('(');
+            rendered.push_str(&source[start..end]);
+            rendered.push_str(") | ");
+            rendered.push_str(INCLUDE_GUARD);
+            rendered.push(' ');
+            copied = end;
+        }
+        if copied == 0 {
+            Cow::Borrowed(source)
+        } else {
+            rendered.push_str(&source[copied..]);
+            Cow::Owned(rendered)
+        }
+    }
+
+    pub(crate) fn split_tag(body: &str) -> (&str, &str) {
+        let body = body.trim_start_matches(|ch: char| ch.is_ascii_whitespace());
+        let end = body
+            .bytes()
+            .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == b'_')
+            .count();
+        (
+            &body[..end],
+            body[end..].trim_start_matches(|ch: char| ch.is_ascii_whitespace()),
+        )
+    }
+
+    fn include_operand<'s>(env: &Environment<'s>, argument: &'s str) -> Option<&'s str> {
+        if env.compile_expression(argument).is_ok() {
+            return Some(argument.trim_end_matches(|ch: char| ch.is_ascii_whitespace()));
+        }
+        for (end, ch) in argument.char_indices().rev() {
+            if !matches!(ch, 'i' | 'w')
+                || end == 0
+                || matches!(argument.as_bytes()[end - 1], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_')
+                || !include_modifiers(&argument[end..])
+            {
+                continue;
+            }
+            let operand = argument[..end].trim_end_matches(|ch: char| ch.is_ascii_whitespace());
+            if env.compile_expression(operand).is_ok() {
+                return Some(operand);
+            }
+        }
+        None
+    }
+
+    fn include_modifiers(suffix: &str) -> bool {
+        let words: Vec<_> = suffix.split_ascii_whitespace().collect();
+        matches!(
+            words.as_slice(),
+            [] | ["ignore", "missing"]
+                | ["with" | "without", "context"]
+                | ["ignore", "missing", "with" | "without", "context"]
+                | ["with" | "without", "context", "ignore", "missing"]
+        )
+    }
+
+    pub(crate) fn literal_name<'s>(
+        env: &Environment<'s>,
+        tag: &str,
+        argument: &'s str,
+    ) -> Option<String> {
+        let bytes = argument.as_bytes();
+        let first = bytes
+            .iter()
+            .position(|&ch| ch != b'(' && !ch.is_ascii_whitespace())?;
+        if !matches!(bytes[first], b'\'' | b'"') {
+            return None;
+        }
+        let end = quoted_end(bytes, first)?;
+        let suffix = argument[end..].trim_start();
+        let mut rest = suffix;
+        for _ in argument[..first].matches('(') {
+            rest = rest.strip_prefix(')')?.trim_start();
+        }
+        let valid = match tag {
+            "include" => include_modifiers(rest),
+            "import" => split_tag(rest).0 == "as",
+            "from" => split_tag(rest).0 == "import",
+            "extends" => rest.is_empty(),
+            _ => false,
+        };
+        if !valid {
+            return None;
+        }
+        // Let MiniJinja decode quoted escapes exactly as it does for the real template.
+        env.compile_expression(&argument[first..end])
+            .ok()?
+            .eval(())
+            .ok()?
+            .as_str()
+            .map(str::to_owned)
+    }
+
+    pub(crate) struct Blocks<'a> {
+        source: &'a str,
+        cursor: usize,
+    }
+
+    impl<'a> Blocks<'a> {
+        pub(crate) fn new(source: &'a str) -> Self {
+            Self { source, cursor: 0 }
+        }
+    }
+
+    impl Iterator for Blocks<'_> {
+        type Item = Range<usize>;
+
+        fn next(&mut self) -> Option<Self::Item> {
+            while let Some(offset) = self.source[self.cursor..].find('{') {
+                let start = self.cursor + offset;
+                self.cursor = start + 1;
+                let tail = &self.source[self.cursor..];
+                if let Some(comment) = tail.strip_prefix('#') {
+                    self.cursor += 1 + comment.find("#}")? + 2;
+                } else if tail.starts_with('%') || tail.starts_with('{') {
+                    let variable = tail.starts_with('{');
+                    let body = start + 2 + usize::from(tail[1..].starts_with(['-', '+']));
+                    let (end, after) = match tag_end(self.source, body, variable)? {
+                        TagEnd::Closed(end, after) => (end, after),
+                        TagEnd::NextBlock(next) => {
+                            self.cursor = next;
+                            continue;
+                        },
+                    };
+                    self.cursor = after;
+                    if !variable {
+                        let statement = &self.source[body..end];
+                        if statement.trim_matches(|ch: char| ch.is_ascii_whitespace()) == "raw" {
+                            self.cursor = raw_end(self.source, after)?;
+                        } else {
+                            return Some(body..end);
+                        }
+                    }
+                }
+            }
+            None
+        }
+    }
+
+    fn raw_end(source: &str, from: usize) -> Option<usize> {
+        for (offset, _) in source[from..].match_indices("{%") {
+            let tail = &source[from + offset + 2..];
+            let tail = tail.strip_prefix(['-', '+']).unwrap_or(tail);
+            let tail = tail.trim_start_matches(|ch: char| ch.is_ascii_whitespace());
+            if let Some(rest) = tail.strip_prefix("endraw") {
+                let rest = rest.trim_start_matches(|ch: char| ch.is_ascii_whitespace());
+                let rest = rest.strip_prefix(['-', '+']).unwrap_or(rest);
+                if let Some(after) = rest.strip_prefix("%}") {
+                    return Some(source.len() - after.len());
+                }
+            }
+        }
+        None
+    }
+
+    enum TagEnd {
+        Closed(usize, usize),
+        NextBlock(usize),
+    }
+
+    fn tag_end(source: &str, start: usize, variable: bool) -> Option<TagEnd> {
+        let bytes = source.as_bytes();
+        let closing = if variable { b"}}" } else { b"%}" };
+        let mut depth = 0isize;
+        let mut cursor = start;
+        while let Some(&ch) = bytes.get(cursor) {
+            if depth == 0 {
+                if bytes[cursor..].starts_with(closing) {
+                    return Some(TagEnd::Closed(cursor, cursor + 2));
+                }
+                if matches!(ch, b'-' | b'+') && bytes[cursor + 1..].starts_with(closing) {
+                    return Some(TagEnd::Closed(cursor, cursor + 3));
+                }
+            }
+            if bytes[cursor..].starts_with(b"{%") {
+                // A statement cannot start inside an expression outside quotes.
+                return Some(TagEnd::NextBlock(cursor));
+            }
+            match ch {
+                b'\'' | b'"' => {
+                    cursor = quoted_end(bytes, cursor)?;
+                    continue;
+                },
+                b'(' | b'[' | b'{' => depth += 1,
+                b')' | b']' | b'}' => depth -= 1,
+                _ => {},
+            }
+            cursor += 1;
+        }
+        None
+    }
+
+    fn quoted_end(bytes: &[u8], start: usize) -> Option<usize> {
+        let mut cursor = start + 1;
+        while let Some(&ch) = bytes.get(cursor) {
+            if ch == bytes[start] {
+                return Some(cursor + 1);
+            }
+            cursor += if ch == b'\\' { 2 } else { 1 };
+        }
+        None
+    }
 }
 
 pub(crate) fn parse_yaml<T: DeserializeOwned>(src: &str) -> Result<T, yaml_serde::Error> {

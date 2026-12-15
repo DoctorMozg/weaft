@@ -16,7 +16,7 @@ const EXPECTED_CODEX_V1: &str = r#"{
   "files": [
     {
       "path": ".agents/skills/s/SKILL.md",
-      "fnv1a64": "cf3a45b82d8231bc",
+      "fnv1a64": "a2362df5543a7842",
       "sources": [
         {
           "artifact": "s",
@@ -27,7 +27,7 @@ const EXPECTED_CODEX_V1: &str = r#"{
     },
     {
       "path": "AGENTS.md",
-      "fnv1a64": "eb0f5a9748916cb1",
+      "fnv1a64": "f06900d38d683343",
       "sources": [
         {
           "artifact": "a",
@@ -346,7 +346,7 @@ fn a_replaced_file_maps_only_to_its_last_writer() {
     let host_dir = out.0.join("codex");
     assert_eq!(
         fs::read_to_string(host_dir.join(path)).unwrap(),
-        "---\nname: s\ndescription: Report verification.\n---\n\nReplacement skill body."
+        "---\nname: s\ndescription: Report verification.\n---\n\nReplacement skill body.\n"
     );
     let map = read_map(&out.0, "codex");
     let skill = entry(&map, path);
@@ -404,9 +404,9 @@ fn plain_build_matches_the_existing_output_tree() {
         include_str!("fixtures/sourcemap/instructions/a.md"),
         include_str!("fixtures/sourcemap/instructions/b.md"),
     ]
-    .map(|source| source.split_once("\n---\n").unwrap().1.trim_end());
+    .map(|source| source.split_once("\n---\n").unwrap().1);
     let instructions = format!("{first}\n{second}");
-    let skill = "---\nname: s\ndescription: Summarize verification results.\n---\n\nList the checks and their results.";
+    let skill = "---\nname: s\ndescription: Summarize verification results.\n---\n\nList the checks and their results.\n";
     let expected = [
         ("claude-code/CLAUDE.md", instructions.as_str()),
         ("claude-code/skills/s/SKILL.md", skill),

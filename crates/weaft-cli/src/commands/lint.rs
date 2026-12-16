@@ -17,6 +17,7 @@ use super::report;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::ExitCode;
+use weaft_core::companions::SourceDiscovery;
 use weaft_core::diag::Diagnostic;
 use weaft_core::lint;
 use weaft_hosts::rules;
@@ -37,12 +38,14 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     })?;
     let filter = PluginFilter::from_names(&project, args.plugins.names())?;
 
-    let mut diags = lint::collect(&project, args.strict, &|p| filter.includes(p));
+    let sources = SourceDiscovery::new(&project);
+    let mut diags = lint::collect(&project, args.strict, &|p| filter.includes(p), &sources);
     let profiles = lint::profiles(&project);
     if project.is_collection() {
         diags.extend(logical_duplicates(&project));
     }
-    let mut dry = dry_run(&project, &filter, &mut diags, &profiles);
+    let input = CompileInput::with_sources(&project, &[], false, &filter, sources);
+    let mut dry = dry_run(&input, &mut diags, &profiles);
     dry.extend(authored.findings(&project, &filter, &profiles));
 
     lint::apply_config(&project, &mut diags);
@@ -73,22 +76,21 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
 ///
 /// Render errors collected here supplement the core budget checks without hiding other files.
 fn dry_run(
-    project: &weaft_core::ir::Project,
-    filter: &PluginFilter,
+    input: &CompileInput<'_>,
     existing: &mut [Diagnostic],
     profiles: &[&'static str],
 ) -> Vec<Diagnostic> {
+    let (project, filter) = (input.project, input.filter);
     // Lint has no `--param`, so render with declared defaults (matches the core budget lint). A
     // failure here is already reported by that lint; swallow it rather than abort the whole report.
     if unit_params(project.units()[0], &[]).is_err() {
         return Vec::new();
     }
-    let input = CompileInput::new(project, &[], false, filter);
 
     let mut out = Vec::new();
     let mut rendered_paths = BTreeSet::new();
     for target in project_targets(project) {
-        match compile_lint_target(&input, target) {
+        match compile_lint_target(input, target) {
             Ok(mut compiled) => {
                 let prepared = lint_embedded::TargetEvidence::new(project, &mut compiled, filter);
                 let (merged, target_diags) = finish_target(compiled, filter);

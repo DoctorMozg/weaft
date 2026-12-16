@@ -67,12 +67,24 @@ impl<'a> CompileInput<'a> {
         explicit_target: bool,
         filter: &'a PluginFilter,
     ) -> Self {
+        let sources = SourceDiscovery::new(project);
+        Self::with_sources(project, overrides, explicit_target, filter, sources)
+    }
+
+    /// Like [`Self::new`], but reuses a discovery the caller already built.
+    pub(crate) fn with_sources(
+        project: &'a Project,
+        overrides: &'a [(String, String)],
+        explicit_target: bool,
+        filter: &'a PluginFilter,
+        sources: SourceDiscovery,
+    ) -> Self {
         Self {
             project,
             overrides,
             explicit_target,
             filter,
-            sources: SourceDiscovery::new(project),
+            sources,
         }
     }
 }
@@ -215,18 +227,11 @@ fn compile(
         ..TargetAcc::default()
     };
 
-    for unit in input.project.units() {
-        if let Some(plugin) = unit
-            .plugin
-            .filter(|plugin| input.filter.includes(Some(&plugin.name)))
-        {
-            acc.diags.extend(plugin.root_files.files.diagnostics(
-                unit,
-                &plugin.dir,
-                Some(target.id()),
-            ));
+    let named = validate_root_names(input, target, &mut acc);
+    if !named {
+        for unit in input.project.units() {
+            compile_unit(input, unit, target, &mut acc)?;
         }
-        compile_unit(input, unit, target, &mut acc)?;
     }
 
     target.post_emit(&mut acc.files);
@@ -272,10 +277,28 @@ fn compile(
         incomplete_companion_roots: acc.incomplete_companion_roots,
         entries: acc.entries,
     };
-    if input.project.is_collection() {
+    if input.project.is_collection() && !named {
         super::package::package_stage(input, target, &mut out);
     }
     Ok(out)
+}
+
+/// Queue the selected plugins' root name errors. Outside lint they outrank template errors,
+/// which would otherwise hide them, so they stop rendering for this host.
+fn validate_root_names(input: &CompileInput<'_>, target: &dyn Target, acc: &mut TargetAcc) -> bool {
+    for unit in input.project.units() {
+        if let Some(plugin) = unit
+            .plugin
+            .filter(|plugin| input.filter.includes(Some(&plugin.name)))
+        {
+            acc.diags.extend(plugin.root_files.files.diagnostics(
+                unit,
+                &plugin.dir,
+                Some(target.id()),
+            ));
+        }
+    }
+    acc.mode != CompileMode::Lint && acc.diags.iter().any(Diagnostic::is_error)
 }
 
 /// Compile one unit's artifacts for `target`: skip narrowed plugin hosts (warning `WLP012` on

@@ -11,7 +11,7 @@ use crate::plugin::files::renders_markdown;
 use std::collections::BTreeSet;
 use weaft_hosts::rules;
 
-pub fn check(project: &Project) -> Vec<Diagnostic> {
+pub fn check(project: &Project, sources: &SourceDiscovery) -> Vec<Diagnostic> {
     let mut out = Vec::new();
 
     // Concatenate every artifact body once; parameter references are project-wide. Singleton
@@ -25,10 +25,9 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
         all_bodies.push_str(&artifact.body);
         all_bodies.push('\n');
     }
-    let sources = SourceDiscovery::new(project);
     for unit in &units {
-        add_companion_sources(*unit, &sources, &mut all_bodies);
-        add_plugin_sources(*unit, &sources, &mut all_bodies);
+        add_companion_sources(*unit, sources, &mut all_bodies);
+        add_plugin_sources(*unit, sources, &mut all_bodies);
     }
     let declared: BTreeSet<&str> = units
         .iter()
@@ -185,7 +184,7 @@ mod tests {
             .parameters
             .insert("alpha_only".into(), param());
 
-        let found = check(&project);
+        let found = check(&project, &SourceDiscovery::new(&project));
         let names: Vec<&str> = found.iter().map(|d| d.message.as_str()).collect();
         assert_eq!(
             names,

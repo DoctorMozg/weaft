@@ -57,7 +57,7 @@ impl AuthoredEvidence {
                     let path = Path::new(&finding.path);
                     let path = path.strip_prefix(&project.root).unwrap_or(path);
                     let location =
-                        located(&normalize_separators(path), finding.line, finding.column);
+                        located(&filesystem_member_path(path), finding.line, finding.column);
                     out.push(
                         diagnostic(finding)
                             .with_artifact(artifact.kind, &artifact.frontmatter.name)
@@ -75,10 +75,15 @@ pub(super) struct TargetEvidence {
     host: &'static str,
     plugins: BTreeMap<String, Option<bool>>,
     marketplace: Option<String>,
+    incomplete_companion_roots: Vec<String>,
 }
 
 impl TargetEvidence {
-    pub(super) fn new(project: &Project, compiled: &CompileOutput, filter: &PluginFilter) -> Self {
+    pub(super) fn new(
+        project: &Project,
+        compiled: &mut CompileOutput,
+        filter: &PluginFilter,
+    ) -> Self {
         let mut plugins = BTreeMap::new();
         let mut marketplace = None;
         if let Some(collection) = &project.collection {
@@ -114,6 +119,7 @@ impl TargetEvidence {
             host: compiled.host.id,
             plugins,
             marketplace,
+            incomplete_companion_roots: std::mem::take(&mut compiled.incomplete_companion_roots),
         }
     }
 
@@ -125,14 +131,15 @@ impl TargetEvidence {
         existing: &[Diagnostic],
     ) -> Vec<Diagnostic> {
         let (files, assets) = file_evidence(project, members);
-        let findings = weaft_lint::lint_compiled(CompilerInput {
+        let findings = CompilerInput {
             host: self.host,
             profiles,
             files,
             assets,
             marketplace: self.marketplace,
             plugins: self.plugins,
-        });
+        }
+        .lint_with_incomplete_companions(&self.incomplete_companion_roots);
         let artifacts = authored_artifacts(project);
         findings
             .into_iter()

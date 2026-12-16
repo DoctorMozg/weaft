@@ -1903,22 +1903,21 @@ impl Content<'_> {
                     continue;
                 };
                 let evidence = self.resolve_asset(base, bound, &relative);
-                let message = match evidence {
-                    AssetStatus::Missing => {
-                        format!("Local artifact reference `{target}` does not exist")
-                    },
-                    AssetStatus::Escapes => {
-                        format!("Local artifact reference `{target}` escapes its known root")
-                    },
+                let (message, missing_reference) = match evidence {
+                    AssetStatus::Missing(path) => (
+                        format!("Local artifact reference `{target}` does not exist"),
+                        Some(path),
+                    ),
+                    AssetStatus::Escapes => (
+                        format!("Local artifact reference `{target}` escapes its known root"),
+                        None,
+                    ),
                     AssetStatus::Present | AssetStatus::Unknown => continue,
                 };
-                out.push(reported(
-                    &WLX006,
-                    &self.file.rel,
-                    host,
-                    Some(line.number),
-                    message,
-                ));
+                let mut finding =
+                    reported(&WLX006, &self.file.rel, host, Some(line.number), message);
+                finding.missing_reference = missing_reference;
+                out.push(finding);
             }
         }
     }
@@ -1953,7 +1952,7 @@ impl Content<'_> {
             {
                 AssetStatus::Present
             } else {
-                AssetStatus::Missing
+                AssetStatus::Missing(path)
             };
         }
         let Ok(root) = self.ctx.root.canonicalize() else {
@@ -1965,7 +1964,9 @@ impl Content<'_> {
             current = match current.canonicalize() {
                 Ok(resolved) if resolved.starts_with(&root) => resolved,
                 Ok(_) => return AssetStatus::Escapes,
-                Err(error) if error.kind() == ErrorKind::NotFound => return AssetStatus::Missing,
+                Err(error) if error.kind() == ErrorKind::NotFound => {
+                    return AssetStatus::Missing(path);
+                },
                 Err(_) => return AssetStatus::Unknown,
             };
         }
@@ -1973,9 +1974,8 @@ impl Content<'_> {
     }
 }
 
-#[derive(Clone, Copy)]
 enum AssetStatus {
-    Missing,
+    Missing(String),
     Escapes,
     Present,
     Unknown,

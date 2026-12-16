@@ -577,6 +577,55 @@ fn repair_lint_keeps_other_skills_diagnostics_after_companion_discovery_fails() 
 }
 
 #[test]
+fn repair_lint_retains_companion_error_alongside_backend_validation_error() {
+    let project = Project::new("targets: {supported: [antigravity]}\n");
+    project.write(COMPANION, when("params.undefined", "Guide.\n"));
+    project.write(
+        "agents/reviewer.md",
+        "---\nname: reviewer\ndescription: Reviews files.\ntools: [Read]\n---\nReview files.\n",
+    );
+    let result = project.cmd("lint").assert().code(1);
+    let output = stderr(result.get_output());
+    assert!(output.lines().any(|line| line.contains("error[WLC003")
+        && line.ends_with("(reviewer → antigravity)")), "{output}");
+    assert!(
+        output.lines().any(|line| line.contains("error[WLT001")
+            && line.ends_with("(skills/review/references/guide.md → antigravity)")),
+        "{output}"
+    );
+}
+
+#[test]
+fn repair_lint_only_reports_missing_references_in_known_inventories() {
+    let project = Project::new(CLAUDE);
+    project.skill(SKILL, "review", "See [guide](references/guide.md).");
+    project.write(COMPANION, "Guide.\n");
+    project.write("skills/review/references/SKILL.md", "Nested file.\n");
+    project.skill(
+        "skills/review-extra/SKILL.md",
+        "review-extra",
+        "See [missing](references/missing.md).",
+    );
+
+    let result = project.cmd("lint").assert().code(1);
+    let output = stderr(result.get_output());
+    assert!(
+        output.lines().any(|line| line.contains("error[WLT001 ")
+            && line.ends_with("(skills/review/references/SKILL.md → claude-code)")),
+        "{output}"
+    );
+    let reference_findings: Vec<_> = output
+        .lines()
+        .filter(|line| line.contains("[WLX006 "))
+        .collect();
+    assert_eq!(reference_findings.len(), 1, "{output}");
+    assert!(
+        reference_findings[0].contains("references/missing.md"),
+        "{output}"
+    );
+}
+
+#[test]
 fn repair_portable_companion_collision_preserves_directory_sidecar_and_zip() {
     for (companion, asset) in [
         (COMPANION, "assets/references/Guide.md"),
@@ -660,6 +709,60 @@ fn repair_directory_build_preserves_literal_backslash_in_a_legacy_asset() {
         project.read(&format!("out/claude-code/{COMPANION}")),
         b"Standalone guide.\n"
     );
+    let preview = project
+        .cmd("preview")
+        .args(["--target", "claude-code"])
+        .assert()
+        .success();
+    let output = std::str::from_utf8(&preview.get_output().stdout).unwrap();
+    assert!(
+        output.contains(&format!("# === skills/review/{literal} ===\nLegacy asset.")),
+        "{output}"
+    );
+    assert!(
+        output.contains(&format!("# === {COMPANION} ===\nStandalone guide.")),
+        "{output}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn repair_companion_preserves_literal_path_in_output_sidecar_and_lint() {
+    let project = Project::new(CLAUDE);
+    let literal = "skills/review/references\\guide.md";
+    project.write(literal, "Literal.\n");
+    project.write(COMPANION, "Nested.\n");
+    project.cmd("build").arg("--sourcemap").assert().success();
+    let sidecar = project.sidecar("claude-code");
+    for (path, bytes) in [
+        (literal, b"Literal.\n".as_slice()),
+        (COMPANION, b"Nested.\n".as_slice()),
+    ] {
+        assert_eq!(
+            project.read(&format!("out/claude-code/{path}")),
+            bytes,
+            "{path}"
+        );
+        let row = sidecar["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["path"] == path)
+            .unwrap_or_else(|| panic!("{path}: {sidecar}"));
+        assert_eq!(row["sources"][0]["source_path"], path, "{row}");
+    }
+    for path in [literal, COMPANION] {
+        project.write(path, when("params.undefined", "Guide.\n"));
+    }
+    let result = project.cmd("lint").assert().code(1);
+    let output = stderr(result.get_output());
+    for path in [literal, COMPANION] {
+        assert!(
+            output.lines().any(|line| line.contains("error[WLT001 ")
+                && line.ends_with(&format!("({path} → claude-code)"))),
+            "{output}"
+        );
+    }
 }
 
 #[test]

@@ -44,6 +44,7 @@ pub struct Finding {
     pub help: Option<String>,
     /// An existing companion or script implicated by a finding at another file.
     pub related_path: Option<String>,
+    pub(crate) missing_reference: Option<String>,
     /// Host whose behavior the finding describes, if applicable.
     pub host: Option<&'static str>,
     /// Whole-file provenance in the compiler's section order.
@@ -72,6 +73,7 @@ impl Finding {
             field: None,
             help: None,
             related_path: None,
+            missing_reference: None,
             host: None,
             sources: Vec::new(),
         }

@@ -319,3 +319,29 @@ fn prose_findings_map_each_companion_and_keep_parent_skill_provenance() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn companion_sourcemap_matches_the_literal_unix_filename() {
+    let tree = fixture();
+    let member = "skills/review/references/team\\guide.md";
+    let authored = "skills/authored/references/team\\guide.md";
+    let original = "Reference.\n";
+    file(&tree, member, original);
+    map(
+        &tree,
+        &[mapped(member, "review", "companion", authored, original)],
+    );
+
+    let expected = json!([{"artifact": "review", "source_path": authored}]);
+    let matched = findings(&tree, "WLG005", true);
+    assert_eq!(matched.len(), 1, "{matched:?}");
+    assert_eq!(matched[0]["path"], member);
+    assert_eq!(matched[0]["sources"], expected);
+
+    file(&tree, member, "Hand edited.\n");
+    let stale = findings(&tree, "WLG005", true);
+    assert_eq!(stale.len(), 1, "{stale:?}");
+    assert_eq!(stale[0]["path"], member);
+    assert!(stale[0].get("sources").is_none(), "{stale:?}");
+}

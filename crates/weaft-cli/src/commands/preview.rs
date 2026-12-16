@@ -1,6 +1,6 @@
 //! `weaft preview` — render artifacts for one target and print to stdout (no files).
 
-use super::build::{Member, normalize_separators, select_targets, validate_flat_params};
+use super::build::{Member, filesystem_member_path, select_targets, validate_flat_params};
 use super::package::{has_plugin_error, logical_duplicates};
 use super::pipeline::{CompileInput, compile_target, finish_target, parse_overrides};
 use super::plugin_filter::{PluginArgs, PluginFilter};
@@ -86,7 +86,7 @@ fn print_sections(
 
     let mut sections: Vec<_> = members
         .iter()
-        .map(|(path, member)| (normalize_separators(path), Section::Emitted(member)))
+        .map(|(path, member)| (filesystem_member_path(path), Section::Emitted(member)))
         .chain(
             omitted
                 .iter()

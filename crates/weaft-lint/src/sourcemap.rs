@@ -89,7 +89,7 @@ fn read(path: &Path) -> Result<SourceMap, SourceMapError> {
 /// Sidecar entries may only name files under the canonical emitted root.
 fn emitted_bytes(root: &Path, relative: &str) -> Option<Vec<u8>> {
     let path = Path::new(relative);
-    if relative.contains('\\')
+    if (cfg!(windows) && relative.contains('\\'))
         || relative
             .split('/')
             .any(|part| matches!(part, "" | "." | ".."))

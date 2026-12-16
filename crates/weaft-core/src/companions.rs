@@ -63,7 +63,7 @@ struct VariantMember {
     marked: bool,
 }
 
-/// The checked class-relative paths and canonical identities admitted by one unit.
+/// The checked class-relative paths and canonical identities admitted by the project's units.
 #[derive(Debug, Default)]
 struct VariantScope {
     members: BTreeMap<PathBuf, VariantMember>,
@@ -75,7 +75,8 @@ impl VariantScope {
     fn admit(&mut self, file: &CompanionFile, class_root: &Path) {
         let relative = project_relative(class_root, &file.authored);
         let marked = relative.iter().any(has_variant_marker);
-        if marked {
+        // A malformed spelling makes no claim on the file it points to (ADR-0024 determination 4).
+        if marked && variant_path(relative).is_ok() {
             self.marked_targets.insert(file.target.clone());
         }
         self.members.insert(
@@ -91,13 +92,20 @@ impl VariantScope {
 
 /// A snapshot of accepted source walks, shared across hosts and render environments.
 #[derive(Debug, Clone)]
-pub struct SourceDiscovery(Arc<[VariantScope]>);
+pub struct SourceDiscovery(Arc<VariantScope>);
+
+#[cfg(test)]
+thread_local! {
+    /// Walks started on this thread, so tests can pin how often a command rediscovers sources.
+    pub(crate) static DISCOVERIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 impl SourceDiscovery {
     pub fn new(project: &Project) -> Self {
-        let mut units = Vec::new();
+        #[cfg(test)]
+        DISCOVERIES.with(|count| count.set(count.get() + 1));
+        let mut scope = VariantScope::default();
         for unit in project.units() {
-            let mut scope = VariantScope::default();
             if let Some(plugin) = unit.plugin {
                 for file in &plugin.root_files.members {
                     scope.admit(file, unit.source_dir());
@@ -115,20 +123,17 @@ impl SourceDiscovery {
                 }
                 scope.skills.insert(root.to_path_buf(), walk);
             }
-            units.push(scope);
         }
-        Self(units.into())
+        Self(scope.into())
     }
 
     fn member(&self, authored: &Path) -> Option<&VariantMember> {
-        self.0.iter().find_map(|unit| unit.members.get(authored))
+        self.0.members.get(authored)
     }
 
     pub(crate) fn is_variant(&self, authored: &Path, target: &Path) -> bool {
-        self.0.iter().any(|unit| {
-            unit.marked_targets.contains(target)
-                || unit.members.get(authored).is_some_and(|file| file.marked)
-        })
+        self.0.marked_targets.contains(target)
+            || self.member(authored).is_some_and(|file| file.marked)
     }
 
     /// The logical path of a valid member, relative to its class.
@@ -152,8 +157,8 @@ impl SourceDiscovery {
         };
         let walk = self
             .0
-            .iter()
-            .find_map(|entry| entry.skills.get(root))
+            .skills
+            .get(root)
             .expect("directory skill belongs to the discovered project");
         let (canonical_unit, walked) = match walk {
             Ok(walk) => walk,

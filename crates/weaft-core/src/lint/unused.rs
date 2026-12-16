@@ -1,8 +1,12 @@
 //! Heuristic lint over the raw template source: parameters that are declared but never
 //! referenced. A warning.
 
+use crate::companions::{self, CompanionContent};
+use crate::compile::companion_header;
 use crate::diag::Diagnostic;
-use crate::ir::Project;
+use crate::ir::{Project, Unit};
+use crate::lint::artifact_hosts;
+use crate::pipeline::resolve::{Scope, resolve};
 use std::collections::BTreeSet;
 use weaft_hosts::rules;
 
@@ -19,6 +23,9 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
     for artifact in units.iter().flat_map(|unit| unit.artifacts()) {
         all_bodies.push_str(&artifact.body);
         all_bodies.push('\n');
+    }
+    for unit in &units {
+        add_companion_sources(*unit, &mut all_bodies);
     }
     let declared: BTreeSet<&str> = units
         .iter()
@@ -41,6 +48,45 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
     }
 
     out
+}
+
+fn add_companion_sources(unit: Unit<'_>, bodies: &mut String) {
+    let scope = Scope::for_unit(unit);
+    for skill in unit.skills() {
+        let eligible = artifact_hosts(unit, &skill.frontmatter.targets)
+            .into_iter()
+            .any(|host| {
+                let resolved = resolve(skill, host, scope);
+                host.supports_assets
+                    && resolved.writes_file()
+                    && !resolved.layout.merge
+                    && resolved.layout.path_template.ends_with("/{name}/SKILL.md")
+            });
+        if !eligible {
+            continue;
+        }
+        // The compile pass reports discovery and header errors with the owning host.
+        let Ok(discovered) = companions::discover(skill, unit) else {
+            continue;
+        };
+        for candidate in discovered.candidates {
+            let CompanionContent::Markdown(bytes) = candidate.content else {
+                continue;
+            };
+            let Ok(text) = std::str::from_utf8(&bytes) else {
+                continue;
+            };
+            let Ok((when, body)) = companion_header(&candidate.source_path, text) else {
+                continue;
+            };
+            if let Some(when) = when {
+                bodies.push_str(&when);
+                bodies.push('\n');
+            }
+            bodies.push_str(body);
+            bodies.push('\n');
+        }
+    }
 }
 
 /// Does the source reference `params.<name>` (allowing whitespace after `params.`)?

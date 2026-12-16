@@ -136,6 +136,42 @@ Older compilers reject `dependencies` as an unknown manifest key. The [Claude
 Code dependency documentation](https://code.claude.com/docs/en/plugins/dependencies)
 describes installation and scope rules.
 
+## Skill companion files
+
+A directory skill can ship files beside its `SKILL.md`. Paths under
+`skills/<name>/` stay relative to the installed skill directory. Flat skills have no
+companions. Hidden paths and files reached through literal template includes stay out of
+the installed set. Claude Code and Codex carry companions in plugin packages.
+
+Standalone `.md` companions render in the parent skill's template context. Put an optional
+`when:` expression in the opening YAML fence to control presence. For example,
+`skills/review/references/host-notes.md` can ship only for Claude Code and Codex when
+`params.extra_notes` is a declared Boolean and is true.
+
+```markdown
+---
+when: host_is("claude-code", "codex") and params.extra_notes
+---
+Use these notes for {{ host.display_name }}.
+```
+
+The expression sees `params` and host-wide capabilities. It must be a YAML string
+that evaluates to a Boolean. `host_is()` checks its arguments against the host registry.
+A false result skips the body entirely. To keep a literal opening YAML fence in the
+output, put an empty fence (two lines containing `---`) before it. Included files use
+conditions around their include call. Raw companions and legacy `assets/` files are
+copied byte for byte and cannot use `when:`.
+
+A path under `scripts/` or a file name ending in `.sh` gets mode `0755`. Other files
+get mode `0644`. The same mode is recorded in host ZIPs and applied to Unix builds.
+Companion path collisions with compiled files or assets block writes for the affected host.
+
+Preview shows omissions in path order. With `--sourcemap`, a host's v1 source map lists
+selected companions with their authored path and emitted-byte digest. Its optional
+`omitted` array records the output path, authored path, and false expression for each
+omission. An in-place rebuild leaves files from earlier builds on disk. Use a fresh
+output directory or ZIP to inspect the current set of files.
+
 ## Warnings and errors
 
 Plugin diagnostics use `WLP` rule IDs (see [Lint rules](./lint-rules.md)):

@@ -314,7 +314,10 @@ impl Diagnostic {
                 format!(" ({} → {host}, {location})", artifact.name)
             },
             (Some(artifact), None, Some(location)) => format!(" ({}, {location})", artifact.name),
-            (None, Some(host), Some(location)) if self.rule.owner() == Owner::WeaftLint => {
+            (None, Some(host), Some(location))
+                if self.rule.owner() == Owner::WeaftLint
+                    || self.rule == &weaft_hosts::rules::WLT001 =>
+            {
                 format!(" ({location} → {host})")
             },
             (Some(artifact), Some(host), _) => format!(" ({} → {host})", artifact.name),

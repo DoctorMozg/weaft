@@ -42,6 +42,8 @@ pub struct Finding {
     /// Concrete frontmatter key, when used for compiler deduplication.
     pub field: Option<String>,
     pub help: Option<String>,
+    /// An existing companion or script implicated by a finding at another file.
+    pub related_path: Option<String>,
     /// Host whose behavior the finding describes, if applicable.
     pub host: Option<&'static str>,
     /// Whole-file provenance in the compiler's section order.
@@ -69,6 +71,7 @@ impl Finding {
             message: message.into(),
             field: None,
             help: None,
+            related_path: None,
             host: None,
             sources: Vec::new(),
         }
@@ -93,6 +96,29 @@ impl Finding {
     pub fn with_help(mut self, help: impl Into<String>) -> Self {
         self.help = Some(help.into());
         self
+    }
+
+    #[must_use]
+    pub(crate) fn with_related_path(mut self, path: &str) -> Self {
+        self.related_path = Some(path.to_owned());
+        self
+    }
+
+    /// Include the related file in existing text and JSON v1 help.
+    pub fn explain_related(&mut self, authored: Option<&str>) {
+        let Some(path) = &self.related_path else {
+            return;
+        };
+        let location = match authored {
+            Some(authored) => format!("related file: {path} (from {authored})"),
+            None => format!("related file: {path}"),
+        };
+        if let Some(help) = self.help.as_mut() {
+            help.push_str(". ");
+            help.push_str(&location);
+        } else {
+            self.help = Some(location);
+        }
     }
 
     /// Associate the finding with the relevant host.

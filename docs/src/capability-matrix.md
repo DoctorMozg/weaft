@@ -80,6 +80,20 @@ The last column gives each host's package manifest, marketplace index, or code-p
 
 See [Plugin packages](./plugin-packages.md) for layout and collision rules.
 
+## Skill companion support
+
+A host carries companion files when its skill cell emits a standalone skill directory
+and the host has `supports_assets`.
+
+| Scope | Hosts that carry companions |
+| --- | --- |
+| Flat project | Claude Code, Codex, Antigravity, Pi |
+| Plugin collection | Claude Code, Codex |
+
+If a skill survives on a host without companion placement, the compiler reports
+[`WLC015`](./rules/wlc015.md) and skips its companions. A dropped skill uses its existing
+placement warning.
+
 ## Using it in templates
 
 ```jinja

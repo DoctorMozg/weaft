@@ -79,6 +79,12 @@ fn rule_lines<'a>(result: &'a str, rule: &str) -> Vec<&'a str> {
         .collect()
 }
 
+fn message_and_context(line: &str) -> (&str, &str) {
+    let (_, diagnostic) = line.split_once("]: ").expect("diagnostic rule prefix");
+    let (message, context) = diagnostic.rsplit_once(" (").expect("diagnostic context");
+    (message, context.strip_suffix(')').expect("closing context"))
+}
+
 fn has_warning(result: &str, rule: &str) -> bool {
     rule_lines(result, rule)
         .iter()
@@ -561,5 +567,230 @@ fn authoring_checks_a_directory_skills_source_phases_before_rendering() {
     assert!(
         rule_lines(&within_limit, "WLG005").is_empty(),
         "{within_limit}"
+    );
+}
+
+fn companion_hook(tag: &str, relative: &str) -> Fixture {
+    let member = format!("skills/review/{relative}");
+    let fixture = Fixture::new(
+        tag,
+        &format!(
+            "{PROJECT}settings:\n  hooks:\n    PreToolUse:\n      - matcher: Bash\n        hooks:\n          - type: command\n            shell: bash\n            command: '\"${{CLAUDE_PROJECT_DIR}}/{member}\"'\n"
+        ),
+    );
+    fixture.prompt("skills/authored/SKILL.md", "review", "", "Review files.");
+    fixture.write(
+        &format!("skills/authored/{relative}"),
+        "#!/bin/sh\nexit 0\n",
+    );
+    fixture
+}
+
+#[test]
+fn directly_invoked_executable_companion_has_no_embedded_hook_warning() {
+    let fixture = companion_hook("companion-hook-executable", "scripts/check");
+    let result = fixture.lint(&[], 0);
+    assert!(rule_lines(&result, "WLH002").is_empty(), "{result}");
+    fixture.cmd("build").assert().success();
+    assert!(
+        fixture
+            .root
+            .join("output/claude-code/skills/review/scripts/check")
+            .is_file()
+    );
+    assert_eq!(
+        fixture.installed_json("claude-code/.claude/settings.json")["hooks"]["PreToolUse"][0]["hooks"]
+            [0]["command"],
+        "\"${CLAUDE_PROJECT_DIR}/skills/review/scripts/check\""
+    );
+}
+
+#[test]
+fn non_executable_companion_keeps_settings_primary_and_identifies_related_authored_file() {
+    let fixture = companion_hook("companion-hook-0644", "helpers/check");
+    let result = fixture.lint(&[], 0);
+    let lines = rule_lines(&result, "WLH002");
+    assert_eq!(lines.len(), 1, "{result}");
+    let (message, location) = message_and_context(lines[0]);
+    assert_eq!(location, "settings → claude-code, weaft.yaml", "{result}");
+    assert_eq!(
+        message,
+        "PreToolUse[0].hooks[0]: direct hook script `skills/review/helpers/check` has no Unix execute bit",
+        "{result}"
+    );
+    let related = result
+        .lines()
+        .skip_while(|line| *line != lines[0])
+        .nth(1)
+        .and_then(|line| line.strip_prefix("  help: "))
+        .expect("separate help attached to the hook finding");
+    for path in [
+        "skills/review/helpers/check",
+        "skills/authored/helpers/check",
+    ] {
+        assert!(
+            related
+                .split(|c: char| !(c.is_ascii_alphanumeric() || "/._-".contains(c)))
+                .any(|token| token == path),
+            "{result}"
+        );
+    }
+}
+
+#[test]
+fn rendered_and_authored_companion_findings_use_the_companions_authored_path() {
+    let fixture = Fixture::new(
+        "prose-companion-attribution",
+        &format!("{PROJECT}lint: {{profiles: [authoring]}}\n"),
+    );
+    fixture.prompt(
+        "skills/authored/SKILL.md",
+        "review",
+        "",
+        "Review files.\n{% if false %}\nRead [the guide](references/rendered.md).\n{% endif %}",
+    );
+    fixture.write(
+        "skills/authored/phases/rendered.md",
+        "{% for i in range(401) %}Review one file.\n{% endfor %}",
+    );
+    fixture.write(
+        "skills/authored/references/rendered.md",
+        "{% for i in range(101) %}Review one file.\n{% endfor %}",
+    );
+    fixture.write(
+        "skills/authored/references/long.md",
+        &"Review one file.\n".repeat(101),
+    );
+    let result = fixture.lint(&[], 0);
+    let findings = rule_lines(&result, "WLG005");
+    for (expected_message, expected_context) in [
+        (
+            "Phase `phases/rendered.md` exceeds 400 lines",
+            "review → claude-code, skills/authored/phases/rendered.md",
+        ),
+        (
+            "Reference `references/rendered.md` exceeds 100 lines and needs a contents list near the top",
+            "review → claude-code, skills/authored/references/rendered.md",
+        ),
+        (
+            "Reference `references/rendered.md` is unreferenced by the skill and its companion files",
+            "review → claude-code, skills/authored/references/rendered.md",
+        ),
+        (
+            "Reference `references/long.md` exceeds 100 lines and needs a contents list near the top",
+            "review, skills/authored/references/long.md",
+        ),
+        (
+            "Reference `references/long.md` is unreferenced by the skill and its companion files",
+            "review, skills/authored/references/long.md",
+        ),
+    ] {
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|line| message_and_context(line) == (expected_message, expected_context))
+                .count(),
+            1,
+            "{expected_message} ({expected_context})\n{result}"
+        );
+    }
+}
+
+#[test]
+fn legacy_asset_finding_keeps_its_emitted_path_without_authored_provenance() {
+    let fixture = Fixture::new(
+        "legacy-asset-attribution",
+        &format!("{PROJECT}lint: {{profiles: [authoring]}}\n"),
+    );
+    fixture.prompt("skills/authored/SKILL.md", "review", "", "Review files.");
+    fixture.write(
+        "assets/references/legacy.md",
+        &"Review one file.\n".repeat(101),
+    );
+    let result = fixture.lint(&[], 0);
+    let findings = rule_lines(&result, "WLG005");
+    assert_eq!(findings.len(), 2, "{result}");
+    for expected in [
+        "Reference `references/legacy.md` exceeds 100 lines and needs a contents list near the top",
+        "Reference `references/legacy.md` is unreferenced by the skill and its companion files",
+    ] {
+        let location = findings
+            .iter()
+            .map(|line| message_and_context(line))
+            .find_map(|(message, location)| (message == expected).then_some(location))
+            .unwrap_or_else(|| panic!("Missing {expected}\n{result}"));
+        assert_eq!(
+            location, "skills/review/references/legacy.md → claude-code",
+            "{result}"
+        );
+    }
+}
+
+#[test]
+fn authored_only_collection_companion_retains_plugin_and_skill_context() {
+    let fixture = Fixture::new(
+        "authored-collection-companion",
+        &format!(
+            "{}lint: {{profiles: [authoring]}}\n",
+            COLLECTION.replace("claude-code, cursor, codex", "claude-code")
+        ),
+    );
+    fixture.write("plugins/package-unit/plugin.yaml", PACKAGE_INFO);
+    let source = "plugins/package-unit/skills/input-directory/phases/source-only.md";
+    fixture.prompt(
+        "plugins/package-unit/skills/input-directory/SKILL.md",
+        "logical-skill",
+        "",
+        "Review files.",
+    );
+    fixture.write(
+        source,
+        &format!(
+            "{{% if false %}}\n{}{{% endif %}}\nShort phase.\n",
+            "Long phase.\n".repeat(401)
+        ),
+    );
+
+    let result = fixture.lint(&[], 0);
+    let findings = rule_lines(&result, "WLG005");
+    assert_eq!(findings.len(), 1, "{result}");
+    let (message, location) = message_and_context(findings[0]);
+    assert_eq!(
+        message, "[package-unit] Phase `phases/source-only.md` exceeds 400 lines",
+        "{result}"
+    );
+    assert_eq!(location, format!("logical-skill, {source}"), "{result}");
+    let build = fixture
+        .cmd("build")
+        .args(["--target", "claude-code"])
+        .assert()
+        .success();
+    let member =
+        "output/claude-code/plugins/package-unit/skills/logical-skill/phases/source-only.md";
+    let contents = fs::read_to_string(fixture.root.join(member)).unwrap();
+    assert_eq!(contents.trim(), "Short phase.", "{:?}", build.get_output());
+}
+
+#[test]
+fn parent_skill_finding_retains_the_parent_authored_path() {
+    let fixture = Fixture::new(
+        "parent-skill-attribution",
+        &format!("{PROJECT}lint: {{profiles: [authoring]}}\n"),
+    );
+    fixture.prompt(
+        "skills/authored/SKILL.md",
+        "review",
+        "",
+        &"Review one file.\n".repeat(501),
+    );
+    let result = fixture.lint(&[], 0);
+    let lines = rule_lines(&result, "WLG005");
+    assert!(
+        lines.iter().any(|line| {
+            let (message, location) = message_and_context(line);
+            message.contains("Keep the skill")
+                && location == "review → claude-code, skills/authored/SKILL.md"
+        }),
+        "{result}"
     );
 }

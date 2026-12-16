@@ -17,6 +17,15 @@ const EXAMPLE: &str = include_str!("fixtures/sourcemap-v1.json");
 struct SidecarV1 {
     version: u32,
     files: Vec<FileV1>,
+    omitted: Option<Vec<OmissionV1>>,
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OmissionV1 {
+    path: String,
+    source_path: String,
+    when: String,
 }
 
 /// Strict v1 file entry.
@@ -46,6 +55,15 @@ fn sourcemap_matches_the_v1_wire_contract() {
     assert_eq!(VERSION, 1);
     assert_eq!(fixture.version, VERSION);
     assert_eq!(fixture.files.len(), 2);
+    let omitted = fixture.omitted.as_deref().unwrap();
+    assert_eq!(
+        omitted,
+        [OmissionV1 {
+            path: "skills/safe-deleter/references/extra.md".into(),
+            source_path: "skills/safe-deleter/references/extra.md".into(),
+            when: "params.extra".into(),
+        }]
+    );
     assert_eq!(fixture.files[0].sources.len(), 1);
     assert_eq!(fixture.files[1].sources.len(), 2);
     assert_eq!(serde_json::from_str::<SidecarV1>(&output).unwrap(), fixture);
@@ -73,6 +91,7 @@ fn sourcemap_matches_fnv1a64_vectors() {
 fn sourcemap_ignores_additive_fields_at_each_level() {
     let mut extended: Value = serde_json::from_str(EXAMPLE).unwrap();
     extended["metadata"] = json!({});
+    extended["omitted"][0]["metadata"] = json!(true);
     for file in extended["files"].as_array_mut().unwrap() {
         file["metadata"] = json!(true);
         file["sources"][0]["metadata"] = json!(42);
@@ -120,5 +139,34 @@ fn sourcemap_path_is_in_the_output_root() {
     assert_eq!(
         sidecar_path(Path::new("dist"), "claude-code"),
         Path::new("dist/.weaft/claude-code.sourcemap.json")
+    );
+}
+
+#[test]
+fn legacy_v1_wire_encoding_still_omits_the_omitted_field() {
+    let old = "{\n  \"version\": 1,\n  \"files\": []\n}\n";
+    let map = SourceMap::from_json(old).unwrap();
+    assert_eq!(map.to_json(), old);
+}
+
+#[test]
+fn v1_reader_rejects_invalid_omission_shapes() {
+    for omitted in [
+        json!("not a list"),
+        json!([{"path": "guide.md", "source_path": "guide.md"}]),
+        json!([{"path": "guide.md", "source_path": "guide.md", "when": true}]),
+    ] {
+        let value = json!({"version": 1, "files": [], "omitted": omitted});
+        assert_eq!(
+            SourceMap::from_json(&value.to_string()),
+            Err(SourceMapError::Unreadable),
+            "{value}"
+        );
+    }
+
+    let unsupported = r#"{"version":99,"files":[],"omitted":42}"#;
+    assert_eq!(
+        SourceMap::from_json(unsupported),
+        Err(SourceMapError::UnsupportedVersion(99))
     );
 }

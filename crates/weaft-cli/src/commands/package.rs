@@ -11,7 +11,7 @@ use weaft_hosts::rules::{self, Category};
 use weaft_targets::{PluginPackage, Target};
 
 /// True when any diagnostic is a plugin-category error (`WLP*`, ADR-0016 §5 / alignment A4).
-/// Hosts with such errors are withheld in collection builds and previews.
+/// These errors withhold the affected host in builds and previews.
 pub(crate) fn has_plugin_error(diags: &[Diagnostic]) -> bool {
     diags
         .iter()

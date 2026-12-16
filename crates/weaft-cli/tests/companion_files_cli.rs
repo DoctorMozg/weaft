@@ -1,0 +1,856 @@
+//! Companion discovery, transport and failures through weaft's public commands.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+#[expect(dead_code, reason = "this suite uses only part of the shared fixture")]
+mod zip_support;
+
+use assert_cmd::Command;
+use serde_json::{Value, json};
+use std::fs;
+use std::process::Output;
+use weaft_hosts::sourcemap::fnv1a64_hex;
+use zip_support::files::{Scratch, inventory, write};
+
+const ROOT: &str = "name: companion-fixture\nversion: 0.1.0\n";
+const CLAUDE: &str = "targets: {supported: [claude-code]}\n";
+const TWO_HOSTS: &str = "targets: {supported: [claude-code, codex]}\n";
+const SKILL: &str = "skills/review/SKILL.md";
+const COMPANION: &str = "skills/review/references/guide.md";
+const ASSET: &str = "assets/references/guide.md";
+const CODEX_SKILL: &str = "out/codex/.agents/skills/review/SKILL.md";
+const AUTHORED_GUIDE: &str = "skills/authored-review/references/guide.md";
+
+struct Project {
+    scratch: Scratch,
+}
+
+impl Project {
+    fn new(manifest: &str) -> Self {
+        let project = Self {
+            scratch: Scratch::new(),
+        };
+        project.write("weaft.yaml", format!("{ROOT}{manifest}"));
+        project.skill(SKILL, "review", "Review the files.");
+        project
+    }
+
+    fn write(&self, path: &str, bytes: impl AsRef<[u8]>) {
+        write(&self.scratch.0.join(path), bytes);
+    }
+
+    fn skill(&self, path: &str, name: &str, body: &str) {
+        self.write(
+            path,
+            format!("---\nname: {name}\ndescription: Reviews files.\n---\n{body}\n"),
+        );
+    }
+
+    fn cmd(&self, subcommand: &str) -> Command {
+        let mut cmd = zip_support::weaft();
+        cmd.current_dir(&self.scratch.0)
+            .args([subcommand, "--manifest-path", "weaft.yaml"]);
+        if subcommand == "build" {
+            cmd.args(["--out", "out"]);
+        }
+        cmd
+    }
+
+    fn read(&self, path: &str) -> Vec<u8> {
+        fs::read(self.scratch.0.join(path)).unwrap_or_else(|error| panic!("read {path}: {error}"))
+    }
+
+    fn exists(&self, path: &str) -> bool {
+        self.scratch.0.join(path).exists()
+    }
+
+    fn sidecar(&self, host: &str) -> Value {
+        serde_json::from_slice(&self.read(&format!("out/.weaft/{host}.sourcemap.json"))).unwrap()
+    }
+}
+
+fn stderr(output: &Output) -> &str {
+    std::str::from_utf8(&output.stderr).unwrap()
+}
+
+fn when(expr: &str, body: &str) -> String {
+    format!("---\nwhen: {expr}\n---\n{body}")
+}
+
+#[test]
+fn build_maps_rendered_and_raw_companion_bytes_to_their_own_sources() {
+    let project = Project::new(TWO_HOSTS);
+    project.skill("skills/authored/SKILL.md", "review", "Review the files.");
+    fs::remove_file(project.scratch.0.join(SKILL)).unwrap();
+    project.write(
+        "skills/authored/references/guide.md",
+        "Guide for {{ host.id }}.\n",
+    );
+    project.write("skills/authored/data/blob.bin", [0, 255, b'\r', b'\n']);
+    project.write(
+        "skills/authored/data/raw.yaml",
+        b"---\r\nwhen: false\r\n---\r\n{{ host.id }}\r\n",
+    );
+    project.write(
+        "skills/authored/references/fence.md",
+        "---\n---\n---\ntitle: Literal\n---\n",
+    );
+
+    project.cmd("build").arg("--sourcemap").assert().success();
+    for (host, prefix) in [
+        ("claude-code", "skills/review"),
+        ("codex", ".agents/skills/review"),
+    ] {
+        let map = project.sidecar(host);
+        assert_eq!(map["version"], 1);
+        assert!(map.get("omitted").is_none(), "{map}");
+        for (relative, contents) in [
+            (
+                "references/guide.md",
+                format!("Guide for {host}.\n").into_bytes(),
+            ),
+            ("data/blob.bin", vec![0, 255, b'\r', b'\n']),
+            (
+                "data/raw.yaml",
+                b"---\r\nwhen: false\r\n---\r\n{{ host.id }}\r\n".to_vec(),
+            ),
+            (
+                "references/fence.md",
+                b"---\ntitle: Literal\n---\n".to_vec(),
+            ),
+        ] {
+            let path = format!("{prefix}/{relative}");
+            assert_eq!(
+                project.read(&format!("out/{host}/{path}")),
+                contents,
+                "{path}"
+            );
+            assert!(
+                map["files"].as_array().unwrap().contains(&json!({
+                    "path": path,
+                    "fnv1a64": fnv1a64_hex(&contents),
+                    "sources": [{
+                        "artifact": "review",
+                        "kind": "companion",
+                        "source_path": format!("skills/authored/{relative}"),
+                    }],
+                })),
+                "{map}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unsupported_placement_warns_without_rendering_and_an_ineligible_parent_does_not_warn() {
+    let project = Project::new("targets: {supported: [claude-code, cursor, opencode]}\n");
+    project.write(COMPANION, when("params.undefined", "{{ broken"));
+    project.write("skills/review/data/raw.txt", "raw");
+    project.write(
+        "skills/private/SKILL.md",
+        "---\nname: private\ndescription: Reviews files.\ntargets: {supported: [claude-code]}\n---\nPrivate.\n",
+    );
+    project.write("skills/private/hidden.md", "{{ broken");
+
+    for host in ["cursor", "opencode"] {
+        let result = project
+            .cmd("build")
+            .args(["--target", host, "--sourcemap"])
+            .assert()
+            .success();
+        let output = stderr(result.get_output());
+        let warnings: Vec<_> = output
+            .lines()
+            .filter(|line| line.contains("companion-skipped"))
+            .collect();
+        assert_eq!(warnings.len(), 1, "{output}");
+        for expected in ["review", host, "2"] {
+            assert!(warnings[0].contains(expected), "{output}");
+        }
+        let map = project.sidecar(host);
+        let files = map["files"].as_array().unwrap();
+        assert_eq!(files.len(), 1, "{map}");
+        assert_eq!(files[0]["sources"][0]["artifact"], "review");
+        assert!(map.get("omitted").is_none(), "{map}");
+    }
+}
+
+#[test]
+fn literal_includes_still_inline_without_a_standalone_member() {
+    let project = Project::new(CLAUDE);
+    project.skill(SKILL, "review", "{% include 'phases/inline.md' %}");
+    project.write(
+        "skills/review/phases/inline.md",
+        "Inlined for {{ host.id }}.\n",
+    );
+    project.cmd("build").arg("--sourcemap").assert().success();
+    assert!(
+        String::from_utf8(project.read(&format!("out/claude-code/{SKILL}")))
+            .unwrap()
+            .contains("Inlined for claude-code.")
+    );
+    let map = project.sidecar("claude-code");
+    assert_eq!(map["files"].as_array().unwrap().len(), 1, "{map}");
+    assert!(!project.exists("out/claude-code/skills/review/phases/inline.md"));
+    assert!(map.get("omitted").is_none(), "{map}");
+}
+
+#[test]
+fn literal_includes_still_count_toward_the_skill_token_budget() {
+    let project = Project::new(CLAUDE);
+    project.skill(SKILL, "review", "{% include 'phases/inline.md' %}");
+    project.write("skills/review/phases/inline.md", " word".repeat(8_100));
+
+    let result = project.cmd("lint").arg("--strict").assert().code(1);
+    let output = stderr(result.get_output());
+    assert!(
+        output.lines().any(
+            |line| line.starts_with("error[WLB001 ") && line.contains("(review → claude-code)")
+        ),
+        "{output}"
+    );
+}
+
+#[test]
+fn preview_sorts_selected_text_binary_and_omitted_members_by_path() {
+    let project = Project::new(CLAUDE);
+    project.write("skills/review/z-guide.md", "Rendered for {{ host.id }}.\n");
+    project.write("skills/review/a-blob.bin", [0, 255, b'\r', b'\n']);
+    project.write(
+        "skills/review/m-absent.md",
+        when("host_is(\"codex\")", "DO NOT PRINT {{ broken"),
+    );
+
+    let result = project
+        .cmd("preview")
+        .args(["--target", "claude-code"])
+        .assert()
+        .success();
+    let preview = std::str::from_utf8(&result.get_output().stdout).unwrap();
+    let positions = [
+        SKILL,
+        "skills/review/a-blob.bin",
+        "skills/review/m-absent.md",
+        "skills/review/z-guide.md",
+    ]
+    .map(|path| {
+        preview
+            .find(path)
+            .unwrap_or_else(|| panic!("missing {path}:\n{preview}"))
+    });
+    assert!(
+        positions.windows(2).all(|pair| pair[0] < pair[1]),
+        "{preview}"
+    );
+    assert!(
+        preview
+            .lines()
+            .any(|line| line.contains("a-blob.bin") && line.contains("4 bytes")),
+        "{preview}"
+    );
+    assert!(
+        preview.contains(
+            "# === skills/review/m-absent.md (omitted: when host_is(\"codex\") is false) ==="
+        ),
+        "{preview}"
+    );
+    assert!(preview.contains("Rendered for claude-code."), "{preview}");
+    assert!(!preview.contains("DO NOT PRINT"), "{preview}");
+}
+
+#[test]
+fn false_condition_prevents_even_a_malformed_body_from_rendering() {
+    let project = Project::new(&format!(
+        "{CLAUDE}parameters:\n  flag: {{type: bool, default: false}}\n"
+    ));
+    project.write(COMPANION, when("params.flag", "{{ broken"));
+    let build = project.cmd("build").arg("--sourcemap").assert().success();
+    let preview = project
+        .cmd("preview")
+        .args(["--target", "claude-code"])
+        .assert()
+        .success();
+    for output in [build.get_output(), preview.get_output()] {
+        let output = stderr(output);
+        assert!(
+            !output
+                .lines()
+                .any(|line| line.trim_start().starts_with("warning")),
+            "{output}"
+        );
+    }
+    assert!(!project.exists(&format!("out/claude-code/{COMPANION}")));
+    assert_eq!(
+        project.sidecar("claude-code")["omitted"],
+        json!([{
+            "path": COMPANION, "source_path": COMPANION, "when": "params.flag",
+        }])
+    );
+
+    let error = project
+        .cmd("build")
+        .args(["--param", "flag=true"])
+        .assert()
+        .code(1);
+    let output = stderr(error.get_output());
+    assert!(
+        output.contains("review/references/guide.md")
+            && output.contains("claude-code")
+            && output.contains("syntax error: unexpected end of input"),
+        "{output}"
+    );
+}
+
+#[test]
+fn malformed_condition_names_the_companion_and_suppresses_preview_body() {
+    let project = Project::new(CLAUDE);
+    project.skill(SKILL, "review", "PREVIEW SENTINEL");
+    project.write(COMPANION, "---\nwhen: false\n---\nValid body.\n");
+
+    let error = project
+        .cmd("preview")
+        .args(["--target", "claude-code"])
+        .assert()
+        .code(1);
+    let output = stderr(error.get_output()).replace('\\', "/");
+    assert!(
+        output.contains("review/references/guide.md")
+            && output.contains("when")
+            && output.contains("expression"),
+        "{output}"
+    );
+    let preview = String::from_utf8_lossy(&error.get_output().stdout);
+    assert!(!preview.contains("PREVIEW SENTINEL"), "{preview}");
+}
+
+#[test]
+fn non_boolean_and_unknown_host_conditions_are_reported_as_errors() {
+    let project = Project::new(CLAUDE);
+    let host_hint = format!(
+        "unknown host `codx`; known hosts: {}",
+        weaft_hosts::capability::known_ids().join(", ")
+    );
+    for (expr, required) in [
+        ("'\"text\"'", "type: bool"),
+        ("host_is(\"codx\")", host_hint.as_str()),
+    ] {
+        project.write(COMPANION, when(expr, "Valid body.\n"));
+        let error = project
+            .cmd("build")
+            .env("NO_GRAPHICS", "1")
+            .assert()
+            .code(1);
+        let output = stderr(error.get_output());
+        assert!(
+            output.contains("review/references/guide.md")
+                && output.contains("claude-code")
+                && output.contains(required),
+            "{output}"
+        );
+    }
+}
+
+#[test]
+fn empty_render_warning_can_be_disabled_only_in_lint() {
+    let project = Project::new(CLAUDE);
+    let rendered_whitespace = "skills/review/references/rendered-whitespace.md";
+    project.write(COMPANION, "{% if false %}Unused content.{% endif %}");
+    project.write(
+        rendered_whitespace,
+        "{% if false %}Unused content.{% endif %}\n",
+    );
+    project.write("skills/review/references/blank.md", b"");
+    project.write("skills/review/references/ws.md", b"\n");
+    project.write("skills/review/data/__init__.py", b"");
+    let lint = project.cmd("lint").arg("--strict").assert().success();
+    assert_empty_render_lint_warnings(lint.get_output());
+
+    project.write(
+        "weaft.yaml",
+        format!("{ROOT}{CLAUDE}lint: {{rules: {{empty_render: off}}}}\n"),
+    );
+    let lint = project.cmd("lint").assert().success();
+    assert!(
+        !stderr(lint.get_output()).contains("WLT003"),
+        "{:?}",
+        lint.get_output()
+    );
+    assert!(
+        !stderr(lint.get_output()).contains("WLF001"),
+        "{:?}",
+        lint.get_output()
+    );
+    for subcommand in ["build", "preview"] {
+        let result = project
+            .cmd(subcommand)
+            .args(["--target", "claude-code"])
+            .assert()
+            .success();
+        for filename in ["guide.md", "rendered-whitespace.md"] {
+            assert!(
+                stderr(result.get_output())
+                    .lines()
+                    .any(|line| line.contains("WLT003") && line.contains(filename)),
+                "{:?}",
+                result.get_output()
+            );
+        }
+    }
+    for (path, contents) in [
+        (COMPANION, b"".as_slice()),
+        (rendered_whitespace, b"\n"),
+        ("skills/review/references/blank.md", b""),
+        ("skills/review/references/ws.md", b"\n"),
+        ("skills/review/data/__init__.py", b""),
+    ] {
+        assert_eq!(project.read(&format!("out/claude-code/{path}")), contents);
+    }
+}
+
+fn assert_empty_render_lint_warnings(output: &Output) {
+    let warnings: Vec<_> = stderr(output)
+        .lines()
+        .filter(|line| line.contains("WLT003"))
+        .collect();
+    assert_eq!(warnings.len(), 2, "{output:?}");
+    for filename in ["guide.md", "rendered-whitespace.md"] {
+        assert!(
+            warnings.iter().any(|line| line.starts_with("warning[")
+                && line.contains("review")
+                && line.contains(filename)
+                && line.contains("claude-code")),
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
+fn tokens_remain_artifact_only_and_never_evaluate_companion_conditions() {
+    let project = Project::new(CLAUDE);
+    let original = project.cmd("tokens").assert().success();
+    assert!(
+        std::str::from_utf8(&original.get_output().stdout)
+            .unwrap()
+            .contains("review")
+    );
+    project.write(COMPANION, when("host_is(\"not-a-host\")", "{{ broken"));
+    let with_companion = project.cmd("tokens").assert().success();
+    assert_eq!(
+        with_companion.get_output().stdout,
+        original.get_output().stdout
+    );
+    assert_eq!(
+        with_companion.get_output().stderr,
+        original.get_output().stderr
+    );
+}
+
+#[test]
+fn unused_parameter_check_counts_eligible_companion_conditions_and_bodies() {
+    let project = Project::new(&format!(
+        "{CLAUDE}parameters:\n  flag: {{type: bool, default: true}}\n  word: {{type: string, default: hello}}\n  idle: {{type: string, default: idle}}\n"
+    ));
+    project.write(COMPANION, when("params.flag", "Say {{ params.word }}.\n"));
+    project.write(
+        "skills/review/data/raw.yaml",
+        "literal: '{{ params.idle }}'\n",
+    );
+    let result = project.cmd("lint").assert().success();
+    let output = stderr(result.get_output());
+    let warnings: Vec<_> = output
+        .lines()
+        .filter(|line| line.contains("WLT002"))
+        .collect();
+    assert_eq!(warnings.len(), 1, "{output}");
+    assert!(warnings[0].contains("idle"), "{output}");
+}
+
+#[test]
+fn lint_reports_exact_companion_host_path_pairs_even_after_an_independent_render_error() {
+    let project = Project::new(TWO_HOSTS);
+    fs::remove_file(project.scratch.0.join(SKILL)).unwrap();
+    project.skill("skills/authored/SKILL.md", "review", "Review the files.");
+    project.write("skills/broken.md", "---\nname: broken\ndescription: Reviews files.\ntargets: {supported: [claude-code]}\n---\n{{ missing_artifact }}\n");
+    project.write(
+        "skills/authored/references/bad-when.md",
+        when("params.undefined", "Body.\n"),
+    );
+    project.write(
+        "skills/authored/references/bad-body.md",
+        when("host_is(\"codex\")", "{{ missing_companion }}\n"),
+    );
+
+    let result = project.cmd("lint").assert().code(1);
+    let output = stderr(result.get_output());
+    let mut contexts: Vec<_> = output
+        .lines()
+        .filter_map(|line| {
+            let (severity, diagnostic) = line.split_once("[WLT001 ")?;
+            assert_eq!(severity, "error", "{line}");
+            let (_, context) = diagnostic.rsplit_once(" (").expect("WLT001 context");
+            Some(context.strip_suffix(')').expect("closing context"))
+        })
+        .collect();
+    contexts.sort_unstable();
+    assert_eq!(
+        contexts,
+        [
+            "broken → claude-code",
+            "skills/authored/references/bad-body.md → codex",
+            "skills/authored/references/bad-when.md → claude-code",
+            "skills/authored/references/bad-when.md → codex",
+        ],
+        "{output}"
+    );
+}
+
+#[test]
+fn first_host_collision_preserves_its_previous_tree_and_sidecar_while_later_host_publishes() {
+    let project = Project::new(TWO_HOSTS);
+    fs::rename(
+        project.scratch.0.join("skills/review"),
+        project.scratch.0.join("skills/authored-review"),
+    )
+    .unwrap();
+    project.write(AUTHORED_GUIDE, "Previous Claude guide.\n");
+    project
+        .cmd("build")
+        .args(["--target", "claude-code", "--sourcemap"])
+        .assert()
+        .success();
+    let before = inventory(&project.scratch.0.join("out/claude-code"));
+    let map = project.read("out/.weaft/claude-code.sourcemap.json");
+
+    project.skill(
+        "skills/authored-review/SKILL.md",
+        "review",
+        "New skill body.",
+    );
+    project.write(
+        AUTHORED_GUIDE,
+        when("host_is(\"claude-code\")", "Collision body.\n"),
+    );
+    project.write(ASSET, "Surviving asset.\n");
+    let result = project.cmd("build").arg("--sourcemap").assert().code(1);
+    let output = stderr(result.get_output());
+    let output = output.replace('\\', "/");
+    assert!(
+        output.lines().any(|line| line.contains(AUTHORED_GUIDE)
+            && line.contains(ASSET)
+            && line.contains("claude-code")),
+        "{output}"
+    );
+    assert_eq!(
+        inventory(&project.scratch.0.join("out/claude-code")),
+        before
+    );
+    assert_eq!(project.read("out/.weaft/claude-code.sourcemap.json"), map);
+    assert!(
+        String::from_utf8(project.read(CODEX_SKILL))
+            .unwrap()
+            .contains("New skill body.")
+    );
+    assert_eq!(
+        project.read("out/codex/.agents/skills/review/references/guide.md"),
+        b"Surviving asset.\n"
+    );
+    assert_eq!(
+        project.sidecar("codex")["omitted"],
+        json!([{
+            "path": ".agents/skills/review/references/guide.md", "source_path": AUTHORED_GUIDE, "when": "host_is(\"claude-code\")",
+        }])
+    );
+}
+
+#[test]
+fn an_ancestor_collision_on_the_second_host_preserves_only_that_hosts_tree_and_sidecar() {
+    let project = Project::new(TWO_HOSTS);
+    fs::rename(
+        project.scratch.0.join("skills/review"),
+        project.scratch.0.join("skills/authored-review"),
+    )
+    .unwrap();
+    project.write(AUTHORED_GUIDE, "Previous Codex guide.\n");
+    project
+        .cmd("build")
+        .args(["--target", "codex", "--sourcemap"])
+        .assert()
+        .success();
+    let before = inventory(&project.scratch.0.join("out/codex"));
+    let map = project.read("out/.weaft/codex.sourcemap.json");
+
+    project.write(
+        AUTHORED_GUIDE,
+        when("host_is(\"codex\")", "Conflicting file.\n"),
+    );
+    let asset = "assets/references/guide.md/child.txt";
+    project.write(asset, "Surviving child.\n");
+    let result = project.cmd("build").arg("--sourcemap").assert().code(1);
+    let output = stderr(result.get_output()).replace('\\', "/");
+    assert!(
+        output.lines().any(|line| line.contains(AUTHORED_GUIDE)
+            && line.contains(asset)
+            && line.contains("codex")),
+        "{output}"
+    );
+    assert_eq!(inventory(&project.scratch.0.join("out/codex")), before);
+    assert_eq!(project.read("out/.weaft/codex.sourcemap.json"), map);
+    assert_eq!(
+        project.read("out/claude-code/skills/review/references/guide.md/child.txt"),
+        b"Surviving child.\n"
+    );
+}
+
+#[test]
+fn preview_hides_the_host_body_after_a_companion_collision() {
+    let project = Project::new(CLAUDE);
+    project.skill(SKILL, "review", "Preview skill sentinel.");
+    project.write(COMPANION, "Preview companion sentinel.\n");
+    project.write(ASSET, "Conflicting asset.\n");
+
+    let result = project
+        .cmd("preview")
+        .args(["--target", "claude-code"])
+        .assert()
+        .code(1);
+    let output = stderr(result.get_output());
+    assert!(output.contains("WLP015"), "{output}");
+    let preview = std::str::from_utf8(&result.get_output().stdout).unwrap();
+    assert!(!preview.contains("Preview skill sentinel."), "{preview}");
+    assert!(
+        !preview.contains("Preview companion sentinel."),
+        "{preview}"
+    );
+}
+
+#[test]
+fn ordinary_companion_body_render_error_stops_before_a_later_clean_host() {
+    let project = Project::new(TWO_HOSTS);
+    project.write(COMPANION, "Before.\n");
+    project
+        .cmd("build")
+        .args(["--target", "claude-code", "--sourcemap"])
+        .assert()
+        .success();
+    let before = inventory(&project.scratch.0.join("out/claude-code"));
+    let map = project.read("out/.weaft/claude-code.sourcemap.json");
+    project.write(
+        COMPANION,
+        "{% if host.id == 'claude-code' %}{{ missing_name }}{% else %}Ready for {{ host.id }}.{% endif %}\n",
+    );
+
+    let result = project.cmd("build").arg("--sourcemap").assert().code(1);
+    let output = stderr(result.get_output());
+    assert!(
+        output.contains("claude-code")
+            && output.contains("review/references/guide.md")
+            && output.contains("undefined value"),
+        "{output}"
+    );
+    assert_eq!(
+        inventory(&project.scratch.0.join("out/claude-code")),
+        before
+    );
+    assert_eq!(project.read("out/.weaft/claude-code.sourcemap.json"), map);
+    assert!(!project.exists(CODEX_SKILL));
+    assert!(!project.exists("out/.weaft/codex.sourcemap.json"));
+
+    project
+        .cmd("build")
+        .args(["--target", "codex"])
+        .assert()
+        .success();
+    assert!(project.exists(CODEX_SKILL));
+    assert_eq!(
+        project.read("out/codex/.agents/skills/review/references/guide.md"),
+        b"Ready for codex.\n"
+    );
+}
+
+const COLLECTION: &str = "targets: {supported: [claude-code]}\nplugins_dir: plugins\nmarketplace: {name: fixture-market, owner: {name: Fixture}}\n";
+const EXCLUDED_COMPANION: &str = "plugins/other/skills/authored-other/references/guide.md";
+const EXCLUDED_ASSET: &str = "plugins/other/assets/references/guide.md";
+
+fn collection() -> Project {
+    let project = Project {
+        scratch: Scratch::new(),
+    };
+    project.write("weaft.yaml", format!("{ROOT}{COLLECTION}"));
+    for name in ["chosen", "other"] {
+        project.write(
+            &format!("plugins/{name}/plugin.yaml"),
+            "version: 1.0.0\ndescription: Reviews files.\nauthor: {name: Fixture}\n",
+        );
+        let source = if name == "other" {
+            "authored-other"
+        } else {
+            name
+        };
+        project.skill(
+            &format!("plugins/{name}/skills/{source}/SKILL.md"),
+            name,
+            "Review files.",
+        );
+    }
+    project
+}
+
+#[test]
+fn excluded_plugin_reserves_companion_claims_without_evaluating_them() {
+    assert_excluded_companion_collision("params.unknown");
+}
+
+#[test]
+fn excluded_plugin_reserves_even_a_false_companion_claim() {
+    assert_excluded_companion_collision("host_is(\"codex\")");
+}
+
+fn assert_excluded_companion_collision(expr: &str) {
+    let project = collection();
+    project.write(EXCLUDED_COMPANION, when(expr, "{{ broken"));
+    project.write(EXCLUDED_ASSET, "Existing asset.\n");
+    let result = project
+        .cmd("build")
+        .args(["--plugin", "chosen"])
+        .assert()
+        .code(1);
+    let output = stderr(result.get_output()).replace('\\', "/");
+    assert!(
+        output.lines().any(|line| line.contains(EXCLUDED_COMPANION)
+            && line.contains(EXCLUDED_ASSET)
+            && line.contains("WLP015")),
+        "{expr}: {output}"
+    );
+    assert!(!output.contains("undefined"), "{expr}: {output}");
+    assert!(!project.exists("out/claude-code"), "{expr}");
+}
+
+#[test]
+fn included_false_companion_cannot_collide_with_an_existing_asset() {
+    let project = collection();
+    project.write(EXCLUDED_COMPANION, when("host_is(\"codex\")", "{{ broken"));
+    project.write(EXCLUDED_ASSET, "Existing asset.\n");
+    project.cmd("build").assert().success();
+    let output = inventory(&project.scratch.0.join("out/claude-code"));
+    let matching: Vec<_> = output
+        .iter()
+        .filter(|(path, _)| path.ends_with("skills/other/references/guide.md"))
+        .map(|(_, bytes)| bytes.as_deref())
+        .collect();
+    assert_eq!(
+        matching,
+        [Some(b"Existing asset.\n".as_slice())],
+        "{output:?}"
+    );
+}
+
+#[test]
+fn included_companion_collision_preserves_collection_directory_and_sidecar() {
+    let project = collection();
+    project.write(EXCLUDED_COMPANION, "Previous guide.\n");
+    project.cmd("build").arg("--sourcemap").assert().success();
+    let before = inventory(&project.scratch.0.join("out/claude-code"));
+    let map = project.read("out/.weaft/claude-code.sourcemap.json");
+    assert_eq!(
+        before["plugins/other/skills/other/references/guide.md"].as_deref(),
+        Some(b"Previous guide.\n".as_slice())
+    );
+
+    project.write(EXCLUDED_COMPANION, "New companion guide.\n");
+    project.write(EXCLUDED_ASSET, "Conflicting asset.\n");
+    let result = project.cmd("build").arg("--sourcemap").assert().code(1);
+    let output = stderr(result.get_output()).replace('\\', "/");
+    assert!(
+        output.lines().any(|line| line.contains(EXCLUDED_COMPANION)
+            && line.contains(EXCLUDED_ASSET)
+            && line.contains("claude-code")
+            && line.contains("WLP015")),
+        "{output}"
+    );
+    assert_eq!(
+        inventory(&project.scratch.0.join("out/claude-code")),
+        before
+    );
+    assert_eq!(project.read("out/.weaft/claude-code.sourcemap.json"), map);
+}
+
+#[test]
+fn unselected_plugin_conditions_are_not_evaluated_on_filtered_build_or_preview() {
+    let project = collection();
+    project.write(EXCLUDED_COMPANION, when("params.unknown", "{{ broken"));
+    project
+        .cmd("build")
+        .args(["--plugin", "chosen"])
+        .assert()
+        .success();
+    let result = project
+        .cmd("preview")
+        .args(["--plugin", "chosen", "--target", "claude-code"])
+        .assert()
+        .success();
+    let preview = std::str::from_utf8(&result.get_output().stdout).unwrap();
+    assert!(preview.contains("skills/chosen/SKILL.md"), "{preview}");
+    assert!(!preview.contains("skills/other/"), "{preview}");
+}
+
+#[test]
+fn large_standalone_companions_are_outside_skill_tokens_and_the_codex_instruction_cap() {
+    let project = Project::new(TWO_HOSTS);
+    let bytes = b"data\n".repeat(32_768);
+    project.write("skills/review/data/blob.txt", &bytes);
+    let long_body = "word iteration breaks token limits\n".repeat(9_000);
+    project.write(COMPANION, format!("{{{{ host.id }}}}\n{long_body}"));
+    let result = project.cmd("lint").arg("--strict").assert().success();
+    assert!(
+        !stderr(result.get_output()).contains("WLB001"),
+        "{:?}",
+        result.get_output()
+    );
+    project.cmd("build").assert().success();
+    assert_eq!(
+        project.read(&format!("out/claude-code/{COMPANION}")),
+        format!("claude-code\n{long_body}").as_bytes()
+    );
+    assert_eq!(
+        project.read("out/codex/.agents/skills/review/data/blob.txt"),
+        bytes
+    );
+    let instructions = "instructions/limits.md";
+    let header = "---\nname: limits\ndescription: Workspace instructions.\n---\n";
+    project.write(instructions, format!("{header}{}\n", "a".repeat(32_767)));
+    project.cmd("build").assert().success();
+    let at_limit = project.read("out/codex/AGENTS.md");
+    assert_eq!(at_limit.len(), 32_768);
+
+    project.write(instructions, format!("{header}{}\n", "a".repeat(32_768)));
+    let result = project.cmd("build").assert().code(1);
+    let output = stderr(result.get_output());
+    assert!(
+        output.contains("WLB003") && output.contains("AGENTS.md"),
+        "{output}"
+    );
+}
+
+#[test]
+fn dropped_package_skill_retains_its_parent_warning_without_a_sidecar() {
+    let project = collection();
+    project.write(
+        "weaft.yaml",
+        format!("{ROOT}{}", COLLECTION.replace("claude-code", "antigravity")),
+    );
+    project.write(EXCLUDED_COMPANION, when("params.unknown", "{{ broken"));
+    let result = project
+        .cmd("build")
+        .args(["--target", "antigravity", "--sourcemap"])
+        .assert()
+        .success();
+    let output = stderr(result.get_output());
+    assert!(
+        output.lines().any(|line| line.starts_with("warning[")
+            && line.contains("other")
+            && line.contains("antigravity")),
+        "{output}"
+    );
+    assert!(!output.contains("companion-skipped"), "{output}");
+    assert!(!project.exists("out/.weaft/antigravity.sourcemap.json"));
+}

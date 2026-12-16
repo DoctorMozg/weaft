@@ -2397,14 +2397,20 @@ fn companion_findings(
     assets: &[Companion],
     out: &mut Vec<Finding>,
 ) {
+    let directory = parent_path(path);
     for item in assets {
         let Some(contents) = &item.contents else {
             continue;
         };
+        let member = if directory.is_empty() {
+            item.relative.clone()
+        } else {
+            format!("{directory}/{}", item.relative)
+        };
         if item.relative.starts_with("phases/") && contents.lines().count() > PHASE_LINE_LIMIT {
             out.push(reported(
                 &WLG005,
-                path,
+                &member,
                 host,
                 None,
                 format!("Phase `{}` exceeds {PHASE_LINE_LIMIT} lines", item.relative),
@@ -2414,12 +2420,12 @@ fn companion_findings(
             continue;
         }
         if contents.lines().count() > REFERENCE_LINE_LIMIT && !opens_with_contents(contents) {
-            out.push(reported(&WLG005, path, host, None, format!("Reference `{}` exceeds {REFERENCE_LINE_LIMIT} lines and needs a contents list near the top", item.relative)));
+            out.push(reported(&WLG005, &member, host, None, format!("Reference `{}` exceeds {REFERENCE_LINE_LIMIT} lines and needs a contents list near the top", item.relative)));
         }
         if !reference_is_used(skill, &item.relative, assets) {
             out.push(reported(
                 &WLG005,
-                path,
+                &member,
                 host,
                 None,
                 format!(
@@ -2448,7 +2454,13 @@ pub(crate) fn authored_companions(root: &Path, path: &Path, body: &str) -> Vec<F
     let mut out = Vec::new();
     if path.file_name().is_some_and(|name| name == "SKILL.md") {
         let companions = disk_companions(root, path.parent().unwrap_or(root));
-        companion_findings(&path.to_string_lossy(), body, None, &companions, &mut out);
+        companion_findings(
+            &path.to_string_lossy().replace('\\', "/"),
+            body,
+            None,
+            &companions,
+            &mut out,
+        );
     }
     out
 }

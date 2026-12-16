@@ -1,11 +1,11 @@
 //! Discover the file inventory of a directory skill before any host-specific rendering.
 
 use crate::compile::{
-    ASK_NAME, check_fragment_root, companion_header, declares_when, fragment_files,
+    ASK_NAME, VariantClasses, check_fragment_root, companion_header, declares_when, fragment_files,
     relative_display, safe_join,
 };
 use crate::diag::WeftError;
-use crate::fs::{companion_files, has_variant_marker};
+use crate::fs::{companion_files, has_variant_marker, read_bytes};
 use crate::ir::{Artifact, Unit};
 use crate::parse::leading_frontmatter;
 use crate::parse::template_tags::{Blocks, literal_name, split_tag};
@@ -18,28 +18,35 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug, Default)]
 pub struct CompanionDiscovery {
-    pub candidates: Vec<CompanionCandidate>,
+    pub variants: VariantInventory<CompanionCandidate>,
     pub findings: Vec<CompanionFinding>,
-    include_only: BTreeSet<PathBuf>,
-    marker_dirs: Vec<PathBuf>,
-    invalid_names: Vec<MalformedVariant>,
 }
 
 #[derive(Debug)]
 pub struct CompanionCandidate {
-    /// Skill-relative POSIX path.
-    pub relative_path: String,
+    /// Skill-relative authored path.
+    pub relative_path: PathBuf,
     /// Project-relative authored path, including the authored name of a symlink.
     pub source_path: PathBuf,
     /// Project-relative path to the owning `SKILL.md`.
     pub owner_source_path: PathBuf,
-    pub content: CompanionContent,
+    target: PathBuf,
 }
 
-#[derive(Debug)]
-pub enum CompanionContent {
-    Raw(Vec<u8>),
-    Markdown(Vec<u8>),
+impl CompanionCandidate {
+    pub fn is_markdown(&self) -> bool {
+        markdown(&self.relative_path)
+    }
+
+    pub fn read_bytes(&self, project_root: &Path) -> Result<Vec<u8>, WeftError> {
+        read_bytes(&self.target).map_err(|error| match error {
+            WeftError::Read { source, .. } => WeftError::Read {
+                path: project_root.join(&self.source_path),
+                source,
+            },
+            error => error,
+        })
+    }
 }
 
 #[derive(Debug)]
@@ -56,56 +63,103 @@ pub fn directory_root<'a>(unit: Unit<'a>, owner: &'a Artifact) -> Option<&'a Pat
 
 /// Walk the owning directory and withhold literal include targets on every host.
 pub fn discover(owner: &Artifact, unit: Unit<'_>) -> Result<CompanionDiscovery, WeftError> {
+    discover_paths(owner, unit, true)
+}
+
+/// Reserve excluded destinations using names and the already loaded skill body.
+pub fn reserve(owner: &Artifact, unit: Unit<'_>) -> Result<CompanionDiscovery, WeftError> {
+    discover_paths(owner, unit, false)
+}
+
+fn discover_paths(
+    owner: &Artifact,
+    unit: Unit<'_>,
+    read_templates: bool,
+) -> Result<CompanionDiscovery, WeftError> {
     let mut discovery = CompanionDiscovery::default();
     let Some(root) = unit.directory_skill_root(owner) else {
         return Ok(discovery);
     };
     let project_root = &unit.project.root;
-    let fragments = checked_fragments(unit)?;
-    let owner_source_path = project_relative(project_root, &owner.source_path).to_path_buf();
-    let mut files = BTreeMap::new();
     let (canonical_unit, walked) = companion_files(unit.source_dir(), root)?;
-    for file in walked.files {
-        let bytes = std::fs::read(file.target).map_err(|source| WeftError::Read {
-            path: file.authored.clone(),
-            source,
-        })?;
-        files.insert(file.authored, bytes);
-    }
+    let files: BTreeMap<_, _> = walked
+        .files
+        .into_iter()
+        .map(|file| (file.authored, file.target))
+        .collect();
+    let classes = VariantClasses::new(project_root, &unit.project.info);
+    let canonical_classes = classes.canonical().map_err(|source| WeftError::Read {
+        path: project_root.clone(),
+        source,
+    })?;
     let scan = IncludeScan {
         root,
         canonical_unit: &canonical_unit,
-        fragments: &fragments,
+        fragments: &checked_fragments(unit)?,
         files: &files,
+        classes: (&classes, &canonical_classes),
+        read_templates,
     };
     let (withheld, dynamic) = scan.inventory(owner);
+    discovery.findings = include_findings(owner, (root, project_root), &withheld, dynamic);
+    let skill_path = project_relative(unit.source_dir(), root);
+    let variants = &mut discovery.variants;
+    for path in walked.marker_dirs {
+        variants.check_directory(project_relative(root, &path));
+    }
+    for (path, target) in files {
+        let relative = project_relative(root, &path);
+        // Let the variant grammar diagnose marked paths before checking display encoding.
+        if relative.to_str().is_none()
+            && !withheld.contains_key(&path)
+            && variant_path(relative).is_ok()
+        {
+            return Err(WeftError::Read {
+                path,
+                source: Error::new(ErrorKind::InvalidData, "companion path is not UTF-8"),
+            });
+        }
+        variants.insert(
+            relative,
+            CompanionCandidate {
+                relative_path: relative.to_path_buf(),
+                source_path: project_relative(project_root, &path).to_path_buf(),
+                owner_source_path: project_relative(project_root, &owner.source_path).to_path_buf(),
+                target,
+            },
+            markdown(relative),
+            |included| {
+                withheld
+                    .contains_key(&root.join(included))
+                    .then(|| skill_path.join(included))
+            },
+        );
+    }
+    Ok(discovery)
+}
+
+fn include_findings(
+    owner: &Artifact,
+    (root, project_root): (&Path, &Path),
+    withheld: &BTreeMap<PathBuf, bool>,
+    dynamic: DynamicSites,
+) -> Vec<CompanionFinding> {
     let skill = &owner.frontmatter.name;
-    discovery.findings.extend(dynamic.into_iter().map(|(path, _, tag)| {
+    let mut findings: Vec<_> = dynamic.into_iter().map(|(path, _, tag)| {
         let path = relative_display(project_root, &path);
         CompanionFinding::DynamicInclude {
             message: format!("skill `{skill}`: dynamic template tag `{tag}` in `{path}` cannot determine which companion to withhold"),
         }
-    }));
-    for (path, conditional) in &withheld {
+    }).collect();
+    for (path, conditional) in withheld {
         if *conditional {
             let path = relative_display(root, path);
-            discovery.findings.push(CompanionFinding::ConditionalInclude {
+            findings.push(CompanionFinding::ConditionalInclude {
                 message: format!("skill `{skill}`: companion `{path}` is only included conditionally and will not ship"),
             });
         }
     }
-    discovery.include_only = withheld
-        .keys()
-        .map(|p| project_relative(root, p).to_owned())
-        .collect();
-    discovery.marker_dirs = walked
-        .marker_dirs
-        .into_iter()
-        .map(|path| project_relative(root, &path).to_owned())
-        .collect();
-    discovery.marker_dirs.sort();
-    discovery.collect_candidates((root, project_root), &owner_source_path, files)?;
-    Ok(discovery)
+    findings
 }
 
 fn checked_fragments(unit: Unit<'_>) -> Result<BTreeMap<String, PathBuf>, WeftError> {
@@ -117,34 +171,6 @@ fn checked_fragments(unit: Unit<'_>) -> Result<BTreeMap<String, PathBuf>, WeftEr
         }
     })?;
     Ok(fragment_files(root)?.into_iter().collect())
-}
-
-fn companion_candidate(
-    (root, project_root): (&Path, &Path),
-    owner_source_path: &Path,
-    path: PathBuf,
-    bytes: Vec<u8>,
-) -> Result<CompanionCandidate, WeftError> {
-    let relative = project_relative(root, &path);
-    if relative.to_str().is_none() {
-        return Err(WeftError::Read {
-            path,
-            source: Error::new(ErrorKind::InvalidData, "companion path is not UTF-8"),
-        });
-    }
-    let relative_path = relative_display(root, &path);
-    let source_path = project_relative(project_root, &path).to_path_buf();
-    let content = if markdown(&path) {
-        CompanionContent::Markdown(bytes)
-    } else {
-        CompanionContent::Raw(bytes)
-    };
-    Ok(CompanionCandidate {
-        relative_path,
-        source_path,
-        owner_source_path: owner_source_path.to_path_buf(),
-        content,
-    })
 }
 
 fn project_relative<'a>(root: &Path, path: &'a Path) -> &'a Path {
@@ -306,67 +332,13 @@ pub fn variant_path(path: &Path) -> Result<Option<(PathBuf, &'static str)>, Stri
     Ok(Some((path.with_file_name(dest), host.id)))
 }
 
-impl CompanionDiscovery {
-    fn collect_candidates(
-        &mut self,
-        (root, project_root): (&Path, &Path),
-        owner_source_path: &Path,
-        files: BTreeMap<PathBuf, Vec<u8>>,
-    ) -> Result<(), WeftError> {
-        for (path, bytes) in files {
-            if path.file_name().is_some_and(|name| name.to_str().is_none()) {
-                let relative = project_relative(root, &path);
-                if let Err(reason) = variant_path(relative) {
-                    self.invalid_names.push(MalformedVariant {
-                        authored: relative.to_owned(),
-                        reason,
-                    });
-                    continue;
-                }
-            }
-            if self.include_only.contains(project_relative(root, &path))
-                && !path.file_name().is_some_and(has_variant_marker)
-            {
-                continue;
-            }
-            self.candidates.push(companion_candidate(
-                (root, project_root),
-                owner_source_path,
-                path,
-                bytes,
-            )?);
-        }
-        self.candidates
-            .sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
-        Ok(())
-    }
-
-    pub fn variants(&mut self, skill_path: &Path) -> VariantInventory<CompanionCandidate> {
-        let mut variants = VariantInventory {
-            errors: std::mem::take(&mut self.invalid_names),
-            ..VariantInventory::default()
-        };
-        for directory in &self.marker_dirs {
-            variants.check_directory(directory);
-        }
-        for candidate in std::mem::take(&mut self.candidates) {
-            let relative = PathBuf::from(&candidate.relative_path);
-            let renderable = matches!(candidate.content, CompanionContent::Markdown(_));
-            variants.insert(&relative, candidate, renderable, |path| {
-                self.include_only
-                    .contains(path)
-                    .then(|| skill_path.join(path))
-            });
-        }
-        variants
-    }
-}
-
 struct IncludeScan<'a> {
     root: &'a Path,
     canonical_unit: &'a Path,
     fragments: &'a BTreeMap<String, PathBuf>,
-    files: &'a BTreeMap<PathBuf, Vec<u8>>,
+    files: &'a BTreeMap<PathBuf, PathBuf>,
+    classes: (&'a VariantClasses, &'a VariantClasses),
+    read_templates: bool,
 }
 
 type DynamicSites = BTreeSet<(PathBuf, Reverse<usize>, String)>;
@@ -420,23 +392,28 @@ impl IncludeScan<'_> {
         if path == owner.source_path && mode == TemplateSource::Standalone {
             return Some(Cow::Borrowed(&owner.body));
         }
-        let source = if let Some(bytes) = self.files.get(path) {
-            Cow::Borrowed(std::str::from_utf8(bytes).ok()?)
+        if !self.read_templates || self.classes.0.contains(path) {
+            return None;
+        }
+        let canonical;
+        let target = if let Some(target) = self.files.get(path) {
+            target
         } else {
-            // An unrendered reference can point to an unavailable or invalid template.
-            Cow::Owned(std::fs::read_to_string(path).ok()?)
+            canonical = path.canonicalize().ok()?;
+            &canonical
         };
+        if self.classes.1.contains(target) {
+            return None;
+        }
+        // An unrendered reference can point to an unavailable or invalid template.
+        let mut source = std::fs::read_to_string(target).ok()?;
         let body = match mode {
             // A legacy fence may be template text when reached, but cannot render standalone.
             TemplateSource::Standalone => companion_header(path, &source).ok()?.1,
             TemplateSource::Included if declares_when(&source) => leading_frontmatter(&source)?.1,
-            _ => return Some(source),
+            _ => return Some(Cow::Owned(source)),
         };
-        let offset = source.len() - body.len();
-        Some(match source {
-            Cow::Borrowed(source) => Cow::Borrowed(&source[offset..]),
-            Cow::Owned(mut source) => Cow::Owned(source.split_off(offset)),
-        })
+        Some(Cow::Owned(source.split_off(source.len() - body.len())))
     }
 
     fn inventory(&self, owner: &Artifact) -> (BTreeMap<PathBuf, bool>, DynamicSites) {
@@ -463,7 +440,7 @@ impl IncludeScan<'_> {
         pending.extend(
             self.files
                 .keys()
-                .filter(|path| markdown(path) && standalone(path))
+                .filter(|path| self.read_templates && markdown(path) && standalone(path))
                 .map(|path| (path.clone(), TemplateSource::Standalone, false)),
         );
         let mut scanned = BTreeMap::<(PathBuf, TemplateSource), bool>::new();
@@ -522,10 +499,8 @@ impl IncludeScan<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        CompanionCandidate, CompanionContent, CompanionDiscovery, CompanionFinding, discover,
-    };
-    use crate::compile::{CompanionRender, RenderCtx, render, render_companion};
+    use super::{CompanionCandidate, CompanionDiscovery, CompanionFinding, discover};
+    use crate::compile::{CompanionRender, RenderCtx, relative_display, render, render_companion};
     use crate::diag::WeftError;
     use crate::ir::{Artifact, Unit};
     use crate::params::{ParamValues, resolve};
@@ -559,19 +534,21 @@ mod tests {
             .unwrap()
     }
 
-    fn paths(discovery: &CompanionDiscovery) -> Vec<&str> {
+    fn paths(discovery: &CompanionDiscovery) -> Vec<String> {
         discovery
-            .candidates
-            .iter()
-            .map(|candidate| candidate.relative_path.as_str())
+            .variants
+            .select(CODEX.id)
+            .filter_map(|(_, candidate)| candidate)
+            .map(|candidate| relative_display(Path::new(""), &candidate.relative_path))
             .collect()
     }
 
     fn candidate<'a>(discovery: &'a CompanionDiscovery, path: &str) -> &'a CompanionCandidate {
         discovery
-            .candidates
-            .iter()
-            .find(|candidate| candidate.relative_path == path)
+            .variants
+            .select(CODEX.id)
+            .filter_map(|(_, candidate)| candidate)
+            .find(|candidate| candidate.relative_path == Path::new(path))
             .unwrap_or_else(|| panic!("missing {path} in {:?}", paths(discovery)))
     }
 
@@ -692,7 +669,7 @@ mod tests {
                 (
                     artifact.frontmatter.name.as_str(),
                     artifact.kind,
-                    inventory.candidates.len(),
+                    paths(&inventory).len(),
                 )
             })
             .collect();
@@ -750,10 +727,8 @@ mod tests {
                 ("scripts/run.sh", b"${#arr[@]}\n"),
             ] {
                 let file = candidate(&discovery, path);
-                let CompanionContent::Raw(authored) = &file.content else {
-                    panic!("{path} was decoded as Markdown");
-                };
-                assert_eq!(authored, bytes);
+                assert!(!file.is_markdown(), "{path} was classified as Markdown");
+                assert_eq!(file.read_bytes(&project.root).unwrap(), bytes);
                 assert_eq!(file.source_path, Path::new("skills/translate").join(path));
                 assert_eq!(
                     file.owner_source_path,
@@ -764,10 +739,12 @@ mod tests {
                 assert!(findings.is_empty());
             }
         }
-        assert!(matches!(
-            &candidate(&discovery, "references/a.md").content,
-            CompanionContent::Markdown(body) if body == b"{{ host.id }}\n"
-        ));
+        let markdown = candidate(&discovery, "references/a.md");
+        assert!(markdown.is_markdown());
+        assert_eq!(
+            markdown.read_bytes(&project.root).unwrap(),
+            b"{{ host.id }}\n"
+        );
     }
 
     #[test]
@@ -825,8 +802,13 @@ mod tests {
         let unit = project.units()[0];
         let discovery = discover(owner(unit), unit).unwrap();
         assert_eq!(paths(&discovery), ["a.bin", "b/value.bin"]);
-        for file in &discovery.candidates {
-            assert!(matches!(&file.content, CompanionContent::Raw(bytes) if bytes == b"shared"));
+        for file in discovery
+            .variants
+            .select(CODEX.id)
+            .filter_map(|(_, file)| file)
+        {
+            assert!(!file.is_markdown());
+            assert_eq!(file.read_bytes(&project.root).unwrap(), b"shared");
             assert_eq!(
                 file.source_path,
                 Path::new("skills/translate").join(&file.relative_path)
@@ -849,8 +831,7 @@ mod tests {
 
         let project = tree.load().unwrap();
         let unit = project.units()[0];
-        let mut discovery = discover(owner(unit), unit).unwrap();
-        let variants = discovery.variants(Path::new("skills/translate"));
+        let variants = discover(owner(unit), unit).unwrap().variants;
         assert!(variants.errors.is_empty(), "{:?}", variants.errors);
         assert!(variants.select(CODEX.id).next().is_none());
     }

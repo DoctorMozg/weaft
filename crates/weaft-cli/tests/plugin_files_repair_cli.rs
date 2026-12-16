@@ -374,3 +374,186 @@ fn plugin_root_walk_prunes_hidden_alias_before_visiting_children() {
     }
     assert!(unexpected.is_empty(), "{}", unexpected.join("\n"));
 }
+
+#[test]
+#[cfg(unix)]
+fn collection_artifacts_reject_plugin_variants_and_aliases() {
+    let mut unexpected = Vec::new();
+    for artifact in ["skills/flat.md", "agents/worker.md"] {
+        for include in ["scripts/show##codex.sh", "scripts/show-alias.sh"] {
+            let project = Collection::new();
+            project.root_file("scripts/show##codex.sh", "Codex-only {{ host.id }}");
+            std::os::unix::fs::symlink(
+                "show##codex.sh",
+                project.0.0.join("plugins/review/scripts/show-alias.sh"),
+            )
+            .unwrap();
+            project.root_file(
+                artifact,
+                format!(
+                    "---\nname: worker\ndescription: Reviews files.\n---\n{{% include '{include}' %}}"
+                ),
+            );
+            for host in ["claude-code", "codex"] {
+                for subcommand in ["build", "preview"] {
+                    let output = project.cmd(subcommand, host).output().unwrap();
+                    let log = stderr(&output);
+                    let stdout = String::from_utf8_lossy(&output.stdout);
+                    if output.status.success()
+                        || !log.contains("WLP019")
+                        || !log.contains("separate include path")
+                        || !log.contains("show##codex.sh")
+                        || stdout.contains("Codex-only")
+                    {
+                        unexpected.push(format!(
+                            "{artifact} {include} {host} {subcommand}: {log}\n{stdout}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(unexpected.is_empty(), "{}", unexpected.join("\n"));
+}
+
+#[test]
+#[cfg(unix)]
+fn aliased_fragment_directory_does_not_register_raw_variants() {
+    let project = Collection::new();
+    project.root_file("scripts/show##codex.sh", "Codex-only {{ host.id }}");
+    project.root_file("scripts/plain.txt", "Ordinary {{ host.id }}");
+    project.root_file("shared/guide.md", "{% include 'fragments/plain.txt' %}");
+    std::os::unix::fs::symlink("plugins/review/scripts", project.0.0.join("fragments")).unwrap();
+
+    let output = project.cmd("preview", "claude-code").output().unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Ordinary claude-code"));
+
+    project.root_file(
+        "shared/guide.md",
+        "{% include 'fragments/show##codex.sh' %}",
+    );
+    for subcommand in ["build", "preview"] {
+        let output = project.cmd(subcommand, "claude-code").output().unwrap();
+        let log = stderr(&output);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            !output.status.success()
+                && log.contains("WLP019")
+                && log.contains("separate include path")
+                && log.contains("show##codex.sh")
+                && !stdout.contains("Codex-only"),
+            "{subcommand}: {log}\n{stdout}"
+        );
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn flat_skill_can_include_an_alias_to_an_ordinary_marked_file() {
+    let (project, skill) = skill_fixture(false);
+    let dir = project.0.0.join(skill);
+    write(
+        &dir.join("SKILL.md"),
+        format!("{SKILL}{{% include 'snippet.txt' %}}"),
+    );
+    write(
+        &project.0.0.join("scripts/example##codex.txt"),
+        "Literal fragment.",
+    );
+    std::os::unix::fs::symlink("../../scripts/example##codex.txt", dir.join("snippet.txt"))
+        .unwrap();
+
+    for subcommand in ["preview", "build"] {
+        let output = project.cmd(subcommand, "claude-code").output().unwrap();
+        assert!(output.status.success(), "{subcommand}: {}", stderr(&output));
+        let body = if subcommand == "preview" {
+            String::from_utf8(output.stdout).unwrap()
+        } else {
+            std::fs::read_to_string(project.0.0.join("out/claude-code/skills/review/SKILL.md"))
+                .unwrap()
+        };
+        assert!(body.contains("Literal fragment."), "{body}");
+    }
+}
+
+#[cfg(unix)]
+fn remove_read_permissions(path: &std::path::Path) -> bool {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    // The fixture file was just created by this process.
+    if path.metadata().unwrap().uid() == 0 {
+        return false;
+    }
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    assert_eq!(
+        std::fs::read(path).unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+    true
+}
+
+#[test]
+#[cfg(unix)]
+fn unreadable_unselected_skill_variant_does_not_block_fallback() {
+    let (project, skill) = skill_fixture(false);
+    let dir = project.0.0.join(skill);
+    write(&dir.join("SKILL.md"), SKILL);
+    write(&dir.join("scripts/show.sh"), "Readable fallback.");
+    let variant = dir.join("scripts/show##codex.sh");
+    write(&variant, "Codex only.");
+    if !remove_read_permissions(&variant) {
+        return;
+    }
+
+    let mut unexpected = Vec::new();
+    for subcommand in ["preview", "build"] {
+        let output = project.cmd(subcommand, "claude-code").output().unwrap();
+        if !output.status.success() {
+            unexpected.push(format!("{subcommand}: {}", stderr(&output)));
+        } else if subcommand == "preview" {
+            assert!(String::from_utf8_lossy(&output.stdout).contains("Readable fallback."));
+        } else {
+            let output_path = project
+                .0
+                .0
+                .join("out/claude-code/skills/review/scripts/show.sh");
+            assert_eq!(
+                std::fs::read_to_string(output_path).unwrap(),
+                "Readable fallback."
+            );
+        }
+    }
+    assert!(unexpected.is_empty(), "{}", unexpected.join("\n"));
+}
+
+#[test]
+#[cfg(unix)]
+fn excluded_plugin_reserves_unreadable_skill_variant_by_path() {
+    let project = Collection::new();
+    write(&project.0.0.join("plugins/selected/plugin.yaml"), META);
+    write(
+        &project.0.0.join("plugins/selected/skills/review/SKILL.md"),
+        SKILL.replace("Review files.", "Selected skill body."),
+    );
+    let relative = "skills/review/other##claude-code.bin";
+    project.root_file(relative, "Excluded bytes.");
+    let variant = project.0.0.join("plugins/review").join(relative);
+    if !remove_read_permissions(&variant) {
+        return;
+    }
+
+    let output = project
+        .cmd("preview", "claude-code")
+        .args(["--plugin", "selected"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success()
+            && stdout.contains("Selected skill body.")
+            && !stdout.contains("Excluded bytes."),
+        "{}\n{stdout}",
+        stderr(&output)
+    );
+}

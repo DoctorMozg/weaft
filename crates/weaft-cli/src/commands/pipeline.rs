@@ -426,9 +426,11 @@ impl TargetAcc {
     ) -> miette::Result<CompanionPlan<'a, 'ctx>> {
         let body = match compile::render(artifact, ctx) {
             Ok(body) => body,
-            Err(ref error @ WeftError::Render { host, .. }) if self.mode == CompileMode::Lint => {
+            Err(ref error @ WeftError::Render { host, .. })
+                if self.mode == CompileMode::Lint || compile::is_raw_variant_include(error) =>
+            {
                 self.diags.push(
-                    Diagnostic::error(&rules::WLT001, artifact_render_message(error))
+                    Diagnostic::error(render_rule(error), artifact_render_message(error))
                         .with_artifact(artifact.kind, &artifact.frontmatter.name)
                         .with_host(host)
                         .with_plugin(resolved.plugin)
@@ -491,7 +493,12 @@ impl TargetAcc {
         if preparation == CompanionPreparation::Reserve && skill_dir.is_none() {
             return Ok(None);
         }
-        let mut discovered = match companions::discover(owner, unit) {
+        let discovery = if preparation == CompanionPreparation::Reserve {
+            companions::reserve(owner, unit)
+        } else {
+            companions::discover(owner, unit)
+        };
+        let discovered = match discovery {
             Ok(discovered) => discovered,
             Err(error) if self.mode == CompileMode::Lint => {
                 self.diags.push(companion_discovery_error(
@@ -510,7 +517,7 @@ impl TargetAcc {
             },
             Err(error) => return Err(error.into()),
         };
-        let variants = discovered.variants(root.strip_prefix(unit.source_dir()).unwrap_or(root));
+        let variants = discovered.variants;
         if preparation != CompanionPreparation::Reserve {
             self.report_variant_errors(&variants, root, unit, resolved.host_id);
         }
@@ -735,8 +742,12 @@ impl TargetAcc {
         let host = resolved.host_id;
         let source_path = filesystem_member_path(&candidate.source_path);
         let bytes = if let CompanionPlan::Select(ctx) | CompanionPlan::Diagnose(ctx) = plan {
+            let diagnose_only = matches!(plan, CompanionPlan::Diagnose(_));
+            if diagnose_only && !candidate.is_markdown() {
+                return Ok(());
+            }
             let result = compile::render_companion(owner, candidate, ctx);
-            if matches!(plan, CompanionPlan::Diagnose(_)) && result.is_ok() {
+            if diagnose_only && result.is_ok() {
                 return Ok(());
             }
             let Some(RenderedCompanion { bytes, findings }) =
@@ -792,7 +803,9 @@ impl TargetAcc {
                 });
                 Ok(None)
             },
-            Err(error) if self.mode == CompileMode::Lint => {
+            Err(error)
+                if self.mode == CompileMode::Lint || compile::is_raw_variant_include(&error) =>
+            {
                 self.diags
                     .push(companion_error(&error, host, source_path).with_plugin(plugin));
                 Ok(None)
@@ -865,6 +878,14 @@ fn companion_discovery_error(
     companion_error(error, resolved.host_id, &authored).with_plugin(resolved.plugin)
 }
 
+fn render_rule(error: &WeftError) -> &'static Rule {
+    if compile::is_raw_variant_include(error) {
+        &rules::WLP019
+    } else {
+        &rules::WLT001
+    }
+}
+
 fn companion_error(error: &WeftError, host: &'static str, path: &str) -> Diagnostic {
     let (host, cause) = match error {
         WeftError::Render { host, source, .. } => (*host, source.to_string()),
@@ -872,7 +893,7 @@ fn companion_error(error: &WeftError, host: &'static str, path: &str) -> Diagnos
         WeftError::Read { source, .. } => (host, source.to_string()),
         _ => (host, error.to_string()),
     };
-    Diagnostic::error(&rules::WLT001, format!("{error}: {cause}"))
+    Diagnostic::error(render_rule(error), format!("{error}: {cause}"))
         .with_host(host)
         .with_location(path)
 }

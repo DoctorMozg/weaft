@@ -1,7 +1,9 @@
 //! The per-target compile driver shared by `build`, `preview` and `lint`.
 
 use super::archive::file_mode;
-use super::build::{Member, check_hard_bytes, merge_and_check, normalize_separators};
+use super::build::{
+    Member, check_hard_bytes, filesystem_member_path, merge_and_check, normalize_separators,
+};
 use super::gate::GateEntry;
 use super::plugin_filter::PluginFilter;
 use miette::{IntoDiagnostic, WrapErr, bail};
@@ -408,7 +410,19 @@ impl TargetAcc {
             return Ok(());
         }
 
-        let discovered = companions::discover(owner, unit)?;
+        let discovered = match companions::discover(owner, unit) {
+            Ok(discovered) => discovered,
+            Err(error) if self.mode == CompileMode::Lint => {
+                self.diags.push(companion_discovery_error(
+                    &error,
+                    owner,
+                    &unit.project.root,
+                    resolved,
+                ));
+                return Ok(());
+            },
+            Err(error) => return Err(error.into()),
+        };
         if matches!(plan, CompanionPlan::Select(_)) {
             for finding in discovered.findings {
                 self.diags
@@ -519,6 +533,20 @@ fn companion_warning(
         .with_plugin(plugin)
 }
 
+fn companion_discovery_error(
+    error: &WeftError,
+    owner: &Artifact,
+    root: &Path,
+    resolved: &Resolved<'_>,
+) -> Diagnostic {
+    let path = match error {
+        WeftError::Read { path, .. } | WeftError::Frontmatter { path, .. } => path,
+        _ => &owner.source_path,
+    };
+    let authored = filesystem_member_path(path.strip_prefix(root).unwrap_or(path));
+    companion_error(error, resolved.host_id, &authored).with_plugin(resolved.plugin)
+}
+
 fn companion_error(error: &WeftError, host: &'static str, path: &str) -> Diagnostic {
     let (host, cause) = match error {
         WeftError::Render { host, source, .. } => (*host, source.to_string()),
@@ -578,7 +606,7 @@ fn plan_skill_assets(
             plugin: resolved.plugin.map(str::to_owned),
             source: asset.absolute.clone(),
             dest: skill_dir.join(&asset.relative),
-            source_path: normalize_separators(
+            source_path: filesystem_member_path(
                 asset
                     .absolute
                     .strip_prefix(project_root)
@@ -620,8 +648,7 @@ pub(super) fn finish_target(
     }
     for asset in out.assets {
         if filter.includes(asset.plugin.as_deref()) {
-            let path = PathBuf::from(normalize_separators(&asset.dest));
-            members.insert(path, Member::asset(asset.source, asset.mode));
+            members.insert(asset.dest, Member::asset(asset.source, asset.mode));
         }
     }
     let diags = gate_diags

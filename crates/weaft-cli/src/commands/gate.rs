@@ -1,7 +1,7 @@
 //! Collision gate over the selected and conservatively reserved host inventory.
 
 use super::archive::portable_path_key;
-use super::build::normalize_separators;
+use super::build::{filesystem_member_path, normalize_separators};
 use super::pipeline::CompileOutput;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -54,7 +54,11 @@ pub(crate) fn check(out: &CompileOutput) -> Vec<Diagnostic> {
 fn check_collisions(out: &CompileOutput, companions: bool, diags: &mut Vec<Diagnostic>) {
     let mut paths: BTreeMap<String, Vec<Claim<'_>>> = BTreeMap::new();
     for claim in out.claims() {
-        let path = gate_path(claim.path);
+        let path = if companions && claim.legacy_asset {
+            filesystem_member_path(claim.path)
+        } else {
+            gate_path(claim.path)
+        };
         let key = if companions {
             portable_path_key(&path)
         } else {
@@ -73,6 +77,7 @@ pub(super) struct Claim<'a> {
     plugin: Option<&'a str>,
     pub(super) authored: Option<&'a str>,
     merge: bool,
+    legacy_asset: bool,
     pub(super) companion: bool,
 }
 
@@ -88,6 +93,7 @@ impl CompileOutput {
                     .as_ref()
                     .map(|source| source.source_path.as_str()),
                 merge: item.spec.merge,
+                legacy_asset: false,
                 companion: false,
             })
             .chain(self.unrendered.iter().map(|item| {
@@ -99,6 +105,7 @@ impl CompileOutput {
                         .as_ref()
                         .map(|source| source.source_path.as_str()),
                     merge: false,
+                    legacy_asset: false,
                     companion: false,
                 }
             }))
@@ -107,6 +114,7 @@ impl CompileOutput {
                 plugin: item.plugin.as_deref(),
                 authored: Some(&item.source_path),
                 merge: false,
+                legacy_asset: true,
                 companion: false,
             }))
             .chain(self.companions.iter().map(|item| Claim {
@@ -114,6 +122,7 @@ impl CompileOutput {
                 plugin: item.plugin.as_deref(),
                 authored: Some(&item.source.source_path),
                 merge: false,
+                legacy_asset: false,
                 companion: true,
             }))
     }

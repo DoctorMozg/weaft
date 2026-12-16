@@ -550,6 +550,33 @@ fn repair_lint_checks_standalone_companions_after_the_parent_render_fails() {
 }
 
 #[test]
+fn repair_lint_keeps_other_skills_diagnostics_after_companion_discovery_fails() {
+    let project = Project::new(CLAUDE);
+    project.skill("skills/broken/SKILL.md", "broken", "{{ missing_parent }}");
+    let nested = "skills/broken/references/SKILL.md";
+    project.write(nested, "Nested skill file.\n");
+    project.skill("skills/alpha/SKILL.md", "alpha", "Review files.");
+    let alpha = "skills/alpha/references/guide.md";
+    project.write(alpha, when("params.undefined", "Guide.\n"));
+    project.write(COMPANION, "{{ missing_body }}\n");
+
+    let result = project.cmd("lint").assert().code(1);
+    let output = stderr(result.get_output());
+    let findings: Vec<_> = output
+        .lines()
+        .filter(|line| line.contains("error[WLT001 "))
+        .collect();
+    assert_eq!(findings.len(), 4, "{output}");
+    for source in [alpha, nested, COMPANION] {
+        let context = format!("({source} → claude-code)");
+        assert!(
+            findings.iter().any(|line| line.ends_with(&context)),
+            "{output}"
+        );
+    }
+}
+
+#[test]
 fn repair_portable_companion_collision_preserves_directory_sidecar_and_zip() {
     for (companion, asset) in [
         (COMPANION, "assets/references/Guide.md"),
@@ -614,6 +641,25 @@ fn repair_archive_directory_alias_reports_both_authored_members() {
         "{output}"
     );
     assert_eq!(project.read("out/claude-code.zip"), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn repair_directory_build_preserves_literal_backslash_in_a_legacy_asset() {
+    let project = Project::new(CLAUDE);
+    let literal = "references\\guide.md";
+    project.write(&format!("assets/{literal}"), "Legacy asset.\n");
+    project.write(COMPANION, "Standalone guide.\n");
+
+    project.cmd("build").arg("--sourcemap").assert().success();
+    assert_eq!(
+        project.read(&format!("out/claude-code/skills/review/{literal}")),
+        b"Legacy asset.\n"
+    );
+    assert_eq!(
+        project.read(&format!("out/claude-code/{COMPANION}")),
+        b"Standalone guide.\n"
+    );
 }
 
 #[test]

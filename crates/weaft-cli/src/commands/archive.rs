@@ -174,8 +174,7 @@ pub(super) fn validate_inventory_with_origins<'a>(
                 return Err(inventory_error(error, node.origin, origin));
             }
             if node.kind != kind {
-                let error = miette!("archive file/directory conflict at {spelling:?} in {name:?}");
-                return Err(inventory_error(error, node.origin, origin));
+                bail!("archive file/directory conflict at {spelling:?} in {name:?}");
             }
             if origin.is_some_and(|source| source.companion)
                 && !node.origin.is_some_and(|source| source.companion)

@@ -506,7 +506,7 @@ fn lint_reports_exact_companion_host_path_pairs_even_after_an_independent_render
 }
 
 #[test]
-fn repair_lint_checks_standalone_companions_after_the_parent_render_fails() {
+fn lint_checks_standalone_companions_after_the_parent_render_fails() {
     let project = Project::new(TWO_HOSTS);
     project.skill(SKILL, "review", "{{ missing_parent }}");
     project.write(COMPANION, when("params.undefined", "Guide.\n"));
@@ -550,7 +550,7 @@ fn repair_lint_checks_standalone_companions_after_the_parent_render_fails() {
 }
 
 #[test]
-fn repair_lint_keeps_other_skills_diagnostics_after_companion_discovery_fails() {
+fn lint_keeps_other_skills_diagnostics_after_companion_discovery_fails() {
     let project = Project::new(CLAUDE);
     project.skill("skills/broken/SKILL.md", "broken", "{{ missing_parent }}");
     let nested = "skills/broken/references/SKILL.md";
@@ -577,7 +577,7 @@ fn repair_lint_keeps_other_skills_diagnostics_after_companion_discovery_fails() 
 }
 
 #[test]
-fn repair_lint_retains_companion_error_alongside_backend_validation_error() {
+fn lint_retains_companion_error_alongside_backend_validation_error() {
     let project = Project::new("targets: {supported: [antigravity]}\n");
     project.write(COMPANION, when("params.undefined", "Guide.\n"));
     project.write(
@@ -596,7 +596,7 @@ fn repair_lint_retains_companion_error_alongside_backend_validation_error() {
 }
 
 #[test]
-fn repair_lint_only_reports_missing_references_in_known_inventories() {
+fn lint_only_reports_missing_references_in_known_inventories() {
     let project = Project::new(CLAUDE);
     project.skill(SKILL, "review", "See [guide](references/guide.md).");
     project.write(COMPANION, "Guide.\n");
@@ -626,7 +626,7 @@ fn repair_lint_only_reports_missing_references_in_known_inventories() {
 }
 
 #[test]
-fn repair_portable_companion_collision_preserves_directory_sidecar_and_zip() {
+fn portable_companion_collision_preserves_directory_sidecar_and_zip() {
     for (companion, asset) in [
         (COMPANION, "assets/references/Guide.md"),
         (
@@ -669,7 +669,7 @@ fn repair_portable_companion_collision_preserves_directory_sidecar_and_zip() {
 }
 
 #[test]
-fn repair_archive_directory_alias_reports_both_authored_members() {
+fn archive_directory_alias_reports_both_authored_members() {
     let project = Project::new(CLAUDE);
     let flags = ["--target", "claude-code", "--zip"];
     project.cmd("build").args(flags).assert().success();
@@ -694,7 +694,7 @@ fn repair_archive_directory_alias_reports_both_authored_members() {
 
 #[cfg(unix)]
 #[test]
-fn repair_directory_build_preserves_literal_backslash_in_a_legacy_asset() {
+fn directory_build_preserves_literal_backslash_in_a_legacy_asset() {
     let project = Project::new(CLAUDE);
     let literal = "references\\guide.md";
     project.write(&format!("assets/{literal}"), "Legacy asset.\n");
@@ -727,7 +727,7 @@ fn repair_directory_build_preserves_literal_backslash_in_a_legacy_asset() {
 
 #[cfg(unix)]
 #[test]
-fn repair_companion_preserves_literal_path_in_output_sidecar_and_lint() {
+fn companion_preserves_literal_path_in_output_sidecar_and_lint() {
     let project = Project::new(CLAUDE);
     let literal = "skills/review/references\\guide.md";
     project.write(literal, "Literal.\n");
@@ -766,7 +766,7 @@ fn repair_companion_preserves_literal_path_in_output_sidecar_and_lint() {
 }
 
 #[test]
-fn repair_later_fatal_render_retains_the_earlier_host_collision_diagnostic() {
+fn later_fatal_render_retains_the_earlier_host_collision_diagnostic() {
     let project = Project::new(TWO_HOSTS);
     project.cmd("build").arg("--sourcemap").assert().success();
     let before = inventory(&project.scratch.0.join("out"));

@@ -490,7 +490,6 @@ mod tests {
         assert!(diags[0].message.contains("`.codex/agents/r.toml`"));
     }
 
-    // D4D5 SELECTED VARIANT GATE TEST START
     #[test]
     fn selected_variant_collides_with_an_excluded_reservation_at_the_same_destination() {
         use crate::commands::pipeline::Companion;
@@ -543,5 +542,4 @@ mod tests {
             PathBuf::from("plugins/excluded/skills/review/scripts/run.sh");
         assert!(check(&out).is_empty());
     }
-    // D4D5 SELECTED VARIANT GATE TEST END
 }

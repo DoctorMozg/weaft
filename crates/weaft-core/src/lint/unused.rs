@@ -72,13 +72,16 @@ fn add_companion_sources(unit: Unit<'_>, sources: &SourceDiscovery, bodies: &mut
             continue;
         };
         for (_, candidate) in discovered.variants.select(host.id) {
-            if let Some(candidate) = candidate
-                && candidate.is_markdown()
-                && !sources.is_variant(&candidate.file.authored, &candidate.file.target)
-                && let Ok(bytes) = candidate.read_bytes()
-            {
-                add_markdown(&candidate.source_path, &bytes, bodies);
-            }
+            let Some(candidate) = candidate.filter(|candidate| {
+                candidate.is_markdown()
+                    && !sources.is_variant(&candidate.file.authored, &candidate.file.target)
+            }) else {
+                continue;
+            };
+            let Ok(bytes) = candidate.read_bytes() else {
+                continue;
+            };
+            add_markdown(&candidate.source_path, &bytes, bodies);
         }
     }
 }
@@ -102,13 +105,15 @@ fn add_plugin_sources(unit: Unit<'_>, sources: &SourceDiscovery, bodies: &mut St
     };
     // Markdown has no variant families, so one eligible host covers all authored Markdown.
     for (logical, source) in plugin.root_files.files.select(host.id) {
-        if let Some(file) = source
-            && renders_markdown(logical)
-            && !sources.is_variant(&file.authored, &file.target)
-            && let Ok(bytes) = file.read_bytes()
-        {
-            add_markdown(&file.authored, &bytes, bodies);
-        }
+        let Some(file) = source.filter(|file| {
+            renders_markdown(logical) && !sources.is_variant(&file.authored, &file.target)
+        }) else {
+            continue;
+        };
+        let Ok(bytes) = file.read_bytes() else {
+            continue;
+        };
+        add_markdown(&file.authored, &bytes, bodies);
     }
 }
 

@@ -115,7 +115,14 @@ fn build_zip(
     target: &dyn Target,
     out: &Path,
 ) -> miette::Result<ExitCode> {
-    let compiled = compile_zip_target(input, target)?;
+    let compiled = match compile_zip_target(input, target) {
+        Ok(compiled) => compiled,
+        Err(error) => {
+            // Project-load warnings would otherwise be lost behind the compile error.
+            report(&input.project.warnings);
+            return Err(error);
+        },
+    };
     // Check original path spellings before merge normalizes separators.
     let archive_paths = validate_inventory_with_origins(compiled.claims().map(|claim| {
         (

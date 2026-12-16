@@ -482,6 +482,16 @@ impl TemplateSource {
             Self::Reached
         }
     }
+
+    fn opens_conditional(self, tag: &str) -> bool {
+        // Macros in an imported or extended file are that file's API, which its user calls by name.
+        matches!(tag, "if" | "for" | "call") || (tag == "macro" && self != Self::Reached)
+    }
+
+    fn closes_conditional(self, tag: &str) -> bool {
+        tag.strip_prefix("end")
+            .is_some_and(|open| self.opens_conditional(open))
+    }
 }
 
 impl IncludeScan<'_> {
@@ -593,8 +603,8 @@ impl IncludeScan<'_> {
             for block in Blocks::for_inventory(&source) {
                 let (tag, argument) = split_tag(&source[block.clone()]);
                 match tag {
-                    "if" => depth += 1,
-                    "endif" => depth = depth.saturating_sub(1),
+                    _ if mode.opens_conditional(tag) => depth += 1,
+                    _ if mode.closes_conditional(tag) => depth = depth.saturating_sub(1),
                     "include" | "import" | "from" | "extends" => {
                         let name = literal_name(&expressions, tag, argument);
                         if tag == "include" && name.is_none() {
@@ -1965,6 +1975,55 @@ mod tests {
             let context = RenderCtx::for_unit(unit, host, &params);
             assert_eq!(render(owner, &context).unwrap(), expected);
         }
+    }
+
+    #[test]
+    fn static_scan_warns_for_targets_included_only_inside_loop_macro_or_call_blocks() {
+        for (tag, body) in [
+            (
+                "companion-loop-only",
+                "{% for x in [] %}{% include 'phases/loop.md' %}{% endfor %}",
+            ),
+            (
+                "companion-uncalled-macro",
+                "{% macro unused() %}{% include 'phases/loop.md' %}{% endmacro %}",
+            ),
+            (
+                "companion-call-block",
+                "{% macro wrap() %}{{ caller() }}{% endmacro %}\
+                 {% call wrap() %}{% include 'phases/loop.md' %}{% endcall %}",
+            ),
+        ] {
+            let tree = tree(tag, body);
+            tree.file("skills/translate/phases/loop.md", "loop body\n");
+            let project = tree.load().unwrap();
+            let unit = project.units()[0];
+            let discovery = discover(owner(unit), unit).unwrap();
+            assert!(paths(&discovery).is_empty(), "{tag}: {discovery:?}");
+            assert!(
+                matches!(
+                    discovery.findings.as_slice(),
+                    [CompanionFinding::ConditionalInclude { message }]
+                        if message.contains("translate") && message.contains("phases/loop.md")
+                ),
+                "{tag}: {discovery:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn static_scan_keeps_loop_included_target_unconditional_when_also_included_directly() {
+        let tree = tree(
+            "companion-loop-and-direct",
+            "{% for x in [] %}{% include 'phases/loop.md' %}{% endfor %}\
+             {% include 'phases/loop.md' %}",
+        );
+        tree.file("skills/translate/phases/loop.md", "loop body\n");
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let discovery = discover(owner(unit), unit).unwrap();
+        assert!(paths(&discovery).is_empty(), "{discovery:?}");
+        assert!(discovery.findings.is_empty(), "{discovery:?}");
     }
 
     #[test]

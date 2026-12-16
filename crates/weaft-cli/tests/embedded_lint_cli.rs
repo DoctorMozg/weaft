@@ -211,42 +211,47 @@ fn authored_duplicates_can_be_suppressed_only_when_the_parser_accepts_them() {
     assert!(rule_lines(&fatal, "WLS010").is_empty(), "{fatal}");
 }
 
+#[cfg(unix)]
+fn assert_literal_frontmatter_location(tag: &OsStr, skill: &str) {
+    let fixture = Fixture::new(tag, PROJECT);
+    fixture.prompt(
+        skill,
+        "review",
+        "metadata: first\n'metadata': second\n",
+        "Review files.",
+    );
+
+    let result = fixture.lint(&[], 0);
+    let findings = rule_lines(&result, "WLS010");
+    assert_eq!(findings.len(), 1, "{result}");
+    assert_eq!(
+        message_and_context(findings[0]).1,
+        format!("review, {skill}:5:1"),
+        "{result}"
+    );
+}
+
 #[test]
 #[cfg(unix)]
 fn authored_frontmatter_keeps_literal_unix_path_components() {
+    for (tag, skill) in [
+        ("frontmatter-literal-skill", "skills/team\\review/SKILL.md"),
+        ("frontmatter-literal\\checkout", "skills/review.md"),
+    ] {
+        assert_literal_frontmatter_location(OsStr::new(tag), skill);
+    }
+}
+
+// APFS rejects non-UTF-8 file names with EILSEQ, so the tree cannot be built on macOS.
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn authored_frontmatter_keeps_literal_path_in_non_utf8_checkout() {
     use std::os::unix::ffi::OsStrExt;
 
-    for (tag, skill) in [
-        (
-            OsStr::new("frontmatter-literal-skill"),
-            "skills/team\\review/SKILL.md",
-        ),
-        (
-            OsStr::new("frontmatter-literal\\checkout"),
-            "skills/review.md",
-        ),
-        (
-            OsStr::from_bytes(b"frontmatter-literal\\checkout\xff"),
-            "skills/team\\review/SKILL.md",
-        ),
-    ] {
-        let fixture = Fixture::new(tag, PROJECT);
-        fixture.prompt(
-            skill,
-            "review",
-            "metadata: first\n'metadata': second\n",
-            "Review files.",
-        );
-
-        let result = fixture.lint(&[], 0);
-        let findings = rule_lines(&result, "WLS010");
-        assert_eq!(findings.len(), 1, "{result}");
-        assert_eq!(
-            message_and_context(findings[0]).1,
-            format!("review, {skill}:5:1"),
-            "{result}"
-        );
-    }
+    assert_literal_frontmatter_location(
+        OsStr::from_bytes(b"frontmatter-literal\\checkout\xff"),
+        "skills/team\\review/SKILL.md",
+    );
 }
 
 #[test]

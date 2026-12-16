@@ -133,6 +133,13 @@ enum CompileMode {
     Lint,
 }
 
+#[derive(Clone, Copy)]
+enum CompanionPlan<'a, 'ctx> {
+    Reserve,
+    Select(&'a RenderCtx<'ctx>),
+    Diagnose(&'a RenderCtx<'ctx>),
+}
+
 pub(crate) fn compile_target(
     input: &CompileInput<'_>,
     target: &dyn Target,
@@ -272,7 +279,7 @@ fn compile_unit(
                     path: output_path(&resolved, &artifact.frontmatter.name),
                     source: Some(source_entry(artifact, &unit.project.root)?),
                 });
-                acc.plan_companions(unit, artifact, &resolved, None)?;
+                acc.plan_companions(unit, artifact, &resolved, CompanionPlan::Reserve)?;
             }
             continue;
         }
@@ -282,9 +289,8 @@ fn compile_unit(
             None => params.insert(unit_params(unit, input.overrides)?),
         };
         let ctx = RenderCtx::for_unit(unit, host, resolved_params);
-        if acc.render_artifact(artifact, &resolved, &ctx, target)? {
-            acc.plan_companions(unit, artifact, &resolved, Some(&ctx))?;
-        }
+        let plan = acc.render_artifact(artifact, &resolved, &ctx, target)?;
+        acc.plan_companions(unit, artifact, &resolved, plan)?;
     }
     Ok(())
 }
@@ -318,13 +324,13 @@ fn validate_zip_layout_name(
 }
 
 impl TargetAcc {
-    fn render_artifact(
+    fn render_artifact<'a, 'ctx>(
         &mut self,
         artifact: &Artifact,
         resolved: &Resolved<'_>,
-        ctx: &RenderCtx<'_>,
+        ctx: &'a RenderCtx<'ctx>,
         target: &dyn Target,
-    ) -> miette::Result<bool> {
+    ) -> miette::Result<CompanionPlan<'a, 'ctx>> {
         let body = match compile::render(artifact, ctx) {
             Ok(body) => body,
             Err(error @ WeftError::Render { host, .. }) if self.mode == CompileMode::Lint => {
@@ -335,7 +341,7 @@ impl TargetAcc {
                         .with_plugin(resolved.plugin)
                         .with_help("check `host.*` references and `{% include %}` paths"),
                 );
-                return Ok(false);
+                return Ok(CompanionPlan::Diagnose(ctx));
             },
             Err(error) => return Err(error.into()),
         };
@@ -353,7 +359,7 @@ impl TargetAcc {
                         fields: mapped,
                     });
             }
-            return Ok(true);
+            return Ok(CompanionPlan::Select(ctx));
         }
 
         let framed = target.frame_artifact(resolved, mapped, &body);
@@ -374,14 +380,14 @@ impl TargetAcc {
             file,
             source: source_entry(artifact, ctx.project_root)?,
         });
-        Ok(true)
+        Ok(CompanionPlan::Select(ctx))
     }
     fn plan_companions(
         &mut self,
         unit: Unit<'_>,
         owner: &Artifact,
         resolved: &Resolved<'_>,
-        ctx: Option<&RenderCtx<'_>>,
+        plan: CompanionPlan<'_, '_>,
     ) -> miette::Result<()> {
         if owner.kind != ArtifactKind::Skill {
             return Ok(());
@@ -398,12 +404,12 @@ impl TargetAcc {
             && resolved.writes_file()
             && !resolved.layout.merge
             && resolved.layout.path_template.ends_with("/{name}/SKILL.md");
-        if ctx.is_none() && !placeable {
+        if !placeable && !matches!(plan, CompanionPlan::Select(_)) {
             return Ok(());
         }
 
         let discovered = companions::discover(owner, unit)?;
-        if ctx.is_some() {
+        if matches!(plan, CompanionPlan::Select(_)) {
             for finding in discovered.findings {
                 self.diags
                     .push(companion_warning(finding, name, host, plugin));
@@ -430,7 +436,7 @@ impl TargetAcc {
         let skill_dir = skill_asset_dir(resolved, name);
         for candidate in discovered.candidates {
             let path = skill_dir.join(&candidate.relative_path);
-            self.plan_companion(owner, resolved, ctx, (&candidate, path))?;
+            self.plan_companion(owner, resolved, plan, (&candidate, path))?;
         }
         Ok(())
     }
@@ -439,15 +445,16 @@ impl TargetAcc {
         &mut self,
         owner: &Artifact,
         resolved: &Resolved<'_>,
-        ctx: Option<&RenderCtx<'_>>,
+        plan: CompanionPlan<'_, '_>,
         (candidate, path): (&CompanionCandidate, PathBuf),
     ) -> miette::Result<()> {
         let name = &owner.frontmatter.name;
         let plugin = resolved.plugin;
         let host = resolved.host_id;
         let source_path = normalize_separators(&candidate.source_path);
-        let bytes = if let Some(ctx) = ctx {
+        let bytes = if let CompanionPlan::Select(ctx) | CompanionPlan::Diagnose(ctx) = plan {
             match compile::render_companion(owner, candidate, ctx) {
+                Ok(_) if matches!(plan, CompanionPlan::Diagnose(_)) => return Ok(()),
                 Ok(CompanionRender::Emitted { bytes, findings }) => {
                     for finding in findings {
                         self.diags

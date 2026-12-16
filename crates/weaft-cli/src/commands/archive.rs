@@ -122,14 +122,26 @@ struct InventoryNode<'a> {
     index: usize,
     spelling: &'a str,
     kind: EntryKind,
+    origin: Option<ArchiveOrigin<'a>>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ArchiveOrigin<'a> {
+    pub authored: &'a str,
+    pub companion: bool,
 }
 
 pub(super) fn validate_inventory<'a>(
     members: impl IntoIterator<Item = (&'a Path, EntryKind)>,
 ) -> Result<()> {
+    validate_inventory_with_origins(members.into_iter().map(|(path, kind)| (path, kind, None)))
+}
+
+pub(super) fn validate_inventory_with_origins<'a>(
+    members: impl IntoIterator<Item = (&'a Path, EntryKind, Option<ArchiveOrigin<'a>>)>,
+) -> Result<()> {
     let mut nodes = HashMap::new();
-    let case_mapper = CaseMapper::new();
-    for (path, member_kind) in members {
+    for (path, member_kind, origin) in members {
         let name = member_name(path)?;
         // Path::components would discard some raw dot and empty components.
         let mut parts = name.split(['/', std::path::MAIN_SEPARATOR]).peekable();
@@ -143,30 +155,59 @@ pub(super) fn validate_inventory<'a>(
                 member_kind
             };
 
-            let decomposed: String = spelling.nfd().collect();
-            let key: String = case_mapper.fold_string(&decomposed).nfd().collect();
+            let key = portable_path_key(spelling);
             let index = nodes.len() + 1;
             let node = match nodes.entry((parent, key)) {
                 Entry::Vacant(entry) => entry.insert(InventoryNode {
                     index,
                     spelling,
                     kind,
+                    origin,
                 }),
                 Entry::Occupied(entry) => entry.into_mut(),
             };
             if node.spelling != spelling {
-                bail!(
+                let error = miette!(
                     "archive path aliases {:?} and {spelling:?} collide in {name:?}",
                     node.spelling
                 );
+                return Err(inventory_error(error, node.origin, origin));
             }
             if node.kind != kind {
-                bail!("archive file/directory conflict at {spelling:?} in {name:?}");
+                let error = miette!("archive file/directory conflict at {spelling:?} in {name:?}");
+                return Err(inventory_error(error, node.origin, origin));
+            }
+            if origin.is_some_and(|source| source.companion)
+                && !node.origin.is_some_and(|source| source.companion)
+            {
+                node.origin = origin;
             }
             parent = node.index;
         }
     }
     Ok(())
+}
+
+fn inventory_error(
+    error: miette::Report,
+    first: Option<ArchiveOrigin<'_>>,
+    second: Option<ArchiveOrigin<'_>>,
+) -> miette::Report {
+    if let (Some(first), Some(second)) = (first, second) {
+        if first.companion || second.companion {
+            return error.wrap_err(format!(
+                "companion archive collision between `{}` and `{}`",
+                first.authored, second.authored
+            ));
+        }
+    }
+    error
+}
+
+/// Match canonically equivalent spellings under the archive's case-folding policy.
+pub(super) fn portable_path_key(spelling: &str) -> String {
+    let decomposed: String = spelling.nfd().collect();
+    CaseMapper::new().fold_string(&decomposed).nfd().collect()
 }
 
 fn member_name(path: &Path) -> Result<&str> {

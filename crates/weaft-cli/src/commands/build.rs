@@ -1,6 +1,8 @@
 //! `weaft build` — compile skills and subagents to host-specific files under `dist/`.
 
-use super::archive::{ArchiveEntry, EntryKind, publish_archive, validate_inventory};
+use super::archive::{
+    ArchiveEntry, ArchiveOrigin, EntryKind, publish_archive, validate_inventory_with_origins,
+};
 use super::fence::join_sections;
 use super::package::{has_plugin_error, logical_duplicates};
 use super::pipeline::{
@@ -83,7 +85,13 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
         if args.zip {
             return build_zip(&input, *target, &args.out);
         }
-        let mut compiled = compile_target(&input, *target)?;
+        let mut compiled = match compile_target(&input, *target) {
+            Ok(compiled) => compiled,
+            Err(error) => {
+                report(&all_diags);
+                return Err(error);
+            },
+        };
         let omitted = std::mem::take(&mut compiled.omitted);
         let (members, target_diags) = finish_target(compiled, &filter);
         let withhold = has_plugin_error(&target_diags);
@@ -114,8 +122,16 @@ fn build_zip(
 ) -> miette::Result<ExitCode> {
     let compiled = compile_zip_target(input, target)?;
     // Check original path spellings before merge normalizes separators.
-    let archive_paths =
-        validate_inventory(compiled.claims().map(|claim| (claim.path, EntryKind::File)));
+    let archive_paths = validate_inventory_with_origins(compiled.claims().map(|claim| {
+        (
+            claim.path,
+            EntryKind::File,
+            Some(ArchiveOrigin {
+                authored: claim.authored.unwrap_or("generated output"),
+                companion: claim.companion,
+            }),
+        )
+    }));
     let (members, target_diags) = finish_target(compiled, input.filter);
     let mut diags = input.project.warnings.clone();
     diags.extend(target_diags);

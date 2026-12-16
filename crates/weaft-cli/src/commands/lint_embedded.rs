@@ -11,7 +11,7 @@ use weaft_hosts::rules;
 use weaft_hosts::sourcemap::SourceEntry;
 use weaft_lint::{AssetEvidence, CompiledFile, CompilerInput, Finding};
 
-use super::build::{Member, MemberKind, normalize_separators};
+use super::build::{Member, MemberKind, filesystem_member_path, normalize_separators};
 use super::pipeline::CompileOutput;
 use super::plugin_filter::PluginFilter;
 
@@ -206,7 +206,7 @@ fn file_evidence(
     let mut files = Vec::new();
     let mut assets = BTreeMap::new();
     for (path, member) in members {
-        let path = normalize_separators(path);
+        let path = filesystem_member_path(path);
         let contents = match &member.kind {
             MemberKind::LegacyAsset(source) => source
                 .canonicalize()

@@ -459,6 +459,17 @@ pub(crate) fn normalize_separators(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
+/// Join the actual filesystem components, including literal Unix backslashes.
+pub(super) fn filesystem_member_path(path: &Path) -> String {
+    path.components()
+        .filter_map(|component| match component {
+            std::path::Component::CurDir => None,
+            _ => Some(component.as_os_str().to_string_lossy()),
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 /// Normalize line endings to `\n` (C-DETERMINISM): a CRLF-bearing body emits with LF only, so
 /// output does not depend on the authoring platform.
 fn normalize_newlines(contents: &str) -> String {

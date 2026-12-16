@@ -2,6 +2,7 @@
 
 use assert_cmd::Command;
 use serde_json::{Value, json};
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::PathBuf;
 
@@ -19,9 +20,11 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new(tag: &str, manifest: &str) -> Self {
-        let root =
-            std::env::temp_dir().join(format!("weaft-embedded-{tag}-{}", std::process::id()));
+    fn new(tag: impl AsRef<OsStr>, manifest: &str) -> Self {
+        let mut directory = OsString::from("weaft-embedded-");
+        directory.push(tag);
+        directory.push(format!("-{}", std::process::id()));
+        let root = std::env::temp_dir().join(directory);
         drop(fs::remove_dir_all(&root));
         let fixture = Self { root };
         fixture.write("weaft.yaml", manifest);
@@ -211,9 +214,21 @@ fn authored_duplicates_can_be_suppressed_only_when_the_parser_accepts_them() {
 #[test]
 #[cfg(unix)]
 fn authored_frontmatter_keeps_literal_unix_path_components() {
+    use std::os::unix::ffi::OsStrExt;
+
     for (tag, skill) in [
-        ("frontmatter-literal-skill", "skills/team\\review/SKILL.md"),
-        ("frontmatter-literal\\checkout", "skills/review.md"),
+        (
+            OsStr::new("frontmatter-literal-skill"),
+            "skills/team\\review/SKILL.md",
+        ),
+        (
+            OsStr::new("frontmatter-literal\\checkout"),
+            "skills/review.md",
+        ),
+        (
+            OsStr::from_bytes(b"frontmatter-literal\\checkout\xff"),
+            "skills/team\\review/SKILL.md",
+        ),
     ] {
         let fixture = Fixture::new(tag, PROJECT);
         fixture.prompt(

@@ -42,19 +42,27 @@ impl AuthoredEvidence {
             .filter(|unit| filter.includes(unit.plugin_name()))
         {
             for artifact in unit.artifacts() {
-                let mut findings = self.0.remove(&artifact.source_path).unwrap_or_default();
-                if authoring && artifact.kind == ArtifactKind::Skill {
-                    findings.extend(weaft_lint::check_authored_companions(
+                let frontmatter = self
+                    .0
+                    .remove(&artifact.source_path)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|finding| (finding, Some(artifact.source_path.as_path())));
+                let companions = if authoring && artifact.kind == ArtifactKind::Skill {
+                    weaft_lint::check_authored_companions(
                         &project.root,
                         &artifact.source_path,
                         &artifact.body,
-                    ));
-                }
-                for finding in findings {
+                    )
+                } else {
+                    Vec::new()
+                };
+                let companions = companions.into_iter().map(|finding| (finding, None));
+                for (finding, native_path) in frontmatter.chain(companions) {
                     if finding.rule() != &rules::WLS010 && !authoring {
                         continue;
                     }
-                    let path = Path::new(&finding.path);
+                    let path = native_path.unwrap_or_else(|| Path::new(&finding.path));
                     let path = path.strip_prefix(&project.root).unwrap_or(path);
                     let location =
                         located(&filesystem_member_path(path), finding.line, finding.column);

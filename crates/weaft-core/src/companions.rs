@@ -38,6 +38,10 @@ impl CompanionCandidate {
         markdown(&self.relative_path)
     }
 
+    pub(crate) fn target(&self) -> &Path {
+        &self.target
+    }
+
     pub fn read_bytes(&self, project_root: &Path) -> Result<Vec<u8>, WeftError> {
         read_bytes(&self.target).map_err(|error| match error {
             WeftError::Read { source, .. } => WeftError::Read {
@@ -66,7 +70,7 @@ pub fn discover(owner: &Artifact, unit: Unit<'_>) -> Result<CompanionDiscovery, 
     discover_paths(owner, unit, true)
 }
 
-/// Reserve excluded destinations using names and the already loaded skill body.
+/// Reserve excluded destinations using names and the static include graph.
 pub fn reserve(owner: &Artifact, unit: Unit<'_>) -> Result<CompanionDiscovery, WeftError> {
     discover_paths(owner, unit, false)
 }
@@ -74,7 +78,7 @@ pub fn reserve(owner: &Artifact, unit: Unit<'_>) -> Result<CompanionDiscovery, W
 fn discover_paths(
     owner: &Artifact,
     unit: Unit<'_>,
-    read_templates: bool,
+    report_findings: bool,
 ) -> Result<CompanionDiscovery, WeftError> {
     let mut discovery = CompanionDiscovery::default();
     let Some(root) = unit.directory_skill_root(owner) else {
@@ -87,7 +91,7 @@ fn discover_paths(
         .into_iter()
         .map(|file| (file.authored, file.target))
         .collect();
-    let classes = VariantClasses::new(project_root, &unit.project.info);
+    let classes = VariantClasses::new(project_root, Some(unit.project));
     let canonical_classes = classes.canonical().map_err(|source| WeftError::Read {
         path: project_root.clone(),
         source,
@@ -98,10 +102,11 @@ fn discover_paths(
         fragments: &checked_fragments(unit)?,
         files: &files,
         classes: (&classes, &canonical_classes),
-        read_templates,
     };
-    let (withheld, dynamic) = scan.inventory(owner);
-    discovery.findings = include_findings(owner, (root, project_root), &withheld, dynamic);
+    let (withheld, dynamic) = scan.inventory(owner, report_findings);
+    if report_findings {
+        discovery.findings = include_findings(owner, (root, project_root), &withheld, dynamic);
+    }
     let skill_path = project_relative(unit.source_dir(), root);
     let variants = &mut discovery.variants;
     for path in walked.marker_dirs {
@@ -338,7 +343,6 @@ struct IncludeScan<'a> {
     fragments: &'a BTreeMap<String, PathBuf>,
     files: &'a BTreeMap<PathBuf, PathBuf>,
     classes: (&'a VariantClasses, &'a VariantClasses),
-    read_templates: bool,
 }
 
 type DynamicSites = BTreeSet<(PathBuf, Reverse<usize>, String)>;
@@ -392,7 +396,7 @@ impl IncludeScan<'_> {
         if path == owner.source_path && mode == TemplateSource::Standalone {
             return Some(Cow::Borrowed(&owner.body));
         }
-        if !self.read_templates || self.classes.0.contains(path) {
+        if self.classes.0.contains(path) {
             return None;
         }
         let canonical;
@@ -416,9 +420,13 @@ impl IncludeScan<'_> {
         Some(Cow::Owned(source.split_off(source.len() - body.len())))
     }
 
-    fn inventory(&self, owner: &Artifact) -> (BTreeMap<PathBuf, bool>, DynamicSites) {
+    fn inventory(
+        &self,
+        owner: &Artifact,
+        report_findings: bool,
+    ) -> (BTreeMap<PathBuf, bool>, DynamicSites) {
         let (mut withheld, dynamic) = self.scan(owner, |_| true);
-        if !withheld.is_empty() {
+        if report_findings && !withheld.is_empty() {
             // Include-only files contribute source edges but cannot run as standalone companions.
             let (reachable, _) = self.scan(owner, |path| !withheld.contains_key(path));
             for (path, conditional) in &mut withheld {
@@ -440,7 +448,7 @@ impl IncludeScan<'_> {
         pending.extend(
             self.files
                 .keys()
-                .filter(|path| self.read_templates && markdown(path) && standalone(path))
+                .filter(|path| markdown(path) && standalone(path))
                 .map(|path| (path.clone(), TemplateSource::Standalone, false)),
         );
         let mut scanned = BTreeMap::<(PathBuf, TemplateSource), bool>::new();

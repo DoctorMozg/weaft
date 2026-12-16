@@ -15,11 +15,11 @@
 use crate::companions::{CompanionCandidate, CompanionFinding};
 use crate::diag::WeftError;
 use crate::fs::{has_variant_marker, normalize_root};
-use crate::ir::{Agent, Artifact, ProjectInfo, Skill, SkillMeta, Unit};
+use crate::ir::{Agent, Artifact, Project, ProjectInfo, Skill, SkillMeta, Unit};
 use crate::params::ParamValues;
 use crate::parse::template_tags::{INCLUDE_GUARD, guard_includes};
 use crate::parse::{leading_frontmatter, parse_yaml, yaml_label, yaml_span};
-use crate::plugin::files::variant_folder;
+use crate::plugin::files::FOLDERS;
 use minijinja::value::{DynObject, Rest, ValueKind};
 use minijinja::{
     Environment, Error, ErrorKind, State, UndefinedBehavior, Value, context, path_loader,
@@ -29,7 +29,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use walkdir::WalkDir;
 use weaft_hosts::capability::{Disposition, HostCapabilities, KindCapabilities, by_id, known_ids};
 use weaft_hosts::kind::ArtifactKind;
@@ -107,52 +107,62 @@ pub(crate) fn check_fragment_root(project_root: &Path, contained: bool) -> std::
     Ok(())
 }
 
-// Classify relative to the unit owning the path, independently of loader containment.
 pub(crate) struct VariantClasses {
     root: PathBuf,
-    plugins: Option<PathBuf>,
+    classes: Vec<PathBuf>,
 }
 
 impl VariantClasses {
-    pub(crate) fn new(root: &Path, project: &ProjectInfo) -> Self {
-        let plugins = project.plugins_dir.as_ref().and_then(|dir| dir.as_str());
-        Self {
+    pub(crate) fn new(root: &Path, project: Option<&Project>) -> Self {
+        let mut index = Self {
             root: root.to_path_buf(),
-            plugins: plugins.map(|dir| root.join(dir)),
+            classes: Vec::new(),
+        };
+        for unit in project.into_iter().flat_map(Project::units) {
+            index.classes.extend(
+                unit.skills()
+                    .filter_map(|skill| unit.directory_skill_root(skill))
+                    .map(Path::to_path_buf),
+            );
+            if unit.plugin.is_some() {
+                index.classes.extend(
+                    FOLDERS
+                        .map(|folder| unit.source_dir().join(folder))
+                        .into_iter()
+                        .filter(|folder| folder.is_dir()),
+                );
+            }
         }
+        index
     }
 
     pub(crate) fn canonical(&self) -> std::io::Result<Self> {
         Ok(Self {
             root: normalize_root(&self.root).canonicalize()?,
-            plugins: self
-                .plugins
-                .as_deref()
-                .map(Path::canonicalize)
-                .transpose()?,
+            classes: self
+                .classes
+                .iter()
+                .map(|path| path.canonicalize())
+                .collect::<std::io::Result<_>>()?,
         })
     }
 
     pub(crate) fn contains(&self, path: &Path) -> bool {
-        if let Some(relative) = self
-            .plugins
-            .as_ref()
-            .and_then(|root| path.strip_prefix(root).ok())
-        {
-            let mut parts = relative.components();
-            parts.next();
-            return variant_template(parts.as_path(), true);
-        }
-        path.strip_prefix(&self.root)
-            .is_ok_and(|relative| variant_template(relative, false))
+        self.classes.iter().any(|root| {
+            path.strip_prefix(root)
+                .is_ok_and(|relative| relative.iter().any(has_variant_marker))
+        })
     }
-}
 
-fn variant_template(path: &Path, plugin: bool) -> bool {
-    let skill_companion = path.strip_prefix("skills").is_ok_and(|relative| {
-        relative.components().count() >= 3 && relative.file_name() != Some(OsStr::new("SKILL.md"))
-    });
-    (skill_companion || (plugin && variant_folder(path))) && path.iter().any(has_variant_marker)
+    fn raw_variant_target<'a>(
+        &self,
+        candidate: &Path,
+        canonical: &'a Self,
+        target: &'a Path,
+    ) -> Option<&'a Path> {
+        (self.contains(candidate) || canonical.contains(target))
+            .then(|| target.strip_prefix(&canonical.root).unwrap_or(target))
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -188,6 +198,7 @@ fn template_loader(
 ) -> impl Fn(&str) -> Result<Option<String>, Error> + Send + Sync + 'static {
     let flat = path_loader(loader_root);
     let loader_root = loader_root.to_path_buf();
+    let classes = OnceLock::new();
     move |name| {
         let Some(candidate) = safe_join(&loader_root, name) else {
             return Ok(None);
@@ -206,13 +217,16 @@ fn template_loader(
                 .with_source(err));
             },
         };
-        let canonical = authored.canonical().map_err(|err| {
-            Error::new(
-                ErrorKind::InvalidOperation,
-                "could not resolve template project",
-            )
-            .with_source(err)
-        })?;
+        let canonical = classes
+            .get_or_init(|| authored.canonical().map_err(Arc::new))
+            .as_ref()
+            .map_err(|err| {
+                Error::new(
+                    ErrorKind::InvalidOperation,
+                    "could not resolve template project",
+                )
+                .with_source(Arc::clone(err))
+            })?;
         if let Some((root, plugin_file)) = &containment_root {
             let root = if root == &authored.root {
                 canonical.root.clone()
@@ -235,8 +249,7 @@ fn template_loader(
                 return Err(Error::new(ErrorKind::InvalidOperation, message));
             }
         }
-        if authored.contains(&candidate) || canonical.contains(&target) {
-            let relative = target.strip_prefix(&canonical.root).unwrap_or(&target);
+        if let Some(relative) = authored.raw_variant_target(&candidate, canonical, &target) {
             return Err(raw_variant_error(name, relative));
         }
         read_contained_template(&target)
@@ -290,8 +303,7 @@ fn register_fragments(
             path: path.clone(),
             source,
         })?;
-        if authored.contains(&path) || canonical.contains(&target) {
-            let relative = target.strip_prefix(&canonical.root).unwrap_or(&target);
+        if let Some(relative) = authored.raw_variant_target(&path, &canonical, &target) {
             deferred.insert(name, DeferredFragment::Variant(relative.to_path_buf()));
             continue;
         }
@@ -391,7 +403,7 @@ fn render_environment(
     plugin_file: bool,
 ) -> Result<Environment<'static>, WeftError> {
     let project_root = ctx.project_root;
-    let enforce_containment = ctx.project.plugins_dir.is_some();
+    let enforce_containment = ctx.project.info().plugins_dir.is_some();
     let host = ctx.host.id;
     let mut env = Environment::new();
     env.set_undefined_behavior(UndefinedBehavior::Strict);
@@ -403,7 +415,7 @@ fn render_environment(
         let error = Error::new(ErrorKind::InvalidOperation, source.to_string()).with_source(source);
         render_error(host, "fragments", error)
     })?;
-    let authored = VariantClasses::new(project_root, ctx.project);
+    let authored = VariantClasses::new(project_root, ctx.project.loaded_project());
     let deferred = register_fragments(&mut env, &authored, host)?;
     let containment_root = if plugin_file || loader_root != ctx.source_dir {
         Some((ctx.source_dir.to_path_buf(), plugin_file))
@@ -558,11 +570,36 @@ pub struct PluginView<'a> {
     pub version: Option<&'a str>,
 }
 
+/// Project metadata and, when available, the loaded units that own template files.
+pub trait RenderProject: std::fmt::Debug + Sync {
+    fn info(&self) -> &ProjectInfo;
+
+    fn loaded_project(&self) -> Option<&Project> {
+        None
+    }
+}
+
+impl RenderProject for ProjectInfo {
+    fn info(&self) -> &ProjectInfo {
+        self
+    }
+}
+
+impl RenderProject for Project {
+    fn info(&self) -> &ProjectInfo {
+        &self.info
+    }
+
+    fn loaded_project(&self) -> Option<&Project> {
+        Some(self)
+    }
+}
+
 /// Everything one render needs besides the artifact itself.
 #[derive(Debug, Clone, Copy)]
 pub struct RenderCtx<'a> {
     /// The whole project's metadata: `{{ project.* }}`.
-    pub project: &'a ProjectInfo,
+    pub project: &'a dyn RenderProject,
     pub host: &'a HostCapabilities,
     pub params: &'a ParamValues,
     /// Root of the shared `fragments/` table.
@@ -578,7 +615,7 @@ impl<'a> RenderCtx<'a> {
     /// from the project root and has no `plugin` variable (plan decision 6).
     pub fn for_unit(unit: Unit<'a>, host: &'a HostCapabilities, params: &'a ParamValues) -> Self {
         Self {
-            project: &unit.project.info,
+            project: unit.project,
             host,
             params,
             project_root: &unit.project.root,
@@ -619,7 +656,7 @@ fn skill_context(skill: &SkillMeta, ctx: &RenderCtx<'_>) -> Value {
     with_plugin(
         context! {
             skill => skill,
-            project => project_view(ctx.project),
+            project => project_view(ctx.project.info()),
             host => host_view(ctx.host, ArtifactKind::Skill),
             params => ctx.params,
         },
@@ -633,7 +670,7 @@ pub(crate) fn render_agent(agent: &Agent, ctx: &RenderCtx<'_>) -> Result<String,
     let env = environment(ctx.source_dir, ctx)?;
     let context = context! {
         agent => &agent.frontmatter,
-        project => project_view(ctx.project),
+        project => project_view(ctx.project.info()),
         host => host_view(ctx.host, ArtifactKind::Subagent),
         params => ctx.params,
     };
@@ -649,7 +686,7 @@ pub(crate) fn render_agent(agent: &Agent, ctx: &RenderCtx<'_>) -> Result<String,
 fn render_instruction(artifact: &Artifact, ctx: &RenderCtx<'_>) -> Result<String, WeftError> {
     let env = environment(ctx.source_dir, ctx)?;
     let context = context! {
-        project => project_view(ctx.project),
+        project => project_view(ctx.project.info()),
         host => host_view(ctx.host, ArtifactKind::Instruction),
         params => ctx.params,
     };
@@ -725,13 +762,14 @@ pub fn render_companion(
         let error = Error::new(ErrorKind::InvalidOperation, message);
         return Err(render_error(ctx.host.id, &label, error));
     }
-    let bytes = candidate.read_bytes(ctx.project_root)?;
     if !candidate.is_markdown() {
         return Ok(CompanionRender::Emitted {
-            bytes,
+            bytes: candidate.read_bytes(ctx.project_root)?,
             findings: Vec::new(),
         });
     }
+    check_standalone_markdown(&candidate.source_path, candidate.target(), ctx)?;
+    let bytes = candidate.read_bytes(ctx.project_root)?;
     let skill = owner.frontmatter.to_skill_meta();
     render_file_markdown(
         (&candidate.source_path, &label),
@@ -747,13 +785,53 @@ pub fn render_companion(
 /// Render an eligible standalone plugin-root Markdown file in its owning plugin's context.
 pub fn render_plugin_markdown(
     source_path: &Path,
+    ctx: &RenderCtx<'_>,
+) -> Result<CompanionRender, WeftError> {
+    let authored = ctx.project_root.join(source_path);
+    let target = authored.canonicalize().map_err(|source| WeftError::Read {
+        path: authored.clone(),
+        source,
+    })?;
+    check_standalone_markdown(source_path, &target, ctx)?;
+    let bytes = std::fs::read(target).map_err(|source| WeftError::Read {
+        path: authored,
+        source,
+    })?;
+    render_plugin_markdown_bytes(source_path, &bytes, ctx)
+}
+
+fn check_standalone_markdown(
+    source_path: &Path,
+    target: &Path,
+    ctx: &RenderCtx<'_>,
+) -> Result<(), WeftError> {
+    let authored = VariantClasses::new(ctx.project_root, ctx.project.loaded_project());
+    let canonical = authored.canonical().map_err(|source| WeftError::Read {
+        path: ctx.project_root.to_path_buf(),
+        source,
+    })?;
+    if let Some(relative) =
+        authored.raw_variant_target(&ctx.project_root.join(source_path), &canonical, target)
+    {
+        let label = relative_display(Path::new(""), source_path);
+        return Err(render_error(
+            ctx.host.id,
+            &label,
+            raw_variant_error(&label, relative),
+        ));
+    }
+    Ok(())
+}
+
+fn render_plugin_markdown_bytes(
+    source_path: &Path,
     bytes: &[u8],
     ctx: &RenderCtx<'_>,
 ) -> Result<CompanionRender, WeftError> {
     let label = relative_display(ctx.project_root, source_path);
     let context = with_plugin(
         context! {
-            project => project_view(ctx.project),
+            project => project_view(ctx.project.info()),
             host => host_view(ctx.host, None),
             params => ctx.params,
         },
@@ -1134,7 +1212,7 @@ mod tests {
         for function in ["misspelled", "ask"] {
             let body = format!("First line.\n{{{{ {function}() }}}}\n");
             let Err(WeftError::Render { source, .. }) =
-                render_plugin_markdown(Path::new("shared/guide.md"), body.as_bytes(), &ctx)
+                render_plugin_markdown_bytes(Path::new("shared/guide.md"), body.as_bytes(), &ctx)
             else {
                 panic!("expected a template render error");
             };

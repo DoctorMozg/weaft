@@ -3,12 +3,12 @@
 use crate::companions::{VariantInventory, markdown};
 use crate::compile::relative_display;
 use crate::diag::{Diagnostic, WeftError};
-use crate::fs::walk_companions;
+use crate::fs::{has_hidden_component, walk_companions};
 use std::path::{Path, PathBuf};
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::WLP021;
 
-const FOLDERS: [&str; 3] = ["scripts", "shared", "references"];
+pub(crate) const FOLDERS: [&str; 3] = ["scripts", "shared", "references"];
 const ICON_EXTENSIONS: [&str; 5] = ["png", "svg", "jpg", "jpeg", "webp"];
 
 #[derive(Debug, Clone, Default)]
@@ -73,13 +73,20 @@ pub(super) fn discover(
             discover_folder(&canonical, root, &path, &mut files.files).map_err(&error)?;
             continue;
         }
-        if name == "README.md" && contained(&canonical, &path).map_err(&error)?.is_file() {
-            files.readme = Some(PathBuf::from(name.as_ref()));
-            continue;
+        if name == "README.md" {
+            let Some(target) = contained_visible(&canonical, &path).map_err(&error)? else {
+                continue;
+            };
+            if target.is_file() {
+                files.readme = Some(PathBuf::from(name.as_ref()));
+                continue;
+            }
         }
         if let Some((stem, ext)) = name.split_once('.') {
             if stem.eq_ignore_ascii_case("icon") {
-                let target = contained(&canonical, &path).map_err(&error)?;
+                let Some(target) = contained_visible(&canonical, &path).map_err(&error)? else {
+                    continue;
+                };
                 let icon =
                     validate_icon(&name, ext, &target, files.icon.as_ref()).map_err(&error)?;
                 files.icon = Some(icon);
@@ -156,6 +163,12 @@ fn discover_folder(
         );
     }
     Ok(())
+}
+
+fn contained_visible(root: &Path, path: &Path) -> Result<Option<PathBuf>, String> {
+    let target = contained(root, path)?;
+    let relative = target.strip_prefix(root).expect("contained target");
+    Ok((!has_hidden_component(relative)).then_some(target))
 }
 
 fn contained(root: &Path, path: &Path) -> Result<PathBuf, String> {

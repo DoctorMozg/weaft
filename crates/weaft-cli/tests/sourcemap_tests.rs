@@ -51,6 +51,15 @@ const EXPECTED_CODEX_V1: &str = r#"{
 struct SourceMap {
     version: u32,
     files: Vec<SourceMapFile>,
+    omitted: Option<Vec<OmissionV1>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OmissionV1 {
+    path: String,
+    source_path: String,
+    when: String,
 }
 
 /// A v1 file entry.
@@ -206,6 +215,7 @@ fn v1_example_matches_the_strict_schema() {
     let example: SourceMap = serde_json::from_str(EXPECTED_CODEX_V1).unwrap();
     assert_eq!(example.version, 1);
     assert_eq!(example.files.len(), 2);
+    assert!(example.omitted.is_none());
 
     let example: serde_json::Value = serde_json::from_str(EXPECTED_CODEX_V1).unwrap();
     for pointer in ["", "/files/0", "/files/0/sources/0"] {
@@ -459,4 +469,20 @@ fn build_help_documents_sourcemap_without_unstable_label() {
             .any(|line| line.to_ascii_lowercase().contains("unstable")),
         "the --sourcemap help entry must not mark the flag unstable:\n{help}"
     );
+}
+
+#[test]
+fn omission_entry_uses_the_strict_v1_contract() {
+    let example: SourceMap = serde_json::from_value(serde_json::json!({
+        "version": 1,
+        "files": [],
+        "omitted": [{"path": "skills/s/guide.md", "source_path": "skills/authored/guide.md", "when": "params.flag"}],
+    })).unwrap();
+    let omitted = example.omitted.unwrap();
+    let [entry] = omitted.as_slice() else {
+        panic!("expected one omission")
+    };
+    assert_eq!(entry.path, "skills/s/guide.md");
+    assert_eq!(entry.source_path, "skills/authored/guide.md");
+    assert_eq!(entry.when, "params.flag");
 }

@@ -7,7 +7,9 @@ use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::{self, Alias, ConfigIssue, Level, Scope, SetResolution};
 use yaml_serde::{Mapping, Value};
 
-/// Legacy names accepted by weaft until 1.0, including names of protected rules.
+const EMPTY_RENDER_ALIAS: &str = "empty_render";
+
+/// Compiler aliases, including legacy names accepted until 1.0.
 const ALIASES: &[Alias] = &[
     Alias {
         name: "dropped",
@@ -44,6 +46,10 @@ const ALIASES: &[Alias] = &[
     Alias {
         name: "field_unknown",
         codes: &["WLC005"],
+    },
+    Alias {
+        name: EMPTY_RENDER_ALIAS,
+        codes: &["WLT003"],
     },
     Alias {
         name: "render",
@@ -134,7 +140,7 @@ fn apply_inner(project: &Project, findings: &mut Vec<Diagnostic>, emit_config_fi
         &mut config_findings,
     );
     let levels = rules::resolve_levels(rules::all(), Scope::EmbeddedCompiler, ALIASES, &entries);
-    config_findings.extend(levels.issues().iter().map(issue_diagnostic));
+    config_findings.extend(levels.issues().iter().filter_map(issue_diagnostic));
     let allowances = resolve_allowances(block, project, &profiles, &mut config_findings);
 
     findings.retain_mut(|finding| {
@@ -297,13 +303,15 @@ fn parse_level(
 }
 
 /// Convert registry issues here so the registry remains independent of weaft diagnostics.
-fn issue_diagnostic(issue: &ConfigIssue) -> Diagnostic {
-    match issue {
+fn issue_diagnostic(issue: &ConfigIssue) -> Option<Diagnostic> {
+    let diagnostic = match issue {
+        ConfigIssue::Alias { key, .. } if key == EMPTY_RENDER_ALIAS => return None,
         ConfigIssue::NotConfigurable { .. } | ConfigIssue::Conflict { .. } => {
             Diagnostic::error(&rules::WLF001, issue.message())
         },
         _ => Diagnostic::warning(&rules::WLF004, issue.message()),
-    }
+    };
+    Some(diagnostic)
 }
 
 /// Validate exact selector collisions across the map and keep a rule set per artifact list.
@@ -321,7 +329,7 @@ fn resolve_allowances<'a>(
         .map(|(key, _)| ((*key).to_owned(), Level::Off))
         .collect();
     let validation = rules::resolve_levels(rules::all(), Scope::EmbeddedCompiler, ALIASES, &keys);
-    diagnostics.extend(validation.issues().iter().map(issue_diagnostic));
+    diagnostics.extend(validation.issues().iter().filter_map(issue_diagnostic));
 
     keys.into_iter()
         .zip(entries)

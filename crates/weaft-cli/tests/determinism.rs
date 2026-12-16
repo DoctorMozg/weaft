@@ -676,3 +676,121 @@ fn build_preserves_json_singleton_and_raw_asset_bytes() {
     );
     assert_eq!(fs::read(output.join("skills/demo/raw.md")).unwrap(), asset);
 }
+
+#[test]
+fn companion_selection_and_sorted_omissions_are_repeatable() {
+    let project = tempfile::tempdir().unwrap();
+    let source = project.path();
+    write_companion_project(source);
+
+    for flag in ["flag=false", "flag=true"] {
+        let first = tempfile::tempdir().unwrap();
+        let second = tempfile::tempdir().unwrap();
+        for out in [first.path(), second.path()] {
+            build_companion_project(source, out, flag);
+        }
+        let tree = collect_tree(first.path());
+        assert_eq!(tree, collect_tree(second.path()), "{flag}");
+        assert_companion_selection(source, flag, &tree);
+    }
+}
+
+fn write_companion_project(source: &Path) {
+    std::fs::write(source.join("weaft.yaml"), "name: fixture\nversion: 0.1.0\ntargets: {supported: [claude-code]}\nparameters:\n  flag: {type: bool, default: false}\n").unwrap();
+    let skill = source.join("skills/review");
+    std::fs::create_dir_all(skill.join("references")).unwrap();
+    std::fs::create_dir_all(skill.join("scripts")).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: review\ndescription: Reviews files.\n---\nReview files.\n",
+    )
+    .unwrap();
+    for (member, body) in [
+        (
+            "references/z-absent.md",
+            "---\nwhen: params.flag\n---\nLast.\n",
+        ),
+        (
+            "references/a-absent.md",
+            "---\nwhen: params.flag\n---\nFirst.\n",
+        ),
+        (
+            "references/present.md",
+            "---\nwhen: not params.flag\n---\nFor {{ host.id }}.\n",
+        ),
+        ("scripts/check", "#!/bin/sh\r\nexit 0\r\n"),
+    ] {
+        std::fs::write(skill.join(member), body).unwrap();
+    }
+}
+
+fn build_companion_project(source: &Path, out: &Path, flag: &str) {
+    weaft()
+        .args(["build", "--manifest-path"])
+        .arg(source)
+        .arg("--out")
+        .arg(out)
+        .args(["--sourcemap", "--param", flag])
+        .assert()
+        .success();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for (member, expected) in [("SKILL.md", 0o644), ("scripts/check", 0o755)] {
+            let mode = out
+                .join("claude-code/skills/review")
+                .join(member)
+                .metadata()
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, expected);
+        }
+    }
+}
+
+fn assert_companion_selection(source: &Path, flag: &str, tree: &BTreeMap<String, Vec<u8>>) {
+    let map_key = ".weaft/claude-code.sourcemap.json";
+    let map_bytes = &tree[map_key];
+    let map: serde_json::Value = serde_json::from_slice(map_bytes).unwrap();
+    assert!(
+        !String::from_utf8_lossy(map_bytes).contains(&source.to_string_lossy().replace('\\', "/"))
+    );
+    assert_eq!(
+        tree["claude-code/skills/review/scripts/check"],
+        b"#!/bin/sh\r\nexit 0\r\n"
+    );
+    let (present, omitted): (&[&str], &[&str]) = if flag == "flag=true" {
+        (&["a-absent.md", "z-absent.md"], &["present.md"])
+    } else {
+        (&["present.md"], &["a-absent.md", "z-absent.md"])
+    };
+    for name in present {
+        assert!(
+            tree.contains_key(&format!("claude-code/skills/review/references/{name}")),
+            "{flag}: missing {name}"
+        );
+    }
+    let expected: Vec<_> = omitted
+        .iter()
+        .map(|name| {
+            let path = format!("skills/review/references/{name}");
+            assert!(
+                !tree.contains_key(&format!("claude-code/{path}")),
+                "{flag}: unexpected {name}"
+            );
+            serde_json::json!({
+                "path": path,
+                "source_path": path,
+                "when": if flag == "flag=true" { "not params.flag" } else { "params.flag" },
+            })
+        })
+        .collect();
+    assert_eq!(map["omitted"], serde_json::json!(expected), "{flag}");
+    if flag == "flag=false" {
+        assert_eq!(
+            tree["claude-code/skills/review/references/present.md"],
+            b"For claude-code.\n"
+        );
+    }
+}

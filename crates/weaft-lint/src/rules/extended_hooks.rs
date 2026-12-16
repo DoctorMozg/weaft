@@ -1128,13 +1128,15 @@ impl Runner<'_> {
             (text, execute_mode(&metadata))
         };
         if matches!(mode, RunMode::Direct) && executable == Some(false) {
-            self.warn(
-                &WLH002,
-                format!(
-                    "direct hook script `{}` has no Unix execute bit",
-                    script.relative
-                ),
-                findings,
+            let path = &script.relative;
+            findings.push(
+                self.file
+                    .finding(
+                        &WLH002,
+                        self.subject,
+                        format!("direct hook script `{path}` has no Unix execute bit"),
+                    )
+                    .with_related_path(path),
             );
         }
         let Some(text) = text else { return };

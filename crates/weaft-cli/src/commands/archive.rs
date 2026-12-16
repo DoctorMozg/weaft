@@ -20,6 +20,7 @@ const CLASSIC_DESCRIPTOR_BYTES: u64 = 16;
 pub(super) struct ArchiveEntry {
     name: PathBuf,
     contents: ArchiveContents,
+    mode: u32,
 }
 
 enum ArchiveContents {
@@ -39,6 +40,7 @@ impl ArchiveEntry {
         Self {
             name,
             contents: ArchiveContents::Bytes(contents),
+            mode: 0o644,
         }
     }
 
@@ -46,6 +48,7 @@ impl ArchiveEntry {
         Self {
             name,
             contents: ArchiveContents::File(source),
+            mode: 0o644,
         }
     }
 
@@ -53,7 +56,13 @@ impl ArchiveEntry {
         Self {
             name,
             contents: ArchiveContents::Directory,
+            mode: 0o755,
         }
+    }
+
+    pub(super) fn with_mode(mut self, mode: u32) -> Self {
+        self.mode = mode;
+        self
     }
 
     fn kind(&self) -> EntryKind {
@@ -61,6 +70,22 @@ impl ArchiveEntry {
             ArchiveContents::Bytes(_) | ArchiveContents::File(_) => EntryKind::File,
             ArchiveContents::Directory => EntryKind::Directory,
         }
+    }
+}
+
+/// Apply the class-relative executable convention shared by host and source archives.
+pub(super) fn file_mode(relative: &Path) -> u32 {
+    if relative
+        .components()
+        .any(|part| part.as_os_str() == "scripts")
+        || relative
+            .file_name()
+            .and_then(OsStr::to_str)
+            .is_some_and(|name| name.as_bytes().ends_with(b".sh"))
+    {
+        0o755
+    } else {
+        0o644
     }
 }
 
@@ -175,7 +200,7 @@ fn check_classic_limits(limits: ClassicLimits) -> Result<()> {
     Ok(())
 }
 
-fn sorted_members(entries: &[ArchiveEntry]) -> Result<Vec<(String, &ArchiveContents)>> {
+fn sorted_members(entries: &[ArchiveEntry]) -> Result<Vec<(String, &ArchiveEntry)>> {
     validate_inventory(
         entries
             .iter()
@@ -194,7 +219,7 @@ fn sorted_members(entries: &[ArchiveEntry]) -> Result<Vec<(String, &ArchiveConte
                 u16::MAX
             );
         }
-        members.push((name, &entry.contents));
+        members.push((name, entry));
     }
     members.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     for pair in members.windows(2) {
@@ -221,22 +246,26 @@ fn write_zip(writer: impl Write, entries: &[ArchiveEntry]) -> Result<()> {
         .with_capacity(members.len())
         .build(writer);
     let modified = UtcDateTime::from_unix(FIXED_MODIFIED);
-    for (name, contents) in members {
+    for (name, member) in members {
         limits.max_local_offset = archive.stream_offset();
-        let size = match contents {
+        let size = match &member.contents {
             ArchiveContents::Directory => archive
                 .new_dir(name.as_str())
                 .last_modified(modified)
-                .unix_permissions(0o040_755)
+                .unix_permissions(0o040_000 | member.mode)
                 .create()
                 .into_diagnostic()
                 .map(|_| 0),
-            ArchiveContents::Bytes(bytes) => {
-                write_zip_file(&mut archive, &name, bytes.as_slice(), bytes.len() as u64)
-            },
+            ArchiveContents::Bytes(bytes) => write_zip_file(
+                &mut archive,
+                &name,
+                bytes.as_slice(),
+                bytes.len() as u64,
+                member.mode,
+            ),
             ArchiveContents::File(path) => {
                 let (file, size) = open_zip_input(path)?;
-                write_zip_file(&mut archive, &name, file, size)
+                write_zip_file(&mut archive, &name, file, size, member.mode)
             },
         }
         .wrap_err_with(|| format!("could not write ZIP member {name:?}"))?;
@@ -278,11 +307,12 @@ fn write_zip_file(
     name: &str,
     contents: impl Read,
     size: u64,
+    mode: u32,
 ) -> Result<u64> {
     let (mut entry, config) = archive
         .new_file(name)
         .last_modified(UtcDateTime::from_unix(FIXED_MODIFIED))
-        .unix_permissions(0o100_644)
+        .unix_permissions(0o100_000 | mode)
         .start()
         .into_diagnostic()?;
     let max_payload = MAX_CLASSIC_VALUE

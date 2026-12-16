@@ -134,6 +134,7 @@ fn entry(name: &str, contents: &[u8]) -> ArchiveEntry {
     ArchiveEntry {
         name: name.into(),
         contents: ArchiveContents::Bytes(contents.to_vec()),
+        mode: 0o644,
     }
 }
 
@@ -147,6 +148,7 @@ fn zip_uses_the_sorted_fixed_metadata_classic_stored_profile() {
             ArchiveEntry {
                 name: "empty".into(),
                 contents: ArchiveContents::Directory,
+                mode: 0o755,
             },
             entry("café.bin", &[0, 255]),
         ],

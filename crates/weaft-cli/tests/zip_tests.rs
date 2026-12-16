@@ -357,3 +357,310 @@ fn restricted_asset_build(fixture: &BuildFixture) -> std::process::Output {
 fn restricted_asset_build(_fixture: &BuildFixture) -> std::process::Output {
     panic!("run the unreadable-asset test as an unprivileged user");
 }
+
+struct CompanionMember {
+    relative: &'static str,
+    authored: &'static [u8],
+    emitted: &'static [u8],
+    mode: u32,
+}
+
+const COMPANION_MEMBERS: &[CompanionMember] = &[
+    CompanionMember {
+        relative: "scripts/check",
+        authored: b"#!/bin/sh\r\nexit 0\r\n",
+        emitted: b"#!/bin/sh\r\nexit 0\r\n",
+        mode: 0o755,
+    },
+    CompanionMember {
+        relative: "helpers/check.sh",
+        authored: b"#!/bin/sh\nexit 0\n",
+        emitted: b"#!/bin/sh\nexit 0\n",
+        mode: 0o755,
+    },
+    CompanionMember {
+        relative: "scripts-backup/check",
+        authored: b"#!/bin/sh\nexit 0\n",
+        emitted: b"#!/bin/sh\nexit 0\n",
+        mode: 0o644,
+    },
+    CompanionMember {
+        relative: "references/guide.md",
+        authored: b"Guide for {{ host.id }}.\n",
+        emitted: b"Guide for claude-code.\n",
+        mode: 0o644,
+    },
+    CompanionMember {
+        relative: "data/blob.bin",
+        authored: b"\0\xff\r\n",
+        emitted: b"\0\xff\r\n",
+        mode: 0o644,
+    },
+];
+
+#[test]
+fn companion_zip_payloads_and_modes_match_the_selected_directory_files() {
+    let scratch = Scratch::new();
+    let project = scratch.0.join("project");
+    let output = scratch.0.join("out");
+    write(
+        &project.join("weaft.yaml"),
+        "name: fixture\nversion: 0.1.0\ntargets: {supported: [claude-code]}\n",
+    );
+    write(
+        &project.join("skills/scripts/SKILL.md"),
+        "---\nname: scripts\ndescription: Reviews files.\n---\nReview files.\n",
+    );
+
+    let host_dir = output.join("claude-code");
+    for member in COMPANION_MEMBERS {
+        write(
+            &project.join("skills/scripts").join(member.relative),
+            member.authored,
+        );
+    }
+    build(&project, &output, "claude-code").assert().success();
+    #[cfg(unix)]
+    assert_directory_modes_after_overwrite(&project, &output, &host_dir, COMPANION_MEMBERS);
+
+    build(&project, &output, "claude-code")
+        .arg("--zip")
+        .assert()
+        .success();
+    let archive = output.join("claude-code.zip");
+    let payloads = read_stored_zip(&archive);
+    assert_eq!(payloads, regular_files(&host_dir));
+    let modes = zip_external_modes(&fs::read(&archive).unwrap());
+    for member in COMPANION_MEMBERS {
+        let name = format!("skills/scripts/{}", member.relative);
+        assert_eq!(payloads[&name].as_deref(), Some(member.emitted), "{name}");
+        assert_eq!(modes[&name], 0o100_000 | member.mode, "{name}");
+    }
+}
+
+#[test]
+fn legacy_assets_obey_the_path_mode_in_directory_and_zip() {
+    const ASSETS: &[CompanionMember] = &[
+        CompanionMember {
+            relative: "scripts/legacy-check",
+            authored: b"#!/bin/sh\nexit 0\n",
+            emitted: b"#!/bin/sh\nexit 0\n",
+            mode: 0o755,
+        },
+        CompanionMember {
+            relative: "helpers/legacy-note",
+            authored: b"Legacy bytes.\r\n",
+            emitted: b"Legacy bytes.\r\n",
+            mode: 0o644,
+        },
+    ];
+    let scratch = Scratch::new();
+    let project = scratch.0.join("project");
+    let output = scratch.0.join("out");
+    write(
+        &project.join("weaft.yaml"),
+        "name: fixture\nversion: 0.1.0\ntargets: {supported: [claude-code]}\n",
+    );
+    write(
+        &project.join("skills/scripts/SKILL.md"),
+        "---\nname: scripts\ndescription: Reviews files.\n---\nReview files.\n",
+    );
+    for member in ASSETS {
+        write(
+            &project.join("assets").join(member.relative),
+            member.authored,
+        );
+    }
+
+    let host_dir = output.join("claude-code");
+    build(&project, &output, "claude-code").assert().success();
+    #[cfg(unix)]
+    assert_directory_modes_after_overwrite(&project, &output, &host_dir, ASSETS);
+    build(&project, &output, "claude-code")
+        .arg("--zip")
+        .assert()
+        .success();
+    let archive = output.join("claude-code.zip");
+    let payloads = read_stored_zip(&archive);
+    assert_eq!(payloads, regular_files(&host_dir));
+    let modes = zip_external_modes(&fs::read(&archive).unwrap());
+    for member in ASSETS {
+        let name = format!("skills/scripts/{}", member.relative);
+        assert_eq!(payloads[&name].as_deref(), Some(member.emitted), "{name}");
+        assert_eq!(modes[&name], 0o100_000 | member.mode, "{name}");
+    }
+}
+
+#[cfg(unix)]
+fn assert_directory_modes_after_overwrite(
+    project: &Path,
+    output: &Path,
+    host_dir: &Path,
+    members: &[CompanionMember],
+) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let assert_mode = |path: &Path, expected| {
+        let metadata =
+            fs::metadata(path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+        assert_eq!(
+            metadata.permissions().mode() & 0o777,
+            expected,
+            "{}",
+            path.display()
+        );
+    };
+    for member in members {
+        let path = host_dir.join("skills/scripts").join(member.relative);
+        assert_mode(&path, member.mode);
+        fs::set_permissions(path, fs::Permissions::from_mode(member.mode ^ 0o111)).unwrap();
+    }
+    build(project, output, "claude-code").assert().success();
+    for member in members {
+        let path = host_dir.join("skills/scripts").join(member.relative);
+        assert_mode(&path, member.mode);
+    }
+}
+
+fn zip_external_modes(bytes: &[u8]) -> std::collections::BTreeMap<String, u32> {
+    let u16_at =
+        |offset| u16::from_le_bytes(bytes[offset..offset + 2].try_into().unwrap()) as usize;
+    let u32_at = |offset| u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
+    let end = bytes.len() - 22;
+    let mut header = u32_at(end + 16) as usize;
+    let mut modes = std::collections::BTreeMap::new();
+    for _ in 0..u16_at(end + 10) {
+        assert_eq!(&bytes[header..header + 4], b"PK\x01\x02");
+        assert_eq!(bytes[header + 5], 3, "Unix creator");
+        let name_len = u16_at(header + 28);
+        let name = std::str::from_utf8(&bytes[header + 46..header + 46 + name_len]).unwrap();
+        assert!(
+            modes
+                .insert(name.to_owned(), u32_at(header + 38) >> 16)
+                .is_none()
+        );
+        header += 46 + name_len + u16_at(header + 30) + u16_at(header + 32);
+    }
+    assert_eq!(header, end);
+    modes
+}
+
+#[test]
+fn companion_collision_preserves_the_existing_archive() {
+    let fixture = BuildFixture::new("claude-code", &example("plugin-collection"));
+    let companion = "plugins/greeter/skills/authored-companion/references/guide.md";
+    let asset = "plugins/greeter/assets/references/guide.md";
+    fixture.write(
+        "plugins/greeter/skills/authored-companion/SKILL.md",
+        "---\nname: companion\ndescription: Reviews files.\n---\nReview files.\n",
+    );
+    fixture.write(companion, "Companion author.\n");
+    fixture.write(asset, "Asset author.\n");
+
+    let result = fixture.command().assert().code(1);
+    let stderr = String::from_utf8_lossy(&result.get_output().stderr).replace('\\', "/");
+    assert!(
+        stderr.lines().any(|line| line.contains(companion)
+            && line.contains(asset)
+            && line.contains("claude-code")),
+        "{stderr}"
+    );
+    fixture.assert_preserved();
+}
+
+#[test]
+fn flat_companion_collision_preserves_the_existing_archive() {
+    let fixture = BuildFixture::new("claude-code", &example("quickstart"));
+    let companion = "skills/authored-companion/references/guide.md";
+    let asset = "assets/references/guide.md";
+    fixture.write(
+        "skills/authored-companion/SKILL.md",
+        "---\nname: companion\ndescription: Reviews files.\n---\nReview files.\n",
+    );
+    fixture.write(companion, "Companion author.\n");
+    fixture.write(asset, "Asset author.\n");
+
+    let result = fixture.command().assert().code(1);
+    let stderr = String::from_utf8_lossy(&result.get_output().stderr).replace('\\', "/");
+    assert!(
+        stderr.lines().any(|line| line.contains(companion)
+            && line.contains(asset)
+            && line.contains("claude-code")),
+        "{stderr}"
+    );
+    fixture.assert_preserved();
+}
+
+#[test]
+fn collection_keeps_skill_manifest_and_marketplace_when_only_companion_is_false() {
+    let scratch = Scratch::new();
+    let project = scratch.0.join("project");
+    let output = scratch.0.join("out");
+    write(
+        &project.join("weaft.yaml"),
+        "name: fixture\nversion: 0.1.0\ntargets: {supported: [claude-code]}\nplugins_dir: plugins\nmarketplace: {name: fixture-market, owner: {name: Fixture}}\n",
+    );
+    write(
+        &project.join("plugins/reviewer/plugin.yaml"),
+        "version: 1.0.0\ndescription: Reviews files.\nauthor: {name: Fixture}\n",
+    );
+    let skill = "plugins/reviewer/skills/review/SKILL.md";
+    let companion = "plugins/reviewer/skills/review/references/conditional.md";
+    write(
+        &project.join(skill),
+        "---\nname: review\ndescription: Reviews files.\n---\nReview files.\n",
+    );
+    write(
+        &project.join(companion),
+        "---\nwhen: 'host_is(\"codex\")'\n---\nNever publish me for Claude.\n",
+    );
+
+    build(&project, &output, "claude-code")
+        .arg("--sourcemap")
+        .assert()
+        .success();
+    build(&project, &output, "claude-code")
+        .arg("--zip")
+        .assert()
+        .success();
+    let members = read_stored_zip(&output.join("claude-code.zip"));
+    assert_eq!(members, regular_files(&output.join("claude-code")));
+    assert!(!members.contains_key(companion), "{members:?}");
+    let skill_bytes = members[skill].as_deref().unwrap();
+    assert!(
+        std::str::from_utf8(skill_bytes)
+            .unwrap()
+            .contains("Review files.")
+    );
+    assert_reviewer_package_metadata(&members);
+    let sidecar: serde_json::Value = serde_json::from_slice(
+        &fs::read(output.join(".weaft/claude-code.sourcemap.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        sidecar["omitted"],
+        serde_json::json!([{
+            "path": companion,
+            "source_path": companion,
+            "when": "host_is(\"codex\")",
+        }])
+    );
+}
+
+fn assert_reviewer_package_metadata(members: &zip_support::files::Inventory) {
+    let manifest: serde_json::Value = serde_json::from_slice(
+        members["plugins/reviewer/.claude-plugin/plugin.json"]
+            .as_deref()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(manifest["name"], "reviewer");
+    let marketplace: serde_json::Value = serde_json::from_slice(
+        members[".claude-plugin/marketplace.json"]
+            .as_deref()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(marketplace["plugins"][0]["name"], "reviewer");
+    assert_eq!(marketplace["plugins"][0]["source"], "./plugins/reviewer");
+}

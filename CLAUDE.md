@@ -141,6 +141,11 @@ matrix as data.
   Update the linter's discovery table in `crates/weaft-lint/src/discovery.rs` and its
   selectable host list in `crates/weaft-lint/src/hosts.rs`. Cover new layouts in
   native, emitted, and embedded lint where the host supports them.
+  `PackageSpec.icon_path` optionally places the icon at a path with `{ext}` filled
+  from the lowercased source extension. `PackageSpec.plugin_files` enables
+  `scripts/`, `shared/`, `references/` and `README.md` at the package root.
+  Claude Code and Codex enable it. Cursor and OpenCode leave it off. Antigravity's
+  isolated package capability remains deferred in the public registry.
 - **Host format detail**: prefer data (a `field_map` entry or a layout template). Use a
   per-host `FieldTransformSet` only for value rewrites, and `post_emit` only when files
   must change after emission (ADR-0002 escape-hatch tiers).

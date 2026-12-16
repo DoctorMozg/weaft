@@ -5,8 +5,9 @@ use crate::companions::{self, CompanionContent};
 use crate::compile::companion_header;
 use crate::diag::Diagnostic;
 use crate::ir::{Project, Unit};
-use crate::lint::artifact_hosts;
-use crate::pipeline::resolve::{Scope, resolve};
+use crate::lint::{artifact_hosts, unit_hosts};
+use crate::pipeline::resolve::{Placement, Scope, resolve};
+use crate::plugin::files::renders_markdown;
 use std::collections::BTreeSet;
 use weaft_hosts::rules;
 
@@ -26,6 +27,7 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
     }
     for unit in &units {
         add_companion_sources(*unit, &mut all_bodies);
+        add_plugin_sources(*unit, &mut all_bodies);
     }
     let declared: BTreeSet<&str> = units
         .iter()
@@ -73,20 +75,52 @@ fn add_companion_sources(unit: Unit<'_>, bodies: &mut String) {
             let CompanionContent::Markdown(bytes) = candidate.content else {
                 continue;
             };
-            let Ok(text) = std::str::from_utf8(&bytes) else {
-                continue;
-            };
-            let Ok((when, body)) = companion_header(&candidate.source_path, text) else {
-                continue;
-            };
-            if let Some(when) = when {
-                bodies.push_str(&when);
-                bodies.push('\n');
-            }
-            bodies.push_str(body);
-            bodies.push('\n');
+            add_markdown(&candidate.source_path, &bytes, bodies);
         }
     }
+}
+
+fn add_plugin_sources(unit: Unit<'_>, bodies: &mut String) {
+    let Some(plugin) = unit.plugin else {
+        return;
+    };
+    let host = unit_hosts(unit).into_iter().find(|host| {
+        host.package.is_some_and(|spec| spec.plugin_files)
+            && unit.artifacts().iter().any(|artifact| {
+                artifact.frontmatter.targets.supports(host.id)
+                    && matches!(
+                        resolve(artifact, host, Scope::for_unit(unit)).placement,
+                        Placement::Package | Placement::Inline
+                    )
+            })
+    });
+    let Some(host) = host else {
+        return;
+    };
+    // Markdown has no variant families, so one eligible host covers all authored Markdown.
+    for (logical, source) in plugin.root_files.files.select(host.id) {
+        if let Some(source) = source.filter(|_| renders_markdown(logical)) {
+            let path = plugin.dir.join(source);
+            if let Ok(bytes) = std::fs::read(&path) {
+                add_markdown(&path, &bytes, bodies);
+            }
+        }
+    }
+}
+
+fn add_markdown(path: &std::path::Path, bytes: &[u8], bodies: &mut String) {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return;
+    };
+    let Ok((when, body)) = companion_header(path, text) else {
+        return;
+    };
+    if let Some(when) = when {
+        bodies.push_str(&when);
+        bodies.push('\n');
+    }
+    bodies.push_str(body);
+    bodies.push('\n');
 }
 
 /// Does the source reference `params.<name>` (allowing whitespace after `params.`)?

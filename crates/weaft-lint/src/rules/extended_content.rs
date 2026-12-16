@@ -329,6 +329,39 @@ pub(crate) fn check(ctx: &Context, findings: &mut Vec<Finding>) {
         };
         view.check(findings);
     }
+    if let Some(assets) = &ctx.virtual_assets {
+        for (path, asset) in assets {
+            let Some(contents) = &asset.contents else {
+                continue;
+            };
+            if !ctx.virtual_paths.contains(path)
+                || Path::new(path).extension().is_none_or(|ext| ext != "md")
+                || ctx.discovery.classify(path).is_some()
+            {
+                continue;
+            }
+            for &host in &ctx.hosts {
+                let Some(root) = ctx.discovery.plugin_root(host, path) else {
+                    continue;
+                };
+                let Ok(relative) = Path::new(path).strip_prefix(root) else {
+                    continue;
+                };
+                if relative.starts_with("shared") || relative.starts_with("references") {
+                    PathCheck {
+                        ctx,
+                        path,
+                        skill: false,
+                    }
+                    .check(
+                        Some(host),
+                        &Markdown::read_body(contents, 1).prose,
+                        findings,
+                    );
+                }
+            }
+        }
+    }
 }
 
 struct Content<'a> {
@@ -352,7 +385,12 @@ impl Content<'_> {
                 "Code fence remains open through the end of its Markdown container")
                 .with_help("Close it with a fence using the same delimiter and at least the opening length so later content is prose."));
         }
-        self.check_paths(host, out);
+        PathCheck {
+            ctx: self.ctx,
+            path: &file.rel,
+            skill: is_skill(file.kind),
+        }
+        .check(host, &self.markdown.prose, out);
         let authoring = self.ctx.profiles.contains(AUTHORING);
         if authoring {
             self.check_prose_guidelines(host, out);
@@ -1564,6 +1602,10 @@ impl<'a> Markdown<'a> {
             .bytes()
             .filter(|byte| *byte == b'\n')
             .count();
+        Self::read_body(body, initial_line)
+    }
+
+    fn read_body(body: &'a str, initial_line: usize) -> Self {
         let mut reader = MarkdownReader::default();
         for (index, line) in body.lines().enumerate() {
             reader.line(line, initial_line + index);
@@ -1866,13 +1908,19 @@ enum ReferenceRoot {
     Project,
 }
 
-impl Content<'_> {
-    fn check_paths(&self, host: Option<&'static str>, out: &mut Vec<Finding>) {
+struct PathCheck<'a> {
+    ctx: &'a Context,
+    path: &'a str,
+    skill: bool,
+}
+
+impl PathCheck<'_> {
+    fn check(&self, host: Option<&'static str>, prose: &[ProseLine<'_>], out: &mut Vec<Finding>) {
         let mut seen = BTreeSet::new();
-        let plugin = host.and_then(|host| self.ctx.discovery.plugin_root(host, &self.file.rel));
-        let directory = parent_path(&self.file.rel);
-        let reference_labels = markdown_reference_labels(&self.markdown.prose);
-        for line in &self.markdown.prose {
+        let plugin = host.and_then(|host| self.ctx.discovery.plugin_root(host, self.path));
+        let directory = parent_path(self.path);
+        let reference_labels = markdown_reference_labels(prose);
+        for line in prose {
             let definition = link_definition(&line.text)
                 .filter(|(label, _)| reference_labels.contains(label))
                 .map(|(_, path)| path);
@@ -1884,7 +1932,7 @@ impl Content<'_> {
                     match ROOT_MARKERS.iter().find_map(|(prefix, root)| {
                         target.strip_prefix(prefix).map(|path| (*root, path))
                     }) {
-                        Some((ReferenceRoot::Skill, path)) if is_skill(self.file.kind) => {
+                        Some((ReferenceRoot::Skill, path)) if self.skill => {
                             (directory, directory, path)
                         },
                         Some((ReferenceRoot::Plugin, path)) if plugin.is_some() => {
@@ -1914,8 +1962,7 @@ impl Content<'_> {
                     ),
                     AssetStatus::Present | AssetStatus::Unknown => continue,
                 };
-                let mut finding =
-                    reported(&WLX006, &self.file.rel, host, Some(line.number), message);
+                let mut finding = reported(&WLX006, self.path, host, Some(line.number), message);
                 finding.missing_reference = missing_reference;
                 out.push(finding);
             }

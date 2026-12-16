@@ -664,3 +664,126 @@ fn assert_reviewer_package_metadata(members: &zip_support::files::Inventory) {
     assert_eq!(marketplace["plugins"][0]["name"], "reviewer");
     assert_eq!(marketplace["plugins"][0]["source"], "./plugins/reviewer");
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "keeps the authored and emitted archive member matrix with its assertions"
+)]
+fn package_root_zip_modes_follow_selected_logical_paths() {
+    let scratch = Scratch::new();
+    let project = scratch.0.join("project");
+    let output = scratch.0.join("out");
+    materialize(&project, &inventory(&example("plugin-collection")));
+    let package = project.join("plugins/greeter");
+    let members = [
+        (
+            "scripts/run.sh",
+            "scripts/run.sh",
+            b"#!/bin/sh\n".as_slice(),
+            0o755,
+        ),
+        (
+            "scripts/run##codex.sh",
+            "scripts/run.sh",
+            b"#!/bin/bash\r\n",
+            0o755,
+        ),
+        (
+            "shared/scripts/check##codex",
+            "shared/scripts/check",
+            b"check\n",
+            0o755,
+        ),
+        (
+            "shared/guide.md",
+            "shared/guide.md",
+            b"Plain guide.\n",
+            0o644,
+        ),
+        (
+            "shared/scripts/guide.md",
+            "shared/scripts/guide.md",
+            b"Executable guide.\n",
+            0o755,
+        ),
+        (
+            "shared/journal-artifact.sh",
+            "shared/journal-artifact.sh",
+            b"#!/bin/sh\r\n",
+            0o755,
+        ),
+        ("icon.SvG", ".claude-plugin/icon.svg", b"<svg/>\n", 0o644),
+    ];
+    for (authored, _, data, _) in members {
+        write(&package.join(authored), data);
+    }
+    for host in ["claude-code", "codex"] {
+        build(&project, &output, host).assert().success();
+        build(&project, &output, host)
+            .arg("--zip")
+            .assert()
+            .success();
+        let archive = output.join(format!("{host}.zip"));
+        let payloads = read_stored_zip(&archive);
+        let modes = zip_external_modes(&fs::read(&archive).unwrap());
+        assert_eq!(payloads, regular_files(&output.join(host)));
+        assert!(!payloads.keys().any(|path| path.contains("##codex")));
+        for (index, (_, emitted, data, mode)) in members.into_iter().enumerate() {
+            if (host == "claude-code" && matches!(index, 1 | 2))
+                || (host == "codex" && matches!(index, 0 | 6))
+            {
+                continue;
+            }
+            let key = format!("plugins/greeter/{emitted}");
+            assert_eq!(payloads[&key].as_deref(), Some(data), "{host}/{key}");
+            assert_eq!(modes[&key], 0o100_000 | mode, "{host}/{key}");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let path = output.join(host).join(&key);
+                assert_eq!(
+                    fs::metadata(path).unwrap().permissions().mode() & 0o777,
+                    mode,
+                    "{host}/{key}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn flat_variant_collision_cannot_replace_an_existing_zip_or_directory() {
+    let fixture = BuildFixture::new("claude-code", &example("quickstart"));
+    let directory = fixture.out.join("claude-code");
+    let sidecar = fixture.out.join(".weaft/claude-code.sourcemap.json");
+    build(&fixture.project, &fixture.out, "claude-code")
+        .arg("--sourcemap")
+        .assert()
+        .success();
+    let previous = inventory(&directory);
+    let previous_map = fs::read(&sidecar).unwrap();
+    let variant = "skills/variant-fixture/scripts/check##claude-code";
+    let asset = "assets/scripts/check";
+    fixture.write(
+        "skills/variant-fixture/SKILL.md",
+        "---\nname: variant-fixture\ndescription: Reviews files.\n---\nReview files.\n",
+    );
+    fixture.write(variant, "#!/bin/sh\n");
+    fixture.write(asset, "#!/bin/sh\nexit 1\n");
+    for zip in [false, true] {
+        let mut command = build(&fixture.project, &fixture.out, "claude-code");
+        command.arg(if zip { "--zip" } else { "--sourcemap" });
+        let run = command.assert().code(1);
+        let log = String::from_utf8_lossy(&run.get_output().stderr).replace('\\', "/");
+        assert!(
+            log.lines().any(|line| line.contains("WLP015")
+                && line.contains(variant)
+                && line.contains(asset)),
+            "{log}"
+        );
+    }
+    fixture.assert_preserved();
+    assert_eq!(inventory(&directory), previous);
+    assert_eq!(fs::read(sidecar).unwrap(), previous_map);
+}

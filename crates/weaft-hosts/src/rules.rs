@@ -317,6 +317,10 @@ declare_rules! {
     WLP016, "undeclared-plugin-dependency", Plugin, WeaftLint, Status::Live, true, false, embedded;
     WLP017, "plugin-symlink", Plugin, WeaftLint, Status::Live, true, false, embedded;
     WLP018, "version-drift", Plugin, WeaftLint, Status::Live, true, false, embedded;
+    WLP019, "malformed-variant-name", Plugin, Weaft, Status::Live, false, false;
+    WLP020, "missing-variant-fallback", Plugin, Weaft, Status::Live, true, false;
+    WLP021, "plugin-entry-skipped", Plugin, Weaft, Status::Live, true, false;
+    WLP022, "plugin-files-skipped", Plugin, Weaft, Status::Live, true, false;
     WLA001, "portable-unknown-key", AgentSkills, WeaftLint, Status::Live, true, true, embedded;
     WLA002, "portable-required", AgentSkills, WeaftLint, Status::Live, true, true, embedded;
     WLA003, "portable-name-format", AgentSkills, WeaftLint, Status::Live, true, true, embedded;
@@ -752,7 +756,7 @@ mod tests {
             assert_eq!(by_code(rule.code()), Some(*rule));
             assert!(rule.is_live());
         }
-        assert_eq!(all().len(), 87);
+        assert_eq!(all().len(), 91);
         assert_eq!(WLC003.to_string(), "WLC003 field-not-represented");
         assert!(!names.contains("asset-unsupported-by-target"));
         assert!(!names.contains("subagent-unsupported-by-target"));

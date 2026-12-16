@@ -1303,6 +1303,17 @@ struct Word {
     literal_dollar: bool,
 }
 
+fn starts_posix_expansion(value: &str, variable: &str) -> bool {
+    if let Some(braced) = value.strip_prefix('{') {
+        return braced
+            .strip_prefix(variable)
+            .is_some_and(|tail| tail.starts_with('}'));
+    }
+    value
+        .strip_prefix(variable)
+        .is_some_and(|tail| !tail.starts_with(|ch: char| ch.is_ascii_alphanumeric() || ch == '_'))
+}
+
 fn simple_words(line: &str) -> Option<Vec<Word>> {
     let mut words = Vec::new();
     let mut current = Word::default();
@@ -1337,7 +1348,7 @@ fn simple_words(line: &str) -> Option<Vec<Word>> {
                     "CURSOR_PLUGIN_ROOT",
                 ]
                 .iter()
-                .any(|variable| root_tail(&line[index..], variable, Syntax::Posix).is_some());
+                .any(|variable| starts_posix_expansion(&line[index + 1..], variable));
                 current.text.push('$');
                 started = true;
             },

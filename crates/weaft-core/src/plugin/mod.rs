@@ -8,6 +8,7 @@ pub fn package_root(plugin: &str) -> PathBuf {
 
 pub mod diags;
 pub mod discover;
+pub mod files;
 mod merge;
 
 pub use discover::{is_kebab_name, validate_plugin_name};
@@ -44,6 +45,8 @@ pub struct Plugin {
     pub artifacts: Vec<Artifact>,
     /// Flat `skills/x.md` files hidden by a sibling `skills/x/SKILL.md`.
     pub shadowed_skills: Vec<PathBuf>,
+    /// Authored root files and icon discovered before command filtering.
+    pub root_files: files::RootFiles,
 }
 
 /// `plugin.yaml`. There is no `name` key (the directory names the plugin) and no `settings`
@@ -229,6 +232,7 @@ pub(crate) mod test_support {
                 },
                 artifacts: artifacts.clone(),
                 shadowed_skills: Vec::new(),
+                root_files: Default::default(),
             })
             .collect();
         plugins.sort_by(|a, b| a.name.cmp(&b.name));

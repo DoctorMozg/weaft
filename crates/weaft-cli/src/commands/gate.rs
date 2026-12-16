@@ -489,4 +489,57 @@ mod tests {
         assert_eq!(diags[0].rule(), &rules::WLP002);
         assert!(diags[0].message.contains("`.codex/agents/r.toml`"));
     }
+
+    // D4D5 SELECTED VARIANT GATE TEST START
+    #[test]
+    fn selected_variant_collides_with_an_excluded_reservation_at_the_same_destination() {
+        use crate::commands::pipeline::Companion;
+        use weaft_hosts::sourcemap::SourceEntry;
+
+        // Valid collection packages have separate roots. Build the shared destination at the gate.
+        let destination = "plugins/selected/skills/review/scripts/run.sh";
+        let selected = "plugins/selected/skills/review/scripts/run##claude-code.sh";
+        let excluded = "plugins/excluded/skills/review/scripts/run##claude-code.sh";
+        let mut out = empty_out(capability::by_id("claude-code").unwrap());
+        out.companions.push(Companion {
+            path: PathBuf::from(destination),
+            plugin: Some("selected".into()),
+            source: SourceEntry {
+                artifact: "review".into(),
+                kind: "companion".into(),
+                source_path: selected.into(),
+            },
+            bytes: Some(b"#!/bin/sh\n".to_vec()),
+            mode: 0o755,
+            budget: None,
+        });
+        assert!(check(&out).is_empty());
+
+        out.companions.push(Companion {
+            path: PathBuf::from(destination),
+            plugin: Some("excluded".into()),
+            source: SourceEntry {
+                artifact: "review".into(),
+                kind: "companion".into(),
+                source_path: excluded.into(),
+            },
+            bytes: None,
+            mode: 0o755,
+            budget: None,
+        });
+        let diags = check(&out);
+        assert_eq!(diags.len(), 1, "{diags:#?}");
+        assert_eq!(diags[0].rule(), &rules::WLP002);
+        assert!(
+            [selected, excluded, destination, "claude-code"]
+                .iter()
+                .all(|text| diags[0].message.contains(text)),
+            "{diags:#?}"
+        );
+
+        out.companions.last_mut().unwrap().path =
+            PathBuf::from("plugins/excluded/skills/review/scripts/run.sh");
+        assert!(check(&out).is_empty());
+    }
+    // D4D5 SELECTED VARIANT GATE TEST END
 }

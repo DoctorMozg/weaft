@@ -16,10 +16,12 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct CompanionDiscovery {
     pub candidates: Vec<CompanionCandidate>,
     pub findings: Vec<CompanionFinding>,
+    include_only: BTreeSet<PathBuf>,
+    marker_dirs: Vec<PathBuf>,
 }
 
 #[derive(Debug)]
@@ -46,12 +48,14 @@ pub enum CompanionFinding {
     EmptyRender { host: &'static str, message: String },
 }
 
+/// Source directory of an authored directory skill.
+pub fn directory_root<'a>(unit: Unit<'a>, owner: &'a Artifact) -> Option<&'a Path> {
+    unit.directory_skill_root(owner)
+}
+
 /// Walk the owning directory and withhold literal include targets on every host.
 pub fn discover(owner: &Artifact, unit: Unit<'_>) -> Result<CompanionDiscovery, WeftError> {
-    let mut discovery = CompanionDiscovery {
-        candidates: Vec::new(),
-        findings: Vec::new(),
-    };
+    let mut discovery = CompanionDiscovery::default();
     let Some(root) = unit.directory_skill_root(owner) else {
         return Ok(discovery);
     };
@@ -89,8 +93,13 @@ pub fn discover(owner: &Artifact, unit: Unit<'_>) -> Result<CompanionDiscovery, 
             });
         }
     }
+    discovery.include_only = withheld
+        .keys()
+        .map(|p| project_relative(root, p).to_owned())
+        .collect();
+    discovery.marker_dirs = marker_directories(root);
     for (path, bytes) in files {
-        if withheld.contains_key(&path) {
+        if withheld.contains_key(&path) && !path.file_name().is_some_and(has_marker) {
             continue;
         }
         discovery.candidates.push(companion_candidate(
@@ -104,6 +113,22 @@ pub fn discover(owner: &Artifact, unit: Unit<'_>) -> Result<CompanionDiscovery, 
         .candidates
         .sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
     Ok(discovery)
+}
+
+fn marker_directories(root: &Path) -> Vec<PathBuf> {
+    // D1's file walk checks containment and cycles before scanning for empty marker directories.
+    walkdir::WalkDir::new(root)
+        .follow_links(true)
+        .min_depth(1)
+        .sort_by_file_name()
+        .into_iter()
+        .filter_entry(|entry| {
+            entry.file_type().is_dir() && !entry.file_name().as_encoded_bytes().starts_with(b".")
+        })
+        .filter_map(Result::ok)
+        .filter(|entry| has_marker(entry.file_name()))
+        .map(|entry| project_relative(root, entry.path()).to_owned())
+        .collect()
 }
 
 fn checked_fragments(unit: Unit<'_>) -> Result<BTreeMap<String, PathBuf>, WeftError> {
@@ -150,8 +175,180 @@ fn project_relative<'a>(root: &Path, path: &'a Path) -> &'a Path {
         .expect("unit paths are under the project root")
 }
 
-fn markdown(path: &Path) -> bool {
+pub(crate) fn markdown(path: &Path) -> bool {
     path.extension().is_some_and(|extension| extension == "md")
+}
+
+/// Files with the same logical destination share a fallback and host-specific alternatives.
+#[derive(Debug, Clone)]
+pub struct VariantInventory<T> {
+    families: BTreeMap<PathBuf, BTreeMap<Option<&'static str>, T>>,
+    pub errors: Vec<MalformedVariant>,
+}
+
+impl<T> Default for VariantInventory<T> {
+    fn default() -> Self {
+        Self {
+            families: BTreeMap::new(),
+            errors: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct MalformedVariant {
+    pub authored: PathBuf,
+    pub reason: String,
+}
+
+impl<T> VariantInventory<T> {
+    pub fn check_directory(&mut self, path: &Path) {
+        if path.file_name().is_some_and(has_marker) {
+            self.reject(
+                path,
+                "variant markers are only allowed in file names".into(),
+            );
+        }
+    }
+
+    fn reject(&mut self, path: &Path, reason: String) {
+        self.errors.push(MalformedVariant {
+            authored: path.to_path_buf(),
+            reason,
+        });
+    }
+
+    pub(crate) fn insert(
+        &mut self,
+        path: &Path,
+        file: T,
+        renderable: bool,
+        include_only: impl Fn(&Path) -> Option<PathBuf>,
+    ) {
+        let (logical, host) = match variant_path(path) {
+            Ok(Some((logical, host))) => {
+                if markdown(&logical) {
+                    let hint = if renderable {
+                        "; use `{{ host.id }}` in its body"
+                    } else {
+                        ""
+                    };
+                    self.reject(
+                        path,
+                        format!(
+                            "Markdown destination `{}` cannot have variants{hint}",
+                            logical.display()
+                        ),
+                    );
+                    return;
+                }
+                if let Some(included) = [path, logical.as_path()].into_iter().find_map(include_only)
+                {
+                    self.reject(path, format!(
+                        "variant family for `{}` uses include-only file `{}`; use a separate include path",
+                        logical.display(), included.display()
+                    ));
+                    return;
+                }
+                (logical, Some(host))
+            },
+            Ok(None) if include_only(path).is_some() => return,
+            Ok(None) => (path.to_path_buf(), None),
+            Err(reason) => {
+                self.reject(path, reason);
+                return;
+            },
+        };
+
+        match self.families.entry(logical).or_default().entry(host) {
+            std::collections::btree_map::Entry::Vacant(slot) => {
+                slot.insert(file);
+            },
+            std::collections::btree_map::Entry::Occupied(slot) => {
+                let reason = format!(
+                    "duplicate variant claim for `{}`",
+                    slot.key().unwrap_or("fallback")
+                );
+                self.reject(path, reason);
+            },
+        }
+    }
+
+    /// Return logical destinations in order, including absent families for fallback diagnostics.
+    pub fn select(&self, host: &'static str) -> impl Iterator<Item = (&Path, Option<&T>)> {
+        self.families.iter().map(move |(path, sources)| {
+            (
+                path.as_path(),
+                sources.get(&Some(host)).or_else(|| sources.get(&None)),
+            )
+        })
+    }
+}
+
+fn has_marker(name: &std::ffi::OsStr) -> bool {
+    name.as_encoded_bytes().windows(2).any(|pair| pair == b"##")
+}
+
+/// Return the stripped name only when the source uses the registry's canonical variant spelling.
+pub fn variant_path(path: &Path) -> Result<Option<(PathBuf, &'static str)>, String> {
+    if path
+        .parent()
+        .is_some_and(|parent| parent.iter().any(has_marker))
+    {
+        return Err("variant markers are only allowed in file names".into());
+    }
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return Ok(None);
+    };
+    let Some((stem, suffix)) = name.split_once("##") else {
+        return Ok(None);
+    };
+    if stem.is_empty() || suffix.contains("##") {
+        return Err("expected a nonempty stem and exactly one variant marker".into());
+    }
+    let (id, extension) = suffix
+        .find('.')
+        .map_or((suffix, ""), |dot| suffix.split_at(dot));
+    let host = weaft_hosts::capability::by_id(id).ok_or_else(|| {
+        let ids = weaft_hosts::capability::known_ids();
+        format!(
+            "unknown variant host `{id}`; expected one of: {}",
+            ids.join(", ")
+        )
+    })?;
+    let dest = format!("{stem}{extension}");
+    let dest_path = Path::new(&dest);
+    let canonical = match dest_path.extension().and_then(|ext| ext.to_str()) {
+        Some(ext) => format!(
+            "{}##{}.{ext}",
+            dest_path.file_stem().expect("file stem").to_string_lossy(),
+            host.id
+        ),
+        None => format!("{dest}##{}", host.id),
+    };
+    if name != canonical {
+        return Err(format!("noncanonical variant spelling; use `{canonical}`"));
+    }
+    Ok(Some((path.with_file_name(dest), host.id)))
+}
+
+impl CompanionDiscovery {
+    pub fn variants(&mut self, skill_path: &Path) -> VariantInventory<CompanionCandidate> {
+        let mut variants = VariantInventory::default();
+        for directory in &self.marker_dirs {
+            variants.check_directory(directory);
+        }
+        for candidate in std::mem::take(&mut self.candidates) {
+            let relative = PathBuf::from(&candidate.relative_path);
+            let renderable = matches!(candidate.content, CompanionContent::Markdown(_));
+            variants.insert(&relative, candidate, renderable, |path| {
+                self.include_only
+                    .contains(path)
+                    .then(|| skill_path.join(path))
+            });
+        }
+        variants
+    }
 }
 
 struct IncludeScan<'a> {

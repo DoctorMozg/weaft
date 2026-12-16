@@ -104,14 +104,7 @@ pub(crate) fn load_collection(
 ) -> Result<(Collection, Vec<Diagnostic>), WeftError> {
     let raw = info.plugins_dir.as_ref().unwrap_or(&Value::Null);
     let plugins_dir = resolve_plugins_dir(root, raw)?;
-    if let Some(folder) = ROOT_SOURCES
-        .into_iter()
-        .find(|folder| root.join(folder).is_dir())
-    {
-        return Err(WeftError::RootSources {
-            folder: folder.to_owned(),
-        });
-    }
+    check_project_root(root)?;
     let marketplace = info
         .marketplace
         .as_ref()
@@ -140,12 +133,15 @@ pub(crate) fn load_collection(
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
         validate_plugin_name(&name)?;
-        plugins.push(load_plugin(
+        let root_files = super::files::discover(root, &name, &dir, &mut warnings)?;
+        let mut plugin = load_plugin(
             (name, dir),
             info,
             (canonical_root.as_path(), marketplace.as_ref()),
             observe,
-        )?);
+        )?;
+        plugin.root_files = root_files;
+        plugins.push(plugin);
     }
     if plugins.is_empty() {
         return Err(WeftError::PluginsDir {
@@ -161,6 +157,18 @@ pub(crate) fn load_collection(
         },
         warnings,
     ))
+}
+
+fn check_project_root(root: &Path) -> Result<(), WeftError> {
+    if let Some(folder) = ROOT_SOURCES
+        .into_iter()
+        .find(|folder| root.join(folder).is_dir())
+    {
+        return Err(WeftError::RootSources {
+            folder: folder.to_owned(),
+        });
+    }
+    Ok(())
 }
 
 /// Validate the raw `plugins_dir:` value; it must name a strict descendant of `root`.
@@ -258,6 +266,7 @@ fn load_plugin(
         info,
         artifacts,
         shadowed_skills,
+        root_files: Default::default(),
     })
 }
 

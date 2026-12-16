@@ -5,7 +5,7 @@ use crate::compile::{
     relative_display, safe_join,
 };
 use crate::diag::WeftError;
-use crate::fs::companion_files;
+use crate::fs::{companion_files, has_variant_marker};
 use crate::ir::{Artifact, Unit};
 use crate::parse::leading_frontmatter;
 use crate::parse::template_tags::{Blocks, literal_name, split_tag};
@@ -22,6 +22,7 @@ pub struct CompanionDiscovery {
     pub findings: Vec<CompanionFinding>,
     include_only: BTreeSet<PathBuf>,
     marker_dirs: Vec<PathBuf>,
+    invalid_names: Vec<MalformedVariant>,
 }
 
 #[derive(Debug)]
@@ -63,8 +64,8 @@ pub fn discover(owner: &Artifact, unit: Unit<'_>) -> Result<CompanionDiscovery, 
     let fragments = checked_fragments(unit)?;
     let owner_source_path = project_relative(project_root, &owner.source_path).to_path_buf();
     let mut files = BTreeMap::new();
-    let (canonical_unit, sources) = companion_files(unit.source_dir(), root)?;
-    for file in sources {
+    let (canonical_unit, walked) = companion_files(unit.source_dir(), root)?;
+    for file in walked.files {
         let bytes = std::fs::read(file.target).map_err(|source| WeftError::Read {
             path: file.authored.clone(),
             source,
@@ -97,38 +98,14 @@ pub fn discover(owner: &Artifact, unit: Unit<'_>) -> Result<CompanionDiscovery, 
         .keys()
         .map(|p| project_relative(root, p).to_owned())
         .collect();
-    discovery.marker_dirs = marker_directories(root);
-    for (path, bytes) in files {
-        if withheld.contains_key(&path) && !path.file_name().is_some_and(has_marker) {
-            continue;
-        }
-        discovery.candidates.push(companion_candidate(
-            (root, project_root),
-            &owner_source_path,
-            path,
-            bytes,
-        )?);
-    }
-    discovery
-        .candidates
-        .sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
-    Ok(discovery)
-}
-
-fn marker_directories(root: &Path) -> Vec<PathBuf> {
-    // D1's file walk checks containment and cycles before scanning for empty marker directories.
-    walkdir::WalkDir::new(root)
-        .follow_links(true)
-        .min_depth(1)
-        .sort_by_file_name()
+    discovery.marker_dirs = walked
+        .marker_dirs
         .into_iter()
-        .filter_entry(|entry| {
-            entry.file_type().is_dir() && !entry.file_name().as_encoded_bytes().starts_with(b".")
-        })
-        .filter_map(Result::ok)
-        .filter(|entry| has_marker(entry.file_name()))
-        .map(|entry| project_relative(root, entry.path()).to_owned())
-        .collect()
+        .map(|path| project_relative(root, &path).to_owned())
+        .collect();
+    discovery.marker_dirs.sort();
+    discovery.collect_candidates((root, project_root), &owner_source_path, files)?;
+    Ok(discovery)
 }
 
 fn checked_fragments(unit: Unit<'_>) -> Result<BTreeMap<String, PathBuf>, WeftError> {
@@ -203,7 +180,7 @@ pub struct MalformedVariant {
 
 impl<T> VariantInventory<T> {
     pub fn check_directory(&mut self, path: &Path) {
-        if path.file_name().is_some_and(has_marker) {
+        if path.file_name().is_some_and(has_variant_marker) {
             self.reject(
                 path,
                 "variant markers are only allowed in file names".into(),
@@ -285,21 +262,18 @@ impl<T> VariantInventory<T> {
     }
 }
 
-fn has_marker(name: &std::ffi::OsStr) -> bool {
-    name.as_encoded_bytes().windows(2).any(|pair| pair == b"##")
-}
-
 /// Return the stripped name only when the source uses the registry's canonical variant spelling.
 pub fn variant_path(path: &Path) -> Result<Option<(PathBuf, &'static str)>, String> {
     if path
         .parent()
-        .is_some_and(|parent| parent.iter().any(has_marker))
+        .is_some_and(|parent| parent.iter().any(has_variant_marker))
     {
         return Err("variant markers are only allowed in file names".into());
     }
-    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+    let Some(name) = path.file_name().filter(|name| has_variant_marker(name)) else {
         return Ok(None);
     };
+    let name = name.to_str().ok_or("variant file name is not UTF-8")?;
     let Some((stem, suffix)) = name.split_once("##") else {
         return Ok(None);
     };
@@ -333,8 +307,45 @@ pub fn variant_path(path: &Path) -> Result<Option<(PathBuf, &'static str)>, Stri
 }
 
 impl CompanionDiscovery {
+    fn collect_candidates(
+        &mut self,
+        (root, project_root): (&Path, &Path),
+        owner_source_path: &Path,
+        files: BTreeMap<PathBuf, Vec<u8>>,
+    ) -> Result<(), WeftError> {
+        for (path, bytes) in files {
+            if path.file_name().is_some_and(|name| name.to_str().is_none()) {
+                let relative = project_relative(root, &path);
+                if let Err(reason) = variant_path(relative) {
+                    self.invalid_names.push(MalformedVariant {
+                        authored: relative.to_owned(),
+                        reason,
+                    });
+                    continue;
+                }
+            }
+            if self.include_only.contains(project_relative(root, &path))
+                && !path.file_name().is_some_and(has_variant_marker)
+            {
+                continue;
+            }
+            self.candidates.push(companion_candidate(
+                (root, project_root),
+                owner_source_path,
+                path,
+                bytes,
+            )?);
+        }
+        self.candidates
+            .sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+        Ok(())
+    }
+
     pub fn variants(&mut self, skill_path: &Path) -> VariantInventory<CompanionCandidate> {
-        let mut variants = VariantInventory::default();
+        let mut variants = VariantInventory {
+            errors: std::mem::take(&mut self.invalid_names),
+            ..VariantInventory::default()
+        };
         for directory in &self.marker_dirs {
             variants.check_directory(directory);
         }
@@ -821,6 +832,27 @@ mod tests {
                 Path::new("skills/translate").join(&file.relative_path)
             );
         }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn hidden_directory_alias_does_not_claim_a_variant_marker() {
+        use std::os::unix::fs::symlink;
+
+        let tree = tree("companion-hidden-marker-alias", "root");
+        tree.file(".internal/private.txt", "private");
+        symlink(
+            "../../.internal",
+            tree.root().join("skills/translate/tools##codex"),
+        )
+        .unwrap();
+
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let mut discovery = discover(owner(unit), unit).unwrap();
+        let variants = discovery.variants(Path::new("skills/translate"));
+        assert!(variants.errors.is_empty(), "{:?}", variants.errors);
+        assert!(variants.select(CODEX.id).next().is_none());
     }
 
     #[test]

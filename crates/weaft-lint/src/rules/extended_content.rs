@@ -2455,7 +2455,9 @@ pub(crate) fn authored_companions(root: &Path, path: &Path, body: &str) -> Vec<F
     if path.file_name().is_some_and(|name| name == "SKILL.md") {
         let companions = disk_companions(root, path.parent().unwrap_or(root));
         companion_findings(
-            &path.to_string_lossy().replace('\\', "/"),
+            &path
+                .to_string_lossy()
+                .replace(std::path::MAIN_SEPARATOR, "/"),
             body,
             None,
             &companions,

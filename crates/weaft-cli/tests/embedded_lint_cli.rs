@@ -209,6 +209,32 @@ fn authored_duplicates_can_be_suppressed_only_when_the_parser_accepts_them() {
 }
 
 #[test]
+#[cfg(unix)]
+fn authored_frontmatter_keeps_literal_unix_path_components() {
+    for (tag, skill) in [
+        ("frontmatter-literal-skill", "skills/team\\review/SKILL.md"),
+        ("frontmatter-literal\\checkout", "skills/review.md"),
+    ] {
+        let fixture = Fixture::new(tag, PROJECT);
+        fixture.prompt(
+            skill,
+            "review",
+            "metadata: first\n'metadata': second\n",
+            "Review files.",
+        );
+
+        let result = fixture.lint(&[], 0);
+        let findings = rule_lines(&result, "WLS010");
+        assert_eq!(findings.len(), 1, "{result}");
+        assert_eq!(
+            message_and_context(findings[0]).1,
+            format!("review, {skill}:5:1"),
+            "{result}"
+        );
+    }
+}
+
+#[test]
 fn authoring_can_check_source_names_and_representable_agent_fields() {
     let fixture = Fixture::new("authoring", PROJECT);
     fixture.prompt(
@@ -725,6 +751,39 @@ fn authored_companion_location_preserves_literal_unix_backslashes() {
         }
         assert_eq!(findings.len(), 2, "{tag}\n{result}");
     }
+}
+
+#[test]
+#[cfg(unix)]
+fn rendered_parent_location_and_sourcemap_preserve_literal_unix_backslashes() {
+    let fixture = Fixture::new(
+        "literal-parent-provenance",
+        &format!("{PROJECT}lint: {{profiles: [authoring]}}\n"),
+    );
+    let skill = "skills/team\\review/SKILL.md";
+    fixture.prompt(skill, "review", "", &"Review one file.\n".repeat(501));
+
+    let result = fixture.lint(&[], 0);
+    let findings = rule_lines(&result, "WLG005");
+    assert_eq!(findings.len(), 1, "{result}");
+    assert_eq!(
+        message_and_context(findings[0]).1,
+        format!("review → claude-code, {skill}"),
+        "{result}"
+    );
+
+    fixture.cmd("build").arg("--sourcemap").assert().success();
+    let map = fixture.installed_json(".weaft/claude-code.sourcemap.json");
+    let entry = map["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["path"] == "skills/review/SKILL.md")
+        .expect("emitted parent skill entry");
+    assert_eq!(
+        entry["sources"],
+        json!([{ "artifact": "review", "kind": "skill", "source_path": skill }])
+    );
 }
 
 #[test]

@@ -11,7 +11,7 @@ use weaft_hosts::rules;
 use weaft_hosts::sourcemap::SourceEntry;
 use weaft_lint::{AssetEvidence, CompiledFile, CompilerInput, Finding};
 
-use super::build::{Member, MemberKind, filesystem_member_path, normalize_separators};
+use super::build::{Member, MemberKind, filesystem_member_path};
 use super::pipeline::CompileOutput;
 use super::plugin_filter::PluginFilter;
 
@@ -22,7 +22,7 @@ impl AuthoredEvidence {
     pub(super) fn observe(&mut self, artifact: &Artifact, text: &str) {
         let path = &artifact.source_path;
         let findings =
-            weaft_lint::check_authored(&normalize_separators(path), text, artifact.kind, true);
+            weaft_lint::check_authored(&path.to_string_lossy(), text, artifact.kind, true);
         if !findings.is_empty() {
             self.0.insert(path.clone(), findings);
         }
@@ -262,7 +262,7 @@ fn project_source_path(project: &Project, artifact: &Artifact) -> String {
     if source == Path::new(&format!("<manifest:{}>", artifact.frontmatter.name)) {
         "weaft.yaml".to_owned()
     } else {
-        normalize_separators(source.strip_prefix(&project.root).unwrap_or(source))
+        filesystem_member_path(source.strip_prefix(&project.root).unwrap_or(source))
     }
 }
 

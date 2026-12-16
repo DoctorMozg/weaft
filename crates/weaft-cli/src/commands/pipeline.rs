@@ -738,7 +738,7 @@ fn source_entry(artifact: &Artifact, project_root: &Path) -> miette::Result<Sour
     Ok(SourceEntry {
         artifact: name.clone(),
         kind: artifact.kind.serde_name().to_owned(),
-        source_path: normalize_separators(relative),
+        source_path: filesystem_member_path(relative),
     })
 }
 

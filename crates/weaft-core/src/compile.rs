@@ -12,13 +12,14 @@
 //!
 //! `UndefinedBehavior::Strict` is set — a `{{ host.* }}` typo is a hard error by design.
 
-use crate::companions::{CompanionCandidate, CompanionContent, CompanionFinding};
+use crate::companions::{CompanionCandidate, CompanionContent, CompanionFinding, variant_path};
 use crate::diag::WeftError;
 use crate::fs::normalize_root;
 use crate::ir::{Agent, Artifact, ProjectInfo, Skill, SkillMeta, Unit};
 use crate::params::ParamValues;
 use crate::parse::template_tags::{INCLUDE_GUARD, guard_includes};
 use crate::parse::{leading_frontmatter, parse_yaml, yaml_label, yaml_span};
+use crate::plugin::files::variant_folder;
 use minijinja::value::{DynObject, Rest, ValueKind};
 use minijinja::{
     Environment, Error, ErrorKind, State, UndefinedBehavior, Value, context, path_loader,
@@ -153,24 +154,62 @@ fn template_loader(
             )
             .with_source(err)
         })?;
-        if !canonical_candidate.starts_with(&canonical_root) {
-            return Err(Error::new(
-                ErrorKind::InvalidOperation,
-                if plugin_file {
-                    format!(
-                        "template `{name}` resolves outside the plugin to `{}`",
-                        relative_display(
-                            canonical_root.parent().unwrap_or(&canonical_root),
-                            &canonical_candidate
-                        )
-                    )
-                } else {
-                    format!("resolves outside the project: `{name}`")
-                },
-            ));
-        }
+        check_template_target(
+            name,
+            (&candidate, &canonical_candidate),
+            (&loader_root_buf, &canonical_root),
+            plugin_file,
+        )?;
         read_contained_template(&canonical_candidate)
     }
+}
+
+fn check_template_target(
+    name: &str,
+    (candidate, canonical_candidate): (&Path, &Path),
+    (loader_root, canonical_root): (&Path, &Path),
+    plugin_file: bool,
+) -> Result<(), Error> {
+    if !canonical_candidate.starts_with(canonical_root) {
+        return Err(Error::new(
+            ErrorKind::InvalidOperation,
+            if plugin_file {
+                format!(
+                    "template `{name}` resolves outside the plugin to `{}`",
+                    relative_display(
+                        canonical_root.parent().unwrap_or(canonical_root),
+                        canonical_candidate
+                    )
+                )
+            } else {
+                format!("resolves outside the project: `{name}`")
+            },
+        ));
+    }
+    if plugin_file
+        && [
+            (candidate, loader_root),
+            (canonical_candidate, canonical_root),
+        ]
+        .into_iter()
+        .filter_map(|(path, root)| path.strip_prefix(root).ok())
+        .any(plugin_variant_template)
+    {
+        return Err(Error::new(
+            ErrorKind::InvalidOperation,
+            format!(
+                "template `{name}` refers to a raw variant member; use a separate include path"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn plugin_variant_template(path: &Path) -> bool {
+    let skill_companion = path.strip_prefix("skills").is_ok_and(|relative| {
+        relative.components().count() >= 3 && relative.file_name() != Some(OsStr::new("SKILL.md"))
+    });
+    (variant_folder(path) || skill_companion) && !matches!(variant_path(path), Ok(None))
 }
 
 fn read_contained_template(candidate: &Path) -> Result<Option<String>, Error> {
@@ -722,16 +761,15 @@ fn render_file_markdown(
                     host,
                     artifact,
                     source,
-                } if plugin_file && source.kind() == ErrorKind::UnknownFunction => {
-                    let detail = source
-                        .detail()
-                        .unwrap_or("function is unavailable")
-                        .to_owned();
-                    WeftError::Render {
-                        host,
-                        artifact,
-                        source: Box::new(Error::new(ErrorKind::UndefinedError, detail)),
-                    }
+                } if plugin_file
+                    && source.kind() == ErrorKind::UnknownFunction
+                    && source.detail() == Some("ask is unknown") =>
+                {
+                    let context = Error::new(
+                        ErrorKind::UndefinedError,
+                        "the `ask` macro requires an explicit import in plugin Markdown",
+                    );
+                    render_error(host, &artifact, context.with_source(*source))
                 },
                 error => error,
             }
@@ -1036,6 +1074,31 @@ mod tests {
             &agent(body),
             &flat_ctx(&project(), host, &BTreeMap::new(), Path::new(".")),
         )
+    }
+
+    #[test]
+    fn plugin_markdown_unknown_function_keeps_template_location() {
+        let project = project();
+        let params = ParamValues::new();
+        let ctx = flat_ctx(&project, &CLAUDE_CODE, &params, Path::new("."));
+        for function in ["misspelled", "ask"] {
+            let body = format!("First line.\n{{{{ {function}() }}}}\n");
+            let Err(WeftError::Render { source, .. }) =
+                render_plugin_markdown(Path::new("shared/guide.md"), body.as_bytes(), &ctx)
+            else {
+                panic!("expected a template render error");
+            };
+            let engine_error = if source.kind() == ErrorKind::UnknownFunction {
+                Some(source.as_ref())
+            } else {
+                std::error::Error::source(source.as_ref())
+                    .and_then(|cause| cause.downcast_ref::<Error>())
+            };
+            let engine_error = engine_error.expect("original MiniJinja error");
+            assert_eq!(engine_error.kind(), ErrorKind::UnknownFunction);
+            assert_eq!(engine_error.line(), Some(2));
+            assert!(engine_error.detail().unwrap().contains(function));
+        }
     }
 
     #[test]

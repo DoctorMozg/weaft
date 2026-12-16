@@ -165,12 +165,7 @@ impl TargetEvidence {
                 if let (Some(MemberKind::Companion { plugin }), Some(origin)) =
                     (member.map(|member| &member.kind), source)
                 {
-                    return Some(
-                        diagnostic(finding)
-                            .with_artifact(ArtifactKind::Skill, &origin.artifact)
-                            .with_source_location(&origin.source_path)
-                            .with_plugin(plugin.as_deref()),
-                    );
+                    return Some(companion_diagnostic(finding, origin, plugin.as_deref()));
                 }
                 let origin = source
                     .and_then(|entry| {
@@ -199,6 +194,20 @@ impl TargetEvidence {
             })
             .collect()
     }
+}
+
+fn companion_diagnostic(
+    finding: Finding,
+    origin: &SourceEntry,
+    plugin: Option<&str>,
+) -> Diagnostic {
+    let mut diagnostic = diagnostic(finding);
+    if origin.kind == "companion" {
+        diagnostic = diagnostic.with_artifact(ArtifactKind::Skill, &origin.artifact);
+    }
+    diagnostic
+        .with_source_location(&origin.source_path)
+        .with_plugin(plugin)
 }
 
 fn unique_source(member: &Member) -> Option<&SourceEntry> {

@@ -87,29 +87,32 @@ pub(crate) struct CompanionFile {
     pub target: PathBuf,
 }
 
+#[derive(Default)]
+pub(crate) struct CompanionFiles {
+    pub files: Vec<CompanionFile>,
+    pub marker_dirs: Vec<PathBuf>,
+}
+
 pub(crate) fn companion_files(
     root: &Path,
     owner_root: &Path,
-) -> Result<(PathBuf, Vec<CompanionFile>), WeftError> {
-    let read_error = |path: &Path, source| WeftError::Read {
-        path: path.to_path_buf(),
-        source,
-    };
-    let canonical_root =
-        std::fs::canonicalize(normalize_root(root)).map_err(|err| read_error(root, err))?;
+) -> Result<(PathBuf, CompanionFiles), WeftError> {
+    let canonical_root = std::fs::canonicalize(normalize_root(root))
+        .map_err(|err| companion_read_error(root, err))?;
     let canonical_owner =
-        std::fs::canonicalize(owner_root).map_err(|err| read_error(owner_root, err))?;
-    let mut files = Vec::new();
+        std::fs::canonicalize(owner_root).map_err(|err| companion_read_error(owner_root, err))?;
+    let mut inventory = CompanionFiles::default();
     if !visible_companion(&canonical_root, owner_root, &canonical_owner)? {
-        return Ok((canonical_root, files));
+        return Ok((canonical_root, inventory));
     }
     let mut dirs = vec![(owner_root.to_path_buf(), canonical_owner, Vec::new())];
     while let Some((dir, canonical_dir, mut ancestors)) = dirs.pop() {
-        let entries = std::fs::read_dir(&canonical_dir).map_err(|err| read_error(&dir, err))?;
+        let entries =
+            std::fs::read_dir(&canonical_dir).map_err(|err| companion_read_error(&dir, err))?;
         ancestors.push(canonical_dir);
         let mut entries = entries
             .collect::<Result<Vec<_>, _>>()
-            .map_err(|err| read_error(&dir, err))?;
+            .map_err(|err| companion_read_error(&dir, err))?;
         entries.sort_by_key(std::fs::DirEntry::file_name);
         for entry in entries {
             let name = entry.file_name();
@@ -117,23 +120,27 @@ pub(crate) fn companion_files(
                 continue;
             }
             let path = dir.join(&name);
-            let target =
-                std::fs::canonicalize(entry.path()).map_err(|err| read_error(&path, err))?;
+            let target = std::fs::canonicalize(entry.path())
+                .map_err(|err| companion_read_error(&path, err))?;
             if !visible_companion(&canonical_root, &path, &target)? {
                 continue;
             }
-            let metadata = std::fs::metadata(&target).map_err(|err| read_error(&path, err))?;
+            let metadata =
+                std::fs::metadata(&target).map_err(|err| companion_read_error(&path, err))?;
             if metadata.is_dir() {
                 if ancestors.contains(&target) {
-                    return Err(read_error(
+                    return Err(companion_read_error(
                         &path,
                         std::io::Error::new(ErrorKind::InvalidData, "companion directory cycle"),
                     ));
                 }
+                if has_variant_marker(&name) {
+                    inventory.marker_dirs.push(path.clone());
+                }
                 dirs.push((path, target, ancestors.clone()));
             } else if metadata.is_file() {
                 if name == "SKILL.md" {
-                    return Err(read_error(
+                    return Err(companion_read_error(
                         &path,
                         std::io::Error::new(
                             ErrorKind::InvalidData,
@@ -141,24 +148,37 @@ pub(crate) fn companion_files(
                         ),
                     ));
                 }
-                files.push(CompanionFile {
+                inventory.files.push(CompanionFile {
                     authored: path,
                     target,
                 });
             }
         }
     }
-    Ok((canonical_root, files))
+    Ok((canonical_root, inventory))
+}
+
+fn companion_read_error(path: &Path, source: std::io::Error) -> WeftError {
+    WeftError::Read {
+        path: path.to_path_buf(),
+        source,
+    }
 }
 
 fn visible_companion(root: &Path, authored: &Path, target: &Path) -> Result<bool, WeftError> {
     target
         .strip_prefix(root)
         .map(|relative| !relative.iter().any(hidden))
-        .map_err(|_| WeftError::Read {
-            path: authored.to_path_buf(),
-            source: std::io::Error::new(ErrorKind::InvalidData, "resolves outside the unit"),
+        .map_err(|_| {
+            companion_read_error(
+                authored,
+                std::io::Error::new(ErrorKind::InvalidData, "resolves outside the unit"),
+            )
         })
+}
+
+pub(crate) fn has_variant_marker(name: &std::ffi::OsStr) -> bool {
+    name.as_encoded_bytes().windows(2).any(|pair| pair == b"##")
 }
 
 fn hidden(name: &std::ffi::OsStr) -> bool {

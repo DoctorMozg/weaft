@@ -272,26 +272,12 @@ pub(super) struct Member {
 
 pub(super) enum MemberKind {
     Artifact,
-    Companion { plugin: Option<String> },
+    Companion { plugin: Option<String>, icon: bool },
     // Keep legacy inputs streaming for ZIPs and source-less in the sidecar.
     LegacyAsset(PathBuf),
 }
 
 impl Member {
-    pub(super) fn companion(
-        contents: Vec<u8>,
-        source: SourceEntry,
-        mode: u32,
-        plugin: Option<String>,
-    ) -> Self {
-        Self {
-            contents,
-            sources: vec![source],
-            mode,
-            kind: MemberKind::Companion { plugin },
-        }
-    }
-
     pub(super) fn asset(source: PathBuf, mode: u32) -> Self {
         Self {
             contents: Vec::new(),

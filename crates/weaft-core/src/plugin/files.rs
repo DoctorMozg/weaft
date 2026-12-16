@@ -3,8 +3,8 @@
 use crate::companions::{VariantInventory, markdown};
 use crate::compile::relative_display;
 use crate::diag::{Diagnostic, WeftError};
+use crate::fs::walk_companions;
 use std::path::{Path, PathBuf};
-use walkdir::WalkDir;
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::WLP021;
 
@@ -67,12 +67,11 @@ pub(super) fn discover(
         if name.starts_with('.') {
             continue;
         }
-        if FOLDERS.contains(&name.as_ref()) {
-            contained(&canonical, &path).map_err(&error)?;
-            if path.is_dir() {
-                discover_folder(&canonical, root, &path, &mut files.files).map_err(&error)?;
-                continue;
-            }
+        if FOLDERS.contains(&name.as_ref())
+            && contained(&canonical, &path).map_err(&error)?.is_dir()
+        {
+            discover_folder(&canonical, root, &path, &mut files.files).map_err(&error)?;
+            continue;
         }
         if name == "README.md" && contained(&canonical, &path).map_err(&error)?.is_file() {
             files.readme = Some(PathBuf::from(name.as_ref()));
@@ -134,35 +133,27 @@ fn discover_folder(
     folder: &Path,
     files: &mut VariantInventory<PathBuf>,
 ) -> Result<(), String> {
-    let walk = WalkDir::new(folder)
-        .follow_links(true)
-        .sort_by_file_name()
-        .into_iter()
-        .filter_entry(|entry| !entry.file_name().as_encoded_bytes().starts_with(b"."));
-    for entry in walk {
-        let entry = entry.map_err(|error| error.to_string())?;
-        let path = entry.path();
-        let target = contained(canonical_root, path)?;
-        if target
-            .strip_prefix(canonical_root)
-            .expect("contained target")
-            .iter()
-            .any(|part| part.as_encoded_bytes().starts_with(b"."))
-        {
-            continue;
-        }
-
-        let relative = path.strip_prefix(plugin_root).expect("plugin-root file");
-        if entry.file_type().is_dir() {
-            files.check_directory(relative);
-        } else if entry.file_type().is_file() {
-            files.insert(
-                relative,
-                relative.to_path_buf(),
-                renders_markdown(relative),
-                |_| None,
-            );
-        }
+    let walked = walk_companions(canonical_root, folder, false).map_err(|error| match error {
+        WeftError::Read { path, source } => format!("cannot read {}: {source}", path.display()),
+        error => error.to_string(),
+    })?;
+    for path in walked.marker_dirs {
+        files.check_directory(
+            path.strip_prefix(plugin_root)
+                .expect("plugin-root directory"),
+        );
+    }
+    for file in walked.files {
+        let relative = file
+            .authored
+            .strip_prefix(plugin_root)
+            .expect("plugin-root file");
+        files.insert(
+            relative,
+            relative.to_path_buf(),
+            renders_markdown(relative),
+            |_| None,
+        );
     }
     Ok(())
 }

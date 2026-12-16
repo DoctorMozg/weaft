@@ -1,6 +1,8 @@
 //! `weaft preview` — render artifacts for one target and print to stdout (no files).
 
-use super::build::{Member, filesystem_member_path, select_targets, validate_flat_params};
+use super::build::{
+    Member, MemberKind, filesystem_member_path, select_targets, validate_flat_params,
+};
 use super::package::{has_plugin_error, logical_duplicates};
 use super::pipeline::{CompileInput, compile_target, finish_target, parse_overrides};
 use super::plugin_filter::{PluginArgs, PluginFilter};
@@ -98,9 +100,13 @@ fn print_sections(
         match section {
             Section::Emitted(member) => {
                 let bytes = member.bytes()?;
-                match std::str::from_utf8(&bytes) {
-                    Ok(text) if !text.contains('\0') => println!("# === {path} ===\n{text}\n"),
-                    _ => println!("# === {path} (binary: {} bytes) ===", bytes.len()),
+                if matches!(member.kind, MemberKind::Companion { icon: true, .. }) {
+                    println!("# === {path} ({} bytes) ===", bytes.len());
+                } else {
+                    match std::str::from_utf8(&bytes) {
+                        Ok(text) if !text.contains('\0') => println!("# === {path} ===\n{text}\n"),
+                        _ => println!("# === {path} (binary: {} bytes) ===", bytes.len()),
+                    }
                 }
             },
             Section::Omitted(when) => println!("# === {path} (omitted: when {when} is false) ==="),

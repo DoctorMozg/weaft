@@ -162,7 +162,7 @@ impl TargetEvidence {
                     .map(|source| source.source_path.as_str());
                 finding.explain_related(related_source);
                 let source = member.and_then(unique_source);
-                if let (Some(MemberKind::Companion { plugin }), Some(origin)) =
+                if let (Some(MemberKind::Companion { plugin, .. }), Some(origin)) =
                     (member.map(|member| &member.kind), source)
                 {
                     return Some(companion_diagnostic(finding, origin, plugin.as_deref()));

@@ -2,7 +2,8 @@
 
 use super::archive::file_mode;
 use super::build::{
-    Member, check_hard_bytes, filesystem_member_path, merge_and_check, normalize_separators,
+    Member, MemberKind, check_hard_bytes, filesystem_member_path, merge_and_check,
+    normalize_separators,
 };
 use super::gate::GateEntry;
 use super::plugin_filter::PluginFilter;
@@ -78,6 +79,7 @@ pub(super) struct Companion {
     pub bytes: Option<Vec<u8>>,
     pub mode: u32,
     pub budget: Option<Budget>,
+    pub icon: bool,
 }
 
 /// One target's compile result: the emitted specs, planned asset copies, package metadata inputs,
@@ -267,7 +269,7 @@ fn compile_unit(
         .transpose()?;
     let mut params: Option<ParamValues> = None;
     let mut reserves_package = false;
-    if let Some(plugin) = unit.plugin.filter(|_| included && host_enabled) {
+    if let Some(plugin) = unit.plugin.filter(|_| included) {
         acc.report_variant_errors(&plugin.root_files.files, &plugin.dir, unit, host.id);
     }
     for artifact in unit.artifacts() {
@@ -279,14 +281,20 @@ fn compile_unit(
             acc.record_artifact(unit, artifact, &resolved, (host, &mut unit_assets))?;
         }
         if !supported || !should_render(&resolved, included, plugin.is_some()) {
-            if included && plugin.is_some() {
+            if included {
                 acc.prepare_companions(unit, artifact, &resolved, CompanionPreparation::Validate)?;
-            } else if supported && !included && resolved.writes_file() {
+            } else if supported && resolved.writes_file() {
                 acc.reserve_artifact(unit, artifact, &resolved)?;
             }
             continue;
         }
         if !acc.accept_artifact(target, artifact, resolved.plugin)? {
+            continue;
+        }
+        // Give a reached include's render error precedence over a companion walk error.
+        let prepared =
+            acc.prepare_companions(unit, artifact, &resolved, CompanionPreparation::Render);
+        if matches!(&prepared, Ok(Some(p)) if !p.variants.errors.is_empty()) {
             continue;
         }
         let resolved_params = match &params {
@@ -295,20 +303,13 @@ fn compile_unit(
         };
         let ctx = RenderCtx::for_unit(unit, host, resolved_params);
         let plan = acc.render_artifact(artifact, &resolved, &ctx, target)?;
-        if let Some(prepared) =
-            acc.prepare_companions(unit, artifact, &resolved, CompanionPreparation::Render)?
-        {
+        if let Some(prepared) = prepared? {
             acc.plan_companions(artifact, &resolved, plan, prepared)?;
         }
     }
-    let surviving = if included {
-        plugin.is_some_and(|name| {
-            acc.package_paths.contains_key(name) || acc.inline.contains_key(name)
-        })
-    } else {
-        reserves_package
-    };
-    if surviving {
+    let has_package = plugin
+        .is_some_and(|name| acc.package_paths.contains_key(name) || acc.inline.contains_key(name));
+    if (included && has_package) || (!included && reserves_package) {
         let ctx = params
             .as_ref()
             .map(|params| RenderCtx::for_unit(unit, host, params));
@@ -696,6 +697,10 @@ impl TargetAcc {
             bytes,
             mode: file_mode(logical),
             budget: None,
+            icon: unit
+                .plugin
+                .and_then(|plugin| plugin.root_files.icon.as_ref())
+                .is_some_and(|icon| icon.source == authored),
         });
         Ok(())
     }
@@ -764,6 +769,7 @@ impl TargetAcc {
             bytes,
             mode: file_mode(logical),
             budget: resolved.cell.budget,
+            icon: false,
         });
         Ok(())
     }
@@ -954,7 +960,15 @@ pub(super) fn finish_target(
             }
             members.insert(
                 companion.path,
-                Member::companion(bytes, companion.source, companion.mode, companion.plugin),
+                Member {
+                    contents: bytes,
+                    sources: vec![companion.source],
+                    mode: companion.mode,
+                    kind: MemberKind::Companion {
+                        plugin: companion.plugin,
+                        icon: companion.icon,
+                    },
+                },
             );
         }
     }

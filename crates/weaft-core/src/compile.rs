@@ -12,7 +12,7 @@
 //!
 //! `UndefinedBehavior::Strict` is set — a `{{ host.* }}` typo is a hard error by design.
 
-use crate::companions::{CompanionCandidate, CompanionContent, CompanionFinding};
+use crate::companions::{CompanionCandidate, CompanionFinding};
 use crate::diag::WeftError;
 use crate::fs::{has_variant_marker, normalize_root};
 use crate::ir::{Agent, Artifact, ProjectInfo, Skill, SkillMeta, Unit};
@@ -107,40 +107,95 @@ pub(crate) fn check_fragment_root(project_root: &Path, contained: bool) -> std::
     Ok(())
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum TemplateScope {
-    Artifact,
-    DirectorySkill,
-    PluginFile,
+// Classify relative to the unit owning the path, independently of loader containment.
+pub(crate) struct VariantClasses {
+    root: PathBuf,
+    plugins: Option<PathBuf>,
+}
+
+impl VariantClasses {
+    pub(crate) fn new(root: &Path, project: &ProjectInfo) -> Self {
+        let plugins = project.plugins_dir.as_ref().and_then(|dir| dir.as_str());
+        Self {
+            root: root.to_path_buf(),
+            plugins: plugins.map(|dir| root.join(dir)),
+        }
+    }
+
+    pub(crate) fn canonical(&self) -> std::io::Result<Self> {
+        Ok(Self {
+            root: normalize_root(&self.root).canonicalize()?,
+            plugins: self
+                .plugins
+                .as_deref()
+                .map(Path::canonicalize)
+                .transpose()?,
+        })
+    }
+
+    pub(crate) fn contains(&self, path: &Path) -> bool {
+        if let Some(relative) = self
+            .plugins
+            .as_ref()
+            .and_then(|root| path.strip_prefix(root).ok())
+        {
+            let mut parts = relative.components();
+            parts.next();
+            return variant_template(parts.as_path(), true);
+        }
+        path.strip_prefix(&self.root)
+            .is_ok_and(|relative| variant_template(relative, false))
+    }
+}
+
+fn variant_template(path: &Path, plugin: bool) -> bool {
+    let skill_companion = path.strip_prefix("skills").is_ok_and(|relative| {
+        relative.components().count() >= 3 && relative.file_name() != Some(OsStr::new("SKILL.md"))
+    });
+    (skill_companion || (plugin && variant_folder(path))) && path.iter().any(has_variant_marker)
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{}", weaft_hosts::rules::WLP019.code())]
+struct RawVariantInclude;
+
+pub fn is_raw_variant_include(error: &WeftError) -> bool {
+    let mut cause: &(dyn std::error::Error + 'static) = error;
+    while let Some(source) = cause.source() {
+        if source.is::<RawVariantInclude>() {
+            return true;
+        }
+        cause = source;
+    }
+    false
+}
+
+fn raw_variant_error(name: &str, target: &Path) -> Error {
+    Error::new(
+        ErrorKind::InvalidOperation,
+        format!(
+            "use a separate include path for raw variant templates: `{name}` resolves to `{}`",
+            target.display()
+        ),
+    )
+    .with_source(RawVariantInclude)
 }
 
 fn template_loader(
     loader_root: &Path,
-    containment_root: &Path,
-    enforce_containment: bool,
-    scope: TemplateScope,
+    containment_root: Option<(PathBuf, bool)>,
+    authored: VariantClasses,
 ) -> impl Fn(&str) -> Result<Option<String>, Error> + Send + Sync + 'static {
     let flat = path_loader(loader_root);
-    let loader_root_buf = loader_root.to_path_buf();
-    let containment_root = normalize_root(containment_root).to_path_buf();
+    let loader_root = loader_root.to_path_buf();
     move |name| {
-        if !enforce_containment && scope == TemplateScope::Artifact {
-            return flat(name);
-        }
-        let Some(candidate) = safe_join(&loader_root_buf, name) else {
+        let Some(candidate) = safe_join(&loader_root, name) else {
             return Ok(None);
         };
-        let canonical_candidate = match std::fs::canonicalize(&candidate) {
+        let target = match candidate.canonicalize() {
             Ok(path) => path,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                if std::fs::symlink_metadata(&candidate).is_ok() {
-                    return Err(Error::new(
-                        ErrorKind::InvalidOperation,
-                        format!(
-                            "template `{name}` is a symlink that cannot be resolved inside the project"
-                        ),
-                    ));
-                }
+            Err(_) if containment_root.is_none() => return flat(name),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound && !candidate.is_symlink() => {
                 return Ok(None);
             },
             Err(err) => {
@@ -151,91 +206,41 @@ fn template_loader(
                 .with_source(err));
             },
         };
-        let canonical_root = std::fs::canonicalize(&containment_root).map_err(|err| {
+        let canonical = authored.canonical().map_err(|err| {
             Error::new(
                 ErrorKind::InvalidOperation,
-                format!(
-                    "project root `{}` cannot be resolved",
-                    containment_root.display()
-                ),
+                "could not resolve template project",
             )
             .with_source(err)
         })?;
-        check_template_target(
-            name,
-            (&candidate, &canonical_candidate),
-            (&loader_root_buf, &canonical_root),
-            scope,
-        )?;
-        read_contained_template(&canonical_candidate)
-    }
-}
-
-fn check_template_target(
-    name: &str,
-    (candidate, canonical_candidate): (&Path, &Path),
-    (loader_root, canonical_root): (&Path, &Path),
-    scope: TemplateScope,
-) -> Result<(), Error> {
-    if !canonical_candidate.starts_with(canonical_root) {
-        return Err(Error::new(
-            ErrorKind::InvalidOperation,
-            if scope == TemplateScope::PluginFile {
-                format!(
-                    "template `{name}` resolves outside the plugin to `{}`",
-                    relative_display(
-                        canonical_root.parent().unwrap_or(canonical_root),
-                        canonical_candidate
-                    )
-                )
+        if let Some((root, plugin_file)) = &containment_root {
+            let root = if root == &authored.root {
+                canonical.root.clone()
             } else {
-                format!("resolves outside the project: `{name}`")
-            },
-        ));
+                normalize_root(root).canonicalize().map_err(|err| {
+                    Error::new(
+                        ErrorKind::InvalidOperation,
+                        "could not resolve template unit",
+                    )
+                    .with_source(err)
+                })?
+            };
+            if !target.starts_with(&root) {
+                let message = if *plugin_file {
+                    let target = relative_display(root.parent().unwrap_or(&root), &target);
+                    format!("template `{name}` resolves outside the plugin to `{target}`")
+                } else {
+                    format!("resolves outside the project: `{name}`")
+                };
+                return Err(Error::new(ErrorKind::InvalidOperation, message));
+            }
+        }
+        if authored.contains(&candidate) || canonical.contains(&target) {
+            let relative = target.strip_prefix(&canonical.root).unwrap_or(&target);
+            return Err(raw_variant_error(name, relative));
+        }
+        read_contained_template(&target)
     }
-    let canonical_relative = canonical_candidate
-        .strip_prefix(canonical_root)
-        .expect("contained template target");
-    let authored_relative = candidate
-        .strip_prefix(loader_root)
-        .expect("joined template path");
-    let variant = match scope {
-        TemplateScope::Artifact => false,
-        TemplateScope::PluginFile => {
-            plugin_variant_template(authored_relative)
-                || plugin_variant_template(canonical_relative)
-        },
-        TemplateScope::DirectorySkill => {
-            marked_template(authored_relative)
-                || plugin_variant_template(canonical_relative)
-                || std::fs::canonicalize(loader_root).is_ok_and(|root| {
-                    canonical_candidate
-                        .strip_prefix(root)
-                        .is_ok_and(marked_template)
-                })
-        },
-    };
-    if variant {
-        return Err(Error::new(
-            ErrorKind::InvalidOperation,
-            format!(
-                "use a separate include path for raw variant templates: `{name}` resolves to `{}`",
-                canonical_relative.display()
-            ),
-        ));
-    }
-    Ok(())
-}
-
-fn plugin_variant_template(path: &Path) -> bool {
-    let skill_companion = path.strip_prefix("skills").is_ok_and(|relative| {
-        relative.components().count() >= 3 && relative.file_name() != Some(OsStr::new("SKILL.md"))
-    });
-    (variant_folder(path) || skill_companion) && marked_template(path)
-}
-
-fn marked_template(path: &Path) -> bool {
-    path.iter().any(has_variant_marker)
 }
 
 fn read_contained_template(candidate: &Path) -> Result<Option<String>, Error> {
@@ -261,20 +266,45 @@ fn prepare_template(source: Cow<'_, str>) -> Cow<'_, str> {
     }
 }
 
-fn register_fragment_file(
+enum DeferredFragment {
+    Guarded(String),
+    Variant(PathBuf),
+}
+
+fn register_fragments(
     env: &mut Environment<'static>,
-    name: &str,
-    file_path: &Path,
+    authored: &VariantClasses,
     host: &'static str,
-) -> Result<Option<String>, WeftError> {
-    let body = crate::parse::read(file_path)?;
-    if declares_when(&body) {
-        // Let a reached include diagnose the header even if the annotated body would not parse.
-        return Ok(Some(body));
+) -> Result<BTreeMap<String, DeferredFragment>, WeftError> {
+    let files = fragment_files(&authored.root)?;
+    let mut deferred = BTreeMap::new();
+    if files.is_empty() {
+        return Ok(deferred);
     }
-    env.add_template_owned(name.to_owned(), prepare_template(body.into()).into_owned())
-        .map_err(|source| render_error(host, name, source))?;
-    Ok(None)
+    let canonical = authored.canonical().map_err(|source| WeftError::Read {
+        path: authored.root.clone(),
+        source,
+    })?;
+    for (name, path) in files {
+        let target = path.canonicalize().map_err(|source| WeftError::Read {
+            path: path.clone(),
+            source,
+        })?;
+        if authored.contains(&path) || canonical.contains(&target) {
+            let relative = target.strip_prefix(&canonical.root).unwrap_or(&target);
+            deferred.insert(name, DeferredFragment::Variant(relative.to_path_buf()));
+            continue;
+        }
+        let body = crate::parse::read(&path)?;
+        if declares_when(&body) {
+            // Diagnose a reached annotation even when the annotated body does not parse.
+            deferred.insert(name, DeferredFragment::Guarded(body));
+        } else {
+            env.add_template_owned(name.clone(), prepare_template(body.into()).into_owned())
+                .map_err(|source| render_error(host, &name, source))?;
+        }
+    }
+    Ok(deferred)
 }
 
 pub(crate) fn fragment_files(project_root: &Path) -> Result<Vec<(String, PathBuf)>, WeftError> {
@@ -346,8 +376,8 @@ fn check_include(
 /// table is pre-seeded from `project_root/fragments/`.
 ///
 /// `loader_root` serves `{% include "phases/..." %}` (relative to a directory skill, or the
-/// project root for flat sources). Every file under `project_root/fragments/` is registered as a
-/// named template keyed by its project-root-relative, forward-slash path, so
+/// project root for flat sources). Eligible files under `project_root/fragments/` are keyed by
+/// their project-root-relative, forward-slash paths, so
 /// `{% include "fragments/..." %}` resolves via the table for both flat and directory skills —
 /// named templates resolve before the loader is consulted. A missing `fragments/` directory is not
 /// an error; a read failure on a file that exists is (ADR-0007 §4).
@@ -373,33 +403,27 @@ fn render_environment(
         let error = Error::new(ErrorKind::InvalidOperation, source.to_string()).with_source(source);
         render_error(host, "fragments", error)
     })?;
-    let mut deferred = BTreeMap::new();
-    for (name, path) in fragment_files(project_root)? {
-        if let Some(body) = register_fragment_file(&mut env, &name, &path, host)? {
-            deferred.insert(name, body);
-        }
-    }
-    let scope = if plugin_file {
-        TemplateScope::PluginFile
-    } else if loader_root != ctx.source_dir {
-        TemplateScope::DirectorySkill
+    let authored = VariantClasses::new(project_root, ctx.project);
+    let deferred = register_fragments(&mut env, &authored, host)?;
+    let containment_root = if plugin_file || loader_root != ctx.source_dir {
+        Some((ctx.source_dir.to_path_buf(), plugin_file))
     } else {
-        TemplateScope::Artifact
+        enforce_containment.then(|| (project_root.to_path_buf(), false))
     };
-    let containment_root = match scope {
-        TemplateScope::Artifact => project_root,
-        TemplateScope::DirectorySkill | TemplateScope::PluginFile => ctx.source_dir,
-    };
-    let loader = template_loader(loader_root, containment_root, enforce_containment, scope);
+    let loader = template_loader(loader_root, containment_root, authored);
     let annotations = Arc::new(Mutex::new(BTreeSet::new()));
     let loader_annotations = Arc::clone(&annotations);
     env.set_loader(move |name| {
-        if let Some(body) = deferred.get(name) {
-            loader_annotations
-                .lock()
-                .expect("annotation index poisoned")
-                .insert(name.to_owned());
-            return Ok(Some(prepare_template(body.as_str().into()).into_owned()));
+        match deferred.get(name) {
+            Some(DeferredFragment::Variant(target)) => return Err(raw_variant_error(name, target)),
+            Some(DeferredFragment::Guarded(body)) => {
+                loader_annotations
+                    .lock()
+                    .expect("annotation index poisoned")
+                    .insert(name.to_owned());
+                return Ok(Some(prepare_template(body.as_str().into()).into_owned()));
+            },
+            None => {},
         }
         loader(name).map(|source| {
             source.map(|body| {
@@ -685,7 +709,8 @@ pub fn render_companion(
     candidate: &CompanionCandidate,
     ctx: &RenderCtx<'_>,
 ) -> Result<CompanionRender, WeftError> {
-    let label = format!("{}/{}", owner.frontmatter.name, candidate.relative_path);
+    let relative = relative_display(Path::new(""), &candidate.relative_path);
+    let label = format!("{}/{relative}", owner.frontmatter.name);
     let skills_dir = ctx.source_dir.join(ArtifactKind::Skill.as_str());
     if owner.source_path.strip_prefix(ctx.project_root).ok()
         != Some(candidate.owner_source_path.as_path())
@@ -700,19 +725,17 @@ pub fn render_companion(
         let error = Error::new(ErrorKind::InvalidOperation, message);
         return Err(render_error(ctx.host.id, &label, error));
     }
-    let bytes = match &candidate.content {
-        CompanionContent::Raw(bytes) => {
-            return Ok(CompanionRender::Emitted {
-                bytes: bytes.clone(),
-                findings: Vec::new(),
-            });
-        },
-        CompanionContent::Markdown(bytes) => bytes,
-    };
+    let bytes = candidate.read_bytes(ctx.project_root)?;
+    if !candidate.is_markdown() {
+        return Ok(CompanionRender::Emitted {
+            bytes,
+            findings: Vec::new(),
+        });
+    }
     let skill = owner.frontmatter.to_skill_meta();
     render_file_markdown(
         (&candidate.source_path, &label),
-        bytes,
+        &bytes,
         ctx,
         FileTemplate::Skill {
             owner,
@@ -1424,9 +1447,10 @@ mod tests {
             let owner = unit.skills().next().unwrap();
             let discovery = discover(owner, unit).unwrap();
             let candidate = discovery
-                .candidates
-                .iter()
-                .find(|file| file.relative_path == "reference.md")
+                .variants
+                .select(CODEX.id)
+                .find(|(path, _)| *path == std::path::Path::new("reference.md"))
+                .and_then(|(_, file)| file)
                 .unwrap();
             let params = ParamValues::new();
             let context = RenderCtx::for_unit(unit, &CODEX, &params);

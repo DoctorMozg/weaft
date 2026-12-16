@@ -1,7 +1,7 @@
 //! Heuristic lint over the raw template source: parameters that are declared but never
 //! referenced. A warning.
 
-use crate::companions::{self, CompanionContent};
+use crate::companions;
 use crate::compile::companion_header;
 use crate::diag::Diagnostic;
 use crate::ir::{Project, Unit};
@@ -55,27 +55,28 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
 fn add_companion_sources(unit: Unit<'_>, bodies: &mut String) {
     let scope = Scope::for_unit(unit);
     for skill in unit.skills() {
-        let eligible = artifact_hosts(unit, &skill.frontmatter.targets)
+        let Some(host) = artifact_hosts(unit, &skill.frontmatter.targets)
             .into_iter()
-            .any(|host| {
+            .find(|host| {
                 let resolved = resolve(skill, host, scope);
                 host.supports_assets
                     && resolved.writes_file()
                     && !resolved.layout.merge
                     && resolved.layout.path_template.ends_with("/{name}/SKILL.md")
-            });
-        if !eligible {
+            })
+        else {
             continue;
-        }
+        };
         // The compile pass reports discovery and header errors with the owning host.
         let Ok(discovered) = companions::discover(skill, unit) else {
             continue;
         };
-        for candidate in discovered.candidates {
-            let CompanionContent::Markdown(bytes) = candidate.content else {
-                continue;
-            };
-            add_markdown(&candidate.source_path, &bytes, bodies);
+        for (_, candidate) in discovered.variants.select(host.id) {
+            if let Some(candidate) = candidate.filter(|candidate| candidate.is_markdown()) {
+                if let Ok(bytes) = candidate.read_bytes(&unit.project.root) {
+                    add_markdown(&candidate.source_path, &bytes, bodies);
+                }
+            }
         }
     }
 }

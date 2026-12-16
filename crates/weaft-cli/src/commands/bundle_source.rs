@@ -9,9 +9,9 @@ use std::io::ErrorKind;
 use std::path::{self, Path, PathBuf};
 use std::process::ExitCode;
 use walkdir::WalkDir;
-use weaft_core::companions::{directory_root, variant_path};
+use weaft_core::companions::{SourceDiscovery, directory_root};
+use weaft_core::diag::Diagnostic;
 use weaft_core::ir::Project;
-use weaft_core::plugin::files::variant_folder;
 
 const MANIFEST: &str = "weaft.yaml";
 
@@ -36,18 +36,31 @@ pub fn run(args: &Args) -> Result<ExitCode> {
     )?;
 
     let project = super::load(&source.join(MANIFEST))?;
-    if super::report(&project.warnings).has_errors() {
+    let sources = SourceDiscovery::new(&project);
+    if super::report(&source_diagnostics(&project, &sources)?).has_errors() {
         return Ok(ExitCode::FAILURE);
     }
 
-    let modes = SourceModes::new(&project);
+    let assets: Vec<_> = project
+        .units()
+        .iter()
+        .map(|unit| unit.source_dir().join("assets"))
+        .collect();
     let entries: Vec<_> = inventory
         .members
         .into_iter()
         .map(|(name, kind)| match kind {
             EntryKind::File => {
                 let input = source.join(&name);
-                let mode = modes.file_mode(&input);
+                let mode = sources.logical_path(&input).map_or_else(
+                    || {
+                        assets
+                            .iter()
+                            .find_map(|root| input.strip_prefix(root).ok())
+                            .map_or(0o644, file_mode)
+                    },
+                    |logical| file_mode(&logical),
+                );
                 ArchiveEntry::file(name, input).with_mode(mode)
             },
             EntryKind::Directory => ArchiveEntry::directory(name),
@@ -58,53 +71,20 @@ pub fn run(args: &Args) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-struct SourceModes {
-    plugins: Vec<PathBuf>,
-    assets: Vec<PathBuf>,
-    skills: Vec<PathBuf>,
-}
-
-impl SourceModes {
-    fn new(project: &Project) -> Self {
-        let mut modes = Self {
-            plugins: Vec::new(),
-            assets: Vec::new(),
-            skills: Vec::new(),
-        };
-        for unit in project.units() {
-            if unit.plugin.is_some() {
-                modes.plugins.push(unit.source_dir().to_path_buf());
+fn source_diagnostics(project: &Project, sources: &SourceDiscovery) -> Result<Vec<Diagnostic>> {
+    let mut diagnostics = project.warnings.clone();
+    for unit in project.units() {
+        if let Some(plugin) = unit.plugin {
+            diagnostics.extend(plugin.root_files.files.diagnostics(unit, &plugin.dir, None));
+        }
+        for owner in unit.skills() {
+            if let Some(root) = directory_root(unit, owner) {
+                let discovered = sources.companions(owner, unit, false)?;
+                diagnostics.extend(discovered.variants.diagnostics(unit, root, None));
             }
-            modes.assets.push(unit.source_dir().join("assets"));
-            modes.skills.extend(
-                unit.skills()
-                    .filter_map(|skill| directory_root(unit, skill))
-                    .map(Path::to_path_buf),
-            );
         }
-        modes
     }
-
-    fn file_mode(&self, authored: &Path) -> u32 {
-        let variant_relative = self
-            .skills
-            .iter()
-            .find_map(|root| authored.strip_prefix(root).ok())
-            .or_else(|| {
-                self.plugins
-                    .iter()
-                    .find_map(|root| authored.strip_prefix(root).ok())
-                    .filter(|path| variant_folder(path))
-            });
-        if let Some(relative) = variant_relative {
-            let canonical = variant_path(relative).ok().flatten();
-            return file_mode(canonical.as_ref().map_or(relative, |(path, _)| path));
-        }
-        self.assets
-            .iter()
-            .find_map(|root| authored.strip_prefix(root).ok())
-            .map_or(0o644, file_mode)
-    }
+    Ok(diagnostics)
 }
 
 fn canonical_source(path: &Path) -> Result<PathBuf> {

@@ -1,12 +1,12 @@
 //! Discover the file inventory of a directory skill before any host-specific rendering.
 
 use crate::compile::{
-    ASK_NAME, VariantClasses, check_fragment_root, companion_header, declares_when, fragment_files,
+    ASK_NAME, check_fragment_root, companion_header, declares_when, fragment_files,
     relative_display, safe_join,
 };
-use crate::diag::WeftError;
-use crate::fs::{companion_files, has_variant_marker, read_bytes};
-use crate::ir::{Artifact, Unit};
+use crate::diag::{Diagnostic, WeftError};
+use crate::fs::{CompanionFile, CompanionFiles, companion_files, has_variant_marker};
+use crate::ir::{Artifact, Project, Unit};
 use crate::parse::leading_frontmatter;
 use crate::parse::template_tags::{Blocks, literal_name, split_tag};
 use minijinja::Environment;
@@ -15,6 +15,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 #[derive(Debug, Default)]
 pub struct CompanionDiscovery {
@@ -30,7 +31,7 @@ pub struct CompanionCandidate {
     pub source_path: PathBuf,
     /// Project-relative path to the owning `SKILL.md`.
     pub owner_source_path: PathBuf,
-    target: PathBuf,
+    pub(crate) file: CompanionFile,
 }
 
 impl CompanionCandidate {
@@ -38,18 +39,8 @@ impl CompanionCandidate {
         markdown(&self.relative_path)
     }
 
-    pub(crate) fn target(&self) -> &Path {
-        &self.target
-    }
-
-    pub fn read_bytes(&self, project_root: &Path) -> Result<Vec<u8>, WeftError> {
-        read_bytes(&self.target).map_err(|error| match error {
-            WeftError::Read { source, .. } => WeftError::Read {
-                path: project_root.join(&self.source_path),
-                source,
-            },
-            error => error,
-        })
+    pub fn read_bytes(&self) -> Result<Vec<u8>, WeftError> {
+        self.file.read_bytes()
     }
 }
 
@@ -65,43 +56,145 @@ pub fn directory_root<'a>(unit: Unit<'a>, owner: &'a Artifact) -> Option<&'a Pat
     unit.directory_skill_root(owner)
 }
 
-/// Walk the owning directory and withhold literal include targets on every host.
-pub fn discover(owner: &Artifact, unit: Unit<'_>) -> Result<CompanionDiscovery, WeftError> {
-    discover_paths(owner, unit, true)
+#[derive(Debug)]
+struct VariantMember {
+    relative: PathBuf,
+    target: PathBuf,
+    marked: bool,
 }
 
-/// Reserve excluded destinations using names and the static include graph.
-pub fn reserve(owner: &Artifact, unit: Unit<'_>) -> Result<CompanionDiscovery, WeftError> {
-    discover_paths(owner, unit, false)
+/// The checked class-relative paths and canonical identities admitted by one unit.
+#[derive(Debug, Default)]
+struct VariantScope {
+    members: BTreeMap<PathBuf, VariantMember>,
+    marked_targets: BTreeSet<PathBuf>,
+    skills: BTreeMap<PathBuf, Result<(PathBuf, CompanionFiles), WeftError>>,
+}
+
+impl VariantScope {
+    fn admit(&mut self, file: &CompanionFile, class_root: &Path) {
+        let relative = project_relative(class_root, &file.authored);
+        let marked = relative.iter().any(has_variant_marker);
+        if marked {
+            self.marked_targets.insert(file.target.clone());
+        }
+        self.members.insert(
+            file.authored.clone(),
+            VariantMember {
+                relative: relative.to_path_buf(),
+                target: file.target.clone(),
+                marked,
+            },
+        );
+    }
+}
+
+/// A snapshot of accepted source walks, shared across hosts and render environments.
+#[derive(Debug, Clone)]
+pub struct SourceDiscovery(Arc<[VariantScope]>);
+
+impl SourceDiscovery {
+    pub fn new(project: &Project) -> Self {
+        let mut units = Vec::new();
+        for unit in project.units() {
+            let mut scope = VariantScope::default();
+            if let Some(plugin) = unit.plugin {
+                for file in &plugin.root_files.members {
+                    scope.admit(file, unit.source_dir());
+                }
+            }
+            for root in unit
+                .skills()
+                .filter_map(|owner| unit.directory_skill_root(owner))
+            {
+                let walk = companion_files(unit.source_dir(), root);
+                if let Ok((_, walked)) = &walk {
+                    for file in &walked.files {
+                        scope.admit(file, root);
+                    }
+                }
+                scope.skills.insert(root.to_path_buf(), walk);
+            }
+            units.push(scope);
+        }
+        Self(units.into())
+    }
+
+    fn member(&self, authored: &Path) -> Option<&VariantMember> {
+        self.0.iter().find_map(|unit| unit.members.get(authored))
+    }
+
+    pub(crate) fn is_variant(&self, authored: &Path, target: &Path) -> bool {
+        self.0.iter().any(|unit| {
+            unit.marked_targets.contains(target)
+                || unit.members.get(authored).is_some_and(|file| file.marked)
+        })
+    }
+
+    /// The logical path of a valid member, relative to its class.
+    pub fn logical_path(&self, authored: &Path) -> Option<Cow<'_, Path>> {
+        let relative = &self.member(authored)?.relative;
+        Some(match variant_path(relative).ok()? {
+            Some((logical, _)) => Cow::Owned(logical),
+            None => Cow::Borrowed(relative),
+        })
+    }
+
+    /// Discover families and static include-only paths without selecting a host.
+    pub fn companions(
+        &self,
+        owner: &Artifact,
+        unit: Unit<'_>,
+        report_findings: bool,
+    ) -> Result<CompanionDiscovery, WeftError> {
+        let Some(root) = unit.directory_skill_root(owner) else {
+            return Ok(CompanionDiscovery::default());
+        };
+        let walk = self
+            .0
+            .iter()
+            .find_map(|entry| entry.skills.get(root))
+            .expect("directory skill belongs to the discovered project");
+        let (canonical_unit, walked) = match walk {
+            Ok(walk) => walk,
+            Err(WeftError::Read { path, source }) => {
+                return Err(WeftError::Read {
+                    path: path.clone(),
+                    source: Error::new(source.kind(), source.to_string()),
+                });
+            },
+            Err(error) => unreachable!("companion walk returned {error}"),
+        };
+        discover_paths(
+            owner,
+            unit,
+            root,
+            (canonical_unit, walked),
+            (self, report_findings),
+        )
+    }
+}
+
+/// Walk the owning directory and withhold literal include targets on every host.
+pub fn discover(owner: &Artifact, unit: Unit<'_>) -> Result<CompanionDiscovery, WeftError> {
+    SourceDiscovery::new(unit.project).companions(owner, unit, true)
 }
 
 fn discover_paths(
     owner: &Artifact,
     unit: Unit<'_>,
-    report_findings: bool,
+    root: &Path,
+    (canonical_unit, walked): (&Path, &CompanionFiles),
+    (sources, report_findings): (&SourceDiscovery, bool),
 ) -> Result<CompanionDiscovery, WeftError> {
     let mut discovery = CompanionDiscovery::default();
-    let Some(root) = unit.directory_skill_root(owner) else {
-        return Ok(discovery);
-    };
     let project_root = &unit.project.root;
-    let (canonical_unit, walked) = companion_files(unit.source_dir(), root)?;
-    let files: BTreeMap<_, _> = walked
-        .files
-        .into_iter()
-        .map(|file| (file.authored, file.target))
-        .collect();
-    let classes = VariantClasses::new(project_root, Some(unit.project));
-    let canonical_classes = classes.canonical().map_err(|source| WeftError::Read {
-        path: project_root.clone(),
-        source,
-    })?;
     let scan = IncludeScan {
         root,
-        canonical_unit: &canonical_unit,
+        canonical_unit,
         fragments: &checked_fragments(unit)?,
-        files: &files,
-        classes: (&classes, &canonical_classes),
+        files: &walked.files,
+        sources,
     };
     let (withheld, dynamic) = scan.inventory(owner, report_findings);
     if report_findings {
@@ -109,18 +202,19 @@ fn discover_paths(
     }
     let skill_path = project_relative(unit.source_dir(), root);
     let variants = &mut discovery.variants;
-    for path in walked.marker_dirs {
-        variants.check_directory(project_relative(root, &path));
+    for path in &walked.marker_dirs {
+        variants.check_directory(project_relative(root, path));
     }
-    for (path, target) in files {
-        let relative = project_relative(root, &path);
+    for file in &walked.files {
+        let path = &file.authored;
+        let relative = project_relative(root, path);
         // Let the variant grammar diagnose marked paths before checking display encoding.
         if relative.to_str().is_none()
-            && !withheld.contains_key(&path)
+            && !withheld.contains_key(path)
             && variant_path(relative).is_ok()
         {
             return Err(WeftError::Read {
-                path,
+                path: path.clone(),
                 source: Error::new(ErrorKind::InvalidData, "companion path is not UTF-8"),
             });
         }
@@ -128,9 +222,9 @@ fn discover_paths(
             relative,
             CompanionCandidate {
                 relative_path: relative.to_path_buf(),
-                source_path: project_relative(project_root, &path).to_path_buf(),
+                source_path: project_relative(project_root, path).to_path_buf(),
                 owner_source_path: project_relative(project_root, &owner.source_path).to_path_buf(),
-                target,
+                file: file.clone(),
             },
             markdown(relative),
             |included| {
@@ -210,6 +304,23 @@ pub struct MalformedVariant {
 }
 
 impl<T> VariantInventory<T> {
+    pub fn diagnostics<'a>(
+        &'a self,
+        unit: Unit<'a>,
+        root: &Path,
+        host: Option<&'static str>,
+    ) -> impl Iterator<Item = Diagnostic> + 'a {
+        let prefix = project_relative(&unit.project.root, root).to_path_buf();
+        self.errors.iter().map(move |error| {
+            crate::plugin::diags::malformed_variant(
+                host,
+                unit.plugin_name(),
+                &prefix.join(&error.authored),
+                &error.reason,
+            )
+        })
+    }
+
     pub fn check_directory(&mut self, path: &Path) {
         if path.file_name().is_some_and(has_variant_marker) {
             self.reject(
@@ -341,8 +452,8 @@ struct IncludeScan<'a> {
     root: &'a Path,
     canonical_unit: &'a Path,
     fragments: &'a BTreeMap<String, PathBuf>,
-    files: &'a BTreeMap<PathBuf, PathBuf>,
-    classes: (&'a VariantClasses, &'a VariantClasses),
+    files: &'a [CompanionFile],
+    sources: &'a SourceDiscovery,
 }
 
 type DynamicSites = BTreeSet<(PathBuf, Reverse<usize>, String)>;
@@ -374,11 +485,15 @@ impl IncludeScan<'_> {
             return Some((fragment.clone(), false));
         }
         let local = safe_join(self.root, name)?;
+        if self
+            .files
+            .binary_search_by(|file| file.authored.cmp(&local))
+            .is_ok()
+        {
+            return Some((local, true));
+        }
         if !local.is_file() {
             return None;
-        }
-        if self.files.contains_key(&local) {
-            return Some((local, true));
         }
         // A visible alias to a hidden file can load as a template without becoming a candidate.
         let target = std::fs::canonicalize(&local).ok()?;
@@ -396,17 +511,14 @@ impl IncludeScan<'_> {
         if path == owner.source_path && mode == TemplateSource::Standalone {
             return Some(Cow::Borrowed(&owner.body));
         }
-        if self.classes.0.contains(path) {
-            return None;
-        }
         let canonical;
-        let target = if let Some(target) = self.files.get(path) {
-            target
+        let target = if let Some(member) = self.sources.member(path) {
+            &member.target
         } else {
             canonical = path.canonicalize().ok()?;
             &canonical
         };
-        if self.classes.1.contains(target) {
+        if self.sources.is_variant(path, target) {
             return None;
         }
         // An unrendered reference can point to an unavailable or invalid template.
@@ -447,7 +559,8 @@ impl IncludeScan<'_> {
             VecDeque::from([(owner.source_path.clone(), TemplateSource::Standalone, false)]);
         pending.extend(
             self.files
-                .keys()
+                .iter()
+                .map(|file| &file.authored)
                 .filter(|path| markdown(path) && standalone(path))
                 .map(|path| (path.clone(), TemplateSource::Standalone, false)),
         );
@@ -736,7 +849,7 @@ mod tests {
             ] {
                 let file = candidate(&discovery, path);
                 assert!(!file.is_markdown(), "{path} was classified as Markdown");
-                assert_eq!(file.read_bytes(&project.root).unwrap(), bytes);
+                assert_eq!(file.read_bytes().unwrap(), bytes);
                 assert_eq!(file.source_path, Path::new("skills/translate").join(path));
                 assert_eq!(
                     file.owner_source_path,
@@ -749,10 +862,7 @@ mod tests {
         }
         let markdown = candidate(&discovery, "references/a.md");
         assert!(markdown.is_markdown());
-        assert_eq!(
-            markdown.read_bytes(&project.root).unwrap(),
-            b"{{ host.id }}\n"
-        );
+        assert_eq!(markdown.read_bytes().unwrap(), b"{{ host.id }}\n");
     }
 
     #[test]
@@ -816,7 +926,7 @@ mod tests {
             .filter_map(|(_, file)| file)
         {
             assert!(!file.is_markdown());
-            assert_eq!(file.read_bytes(&project.root).unwrap(), b"shared");
+            assert_eq!(file.read_bytes().unwrap(), b"shared");
             assert_eq!(
                 file.source_path,
                 Path::new("skills/translate").join(&file.relative_path)

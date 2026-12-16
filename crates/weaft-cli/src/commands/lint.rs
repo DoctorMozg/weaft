@@ -83,12 +83,7 @@ fn dry_run(
     if unit_params(project.units()[0], &[]).is_err() {
         return Vec::new();
     }
-    let input = CompileInput {
-        project,
-        overrides: &[],
-        explicit_target: false,
-        filter,
-    };
+    let input = CompileInput::new(project, &[], false, filter);
 
     let mut out = Vec::new();
     let mut rendered_paths = BTreeSet::new();

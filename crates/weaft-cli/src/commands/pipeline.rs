@@ -1,5 +1,6 @@
 //! The per-target compile driver shared by `build`, `preview` and `lint`.
 
+use self::CompanionPreparation::{Render, Reserve, Validate};
 use super::archive::file_mode;
 use super::build::{
     Member, MemberKind, check_hard_bytes, filesystem_member_path, merge_and_check,
@@ -10,7 +11,9 @@ use super::plugin_filter::PluginFilter;
 use miette::{IntoDiagnostic, WrapErr, bail};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use weaft_core::companions::{self, CompanionCandidate, CompanionFinding, VariantInventory};
+use weaft_core::companions::{
+    self, CompanionCandidate, CompanionFinding, SourceDiscovery, VariantInventory,
+};
 use weaft_core::compile::{self, CompanionRender, RenderCtx};
 use weaft_core::diag::{Diagnostic, WeftError};
 use weaft_core::fs;
@@ -54,6 +57,24 @@ pub(crate) struct CompileInput<'a> {
     pub overrides: &'a [(String, String)],
     pub explicit_target: bool,
     pub filter: &'a PluginFilter,
+    sources: SourceDiscovery,
+}
+
+impl<'a> CompileInput<'a> {
+    pub(crate) fn new(
+        project: &'a Project,
+        overrides: &'a [(String, String)],
+        explicit_target: bool,
+        filter: &'a PluginFilter,
+    ) -> Self {
+        Self {
+            project,
+            overrides,
+            explicit_target,
+            filter,
+            sources: SourceDiscovery::new(project),
+        }
+    }
 }
 
 /// One planned skill-asset copy: `dest` is relative to `dist/<host>/`.
@@ -195,6 +216,16 @@ fn compile(
     };
 
     for unit in input.project.units() {
+        if let Some(plugin) = unit
+            .plugin
+            .filter(|plugin| input.filter.includes(Some(&plugin.name)))
+        {
+            acc.diags.extend(plugin.root_files.files.diagnostics(
+                unit,
+                &plugin.dir,
+                Some(target.id()),
+            ));
+        }
         compile_unit(input, unit, target, &mut acc)?;
     }
 
@@ -258,6 +289,7 @@ fn compile_unit(
     acc: &mut TargetAcc,
 ) -> miette::Result<()> {
     let host = target.capabilities();
+    let sources = &input.sources;
     let plugin = unit.plugin_name();
     let included = input.filter.includes(plugin);
     let host_enabled = plugin.is_none() || lint::unit_hosts(unit).iter().any(|h| h.id == host.id);
@@ -269,9 +301,6 @@ fn compile_unit(
         .transpose()?;
     let mut params: Option<ParamValues> = None;
     let mut reserves_package = false;
-    if let Some(plugin) = unit.plugin.filter(|_| included) {
-        acc.report_variant_errors(&plugin.root_files.files, &plugin.dir, unit, host.id);
-    }
     for artifact in unit.artifacts() {
         let resolved = resolve(artifact, host, Scope::for_unit(unit));
         let supported = host_enabled && artifact.frontmatter.targets.supports(target.id());
@@ -282,9 +311,9 @@ fn compile_unit(
         }
         if !supported || !should_render(&resolved, included, plugin.is_some()) {
             if included {
-                acc.prepare_companions(unit, artifact, &resolved, CompanionPreparation::Validate)?;
+                acc.prepare_companions(unit, artifact, &resolved, (sources, Validate))?;
             } else if supported && resolved.writes_file() {
-                acc.reserve_artifact(unit, artifact, &resolved)?;
+                acc.reserve_artifact(unit, artifact, &resolved, sources)?;
             }
             continue;
         }
@@ -292,8 +321,7 @@ fn compile_unit(
             continue;
         }
         // Give a reached include's render error precedence over a companion walk error.
-        let prepared =
-            acc.prepare_companions(unit, artifact, &resolved, CompanionPreparation::Render);
+        let prepared = acc.prepare_companions(unit, artifact, &resolved, (sources, Render));
         if matches!(&prepared, Ok(Some(p)) if !p.variants.errors.is_empty()) {
             continue;
         }
@@ -301,7 +329,7 @@ fn compile_unit(
             Some(p) => p,
             None => params.insert(unit_params(unit, input.overrides)?),
         };
-        let ctx = RenderCtx::for_unit(unit, host, resolved_params);
+        let ctx = RenderCtx::with_sources(unit, host, resolved_params, sources);
         let plan = acc.render_artifact(artifact, &resolved, &ctx, target)?;
         if let Some(prepared) = prepared? {
             acc.plan_companions(artifact, &resolved, plan, prepared)?;
@@ -312,7 +340,7 @@ fn compile_unit(
     if (included && has_package) || (!included && reserves_package) {
         let ctx = params
             .as_ref()
-            .map(|params| RenderCtx::for_unit(unit, host, params));
+            .map(|params| RenderCtx::with_sources(unit, host, params, sources));
         acc.plan_plugin_files(unit, host, ctx.as_ref(), included)?;
     }
     Ok(())
@@ -379,6 +407,7 @@ impl TargetAcc {
         unit: Unit<'_>,
         artifact: &Artifact,
         resolved: &Resolved<'_>,
+        sources: &SourceDiscovery,
     ) -> miette::Result<()> {
         // A host overriding post_emit would need to resolve its post-emit paths here too.
         self.unrendered.push(Unrendered {
@@ -387,7 +416,7 @@ impl TargetAcc {
             source: Some(source_entry(artifact, &unit.project.root)?),
         });
         if let Some(prepared) =
-            self.prepare_companions(unit, artifact, resolved, CompanionPreparation::Reserve)?
+            self.prepare_companions(unit, artifact, resolved, (sources, Reserve))?
         {
             self.plan_companions(artifact, resolved, CompanionPlan::Reserve, prepared)?;
         }
@@ -482,22 +511,18 @@ impl TargetAcc {
         unit: Unit<'_>,
         owner: &Artifact,
         resolved: &Resolved<'_>,
-        preparation: CompanionPreparation,
+        (sources, preparation): (&SourceDiscovery, CompanionPreparation),
     ) -> miette::Result<Option<PreparedCompanions>> {
         let Some(root) = companions::directory_root(unit, owner) else {
             return Ok(None);
         };
-        let skill_dir = (preparation != CompanionPreparation::Validate)
+        let skill_dir = (preparation != Validate)
             .then(|| companion_skill_dir(unit, resolved, &owner.frontmatter.name))
             .flatten();
-        if preparation == CompanionPreparation::Reserve && skill_dir.is_none() {
+        if preparation == Reserve && skill_dir.is_none() {
             return Ok(None);
         }
-        let discovery = if preparation == CompanionPreparation::Reserve {
-            companions::reserve(owner, unit)
-        } else {
-            companions::discover(owner, unit)
-        };
+        let discovery = sources.companions(owner, unit, preparation != Reserve);
         let discovered = match discovery {
             Ok(discovered) => discovered,
             Err(error) if self.mode == CompileMode::Lint => {
@@ -507,9 +532,7 @@ impl TargetAcc {
                     &unit.project.root,
                     resolved,
                 ));
-                if let Some(directory) =
-                    skill_dir.filter(|_| preparation == CompanionPreparation::Render)
-                {
+                if let Some(directory) = skill_dir.filter(|_| preparation == Render) {
                     self.incomplete_companion_roots
                         .push(filesystem_member_path(&directory));
                 }
@@ -518,10 +541,11 @@ impl TargetAcc {
             Err(error) => return Err(error.into()),
         };
         let variants = discovered.variants;
-        if preparation != CompanionPreparation::Reserve {
-            self.report_variant_errors(&variants, root, unit, resolved.host_id);
+        if preparation != Reserve {
+            self.diags
+                .extend(variants.diagnostics(unit, root, Some(resolved.host_id)));
         }
-        if preparation == CompanionPreparation::Render {
+        if preparation == Render {
             for finding in discovered.findings {
                 self.diags.push(companion_warning(
                     finding,
@@ -535,27 +559,6 @@ impl TargetAcc {
             skill_dir,
             variants,
         }))
-    }
-
-    fn report_variant_errors<T>(
-        &mut self,
-        variants: &VariantInventory<T>,
-        root: &Path,
-        unit: Unit<'_>,
-        host: &'static str,
-    ) {
-        for error in &variants.errors {
-            let absolute = root.join(&error.authored);
-            let source = absolute
-                .strip_prefix(&unit.project.root)
-                .unwrap_or(&absolute);
-            self.diags.push(diags::malformed_variant(
-                host,
-                unit.plugin_name(),
-                source,
-                &error.reason,
-            ));
-        }
     }
 
     fn plan_companions(
@@ -620,23 +623,20 @@ impl TargetAcc {
         let name = plugin.name.as_str();
         let root = package_root(name);
         let mut skipped = Vec::new();
-        for (logical, source) in sources.files.select(host.id) {
+        let readme = sources
+            .readme
+            .iter()
+            .map(|file| (Path::new("README.md"), Some(file)));
+        for (logical, source) in sources.files.select(host.id).chain(readme) {
             if let Some(source) = source {
                 if spec.plugin_files {
                     self.plan_plugin_file(unit, ctx, (source, &root.join(logical)), logical)?;
                 } else if included {
-                    skipped.push(source.as_path());
+                    skipped.push(source.authored.as_path());
                 }
             } else if included && spec.plugin_files {
                 self.diags
                     .push(diags::missing_variant(host.id, Some(name), logical));
-            }
-        }
-        if let Some(readme) = &sources.readme {
-            if spec.plugin_files {
-                self.plan_plugin_file(unit, ctx, (readme, &root.join(readme)), readme)?;
-            } else if included {
-                skipped.push(readme);
             }
         }
         if let Some(icon) = &sources.icon {
@@ -644,12 +644,18 @@ impl TargetAcc {
                 let logical = icon.destination(template);
                 self.plan_plugin_file(unit, ctx, (&icon.source, &root.join(&logical)), &logical)?;
             } else if included {
-                skipped.push(&icon.source);
+                skipped.push(icon.source.authored.as_path());
             }
         }
         if !skipped.is_empty() {
-            self.diags
-                .push(diags::plugin_files_skipped(host.id, name, skipped));
+            self.diags.push(diags::plugin_files_skipped(
+                host.id,
+                name,
+                skipped
+                    .into_iter()
+                    .map(|path| path.strip_prefix(&plugin.dir).expect("plugin-root file"))
+                    .collect(),
+            ));
         }
         Ok(())
     }
@@ -658,20 +664,20 @@ impl TargetAcc {
         &mut self,
         unit: Unit<'_>,
         ctx: Option<&RenderCtx<'_>>,
-        (authored, path): (&Path, &Path),
+        (file, path): (&fs::CompanionFile, &Path),
         logical: &Path,
     ) -> miette::Result<()> {
-        let absolute = unit.source_dir().join(authored);
-        let source = absolute
+        let source = file
+            .authored
             .strip_prefix(&unit.project.root)
             .expect("project source");
         let source_path = filesystem_member_path(source);
         let plugin = unit.plugin_name();
-        let bytes = if let Some(ctx) = ctx {
-            if files::renders_markdown(logical) {
+        let bytes = match ctx {
+            Some(ctx) if files::renders_markdown(logical) => {
                 let rendered = self
                     .handle_companion_render(
-                        compile::render_plugin_markdown(source, ctx),
+                        compile::render_plugin_markdown(file, ctx),
                         (path, &source_path),
                         (ctx.host.id, plugin),
                     )
@@ -683,11 +689,9 @@ impl TargetAcc {
                 };
                 self.report_plugin_render_findings(findings, ctx, &source_path);
                 Some(bytes)
-            } else {
-                Some(fs::read_bytes(&absolute)?)
-            }
-        } else {
-            None
+            },
+            Some(_) => Some(file.read_bytes()?),
+            None => None,
         };
         self.companions.push(Companion {
             path: path.to_path_buf(),
@@ -706,7 +710,7 @@ impl TargetAcc {
             icon: unit
                 .plugin
                 .and_then(|plugin| plugin.root_files.icon.as_ref())
-                .is_some_and(|icon| icon.source == authored),
+                .is_some_and(|icon| icon.source.authored == file.authored),
         });
         Ok(())
     }
@@ -1190,12 +1194,7 @@ mod tests {
 
         let project = weaft_core::parse::load_project(&root).unwrap();
         let filter = PluginFilter::All;
-        let input = super::CompileInput {
-            project: &project,
-            overrides: &[],
-            explicit_target: false,
-            filter: &filter,
-        };
+        let input = super::CompileInput::new(&project, &[], false, &filter);
 
         let claude = weaft_targets::target_by_id("claude-code").unwrap();
         let out_claude = super::compile_target(&input, claude).unwrap();

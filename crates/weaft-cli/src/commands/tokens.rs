@@ -16,6 +16,7 @@ use super::plugin_filter::{PluginArgs, PluginFilter};
 use super::report;
 use std::path::Path;
 use std::process::ExitCode;
+use weaft_core::companions::SourceDiscovery;
 use weaft_core::compile::{self, RenderCtx};
 use weaft_core::lint;
 use weaft_core::params::ParamValues;
@@ -48,6 +49,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     let targets = select_targets(&project, args.target.as_deref())?;
     report(&project.warnings);
 
+    let sources = SourceDiscovery::new(&project);
     for target in targets {
         let host = target.capabilities();
         println!("{} ({}):", host.display_name, host.id);
@@ -78,7 +80,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
                     Some(p) => p,
                     None => params.insert(unit_params(unit, &overrides)?),
                 };
-                let ctx = RenderCtx::for_unit(unit, host, resolved_params);
+                let ctx = RenderCtx::with_sources(unit, host, resolved_params, &sources);
                 let body = compile::render(artifact, &ctx)?;
                 let label = match unit.plugin_name() {
                     Some(plugin) => format!("[{plugin}] {}", artifact_label(artifact)),

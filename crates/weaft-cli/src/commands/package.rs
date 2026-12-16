@@ -169,12 +169,7 @@ mod tests {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugin-collection");
         let project = parse::load_project(&fixture).expect("load install fixture");
         let filter = PluginFilter::All;
-        let input = CompileInput {
-            project: &project,
-            overrides: &[],
-            explicit_target: false,
-            filter: &filter,
-        };
+        let input = CompileInput::new(&project, &[], false, &filter);
         let out = compile_target(&input, &Opencode).expect("compile opencode");
         let (merged, diags) = finish_target(out, &filter);
 

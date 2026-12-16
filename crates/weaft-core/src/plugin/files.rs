@@ -3,25 +3,25 @@
 use crate::companions::{VariantInventory, markdown};
 use crate::compile::relative_display;
 use crate::diag::{Diagnostic, WeftError};
-use crate::fs::{has_hidden_component, walk_companions};
+use crate::fs::{CompanionFile, has_hidden_component, walk_companions};
 use std::path::{Path, PathBuf};
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::WLP021;
 
-pub(crate) const FOLDERS: [&str; 3] = ["scripts", "shared", "references"];
+const FOLDERS: [&str; 3] = ["scripts", "shared", "references"];
 const ICON_EXTENSIONS: [&str; 5] = ["png", "svg", "jpg", "jpeg", "webp"];
 
 #[derive(Debug, Clone, Default)]
 pub struct RootFiles {
-    pub files: VariantInventory<PathBuf>,
-    /// Plugin-relative authored path.
-    pub readme: Option<PathBuf>,
+    pub files: VariantInventory<CompanionFile>,
+    pub(crate) members: Vec<CompanionFile>,
+    pub readme: Option<CompanionFile>,
     pub icon: Option<Icon>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Icon {
-    pub source: PathBuf,
+    pub source: CompanionFile,
     extension: String,
 }
 
@@ -34,10 +34,6 @@ impl Icon {
 
 pub fn renders_markdown(path: &Path) -> bool {
     (path.starts_with("shared") || path.starts_with("references")) && markdown(path)
-}
-
-pub fn variant_folder(path: &Path) -> bool {
-    FOLDERS.iter().any(|folder| path.starts_with(folder))
 }
 
 pub(super) fn discover(
@@ -67,29 +63,28 @@ pub(super) fn discover(
         if name.starts_with('.') {
             continue;
         }
-        if FOLDERS.contains(&name.as_ref())
-            && contained(&canonical, &path).map_err(&error)?.is_dir()
-        {
-            discover_folder(&canonical, root, &path, &mut files.files).map_err(&error)?;
-            continue;
-        }
-        if name == "README.md" {
-            let Some(target) = contained_visible(&canonical, &path).map_err(&error)? else {
-                continue;
-            };
-            if target.is_file() {
-                files.readme = Some(PathBuf::from(name.as_ref()));
+        if FOLDERS.contains(&name.as_ref()) {
+            let target = contained(&canonical, &path).map_err(&error)?;
+            if target.is_dir() {
+                discover_folder(&canonical, root, &path, target, &mut files).map_err(&error)?;
                 continue;
             }
         }
-        if let Some((stem, ext)) = name.split_once('.') {
-            if stem.eq_ignore_ascii_case("icon") {
-                let Some(target) = contained_visible(&canonical, &path).map_err(&error)? else {
-                    continue;
-                };
-                let icon =
-                    validate_icon(&name, ext, &target, files.icon.as_ref()).map_err(&error)?;
-                files.icon = Some(icon);
+        if name == "README.md" || icon_extension(&name).is_some() {
+            let Some(target) = contained_visible(&canonical, &path).map_err(&error)? else {
+                continue;
+            };
+            let file = CompanionFile {
+                authored: path.clone(),
+                target,
+            };
+            if let Some(ext) = icon_extension(&name) {
+                files.icon =
+                    Some(validate_icon(&name, ext, file, files.icon.as_ref()).map_err(&error)?);
+                continue;
+            }
+            if file.target.is_file() {
+                files.readme = Some(file);
                 continue;
             }
         }
@@ -109,14 +104,19 @@ pub(super) fn discover(
     Ok(files)
 }
 
+fn icon_extension(name: &str) -> Option<&str> {
+    let (stem, ext) = name.split_once('.')?;
+    stem.eq_ignore_ascii_case("icon").then_some(ext)
+}
+
 fn validate_icon(
     name: &str,
     ext: &str,
-    target: &Path,
+    source: CompanionFile,
     previous: Option<&Icon>,
 ) -> Result<Icon, String> {
     let extension = ext.to_ascii_lowercase();
-    if !target.is_file() || !ICON_EXTENSIONS.contains(&extension.as_str()) {
+    if !source.target.is_file() || !ICON_EXTENSIONS.contains(&extension.as_str()) {
         return Err(format!(
             "`{name}` must be a regular icon file with one of: {}",
             ICON_EXTENSIONS.join(", ")
@@ -125,27 +125,31 @@ fn validate_icon(
     if let Some(previous) = previous {
         return Err(format!(
             "multiple icon files: `{}` and `{name}`",
-            previous.source.display()
+            previous
+                .source
+                .authored
+                .file_name()
+                .expect("icon name")
+                .to_string_lossy()
         ));
     }
-    Ok(Icon {
-        source: PathBuf::from(name),
-        extension,
-    })
+    Ok(Icon { source, extension })
 }
 
 fn discover_folder(
     canonical_root: &Path,
     plugin_root: &Path,
     folder: &Path,
-    files: &mut VariantInventory<PathBuf>,
+    target: PathBuf,
+    files: &mut RootFiles,
 ) -> Result<(), String> {
-    let walked = walk_companions(canonical_root, folder, false).map_err(|error| match error {
-        WeftError::Read { path, source } => format!("cannot read {}: {source}", path.display()),
-        error => error.to_string(),
-    })?;
+    let walked =
+        walk_companions(canonical_root, folder, target, false).map_err(|error| match error {
+            WeftError::Read { path, source } => format!("cannot read {}: {source}", path.display()),
+            error => error.to_string(),
+        })?;
     for path in walked.marker_dirs {
-        files.check_directory(
+        files.files.check_directory(
             path.strip_prefix(plugin_root)
                 .expect("plugin-root directory"),
         );
@@ -155,12 +159,10 @@ fn discover_folder(
             .authored
             .strip_prefix(plugin_root)
             .expect("plugin-root file");
-        files.insert(
-            relative,
-            relative.to_path_buf(),
-            renders_markdown(relative),
-            |_| None,
-        );
+        files
+            .files
+            .insert(relative, file.clone(), renders_markdown(relative), |_| None);
+        files.members.push(file);
     }
     Ok(())
 }

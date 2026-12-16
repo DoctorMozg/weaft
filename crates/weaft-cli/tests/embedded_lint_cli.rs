@@ -697,6 +697,37 @@ fn rendered_and_authored_companion_findings_use_the_companions_authored_path() {
 }
 
 #[test]
+#[cfg(unix)]
+fn authored_companion_location_preserves_literal_unix_backslashes() {
+    for (tag, skill) in [
+        ("literal-skill-directory", "skills/team\\review"),
+        ("literal\\project-directory", "skills/review"),
+    ] {
+        let fixture = Fixture::new(tag, &format!("{PROJECT}lint: {{profiles: [authoring]}}\n"));
+        let companion = format!("{skill}/references/guide.md");
+        fixture.prompt(&format!("{skill}/SKILL.md"), "review", "", "Review files.");
+        fixture.write(&companion, "Review one file.\n");
+
+        let result = fixture.lint(&[], 0);
+        let findings = rule_lines(&result, "WLG005");
+        for expected in [
+            format!("review, {companion}"),
+            format!("review → claude-code, {companion}"),
+        ] {
+            assert_eq!(
+                findings
+                    .iter()
+                    .filter(|line| message_and_context(line).1 == expected)
+                    .count(),
+                1,
+                "{tag}: {expected}\n{result}"
+            );
+        }
+        assert_eq!(findings.len(), 2, "{tag}\n{result}");
+    }
+}
+
+#[test]
 fn legacy_asset_finding_keeps_its_emitted_path_without_authored_provenance() {
     let fixture = Fixture::new(
         "legacy-asset-attribution",

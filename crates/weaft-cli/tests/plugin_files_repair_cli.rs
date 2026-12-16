@@ -168,3 +168,209 @@ fn non_utf8_marked_plugin_basename_is_malformed() {
             .exists()
     );
 }
+
+fn skill_fixture(collection: bool) -> (Collection, &'static str) {
+    let project = Collection::new();
+    if collection {
+        (project, "plugins/review/skills/review")
+    } else {
+        write(
+            &project.0.0.join("weaft.yaml"),
+            "name: flat-fixture\nversion: 0.1.0\ntargets: {supported: [claude-code, codex]}\n",
+        );
+        (project, "skills/review")
+    }
+}
+
+fn assert_skill_variant_include_rejected(template: &str, alias: bool, literal: bool) {
+    let mut unexpected = Vec::new();
+    for collection in [false, true] {
+        let (project, skill) = skill_fixture(collection);
+        let dir = project.0.0.join(skill);
+        write(&dir.join("SKILL.md"), format!("{SKILL}{template}"));
+        write(
+            &dir.join("scripts/run##codex.sh"),
+            if literal && !alias {
+                "Codex-only {{ params.undefined }}"
+            } else {
+                "Codex-only {{ host.id }}"
+            },
+        );
+        #[cfg(unix)]
+        if alias {
+            std::os::unix::fs::symlink("run##codex.sh", dir.join("scripts/helper.sh")).unwrap();
+        }
+        for host in ["claude-code", "codex"] {
+            for subcommand in ["preview", "build"] {
+                let output = project.cmd(subcommand, host).output().unwrap();
+                let log = stderr(&output);
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                if output.status.success()
+                    || !log.contains("separate include path")
+                    || !log
+                        .replace(char::is_whitespace, "")
+                        .contains("scripts/run##codex.sh")
+                    || (literal && !alias && !log.contains("WLP019"))
+                    || stdout.contains("Codex-only")
+                {
+                    unexpected.push(format!("{skill} {host} {subcommand}: {log}\n{stdout}"));
+                }
+            }
+        }
+    }
+    assert!(unexpected.is_empty(), "{}", unexpected.join("\n"));
+}
+
+#[test]
+fn skill_literal_variant_include_reports_wlp019() {
+    assert_skill_variant_include_rejected("{% include 'scripts/run##codex.sh' %}", false, true);
+}
+
+#[test]
+fn skill_computed_variant_include_cannot_render() {
+    assert_skill_variant_include_rejected(
+        "{% set helper = 'scripts/run##codex.sh' %}{% include helper %}",
+        false,
+        false,
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn skill_literal_alias_of_variant_cannot_render() {
+    assert_skill_variant_include_rejected("{% include 'scripts/helper.sh' %}", true, true);
+}
+
+#[test]
+fn ordinary_includes_keep_working() {
+    for collection in [false, true] {
+        let (project, skill) = skill_fixture(collection);
+        let dir = project.0.0.join(skill);
+        write(
+            &dir.join("SKILL.md"),
+            format!("{SKILL}{{% include 'scripts/helper.sh' %}}"),
+        );
+        write(&dir.join("scripts/helper.sh"), "Unmarked {{ host.id }}");
+        let root = if collection { "plugins/review" } else { "" };
+        let root = project.0.0.join(root);
+        write(
+            &root.join("skills/ordinary.md"),
+            "---\nname: ordinary\ndescription: Ordinary skill.\n---\n{% include 'partial##codex.txt' %}",
+        );
+        write(&root.join("partial##codex.txt"), "Ordinary {{ host.id }}");
+
+        let output = project.cmd("preview", "claude-code").output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success()
+                && stdout.contains("Unmarked claude-code")
+                && stdout.contains("Ordinary claude-code"),
+            "{}\n{stdout}",
+            stderr(&output)
+        );
+    }
+}
+
+#[test]
+fn host_excluded_flat_skill_still_validates_variant_names() {
+    let (project, skill) = skill_fixture(false);
+    let dir = project.0.0.join(skill);
+    write(
+        &dir.join("SKILL.md"),
+        SKILL.replace("---\nReview", "targets: {supported: [codex]}\n---\nReview"),
+    );
+    let malformed = format!("{skill}/scripts/run##cdoex.sh");
+    write(&project.0.0.join(&malformed), "Malformed variant.");
+    assert_host_excluded_variant_rejected(&project, &malformed);
+}
+
+#[test]
+fn host_excluded_included_plugin_still_validates_root_variant_names() {
+    let project = Collection::new();
+    project.root_file(
+        "plugin.yaml",
+        format!("{META}targets: {{supported: [codex]}}\n"),
+    );
+    let malformed = "scripts/run##cdoex.sh";
+    project.root_file(malformed, "Malformed variant.");
+    assert_host_excluded_variant_rejected(&project, malformed);
+}
+
+fn assert_host_excluded_variant_rejected(project: &Collection, malformed: &str) {
+    let mut unexpected = Vec::new();
+    for subcommand in ["build", "preview"] {
+        let output = project.cmd(subcommand, "claude-code").output().unwrap();
+        let log = stderr(&output);
+        if output.status.success()
+            || !log.lines().any(|line| {
+                line.contains("WLP019") && line.contains(malformed) && line.contains("claude-code")
+            })
+        {
+            unexpected.push(format!("{subcommand}: {log}"));
+        }
+    }
+    assert!(unexpected.is_empty(), "{}", unexpected.join("\n"));
+}
+
+#[test]
+fn preview_summarizes_svg_icon_without_printing_its_body() {
+    let project = Collection::new();
+    let svg = "<svg xmlns='http://www.w3.org/2000/svg'></svg>";
+    project.root_file("icon.SVG", svg);
+
+    let output = project.cmd("preview", "claude-code").output().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let icon_lines: Vec<_> = stdout
+        .lines()
+        .filter(|line| line.contains(".claude-plugin/icon.svg"))
+        .collect();
+    assert!(
+        output.status.success()
+            && icon_lines.len() == 1
+            && icon_lines[0].contains(&format!("{} bytes", svg.len()))
+            && !stdout.contains(svg),
+        "{}\n{stdout}",
+        stderr(&output)
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn plugin_root_walk_prunes_hidden_alias_before_visiting_children() {
+    let project = Collection::new();
+    project.root_file("shared/guide.md", "Visible guide.");
+    project.root_file(".internal/hidden.md", "Hidden guide.");
+    let root = project.0.0.join("plugins/review");
+    std::os::unix::fs::symlink("../.internal", root.join("shared/alias")).unwrap();
+    std::os::unix::fs::symlink("missing", root.join(".internal/dangling")).unwrap();
+    write(&project.0.0.join("plugins/other/plugin.yaml"), META);
+    write(
+        &project.0.0.join("plugins/other/skills/other/SKILL.md"),
+        SKILL.replace("name: review", "name: other"),
+    );
+
+    let mut unexpected = Vec::new();
+    for (subcommand, filter) in [
+        ("preview", &[][..]),
+        ("preview", &["--plugin", "other"][..]),
+        ("tokens", &[][..]),
+        ("tokens", &["--plugin", "other"][..]),
+    ] {
+        let output = project
+            .cmd(subcommand, "claude-code")
+            .args(filter)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        if !output.status.success()
+            || stdout.contains("Hidden guide.")
+            || (subcommand == "preview" && filter.is_empty() && !stdout.contains("Visible guide."))
+        {
+            unexpected.push(format!(
+                "{subcommand} {filter:?}: {}\n{stdout}",
+                stderr(&output)
+            ));
+        }
+    }
+    assert!(unexpected.is_empty(), "{}", unexpected.join("\n"));
+}

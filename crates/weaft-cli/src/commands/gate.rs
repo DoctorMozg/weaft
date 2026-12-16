@@ -512,6 +512,7 @@ mod tests {
             bytes: Some(b"#!/bin/sh\n".to_vec()),
             mode: 0o755,
             budget: None,
+            icon: false,
         });
         assert!(check(&out).is_empty());
 
@@ -526,6 +527,7 @@ mod tests {
             bytes: None,
             mode: 0o755,
             budget: None,
+            icon: false,
         });
         let diags = check(&out);
         assert_eq!(diags.len(), 1, "{diags:#?}");

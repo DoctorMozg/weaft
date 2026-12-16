@@ -12,9 +12,9 @@
 //!
 //! `UndefinedBehavior::Strict` is set — a `{{ host.* }}` typo is a hard error by design.
 
-use crate::companions::{CompanionCandidate, CompanionContent, CompanionFinding, variant_path};
+use crate::companions::{CompanionCandidate, CompanionContent, CompanionFinding};
 use crate::diag::WeftError;
-use crate::fs::normalize_root;
+use crate::fs::{has_variant_marker, normalize_root};
 use crate::ir::{Agent, Artifact, ProjectInfo, Skill, SkillMeta, Unit};
 use crate::params::ParamValues;
 use crate::parse::template_tags::{INCLUDE_GUARD, guard_includes};
@@ -107,17 +107,24 @@ pub(crate) fn check_fragment_root(project_root: &Path, contained: bool) -> std::
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TemplateScope {
+    Artifact,
+    DirectorySkill,
+    PluginFile,
+}
+
 fn template_loader(
     loader_root: &Path,
     containment_root: &Path,
     enforce_containment: bool,
-    plugin_file: bool,
+    scope: TemplateScope,
 ) -> impl Fn(&str) -> Result<Option<String>, Error> + Send + Sync + 'static {
     let flat = path_loader(loader_root);
     let loader_root_buf = loader_root.to_path_buf();
     let containment_root = normalize_root(containment_root).to_path_buf();
     move |name| {
-        if !enforce_containment {
+        if !enforce_containment && scope == TemplateScope::Artifact {
             return flat(name);
         }
         let Some(candidate) = safe_join(&loader_root_buf, name) else {
@@ -158,7 +165,7 @@ fn template_loader(
             name,
             (&candidate, &canonical_candidate),
             (&loader_root_buf, &canonical_root),
-            plugin_file,
+            scope,
         )?;
         read_contained_template(&canonical_candidate)
     }
@@ -168,12 +175,12 @@ fn check_template_target(
     name: &str,
     (candidate, canonical_candidate): (&Path, &Path),
     (loader_root, canonical_root): (&Path, &Path),
-    plugin_file: bool,
+    scope: TemplateScope,
 ) -> Result<(), Error> {
     if !canonical_candidate.starts_with(canonical_root) {
         return Err(Error::new(
             ErrorKind::InvalidOperation,
-            if plugin_file {
+            if scope == TemplateScope::PluginFile {
                 format!(
                     "template `{name}` resolves outside the plugin to `{}`",
                     relative_display(
@@ -186,19 +193,34 @@ fn check_template_target(
             },
         ));
     }
-    if plugin_file
-        && [
-            (candidate, loader_root),
-            (canonical_candidate, canonical_root),
-        ]
-        .into_iter()
-        .filter_map(|(path, root)| path.strip_prefix(root).ok())
-        .any(plugin_variant_template)
-    {
+    let canonical_relative = canonical_candidate
+        .strip_prefix(canonical_root)
+        .expect("contained template target");
+    let authored_relative = candidate
+        .strip_prefix(loader_root)
+        .expect("joined template path");
+    let variant = match scope {
+        TemplateScope::Artifact => false,
+        TemplateScope::PluginFile => {
+            plugin_variant_template(authored_relative)
+                || plugin_variant_template(canonical_relative)
+        },
+        TemplateScope::DirectorySkill => {
+            marked_template(authored_relative)
+                || plugin_variant_template(canonical_relative)
+                || std::fs::canonicalize(loader_root).is_ok_and(|root| {
+                    canonical_candidate
+                        .strip_prefix(root)
+                        .is_ok_and(marked_template)
+                })
+        },
+    };
+    if variant {
         return Err(Error::new(
             ErrorKind::InvalidOperation,
             format!(
-                "template `{name}` refers to a raw variant member; use a separate include path"
+                "use a separate include path for raw variant templates: `{name}` resolves to `{}`",
+                canonical_relative.display()
             ),
         ));
     }
@@ -209,7 +231,11 @@ fn plugin_variant_template(path: &Path) -> bool {
     let skill_companion = path.strip_prefix("skills").is_ok_and(|relative| {
         relative.components().count() >= 3 && relative.file_name() != Some(OsStr::new("SKILL.md"))
     });
-    (variant_folder(path) || skill_companion) && !matches!(variant_path(path), Ok(None))
+    (variant_folder(path) || skill_companion) && marked_template(path)
+}
+
+fn marked_template(path: &Path) -> bool {
+    path.iter().any(has_variant_marker)
 }
 
 fn read_contained_template(candidate: &Path) -> Result<Option<String>, Error> {
@@ -353,17 +379,18 @@ fn render_environment(
             deferred.insert(name, body);
         }
     }
-    let containment_root = if plugin_file {
-        ctx.source_dir
+    let scope = if plugin_file {
+        TemplateScope::PluginFile
+    } else if loader_root != ctx.source_dir {
+        TemplateScope::DirectorySkill
     } else {
-        project_root
+        TemplateScope::Artifact
     };
-    let loader = template_loader(
-        loader_root,
-        containment_root,
-        enforce_containment,
-        plugin_file,
-    );
+    let containment_root = match scope {
+        TemplateScope::Artifact => project_root,
+        TemplateScope::DirectorySkill | TemplateScope::PluginFile => ctx.source_dir,
+    };
+    let loader = template_loader(loader_root, containment_root, enforce_containment, scope);
     let annotations = Arc::new(Mutex::new(BTreeSet::new()));
     let loader_annotations = Arc::clone(&annotations);
     env.set_loader(move |name| {

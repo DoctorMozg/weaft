@@ -99,11 +99,20 @@ pub(crate) fn companion_files(
 ) -> Result<(PathBuf, CompanionFiles), WeftError> {
     let canonical_root = std::fs::canonicalize(normalize_root(root))
         .map_err(|err| companion_read_error(root, err))?;
+    let inventory = walk_companions(&canonical_root, owner_root, true)?;
+    Ok((canonical_root, inventory))
+}
+
+pub(crate) fn walk_companions(
+    canonical_root: &Path,
+    owner_root: &Path,
+    skill: bool,
+) -> Result<CompanionFiles, WeftError> {
     let canonical_owner =
         std::fs::canonicalize(owner_root).map_err(|err| companion_read_error(owner_root, err))?;
     let mut inventory = CompanionFiles::default();
-    if !visible_companion(&canonical_root, owner_root, &canonical_owner)? {
-        return Ok((canonical_root, inventory));
+    if !visible_companion(canonical_root, owner_root, &canonical_owner)? {
+        return Ok(inventory);
     }
     let mut dirs = vec![(owner_root.to_path_buf(), canonical_owner, Vec::new())];
     while let Some((dir, canonical_dir, mut ancestors)) = dirs.pop() {
@@ -116,13 +125,13 @@ pub(crate) fn companion_files(
         entries.sort_by_key(std::fs::DirEntry::file_name);
         for entry in entries {
             let name = entry.file_name();
-            if hidden(&name) || (dir == owner_root && name == "SKILL.md") {
+            if hidden(&name) || (skill && dir == owner_root && name == "SKILL.md") {
                 continue;
             }
             let path = dir.join(&name);
             let target = std::fs::canonicalize(entry.path())
                 .map_err(|err| companion_read_error(&path, err))?;
-            if !visible_companion(&canonical_root, &path, &target)? {
+            if !visible_companion(canonical_root, &path, &target)? {
                 continue;
             }
             let metadata =
@@ -139,7 +148,7 @@ pub(crate) fn companion_files(
                 }
                 dirs.push((path, target, ancestors.clone()));
             } else if metadata.is_file() {
-                if name == "SKILL.md" {
+                if skill && name == "SKILL.md" {
                     return Err(companion_read_error(
                         &path,
                         std::io::Error::new(
@@ -155,7 +164,9 @@ pub(crate) fn companion_files(
             }
         }
     }
-    Ok((canonical_root, inventory))
+    inventory.marker_dirs.sort();
+    inventory.files.sort_by(|a, b| a.authored.cmp(&b.authored));
+    Ok(inventory)
 }
 
 fn companion_read_error(path: &Path, source: std::io::Error) -> WeftError {

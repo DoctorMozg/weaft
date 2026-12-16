@@ -71,17 +71,19 @@ pub fn inline_assets(artifact: &Artifact, host_id: &str, plugin: &str) -> Diagno
 }
 
 pub fn malformed_variant(
-    host: &'static str,
+    host: Option<&'static str>,
     plugin: Option<&str>,
     source: &Path,
     reason: &str,
 ) -> Diagnostic {
-    Diagnostic::error(
-        &rules::WLP019,
-        format!("`{host}`: malformed variant `{}`: {reason}", posix(source)),
-    )
-    .with_host(host)
-    .with_plugin(plugin)
+    let message = format!("malformed variant `{}`: {reason}", posix(source));
+    let diag = match host {
+        Some(host) => {
+            Diagnostic::error(&rules::WLP019, format!("`{host}`: {message}")).with_host(host)
+        },
+        None => Diagnostic::error(&rules::WLP019, message),
+    };
+    diag.with_plugin(plugin)
 }
 
 pub fn missing_variant(host: &'static str, plugin: Option<&str>, logical: &Path) -> Diagnostic {

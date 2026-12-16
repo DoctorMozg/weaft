@@ -730,3 +730,89 @@ fn hidden_icon_target_does_not_participate_in_icon_validation() {
         .join("out/claude-code/plugins/review/.claude-plugin/icon.svg");
     assert_eq!(std::fs::read_to_string(icon).unwrap(), "<svg/>");
 }
+
+#[test]
+fn source_bundle_rejects_malformed_families_before_replacing_zip() {
+    let project = Collection::new();
+    let output = Scratch::new();
+    let zip = output.0.join("source.zip");
+    let bundle = || {
+        weaft()
+            .arg("bundle-source")
+            .arg(&project.0.0)
+            .arg("--out")
+            .arg(&zip)
+            .output()
+            .unwrap()
+    };
+    let initial = bundle();
+    assert!(initial.status.success(), "{}", stderr(&initial));
+    let original = std::fs::read(&zip).unwrap();
+    for path in ["scripts/run##wrong.sh", "skills/review/run##wrong.sh"] {
+        project.root_file(path, "Invalid variant.");
+        let result = bundle();
+        let log = stderr(&result);
+        let preserved = std::fs::read(&zip).unwrap() == original;
+        assert!(
+            !result.status.success()
+                && log.contains(&format!("plugins/review/{path}"))
+                && preserved,
+            "{path}: status {}, ZIP preserved: {preserved}\n{log}",
+            result.status
+        );
+        std::fs::remove_file(project.0.0.join("plugins/review").join(path)).unwrap();
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn nested_directory_alias_cannot_load_admitted_variant() {
+    let project = Collection::new();
+    project.root_file(
+        "partials/library/demo##codex.sh",
+        "Variant sees {{ host.id }}",
+    );
+    project.root_file("shared/guide.md", "{% include 'partials/alias.txt' %}");
+    let root = project.0.0.join("plugins/review");
+    std::fs::create_dir(root.join("scripts")).unwrap();
+    std::os::unix::fs::symlink("../partials/library", root.join("scripts/library")).unwrap();
+    std::os::unix::fs::symlink(
+        "../scripts/library/demo##codex.sh",
+        root.join("partials/alias.txt"),
+    )
+    .unwrap();
+
+    let output = project.cmd("build", "codex").output().unwrap();
+    let log = stderr(&output);
+    assert!(!output.status.success() && log.contains("WLP019"), "{log}");
+    assert!(
+        !project
+            .0
+            .0
+            .join("out/codex/plugins/review/shared/guide.md")
+            .exists()
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn hidden_class_directory_does_not_claim_compile_only_alias() {
+    let project = Collection::new();
+    project.root_file(
+        ".private/run##codex.sh",
+        "Ordinary template sees {{ host.id }}.",
+    );
+    project.root_file("shared/guide.md", "{% include 'partials/alias.txt' %}");
+    let root = project.0.0.join("plugins/review");
+    std::fs::create_dir(root.join("partials")).unwrap();
+    std::os::unix::fs::symlink(".private", root.join("scripts")).unwrap();
+    std::os::unix::fs::symlink("../.private/run##codex.sh", root.join("partials/alias.txt"))
+        .unwrap();
+
+    let output = project.cmd("build", "codex").output().unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    let installed = project.0.0.join("out/codex/plugins/review");
+    let guide = std::fs::read_to_string(installed.join("shared/guide.md")).unwrap();
+    assert!(guide.contains("Ordinary template sees codex."), "{guide}");
+    assert!(!installed.join("scripts/run.sh").exists());
+}

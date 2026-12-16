@@ -47,12 +47,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     }
 
     // Same merge + hard-byte path as `build`, so preview shows exactly the files build writes.
-    let input = CompileInput {
-        project: &project,
-        overrides: &overrides,
-        explicit_target: args.target.is_some(),
-        filter: &filter,
-    };
+    let input = CompileInput::new(&project, &overrides, args.target.is_some(), &filter);
     let mut compiled = compile_target(&input, target)?;
     let omitted = std::mem::take(&mut compiled.omitted);
     let (members, target_diags) = finish_target(compiled, &filter);

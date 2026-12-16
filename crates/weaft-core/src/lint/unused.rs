@@ -1,7 +1,7 @@
 //! Heuristic lint over the raw template source: parameters that are declared but never
 //! referenced. A warning.
 
-use crate::companions;
+use crate::companions::SourceDiscovery;
 use crate::compile::companion_header;
 use crate::diag::Diagnostic;
 use crate::ir::{Project, Unit};
@@ -25,9 +25,10 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
         all_bodies.push_str(&artifact.body);
         all_bodies.push('\n');
     }
+    let sources = SourceDiscovery::new(project);
     for unit in &units {
-        add_companion_sources(*unit, &mut all_bodies);
-        add_plugin_sources(*unit, &mut all_bodies);
+        add_companion_sources(*unit, &sources, &mut all_bodies);
+        add_plugin_sources(*unit, &sources, &mut all_bodies);
     }
     let declared: BTreeSet<&str> = units
         .iter()
@@ -52,7 +53,7 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
     out
 }
 
-fn add_companion_sources(unit: Unit<'_>, bodies: &mut String) {
+fn add_companion_sources(unit: Unit<'_>, sources: &SourceDiscovery, bodies: &mut String) {
     let scope = Scope::for_unit(unit);
     for skill in unit.skills() {
         let Some(host) = artifact_hosts(unit, &skill.frontmatter.targets)
@@ -68,20 +69,22 @@ fn add_companion_sources(unit: Unit<'_>, bodies: &mut String) {
             continue;
         };
         // The compile pass reports discovery and header errors with the owning host.
-        let Ok(discovered) = companions::discover(skill, unit) else {
+        let Ok(discovered) = sources.companions(skill, unit, false) else {
             continue;
         };
         for (_, candidate) in discovered.variants.select(host.id) {
-            if let Some(candidate) = candidate.filter(|candidate| candidate.is_markdown()) {
-                if let Ok(bytes) = candidate.read_bytes(&unit.project.root) {
-                    add_markdown(&candidate.source_path, &bytes, bodies);
-                }
+            if let Some(candidate) = candidate
+                && candidate.is_markdown()
+                && !sources.is_variant(&candidate.file.authored, &candidate.file.target)
+                && let Ok(bytes) = candidate.read_bytes()
+            {
+                add_markdown(&candidate.source_path, &bytes, bodies);
             }
         }
     }
 }
 
-fn add_plugin_sources(unit: Unit<'_>, bodies: &mut String) {
+fn add_plugin_sources(unit: Unit<'_>, sources: &SourceDiscovery, bodies: &mut String) {
     let Some(plugin) = unit.plugin else {
         return;
     };
@@ -100,11 +103,12 @@ fn add_plugin_sources(unit: Unit<'_>, bodies: &mut String) {
     };
     // Markdown has no variant families, so one eligible host covers all authored Markdown.
     for (logical, source) in plugin.root_files.files.select(host.id) {
-        if let Some(source) = source.filter(|_| renders_markdown(logical)) {
-            let path = plugin.dir.join(source);
-            if let Ok(bytes) = std::fs::read(&path) {
-                add_markdown(&path, &bytes, bodies);
-            }
+        if let Some(file) = source
+            && renders_markdown(logical)
+            && !sources.is_variant(&file.authored, &file.target)
+            && let Ok(bytes) = file.read_bytes()
+        {
+            add_markdown(&file.authored, &bytes, bodies);
         }
     }
 }

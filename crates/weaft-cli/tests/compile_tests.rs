@@ -73,14 +73,7 @@ fn render_project_artifact(
     host: &HostCapabilities,
 ) -> String {
     let params = defaults(project);
-    let ctx = RenderCtx {
-        project: &project.info,
-        host,
-        params: &params,
-        project_root: &project.root,
-        source_dir: &project.root,
-        plugin: None,
-    };
+    let ctx = RenderCtx::for_unit(project.units()[0], host, &params);
     compile::render(artifact, &ctx).unwrap()
 }
 
@@ -323,14 +316,7 @@ fn template_context_flat_project() {
             body: body.into(),
             source_path: project.root.join("ctx.md"),
         };
-        let ctx = RenderCtx {
-            project: &project.info,
-            host,
-            params: &params,
-            project_root: &project.root,
-            source_dir: &project.root,
-            plugin: None,
-        };
+        let ctx = RenderCtx::for_unit(project.units()[0], host, &params);
         compile::render(&artifact, &ctx).unwrap()
     };
     for host in weaft_hosts::capability::all() {

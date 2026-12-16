@@ -82,12 +82,19 @@ pub fn read_bytes(path: &Path) -> Result<Vec<u8>, WeftError> {
     })
 }
 
-pub(crate) struct CompanionFile {
+#[derive(Debug, Clone)]
+pub struct CompanionFile {
     pub authored: PathBuf,
-    pub target: PathBuf,
+    pub(crate) target: PathBuf,
 }
 
-#[derive(Default)]
+impl CompanionFile {
+    pub fn read_bytes(&self) -> Result<Vec<u8>, WeftError> {
+        std::fs::read(&self.target).map_err(|source| companion_read_error(&self.authored, source))
+    }
+}
+
+#[derive(Debug, Default)]
 pub(crate) struct CompanionFiles {
     pub files: Vec<CompanionFile>,
     pub marker_dirs: Vec<PathBuf>,
@@ -99,17 +106,19 @@ pub(crate) fn companion_files(
 ) -> Result<(PathBuf, CompanionFiles), WeftError> {
     let canonical_root = std::fs::canonicalize(normalize_root(root))
         .map_err(|err| companion_read_error(root, err))?;
-    let inventory = walk_companions(&canonical_root, owner_root, true)?;
+    let canonical_owner = owner_root
+        .canonicalize()
+        .map_err(|err| companion_read_error(owner_root, err))?;
+    let inventory = walk_companions(&canonical_root, owner_root, canonical_owner, true)?;
     Ok((canonical_root, inventory))
 }
 
 pub(crate) fn walk_companions(
     canonical_root: &Path,
     owner_root: &Path,
+    canonical_owner: PathBuf,
     skill: bool,
 ) -> Result<CompanionFiles, WeftError> {
-    let canonical_owner =
-        std::fs::canonicalize(owner_root).map_err(|err| companion_read_error(owner_root, err))?;
     let mut inventory = CompanionFiles::default();
     if !visible_companion(canonical_root, owner_root, &canonical_owner)? {
         return Ok(inventory);

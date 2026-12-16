@@ -71,12 +71,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
             return Ok(ExitCode::FAILURE);
         }
     }
-    let input = CompileInput {
-        project: &project,
-        overrides: &overrides,
-        explicit_target: args.target.is_some(),
-        filter: &filter,
-    };
+    let input = CompileInput::new(&project, &overrides, args.target.is_some(), &filter);
 
     let mut all_diags: Vec<Diagnostic> = project.warnings.clone();
     let mut total_files = 0usize;

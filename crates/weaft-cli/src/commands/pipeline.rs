@@ -668,11 +668,10 @@ impl TargetAcc {
         let source_path = filesystem_member_path(source);
         let plugin = unit.plugin_name();
         let bytes = if let Some(ctx) = ctx {
-            let bytes = fs::read_bytes(&absolute)?;
             if files::renders_markdown(logical) {
                 let rendered = self
                     .handle_companion_render(
-                        compile::render_plugin_markdown(source, &bytes, ctx),
+                        compile::render_plugin_markdown(source, ctx),
                         (path, &source_path),
                         (ctx.host.id, plugin),
                     )
@@ -685,7 +684,7 @@ impl TargetAcc {
                 self.report_plugin_render_findings(findings, ctx, &source_path);
                 Some(bytes)
             } else {
-                Some(bytes)
+                Some(fs::read_bytes(&absolute)?)
             }
         } else {
             None

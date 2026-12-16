@@ -179,7 +179,7 @@ fn companion_read_error(path: &Path, source: std::io::Error) -> WeftError {
 fn visible_companion(root: &Path, authored: &Path, target: &Path) -> Result<bool, WeftError> {
     target
         .strip_prefix(root)
-        .map(|relative| !relative.iter().any(hidden))
+        .map(|relative| !has_hidden_component(relative))
         .map_err(|_| {
             companion_read_error(
                 authored,
@@ -190,6 +190,10 @@ fn visible_companion(root: &Path, authored: &Path, target: &Path) -> Result<bool
 
 pub(crate) fn has_variant_marker(name: &std::ffi::OsStr) -> bool {
     name.as_encoded_bytes().windows(2).any(|pair| pair == b"##")
+}
+
+pub(crate) fn has_hidden_component(path: &Path) -> bool {
+    path.iter().any(hidden)
 }
 
 fn hidden(name: &std::ffi::OsStr) -> bool {

@@ -1,5 +1,6 @@
 //! Collision gate over the selected and conservatively reserved host inventory.
 
+use super::archive::portable_path_key;
 use super::build::normalize_separators;
 use super::pipeline::CompileOutput;
 use std::collections::{BTreeMap, BTreeSet};
@@ -40,14 +41,29 @@ pub(crate) fn check(out: &CompileOutput) -> Vec<Diagnostic> {
         check_unnamespaced_packages(out, host_id, &mut diags);
     }
 
-    let mut paths: BTreeMap<String, Vec<Claim<'_>>> = BTreeMap::new();
-    for claim in out.claims() {
-        paths.entry(gate_path(claim.path)).or_default().push(claim);
+    if out.is_collection {
+        check_collisions(out, false, &mut diags);
     }
-    check_path_collisions(&paths, out, &mut diags);
-    check_ancestor_conflicts(&paths, out, &mut diags);
+    if !out.companions.is_empty() {
+        check_collisions(out, true, &mut diags);
+    }
 
     diags
+}
+
+fn check_collisions(out: &CompileOutput, companions: bool, diags: &mut Vec<Diagnostic>) {
+    let mut paths: BTreeMap<String, Vec<Claim<'_>>> = BTreeMap::new();
+    for claim in out.claims() {
+        let path = gate_path(claim.path);
+        let key = if companions {
+            portable_path_key(&path)
+        } else {
+            path
+        };
+        paths.entry(key).or_default().push(claim);
+    }
+    check_path_collisions(&paths, out.host.id, companions, diags);
+    check_ancestor_conflicts(&paths, out.host.id, companions, diags);
 }
 
 type KindKey<'a> = (usize, &'a str);
@@ -55,9 +71,9 @@ type KindGroup<'a> = (ArtifactKind, BTreeSet<&'a str>);
 pub(super) struct Claim<'a> {
     pub path: &'a Path,
     plugin: Option<&'a str>,
-    authored: Option<&'a str>,
+    pub(super) authored: Option<&'a str>,
     merge: bool,
-    companion: bool,
+    pub(super) companion: bool,
 }
 
 impl CompileOutput {
@@ -144,22 +160,32 @@ fn check_unnamespaced_packages(out: &CompileOutput, host_id: &str, diags: &mut V
 
 fn check_path_collisions(
     paths: &BTreeMap<String, Vec<Claim<'_>>>,
-    out: &CompileOutput,
+    host: &str,
+    companions: bool,
     diags: &mut Vec<Diagnostic>,
 ) {
     for (path, claims) in paths {
         let mut owners = BTreeSet::new();
         for (i, a) in claims.iter().enumerate() {
             for b in &claims[i + 1..] {
-                if a.companion || b.companion {
-                    diags.push(companion_collision(out.host.id, a, b, "both write", path));
-                } else if out.is_collection && !(a.merge && b.merge) {
+                if companions != (a.companion || b.companion) {
+                    continue;
+                }
+                if companions {
+                    diags.push(companion_collision(
+                        host,
+                        a,
+                        b,
+                        "both write",
+                        &gate_path(a.path),
+                    ));
+                } else if !(a.merge && b.merge) {
                     owners.insert((a.plugin.min(b.plugin), a.plugin.max(b.plugin)));
                 }
             }
         }
         for (a, b) in owners {
-            diags.push(path_collision_diag(path, a, b, out.host.id));
+            diags.push(path_collision_diag(path, a, b, host));
         }
     }
 }
@@ -208,7 +234,8 @@ fn path_collision_diag(path: &str, a: Option<&str>, b: Option<&str>, host_id: &s
 /// A file may conflict with any proper path ancestor, even if the claims differ in depth.
 fn check_ancestor_conflicts(
     paths: &BTreeMap<String, Vec<Claim<'_>>>,
-    out: &CompileOutput,
+    host: &str,
+    companions: bool,
     diags: &mut Vec<Diagnostic>,
 ) {
     for (path, children) in paths {
@@ -220,15 +247,18 @@ fn check_ancestor_conflicts(
             let mut legacy_same_owner = None;
             for parent in parents {
                 for child in children {
-                    if parent.companion || child.companion {
+                    if companions != (parent.companion || child.companion) {
+                        continue;
+                    }
+                    if companions {
                         diags.push(companion_collision(
-                            out.host.id,
+                            host,
                             parent,
                             child,
                             "have a file/directory conflict at",
-                            ancestor,
+                            &gate_path(parent.path),
                         ));
-                    } else if out.is_collection {
+                    } else {
                         *legacy_same_owner.get_or_insert(true) &= parent.plugin == child.plugin;
                     }
                 }
@@ -239,7 +269,6 @@ fn check_ancestor_conflicts(
                 } else {
                     &rules::WLP002
                 };
-                let host = out.host.id;
                 diags.push(Diagnostic::error(
                     rule,
                     format!("`{ancestor}` is written as a file on `{host}`, but `{path}` needs it as a directory"),

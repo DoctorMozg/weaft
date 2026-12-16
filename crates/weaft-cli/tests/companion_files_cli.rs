@@ -9,6 +9,7 @@ use assert_cmd::Command;
 use serde_json::{Value, json};
 use std::fs;
 use std::process::Output;
+use unicode_normalization::UnicodeNormalization;
 use weaft_hosts::sourcemap::fnv1a64_hex;
 use zip_support::files::{Scratch, inventory, write};
 
@@ -502,6 +503,145 @@ fn lint_reports_exact_companion_host_path_pairs_even_after_an_independent_render
         ],
         "{output}"
     );
+}
+
+#[test]
+fn repair_lint_checks_standalone_companions_after_the_parent_render_fails() {
+    let project = Project::new(TWO_HOSTS);
+    project.skill(SKILL, "review", "{{ missing_parent }}");
+    project.write(COMPANION, when("params.undefined", "Guide.\n"));
+    let body = "skills/review/references/body.md";
+    project.write(body, when("host_is(\"codex\")", "{{ missing_body }}\n"));
+    let good = "skills/review/references/good.md";
+    project.write(good, "A short, unreferenced guide.\n");
+    project.write(
+        "weaft.yaml",
+        format!("{ROOT}{TWO_HOSTS}lint: {{profiles: [authoring]}}\n"),
+    );
+
+    let result = project.cmd("lint").assert().code(1);
+    let output = stderr(result.get_output());
+    let render: Vec<_> = output
+        .lines()
+        .filter(|line| line.contains("error[WLT001 "))
+        .collect();
+    assert_eq!(render.len(), 5, "{output}");
+    for (path, host) in [
+        (COMPANION, "claude-code"),
+        (COMPANION, "codex"),
+        (body, "codex"),
+    ] {
+        let context = format!("({path} → {host})");
+        assert_eq!(
+            render
+                .iter()
+                .filter(|line| line.ends_with(&context))
+                .count(),
+            1,
+            "{output}"
+        );
+    }
+    assert!(
+        !output.lines().any(|line| line.contains("WLG005")
+            && line.contains("good.md")
+            && line.contains(" → ")),
+        "{output}"
+    );
+}
+
+#[test]
+fn repair_portable_companion_collision_preserves_directory_sidecar_and_zip() {
+    for (companion, asset) in [
+        (COMPANION, "assets/references/Guide.md"),
+        (
+            "skills/review/references/café.md",
+            "assets/references/cafe\u{301}.md",
+        ),
+        (
+            "skills/review/references/group/guide.md",
+            "assets/references/Group",
+        ),
+    ] {
+        let project = Project::new(CLAUDE);
+        project.cmd("build").arg("--sourcemap").assert().success();
+        project
+            .cmd("build")
+            .args(["--target", "claude-code", "--zip"])
+            .assert()
+            .success();
+        let before = inventory(&project.scratch.0.join("out"));
+        project.write(companion, "Companion author.\n");
+        project.write(asset, "Asset author.\n");
+        for flags in [&["--sourcemap"][..], &["--target", "claude-code", "--zip"]] {
+            let result = project.cmd("build").args(flags).assert().code(1);
+            let output: String = stderr(result.get_output())
+                .replace('\\', "/")
+                .nfd()
+                .collect();
+            let companion: String = companion.nfd().collect();
+            let asset: String = asset.nfd().collect();
+            assert!(
+                output.lines().any(|line| line.contains("WLP015")
+                    && line.contains(&companion)
+                    && line.contains(&asset)
+                    && line.contains("claude-code")),
+                "{output}"
+            );
+            assert_eq!(inventory(&project.scratch.0.join("out")), before);
+        }
+    }
+}
+
+#[test]
+fn repair_archive_directory_alias_reports_both_authored_members() {
+    let project = Project::new(CLAUDE);
+    let flags = ["--target", "claude-code", "--zip"];
+    project.cmd("build").args(flags).assert().success();
+    let before = project.read("out/claude-code.zip");
+    let companion = "skills/review/references/guides/intro.md";
+    let asset = "assets/references/Guides/appendix.md";
+    project.write(companion, "Companion author.\n");
+    project.write(asset, "Asset author.\n");
+    let result = project
+        .cmd("build")
+        .args(flags)
+        .env("NO_GRAPHICS", "1")
+        .assert()
+        .code(1);
+    let output = stderr(result.get_output()).replace('\\', "/");
+    assert!(
+        output.contains(companion) && output.contains(asset),
+        "{output}"
+    );
+    assert_eq!(project.read("out/claude-code.zip"), before);
+}
+
+#[test]
+fn repair_later_fatal_render_retains_the_earlier_host_collision_diagnostic() {
+    let project = Project::new(TWO_HOSTS);
+    project.cmd("build").arg("--sourcemap").assert().success();
+    let before = inventory(&project.scratch.0.join("out"));
+    project.write(COMPANION, when("host_is(\"claude-code\")", "Guide.\n"));
+    project.write(ASSET, "Asset author.\n");
+    project.write(
+        "skills/review/references/body.md",
+        when("host_is(\"codex\")", "{{ missing_body }}\n"),
+    );
+
+    let result = project.cmd("build").arg("--sourcemap").assert().code(1);
+    let output = stderr(result.get_output()).replace('\\', "/");
+    assert!(
+        output.lines().any(|line| line.contains("WLP015")
+            && line.contains(COMPANION)
+            && line.contains(ASSET)
+            && line.contains("claude-code")),
+        "{output}"
+    );
+    assert!(
+        output.contains("codex: review/references/body.md"),
+        "{output}"
+    );
+    assert_eq!(inventory(&project.scratch.0.join("out")), before);
 }
 
 #[test]

@@ -67,12 +67,24 @@ impl<'a> CompileInput<'a> {
         explicit_target: bool,
         filter: &'a PluginFilter,
     ) -> Self {
+        let sources = SourceDiscovery::new(project);
+        Self::with_sources(project, overrides, explicit_target, filter, sources)
+    }
+
+    /// Like [`Self::new`], but reuses a discovery the caller already built.
+    pub(crate) fn with_sources(
+        project: &'a Project,
+        overrides: &'a [(String, String)],
+        explicit_target: bool,
+        filter: &'a PluginFilter,
+        sources: SourceDiscovery,
+    ) -> Self {
         Self {
             project,
             overrides,
             explicit_target,
             filter,
-            sources: SourceDiscovery::new(project),
+            sources,
         }
     }
 }

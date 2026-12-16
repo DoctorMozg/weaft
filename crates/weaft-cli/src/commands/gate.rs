@@ -54,8 +54,8 @@ pub(crate) fn check(out: &CompileOutput) -> Vec<Diagnostic> {
 fn check_collisions(out: &CompileOutput, companions: bool, diags: &mut Vec<Diagnostic>) {
     let mut paths: BTreeMap<String, Vec<Claim<'_>>> = BTreeMap::new();
     for claim in out.claims() {
-        let path = if companions && claim.legacy_asset {
-            filesystem_member_path(claim.path)
+        let path = if companions {
+            claim.destination_path()
         } else {
             gate_path(claim.path)
         };
@@ -79,6 +79,16 @@ pub(super) struct Claim<'a> {
     merge: bool,
     legacy_asset: bool,
     pub(super) companion: bool,
+}
+
+impl Claim<'_> {
+    fn destination_path(&self) -> String {
+        if self.legacy_asset || self.companion {
+            filesystem_member_path(self.path)
+        } else {
+            gate_path(self.path)
+        }
+    }
 }
 
 impl CompileOutput {
@@ -186,7 +196,7 @@ fn check_path_collisions(
                         a,
                         b,
                         "both write",
-                        &gate_path(a.path),
+                        &a.destination_path(),
                     ));
                 } else if !(a.merge && b.merge) {
                     owners.insert((a.plugin.min(b.plugin), a.plugin.max(b.plugin)));
@@ -265,7 +275,7 @@ fn check_ancestor_conflicts(
                             parent,
                             child,
                             "have a file/directory conflict at",
-                            &gate_path(parent.path),
+                            &parent.destination_path(),
                         ));
                     } else {
                         *legacy_same_owner.get_or_insert(true) &= parent.plugin == child.plugin;
@@ -311,6 +321,7 @@ mod tests {
             unrendered: Vec::new(),
             companions: Vec::new(),
             omitted: Vec::new(),
+            incomplete_companion_roots: Vec::new(),
             entries: Vec::new(),
         }
     }

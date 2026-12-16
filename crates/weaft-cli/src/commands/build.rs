@@ -175,7 +175,7 @@ fn write_target(
         write_member(&target_dir, &path, &bytes, member.mode)?;
         if args.sourcemap && !matches!(member.kind, MemberKind::LegacyAsset(_)) {
             files.push(SourceMapFile {
-                path: normalize_separators(&path),
+                path: filesystem_member_path(&path),
                 fnv1a64: fnv1a64_hex(&bytes),
                 sources: member.sources,
             });

@@ -93,6 +93,7 @@ pub(crate) struct CompileOutput {
     pub(super) unrendered: Vec<Unrendered>,
     pub(super) companions: Vec<Companion>,
     pub(super) omitted: Vec<SourceMapOmitted>,
+    pub(super) incomplete_companion_roots: Vec<String>,
     pub entries: Vec<GateEntry>,
 }
 
@@ -121,6 +122,7 @@ struct TargetAcc {
     unrendered: Vec<Unrendered>,
     companions: Vec<Companion>,
     omitted: Vec<SourceMapOmitted>,
+    incomplete_companion_roots: Vec<String>,
     entries: Vec<GateEntry>,
     // Budget + host id keyed by normalized emit path: path-scoped metadata that survives any
     // reordering `post_emit` might do, mirroring how `merge_and_check` keys budgets by path.
@@ -217,6 +219,7 @@ fn compile(
         unrendered: acc.unrendered,
         companions: acc.companions,
         omitted: acc.omitted,
+        incomplete_companion_roots: acc.incomplete_companion_roots,
         entries: acc.entries,
     };
     if input.project.is_collection() {
@@ -285,7 +288,9 @@ fn compile_unit(
             }
             continue;
         }
-        target.validate_artifact(artifact)?;
+        if !acc.accept_artifact(target, artifact, resolved.plugin)? {
+            continue;
+        }
         let resolved_params = match &params {
             Some(p) => p,
             None => params.insert(unit_params(unit, input.overrides)?),
@@ -326,6 +331,29 @@ fn validate_zip_layout_name(
 }
 
 impl TargetAcc {
+    fn accept_artifact(
+        &mut self,
+        target: &dyn Target,
+        artifact: &Artifact,
+        plugin: Option<&str>,
+    ) -> Result<bool, WeftError> {
+        match target.validate_artifact(artifact) {
+            Ok(()) => Ok(true),
+            Err(error @ WeftError::SubagentRestriction { host, .. })
+                if self.mode == CompileMode::Lint =>
+            {
+                self.diags.push(
+                    Diagnostic::error(&rules::WLC003, error.to_string())
+                        .with_artifact(artifact.kind, &artifact.frontmatter.name)
+                        .with_host(host)
+                        .with_plugin(plugin),
+                );
+                Ok(false)
+            },
+            Err(error) => Err(error),
+        }
+    }
+
     fn render_artifact<'a, 'ctx>(
         &mut self,
         artifact: &Artifact,
@@ -398,15 +426,8 @@ impl TargetAcc {
         let host = resolved.host_id;
         let name = &owner.frontmatter.name;
         let plugin = resolved.plugin;
-        let placeable = unit
-            .info()
-            .targets
-            .host(host)
-            .is_some_and(|host| host.supports_assets)
-            && resolved.writes_file()
-            && !resolved.layout.merge
-            && resolved.layout.path_template.ends_with("/{name}/SKILL.md");
-        if !placeable && !matches!(plan, CompanionPlan::Select(_)) {
+        let skill_dir = companion_skill_dir(unit, resolved, name);
+        if skill_dir.is_none() && !matches!(plan, CompanionPlan::Select(_)) {
             return Ok(());
         }
 
@@ -419,6 +440,12 @@ impl TargetAcc {
                     &unit.project.root,
                     resolved,
                 ));
+                if let Some(directory) =
+                    skill_dir.filter(|_| !matches!(plan, CompanionPlan::Reserve))
+                {
+                    self.incomplete_companion_roots
+                        .push(filesystem_member_path(&directory));
+                }
                 return Ok(());
             },
             Err(error) => return Err(error.into()),
@@ -429,7 +456,7 @@ impl TargetAcc {
                     .push(companion_warning(finding, name, host, plugin));
             }
         }
-        if !placeable {
+        let Some(skill_dir) = skill_dir else {
             if !discovered.candidates.is_empty() {
                 self.diags.push(
                     Diagnostic::warning(
@@ -445,9 +472,7 @@ impl TargetAcc {
                 );
             }
             return Ok(());
-        }
-
-        let skill_dir = skill_asset_dir(resolved, name);
+        };
         for candidate in discovered.candidates {
             let path = skill_dir.join(&candidate.relative_path);
             self.plan_companion(owner, resolved, plan, (&candidate, path))?;
@@ -465,7 +490,7 @@ impl TargetAcc {
         let name = &owner.frontmatter.name;
         let plugin = resolved.plugin;
         let host = resolved.host_id;
-        let source_path = normalize_separators(&candidate.source_path);
+        let source_path = filesystem_member_path(&candidate.source_path);
         let bytes = if let CompanionPlan::Select(ctx) | CompanionPlan::Diagnose(ctx) = plan {
             match compile::render_companion(owner, candidate, ctx) {
                 Ok(_) if matches!(plan, CompanionPlan::Diagnose(_)) => return Ok(()),
@@ -484,7 +509,7 @@ impl TargetAcc {
                 },
                 Ok(CompanionRender::Omitted { when }) => {
                     self.omitted.push(SourceMapOmitted {
-                        path: normalize_separators(&path),
+                        path: filesystem_member_path(&path),
                         source_path,
                         when,
                     });
@@ -514,6 +539,19 @@ impl TargetAcc {
         });
         Ok(())
     }
+}
+
+fn companion_skill_dir(unit: Unit<'_>, resolved: &Resolved<'_>, name: &str) -> Option<PathBuf> {
+    let supports_assets = unit
+        .info()
+        .targets
+        .host(resolved.host_id)
+        .is_some_and(|host| host.supports_assets);
+    (supports_assets
+        && resolved.writes_file()
+        && !resolved.layout.merge
+        && resolved.layout.path_template.ends_with("/{name}/SKILL.md"))
+    .then(|| skill_asset_dir(resolved, name))
 }
 
 fn companion_warning(
@@ -620,7 +658,7 @@ fn plan_skill_assets(
 /// The directory a skill's bundled assets land in, relative to `dist/<host>/`: the parent of its
 /// emitted `SKILL.md` path from [`output_path`].
 pub(super) fn skill_asset_dir(resolved: &Resolved<'_>, name: &str) -> PathBuf {
-    output_path(resolved, name)
+    Path::new(&normalize_separators(&output_path(resolved, name)))
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_default()
@@ -636,12 +674,12 @@ pub(super) fn finish_target(
     let mut byte_diags = Vec::new();
     for companion in out.companions {
         if let Some(bytes) = companion.bytes {
-            let path = normalize_separators(&companion.path);
             if let Some(budget) = companion.budget {
+                let path = filesystem_member_path(&companion.path);
                 check_hard_bytes(&budget, bytes.len(), &path, out.host.id, &mut byte_diags);
             }
             members.insert(
-                PathBuf::from(path),
+                companion.path,
                 Member::companion(bytes, companion.source, companion.mode, companion.plugin),
             );
         }
@@ -814,6 +852,7 @@ mod tests {
             unrendered: Vec::new(),
             companions: Vec::new(),
             omitted: Vec::new(),
+            incomplete_companion_roots: Vec::new(),
             entries: Vec::new(),
         };
         let filter = PluginFilter::Only(BTreeSet::from(["alpha".to_owned()]));

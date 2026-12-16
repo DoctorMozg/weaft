@@ -17,9 +17,8 @@ use super::report;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::ExitCode;
-use weaft_core::diag::{Diagnostic, WeftError};
+use weaft_core::diag::Diagnostic;
 use weaft_core::lint;
-use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules;
 
 #[derive(clap::Args)]
@@ -95,8 +94,8 @@ fn dry_run(
     let mut rendered_paths = BTreeSet::new();
     for target in project_targets(project) {
         match compile_lint_target(&input, target) {
-            Ok(compiled) => {
-                let prepared = lint_embedded::TargetEvidence::new(project, &compiled, filter);
+            Ok(mut compiled) => {
+                let prepared = lint_embedded::TargetEvidence::new(project, &mut compiled, filter);
                 let (merged, target_diags) = finish_target(compiled, filter);
                 out.extend(
                     prepared
@@ -109,23 +108,11 @@ fn dry_run(
                         && keep_render_error(d, existing, &mut rendered_paths)
                 }));
             },
-            Err(e) => {
-                if let Some(WeftError::SubagentRestriction { host, artifact, .. }) =
-                    e.downcast_ref()
-                {
-                    out.push(
-                        Diagnostic::error(&rules::WLC003, e.to_string())
-                            .with_artifact(ArtifactKind::Subagent, artifact)
-                            .with_host(*host),
-                    );
-                } else {
-                    out.push(
-                        Diagnostic::error(&rules::WLT001, e.to_string())
-                            .with_host(target.id())
-                            .with_help("check `host.*` references and `{% include %}` paths"),
-                    );
-                }
-            },
+            Err(e) => out.push(
+                Diagnostic::error(&rules::WLT001, e.to_string())
+                    .with_host(target.id())
+                    .with_help("check `host.*` references and `{% include %}` paths"),
+            ),
         }
     }
     out

@@ -76,7 +76,7 @@ impl VariantScope {
         let relative = project_relative(class_root, &file.authored);
         let marked = relative.iter().any(has_variant_marker);
         // A malformed spelling makes no claim on the file it points to (ADR-0024 determination 4).
-        if marked && variant_path(relative).is_ok() {
+        if marked && variant_claim(relative, false).is_ok() {
             self.marked_targets.insert(file.target.clone());
         }
         self.members.insert(
@@ -349,23 +349,8 @@ impl<T> VariantInventory<T> {
         renderable: bool,
         include_only: impl Fn(&Path) -> Option<PathBuf>,
     ) {
-        let (logical, host) = match variant_path(path) {
+        let (logical, host) = match variant_claim(path, renderable) {
             Ok(Some((logical, host))) => {
-                if markdown(&logical) {
-                    let hint = if renderable {
-                        "; use `{{ host.id }}` in its body"
-                    } else {
-                        ""
-                    };
-                    self.reject(
-                        path,
-                        format!(
-                            "Markdown destination `{}` cannot have variants{hint}",
-                            logical.display()
-                        ),
-                    );
-                    return;
-                }
                 if let Some(included) = [path, logical.as_path()].into_iter().find_map(include_only)
                 {
                     self.reject(path, format!(
@@ -407,6 +392,25 @@ impl<T> VariantInventory<T> {
             )
         })
     }
+}
+
+/// The variant claim of a source name, rejecting the destinations of ADR-0024 determination 3.
+fn variant_claim(path: &Path, renderable: bool) -> Result<Option<(PathBuf, &'static str)>, String> {
+    let Some((logical, host)) = variant_path(path)? else {
+        return Ok(None);
+    };
+    if markdown(&logical) {
+        let hint = if renderable {
+            "; use `{{ host.id }}` in its body"
+        } else {
+            ""
+        };
+        return Err(format!(
+            "Markdown destination `{}` cannot have variants{hint}",
+            logical.display()
+        ));
+    }
+    Ok(Some((logical, host)))
 }
 
 /// Return the stripped name only when the source uses the registry's canonical variant spelling.

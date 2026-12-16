@@ -882,6 +882,81 @@ fn excluded_malformed_alias_does_not_claim_a_selected_fragment() {
 }
 
 #[test]
+#[cfg(unix)]
+fn excluded_markdown_destination_alias_does_not_claim_a_selected_fragment() {
+    assert_excluded_alias_makes_no_claim("shared/unused##codex.md", "../partials/shared.j2");
+    assert_excluded_alias_makes_no_claim(
+        "skills/other/extra/SKILL##codex.md",
+        "../../../partials/shared.j2",
+    );
+}
+
+#[cfg(unix)]
+fn assert_excluded_alias_makes_no_claim(alias: &str, target: &str) {
+    let scratch = Scratch::new();
+    let root = &scratch.0;
+    write(
+        &root.join("weaft.yaml"),
+        "name: fixture\nversion: 1.0.0\ntargets: {supported: [codex]}\nplugins_dir: plugins\nmarketplace: {name: fixture, owner: {name: Fixture}}\n",
+    );
+    for plugin in ["selected", "excluded"] {
+        write(&root.join(format!("plugins/{plugin}/plugin.yaml")), META);
+    }
+    write(
+        &root.join("plugins/selected/skills/demo/SKILL.md"),
+        "---\nname: demo\ndescription: Fixture skill.\n---\n{% include 'fragments/shared.j2' %}\n",
+    );
+    write(
+        &root.join("plugins/excluded/skills/other/SKILL.md"),
+        "---\nname: other\ndescription: Excluded skill.\n---\nOther.\n",
+    );
+    write(
+        &root.join("plugins/excluded/partials/shared.j2"),
+        "Shared template for {{ host.id }}.\n",
+    );
+    let alias_path = root.join("plugins/excluded").join(alias);
+    std::fs::create_dir_all(alias_path.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink("plugins/excluded/partials", root.join("fragments")).unwrap();
+    std::os::unix::fs::symlink(target, &alias_path).unwrap();
+
+    let run = |args: &[&str]| {
+        weaft()
+            .current_dir(root)
+            .args(args)
+            .args(["--manifest-path", "weaft.yaml"])
+            .output()
+            .unwrap()
+    };
+    let filtered = ["--plugin", "selected"];
+    for args in [
+        &["build", "--target", "codex", "--out", "out"][..],
+        &["preview", "--target", "codex"],
+        &["lint"],
+    ] {
+        let output = run(&[args, &filtered[..]].concat());
+        let log = stderr(&output);
+        assert!(
+            output.status.success() && !log.contains("WLP019"),
+            "{alias} {args:?}: {log}"
+        );
+    }
+    let skill =
+        std::fs::read_to_string(root.join("out/codex/plugins/selected/skills/demo/SKILL.md"))
+            .unwrap();
+    assert!(
+        skill.contains("Shared template for codex."),
+        "{alias}: {skill}"
+    );
+
+    let unfiltered = run(&["build", "--target", "codex", "--out", "all"]);
+    let log = stderr(&unfiltered);
+    assert!(
+        !unfiltered.status.success() && log.contains("WLP019") && log.contains(alias),
+        "{alias}: {log}"
+    );
+}
+
+#[test]
 fn root_family_error_survives_a_root_markdown_render_error() {
     let project = Collection::new();
     let zip_out = Scratch::new();

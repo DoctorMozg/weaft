@@ -42,7 +42,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     if project.is_collection() {
         diags.extend(logical_duplicates(&project));
     }
-    let mut dry = dry_run(&project, &filter, &diags, &profiles);
+    let mut dry = dry_run(&project, &filter, &mut diags, &profiles);
     dry.extend(authored.findings(&project, &filter, &profiles));
 
     lint::apply_config(&project, &mut diags);
@@ -75,7 +75,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
 fn dry_run(
     project: &weaft_core::ir::Project,
     filter: &PluginFilter,
-    existing: &[Diagnostic],
+    existing: &mut [Diagnostic],
     profiles: &[&'static str],
 ) -> Vec<Diagnostic> {
     // Lint has no `--param`, so render with declared defaults (matches the core budget lint). A
@@ -120,7 +120,7 @@ fn dry_run(
 
 fn keep_render_error(
     diag: &Diagnostic,
-    existing: &[Diagnostic],
+    existing: &mut [Diagnostic],
     paths: &mut BTreeSet<(String, String)>,
 ) -> bool {
     if diag.rule() != &rules::WLT001 {
@@ -129,7 +129,7 @@ fn keep_render_error(
     if let (Some(host), Some(path)) = (&diag.host, &diag.location) {
         return paths.insert((host.clone(), path.clone()));
     }
-    !existing.iter().any(|other| {
+    let matching = existing.iter_mut().find(|other| {
         other.rule() == &rules::WLT001
             && other.host == diag.host
             && other.plugin == diag.plugin
@@ -138,5 +138,11 @@ fn keep_render_error(
                 .as_ref()
                 .zip(diag.artifact.as_ref())
                 .is_some_and(|(a, b)| a.kind == b.kind && a.name == b.name)
-    })
+    });
+    if let Some(other) = matching {
+        other.message.clone_from(&diag.message);
+        false
+    } else {
+        true
+    }
 }

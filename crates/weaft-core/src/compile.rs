@@ -108,12 +108,13 @@ pub(crate) fn check_fragment_root(project_root: &Path, contained: bool) -> std::
 
 fn template_loader(
     loader_root: &Path,
-    project_root: &Path,
+    containment_root: &Path,
     enforce_containment: bool,
+    plugin_file: bool,
 ) -> impl Fn(&str) -> Result<Option<String>, Error> + Send + Sync + 'static {
     let flat = path_loader(loader_root);
     let loader_root_buf = loader_root.to_path_buf();
-    let project_root_buf = normalize_root(project_root).to_path_buf();
+    let containment_root = normalize_root(containment_root).to_path_buf();
     move |name| {
         if !enforce_containment {
             return flat(name);
@@ -142,12 +143,12 @@ fn template_loader(
                 .with_source(err));
             },
         };
-        let canonical_root = std::fs::canonicalize(&project_root_buf).map_err(|err| {
+        let canonical_root = std::fs::canonicalize(&containment_root).map_err(|err| {
             Error::new(
                 ErrorKind::InvalidOperation,
                 format!(
                     "project root `{}` cannot be resolved",
-                    project_root_buf.display()
+                    containment_root.display()
                 ),
             )
             .with_source(err)
@@ -155,16 +156,30 @@ fn template_loader(
         if !canonical_candidate.starts_with(&canonical_root) {
             return Err(Error::new(
                 ErrorKind::InvalidOperation,
-                format!("resolves outside the project: `{name}`"),
+                if plugin_file {
+                    format!(
+                        "template `{name}` resolves outside the plugin to `{}`",
+                        relative_display(
+                            canonical_root.parent().unwrap_or(&canonical_root),
+                            &canonical_candidate
+                        )
+                    )
+                } else {
+                    format!("resolves outside the project: `{name}`")
+                },
             ));
         }
-        match std::fs::read_to_string(canonical_candidate) {
-            Ok(body) => Ok(Some(body)),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(err) => Err(
-                Error::new(ErrorKind::InvalidOperation, "could not read template").with_source(err),
-            ),
-        }
+        read_contained_template(&canonical_candidate)
+    }
+}
+
+fn read_contained_template(candidate: &Path) -> Result<Option<String>, Error> {
+    match std::fs::read_to_string(candidate) {
+        Ok(body) => Ok(Some(body)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => {
+            Err(Error::new(ErrorKind::InvalidOperation, "could not read template").with_source(err))
+        },
     }
 }
 
@@ -272,6 +287,14 @@ fn check_include(
 /// named templates resolve before the loader is consulted. A missing `fragments/` directory is not
 /// an error; a read failure on a file that exists is (ADR-0007 §4).
 fn environment(loader_root: &Path, ctx: &RenderCtx<'_>) -> Result<Environment<'static>, WeftError> {
+    render_environment(loader_root, ctx, false)
+}
+
+fn render_environment(
+    loader_root: &Path,
+    ctx: &RenderCtx<'_>,
+    plugin_file: bool,
+) -> Result<Environment<'static>, WeftError> {
     let project_root = ctx.project_root;
     let enforce_containment = ctx.project.plugins_dir.is_some();
     let host = ctx.host.id;
@@ -291,7 +314,17 @@ fn environment(loader_root: &Path, ctx: &RenderCtx<'_>) -> Result<Environment<'s
             deferred.insert(name, body);
         }
     }
-    let loader = template_loader(loader_root, project_root, enforce_containment);
+    let containment_root = if plugin_file {
+        ctx.source_dir
+    } else {
+        project_root
+    };
+    let loader = template_loader(
+        loader_root,
+        containment_root,
+        enforce_containment,
+        plugin_file,
+    );
     let annotations = Arc::new(Mutex::new(BTreeSet::new()));
     let loader_annotations = Arc::clone(&annotations);
     env.set_loader(move |name| {
@@ -370,14 +403,18 @@ struct HostView<'a> {
     #[serde(flatten)]
     host: &'a HostCapabilities,
     /// The capability cell for the kind currently being rendered.
-    kind: &'a KindCapabilities,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kind: Option<&'a KindCapabilities>,
     /// `supports[k]` is true when host kind `k`'s disposition is not `Drop` — i.e. the host can
     /// represent that kind (C-TEMPLATE-CONTEXT). Keyed by the kind's canonical snake_case name.
     supports: BTreeMap<&'static str, bool>,
 }
 
 /// Build the kind-scoped `host` projection for `artifact_kind` on `host`.
-fn host_view(host: &HostCapabilities, artifact_kind: ArtifactKind) -> HostView<'_> {
+fn host_view(
+    host: &HostCapabilities,
+    artifact_kind: impl Into<Option<ArtifactKind>>,
+) -> HostView<'_> {
     let supports = ArtifactKind::all()
         .iter()
         .map(|k| {
@@ -387,7 +424,7 @@ fn host_view(host: &HostCapabilities, artifact_kind: ArtifactKind) -> HostView<'
         .collect();
     HostView {
         host,
-        kind: host.kinds.get(artifact_kind),
+        kind: artifact_kind.into().map(|kind| host.kinds.get(kind)),
         supports,
     }
 }
@@ -597,37 +634,108 @@ pub fn render_companion(
         let error = Error::new(ErrorKind::InvalidOperation, message);
         return Err(render_error(ctx.host.id, &label, error));
     }
-    let source = match &candidate.content {
+    let bytes = match &candidate.content {
         CompanionContent::Raw(bytes) => {
             return Ok(CompanionRender::Emitted {
                 bytes: bytes.clone(),
                 findings: Vec::new(),
             });
         },
-        CompanionContent::Markdown(bytes) => {
-            std::str::from_utf8(bytes).map_err(|source| WeftError::Read {
-                path: ctx.project_root.join(&candidate.source_path),
-                source: std::io::Error::new(std::io::ErrorKind::InvalidData, source),
-            })?
+        CompanionContent::Markdown(bytes) => bytes,
+    };
+    let skill = owner.frontmatter.to_skill_meta();
+    render_file_markdown(
+        (&candidate.source_path, &label),
+        bytes,
+        ctx,
+        FileTemplate::Skill {
+            owner,
+            context: skill_context(&skill, ctx),
+        },
+    )
+}
+
+/// Render an eligible standalone plugin-root Markdown file in its owning plugin's context.
+pub fn render_plugin_markdown(
+    source_path: &Path,
+    bytes: &[u8],
+    ctx: &RenderCtx<'_>,
+) -> Result<CompanionRender, WeftError> {
+    let label = relative_display(ctx.project_root, source_path);
+    let context = with_plugin(
+        context! {
+            project => project_view(ctx.project),
+            host => host_view(ctx.host, None),
+            params => ctx.params,
+        },
+        ctx.plugin,
+    );
+    render_file_markdown(
+        (source_path, &label),
+        bytes,
+        ctx,
+        FileTemplate::Plugin { context },
+    )
+}
+
+enum FileTemplate<'a> {
+    Skill { owner: &'a Artifact, context: Value },
+    Plugin { context: Value },
+}
+
+fn render_file_markdown(
+    (source_path, label): (&Path, &str),
+    bytes: &[u8],
+    ctx: &RenderCtx<'_>,
+    template: FileTemplate<'_>,
+) -> Result<CompanionRender, WeftError> {
+    let source = std::str::from_utf8(bytes).map_err(|source| WeftError::Read {
+        path: ctx.project_root.join(source_path),
+        source: std::io::Error::new(std::io::ErrorKind::InvalidData, source),
+    })?;
+    let (when, body) = companion_header(source_path, source)?;
+    let plugin_file = matches!(template, FileTemplate::Plugin { .. });
+    let (env, body_template, context) = match template {
+        FileTemplate::Skill { owner, context } => {
+            let env = environment(skill_loader_root(&owner.source_path, ctx.source_dir), ctx)?;
+            // Separate the trimming import from the authored leading whitespace.
+            (
+                env,
+                Cow::Owned(format!("{ASK_IMPORT}{{# #}}{body}")),
+                context,
+            )
+        },
+        FileTemplate::Plugin { context } => {
+            let env = render_environment(ctx.source_dir, ctx, true)?;
+            (env, Cow::Borrowed(body), context)
         },
     };
-    let (when, body) = companion_header(&candidate.source_path, source)?;
-    let env = environment(skill_loader_root(&owner.source_path, ctx.source_dir), ctx)?;
     if let Some(when) = when {
-        if !eval_when(&env, &label, &when, ctx)? {
+        if !eval_when(&env, label, &when, ctx)? {
             return Ok(CompanionRender::Omitted { when });
         }
     }
-
-    // Separate the compiler's trimming import from the companion's authored leading whitespace.
-    let template = format!("{ASK_IMPORT}{{# #}}{body}");
-    let skill = owner.frontmatter.to_skill_meta();
-    let rendered = render_body(
-        &env,
-        (ctx.host.id, &label),
-        &template,
-        skill_context(&skill, ctx),
-    )?;
+    let rendered =
+        render_body(&env, (ctx.host.id, label), &body_template, context).map_err(|error| {
+            match error {
+                WeftError::Render {
+                    host,
+                    artifact,
+                    source,
+                } if plugin_file && source.kind() == ErrorKind::UnknownFunction => {
+                    let detail = source
+                        .detail()
+                        .unwrap_or("function is unavailable")
+                        .to_owned();
+                    WeftError::Render {
+                        host,
+                        artifact,
+                        source: Box::new(Error::new(ErrorKind::UndefinedError, detail)),
+                    }
+                },
+                error => error,
+            }
+        })?;
     let mut findings = Vec::new();
     if !body.trim().is_empty() && rendered.trim().is_empty() {
         findings.push(CompanionFinding::EmptyRender {

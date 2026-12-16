@@ -66,17 +66,22 @@ to Claude Code and Cursor.
 In collection mode (`plugins_dir:`), the table shows each `(host × kind)` cell as
 `package`, `project`, `inline`, `pending`, or `drop`. The `pending` label marks a
 dropped cell whose host API is unavailable.
-The last column gives each host's package manifest, marketplace index, or code-plugin entry path.
+Manifest, index and icon paths apply only to hosts with public packages.
 
-| host | instruction | skill | subagent | mcp\_server | settings | manifest / index |
-| --- | --- | --- | --- | --- | --- | --- |
-| `claude-code` | project | package *(namespaced)* | package *(namespaced)* | package *(namespaced)* | project | `.claude-plugin/plugin.json` · `.claude-plugin/marketplace.json` |
-| `cursor` | drop | package | package | drop | drop | `.cursor-plugin/plugin.json` · `.cursor-plugin/marketplace.json` |
-| `codex` | project | package *(namespaced)* | project | drop | drop | `.codex-plugin/plugin.json` · `.agents/plugins/marketplace.json` |
-| `agents-md` | project | project | drop | drop | drop | — |
-| `opencode` | drop | inline | inline | drop | drop | `plugins/<plugin>/index.ts` |
-| `antigravity` | drop | drop | drop | drop | drop | — |
-| `pi` | drop | drop | drop | drop | drop | — |
+| host | instruction | skill | subagent | mcp\_server | settings | manifest / index | package icon |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `claude-code` | project | package *(namespaced)* | package *(namespaced)* | package *(namespaced)* | project | `.claude-plugin/plugin.json` · `.claude-plugin/marketplace.json` | `.claude-plugin/icon.{ext}` |
+| `cursor` | drop | package | package | drop | drop | `.cursor-plugin/plugin.json` · `.cursor-plugin/marketplace.json` | — |
+| `codex` | project | package *(namespaced)* | project | drop | drop | `.codex-plugin/plugin.json` · `.agents/plugins/marketplace.json` | — |
+| `agents-md` | project | project | drop | drop | drop | — | — |
+| `opencode` | drop | inline | inline | drop | drop | `plugins/<plugin>/index.ts` | — |
+| `antigravity` | drop | drop | drop | drop | drop | — | — |
+| `pi` | drop | drop | drop | drop | drop | — | — |
+
+Icon extensions are lowercased. Claude Code's subdirectory placement requires strict
+validation and directory acceptance before the first package-shipping tag. If either
+rejects the subdirectory, the signed fallback is package-root `icon.{ext}`.
+The isolated Antigravity package capability will use `assets/logo.{ext}` when enabled.
 
 See [Plugin packages](./plugin-packages.md) for layout and collision rules.
 

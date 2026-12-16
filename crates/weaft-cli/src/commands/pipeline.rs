@@ -9,7 +9,7 @@ use super::plugin_filter::PluginFilter;
 use miette::{IntoDiagnostic, WrapErr, bail};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use weaft_core::companions::{self, CompanionCandidate, CompanionFinding};
+use weaft_core::companions::{self, CompanionCandidate, CompanionFinding, VariantInventory};
 use weaft_core::compile::{self, CompanionRender, RenderCtx};
 use weaft_core::diag::{Diagnostic, WeftError};
 use weaft_core::fs;
@@ -19,7 +19,7 @@ use weaft_core::params::{self, ParamValues};
 use weaft_core::pipeline::emit::{EmittedSpec, output_path};
 use weaft_core::pipeline::map::map_fields;
 use weaft_core::pipeline::resolve::{Placement, Resolved, Scope, resolve};
-use weaft_core::plugin::diags;
+use weaft_core::plugin::{diags, files, package_root};
 use weaft_hosts::budget::Budget;
 use weaft_hosts::capability::HostCapabilities;
 use weaft_hosts::kind::ArtifactKind;
@@ -144,6 +144,11 @@ enum CompanionPlan<'a, 'ctx> {
     Diagnose(&'a RenderCtx<'ctx>),
 }
 
+struct PreparedCompanions {
+    skill_dir: Option<PathBuf>,
+    variants: VariantInventory<CompanionCandidate>,
+}
+
 pub(crate) fn compile_target(
     input: &CompileInput<'_>,
     target: &dyn Target,
@@ -253,38 +258,20 @@ fn compile_unit(
     let scope = Scope::for_unit(unit);
     let included = input.filter.includes(unit.plugin_name());
     let mut params: Option<ParamValues> = None;
+    let mut reserves_package = false;
+    if let Some(plugin) = unit.plugin.filter(|_| included) {
+        acc.report_variant_errors(&plugin.root_files.files, &plugin.dir, unit, host.id);
+    }
     for artifact in unit.artifacts() {
         if !artifact.frontmatter.targets.supports(target.id()) {
             continue;
         }
         let resolved = resolve(artifact, host, scope);
-        validate_zip_layout_name(acc.mode == CompileMode::Zip, artifact, &resolved)?;
-        acc.entries.push(GateEntry {
-            plugin: unit.plugin_name().map(str::to_owned),
-            kind: artifact.kind,
-            name: artifact.frontmatter.name.clone(),
-            placement: resolved.placement,
-        });
-        if host.supports_assets && artifact.kind == ArtifactKind::Skill && resolved.writes_file() {
-            let assets = match &unit_assets {
-                Some(assets) => assets,
-                None => unit_assets.insert(fs::list_assets_strict(unit.source_dir())?),
-            };
-            plan_skill_assets(&resolved, artifact, assets, acc, &unit.project.root);
-        }
-        if let Some(diag) = placement_warning(unit, artifact, host, &resolved)? {
-            acc.diags.push(diag);
-        }
+        reserves_package |= matches!(resolved.placement, Placement::Package | Placement::Inline);
+        acc.record_artifact(unit, artifact, &resolved, (host, &mut unit_assets))?;
         if !should_render(&resolved, included, unit.plugin_name().is_some()) {
-            // Every `post_emit` is a no-op today; a host that overrides it must render excluded
-            // units too so the gate sees its post-emit paths.
             if !included && resolved.writes_file() {
-                acc.unrendered.push(Unrendered {
-                    plugin: resolved.plugin.map(str::to_owned),
-                    path: output_path(&resolved, &artifact.frontmatter.name),
-                    source: Some(source_entry(artifact, &unit.project.root)?),
-                });
-                acc.plan_companions(unit, artifact, &resolved, CompanionPlan::Reserve)?;
+                acc.reserve_artifact(unit, artifact, &resolved)?;
             }
             continue;
         }
@@ -297,7 +284,22 @@ fn compile_unit(
         };
         let ctx = RenderCtx::for_unit(unit, host, resolved_params);
         let plan = acc.render_artifact(artifact, &resolved, &ctx, target)?;
-        acc.plan_companions(unit, artifact, &resolved, plan)?;
+        if let Some(prepared) = acc.prepare_companions(unit, artifact, &resolved, included)? {
+            acc.plan_companions(artifact, &resolved, plan, prepared)?;
+        }
+    }
+    let surviving = unit.plugin_name().is_some_and(|plugin| {
+        if included {
+            acc.package_paths.contains_key(plugin) || acc.inline.contains_key(plugin)
+        } else {
+            reserves_package
+        }
+    });
+    if surviving {
+        let ctx = params
+            .as_ref()
+            .map(|params| RenderCtx::for_unit(unit, host, params));
+        acc.plan_plugin_files(unit, host, ctx.as_ref(), included)?;
     }
     Ok(())
 }
@@ -331,6 +333,51 @@ fn validate_zip_layout_name(
 }
 
 impl TargetAcc {
+    fn record_artifact(
+        &mut self,
+        unit: Unit<'_>,
+        artifact: &Artifact,
+        resolved: &Resolved<'_>,
+        (host, unit_assets): (&HostCapabilities, &mut Option<Vec<fs::Asset>>),
+    ) -> miette::Result<()> {
+        validate_zip_layout_name(self.mode == CompileMode::Zip, artifact, resolved)?;
+        self.entries.push(GateEntry {
+            plugin: unit.plugin_name().map(str::to_owned),
+            kind: artifact.kind,
+            name: artifact.frontmatter.name.clone(),
+            placement: resolved.placement,
+        });
+        if host.supports_assets && artifact.kind == ArtifactKind::Skill && resolved.writes_file() {
+            let assets = match &*unit_assets {
+                Some(assets) => assets,
+                None => unit_assets.insert(fs::list_assets_strict(unit.source_dir())?),
+            };
+            plan_skill_assets(resolved, artifact, assets, self, &unit.project.root);
+        }
+        if let Some(diag) = placement_warning(unit, artifact, host, resolved)? {
+            self.diags.push(diag);
+        }
+        Ok(())
+    }
+
+    fn reserve_artifact(
+        &mut self,
+        unit: Unit<'_>,
+        artifact: &Artifact,
+        resolved: &Resolved<'_>,
+    ) -> miette::Result<()> {
+        // A host overriding post_emit would need to resolve its post-emit paths here too.
+        self.unrendered.push(Unrendered {
+            plugin: resolved.plugin.map(str::to_owned),
+            path: output_path(resolved, &artifact.frontmatter.name),
+            source: Some(source_entry(artifact, &unit.project.root)?),
+        });
+        if let Some(prepared) = self.prepare_companions(unit, artifact, resolved, false)? {
+            self.plan_companions(artifact, resolved, CompanionPlan::Reserve, prepared)?;
+        }
+        Ok(())
+    }
+
     fn accept_artifact(
         &mut self,
         target: &dyn Target,
@@ -363,9 +410,9 @@ impl TargetAcc {
     ) -> miette::Result<CompanionPlan<'a, 'ctx>> {
         let body = match compile::render(artifact, ctx) {
             Ok(body) => body,
-            Err(error @ WeftError::Render { host, .. }) if self.mode == CompileMode::Lint => {
+            Err(ref error @ WeftError::Render { host, .. }) if self.mode == CompileMode::Lint => {
                 self.diags.push(
-                    Diagnostic::error(&rules::WLT001, error.to_string())
+                    Diagnostic::error(&rules::WLT001, artifact_render_message(error))
                         .with_artifact(artifact.kind, &artifact.frontmatter.name)
                         .with_host(host)
                         .with_plugin(resolved.plugin)
@@ -412,26 +459,21 @@ impl TargetAcc {
         });
         Ok(CompanionPlan::Select(ctx))
     }
-    fn plan_companions(
+    fn prepare_companions(
         &mut self,
         unit: Unit<'_>,
         owner: &Artifact,
         resolved: &Resolved<'_>,
-        plan: CompanionPlan<'_, '_>,
-    ) -> miette::Result<()> {
-        if owner.kind != ArtifactKind::Skill {
-            return Ok(());
+        included: bool,
+    ) -> miette::Result<Option<PreparedCompanions>> {
+        let Some(root) = companions::directory_root(unit, owner) else {
+            return Ok(None);
+        };
+        let skill_dir = companion_skill_dir(unit, resolved, &owner.frontmatter.name);
+        if !included && skill_dir.is_none() {
+            return Ok(None);
         }
-
-        let host = resolved.host_id;
-        let name = &owner.frontmatter.name;
-        let plugin = resolved.plugin;
-        let skill_dir = companion_skill_dir(unit, resolved, name);
-        if skill_dir.is_none() && !matches!(plan, CompanionPlan::Select(_)) {
-            return Ok(());
-        }
-
-        let discovered = match companions::discover(owner, unit) {
+        let mut discovered = match companions::discover(owner, unit) {
             Ok(discovered) => discovered,
             Err(error) if self.mode == CompileMode::Lint => {
                 self.diags.push(companion_discovery_error(
@@ -440,31 +482,74 @@ impl TargetAcc {
                     &unit.project.root,
                     resolved,
                 ));
-                if let Some(directory) =
-                    skill_dir.filter(|_| !matches!(plan, CompanionPlan::Reserve))
-                {
+                if let Some(directory) = skill_dir.filter(|_| included) {
                     self.incomplete_companion_roots
                         .push(filesystem_member_path(&directory));
                 }
-                return Ok(());
+                return Ok(None);
             },
             Err(error) => return Err(error.into()),
         };
-        if matches!(plan, CompanionPlan::Select(_)) {
+        let variants = discovered.variants(root.strip_prefix(unit.source_dir()).unwrap_or(root));
+        if included {
+            self.report_variant_errors(&variants, root, unit, resolved.host_id);
             for finding in discovered.findings {
-                self.diags
-                    .push(companion_warning(finding, name, host, plugin));
+                self.diags.push(companion_warning(
+                    finding,
+                    &owner.frontmatter.name,
+                    resolved.host_id,
+                    resolved.plugin,
+                ));
             }
         }
-        let Some(skill_dir) = skill_dir else {
-            if !discovered.candidates.is_empty() {
+        Ok(Some(PreparedCompanions {
+            skill_dir,
+            variants,
+        }))
+    }
+
+    fn report_variant_errors<T>(
+        &mut self,
+        variants: &VariantInventory<T>,
+        root: &Path,
+        unit: Unit<'_>,
+        host: &'static str,
+    ) {
+        for error in &variants.errors {
+            let absolute = root.join(&error.authored);
+            let source = absolute
+                .strip_prefix(&unit.project.root)
+                .unwrap_or(&absolute);
+            self.diags.push(diags::malformed_variant(
+                host,
+                unit.plugin_name(),
+                source,
+                &error.reason,
+            ));
+        }
+    }
+
+    fn plan_companions(
+        &mut self,
+        owner: &Artifact,
+        resolved: &Resolved<'_>,
+        plan: CompanionPlan<'_, '_>,
+        prepared: PreparedCompanions,
+    ) -> miette::Result<()> {
+        let host = resolved.host_id;
+        let name = &owner.frontmatter.name;
+        let plugin = resolved.plugin;
+        let Some(skill_dir) = prepared.skill_dir else {
+            let count = prepared
+                .variants
+                .select(host)
+                .filter(|(_, source)| source.is_some())
+                .count();
+            if count > 0 && matches!(plan, CompanionPlan::Select(_)) {
                 self.diags.push(
                     Diagnostic::warning(
                         &rules::WLC015,
-                        format!(
-                            "skill `{name}`: host `{host}` skipped {} companion file(s)",
-                            discovered.candidates.len()
-                        ),
+                        format!("skill `{name}`: host `{host}` skipped {count} companion file(s)"),
                     )
                     .with_artifact(ArtifactKind::Skill, name)
                     .with_host(host)
@@ -473,11 +558,155 @@ impl TargetAcc {
             }
             return Ok(());
         };
-        for candidate in discovered.candidates {
-            let path = skill_dir.join(&candidate.relative_path);
-            self.plan_companion(owner, resolved, plan, (&candidate, path))?;
+        for (relative, candidate) in prepared.variants.select(host) {
+            if let Some(candidate) = candidate {
+                self.plan_companion(
+                    owner,
+                    resolved,
+                    plan,
+                    (candidate, relative, skill_dir.join(relative)),
+                )?;
+            } else if matches!(plan, CompanionPlan::Select(_)) {
+                self.diags.push(diags::missing_variant(
+                    host,
+                    plugin,
+                    &skill_dir.join(relative),
+                ));
+            }
         }
         Ok(())
+    }
+
+    fn plan_plugin_files(
+        &mut self,
+        unit: Unit<'_>,
+        host: &'static HostCapabilities,
+        ctx: Option<&RenderCtx<'_>>,
+        included: bool,
+    ) -> miette::Result<()> {
+        let (Some(spec), Some(plugin)) = (host.package, unit.plugin) else {
+            return Ok(());
+        };
+        let sources = &plugin.root_files;
+        let name = plugin.name.as_str();
+        let root = package_root(name);
+        let mut skipped = Vec::new();
+        for (logical, source) in sources.files.select(host.id) {
+            if let Some(source) = source {
+                if spec.plugin_files {
+                    self.plan_plugin_file(unit, ctx, (source, &root.join(logical)), logical)?;
+                } else if included {
+                    skipped.push(source.as_path());
+                }
+            } else if included && spec.plugin_files {
+                self.diags
+                    .push(diags::missing_variant(host.id, Some(name), logical));
+            }
+        }
+        if let Some(readme) = &sources.readme {
+            if spec.plugin_files {
+                self.plan_plugin_file(unit, ctx, (readme, &root.join(readme)), readme)?;
+            } else if included {
+                skipped.push(readme);
+            }
+        }
+        if let Some(icon) = &sources.icon {
+            if let Some(template) = spec.icon_path {
+                let logical = icon.destination(template);
+                self.plan_plugin_file(unit, ctx, (&icon.source, &root.join(&logical)), &logical)?;
+            } else if included {
+                skipped.push(&icon.source);
+            }
+        }
+        if !skipped.is_empty() {
+            self.diags
+                .push(diags::plugin_files_skipped(host.id, name, skipped));
+        }
+        Ok(())
+    }
+
+    fn plan_plugin_file(
+        &mut self,
+        unit: Unit<'_>,
+        ctx: Option<&RenderCtx<'_>>,
+        (authored, path): (&Path, &Path),
+        logical: &Path,
+    ) -> miette::Result<()> {
+        let absolute = unit.source_dir().join(authored);
+        let source = absolute
+            .strip_prefix(&unit.project.root)
+            .expect("project source");
+        let source_path = filesystem_member_path(source);
+        let plugin = unit.plugin_name();
+        let bytes = if let Some(ctx) = ctx {
+            let bytes = fs::read_bytes(&absolute)?;
+            if files::renders_markdown(logical) {
+                match compile::render_plugin_markdown(source, &bytes, ctx) {
+                    Ok(CompanionRender::Emitted { bytes, findings }) => {
+                        self.report_plugin_render_findings(findings, ctx, &source_path);
+                        Some(bytes)
+                    },
+                    Ok(CompanionRender::Omitted { when }) => {
+                        self.omitted.push(SourceMapOmitted {
+                            path: filesystem_member_path(path),
+                            source_path,
+                            when,
+                        });
+                        return Ok(());
+                    },
+                    Err(error) if self.mode == CompileMode::Lint => {
+                        self.diags.push(
+                            companion_error(&error, ctx.host.id, &source_path).with_plugin(plugin),
+                        );
+                        return Ok(());
+                    },
+                    Err(error) => {
+                        return Err(miette::Report::from(error).wrap_err(format!(
+                            "{}: render error in `{source_path}`",
+                            ctx.host.id
+                        )));
+                    },
+                }
+            } else {
+                Some(bytes)
+            }
+        } else {
+            None
+        };
+        self.companions.push(Companion {
+            path: path.to_path_buf(),
+            plugin: plugin.map(str::to_owned),
+            source: SourceEntry {
+                artifact: unit
+                    .plugin_name()
+                    .expect("plugin root file owner")
+                    .to_owned(),
+                kind: "plugin-file".into(),
+                source_path,
+            },
+            bytes,
+            mode: file_mode(logical),
+            budget: None,
+        });
+        Ok(())
+    }
+
+    fn report_plugin_render_findings(
+        &mut self,
+        findings: Vec<CompanionFinding>,
+        ctx: &RenderCtx<'_>,
+        source_path: &str,
+    ) {
+        for finding in findings {
+            if let CompanionFinding::EmptyRender { message, .. } = finding {
+                self.diags.push(
+                    Diagnostic::warning(&rules::WLT003, message)
+                        .with_plugin(ctx.plugin.as_ref().map(|plugin| plugin.name))
+                        .with_host(ctx.host.id)
+                        .with_location(source_path),
+                );
+            }
+        }
     }
 
     fn plan_companion(
@@ -485,7 +714,7 @@ impl TargetAcc {
         owner: &Artifact,
         resolved: &Resolved<'_>,
         plan: CompanionPlan<'_, '_>,
-        (candidate, path): (&CompanionCandidate, PathBuf),
+        (candidate, logical, path): (&CompanionCandidate, &Path, PathBuf),
     ) -> miette::Result<()> {
         let name = &owner.frontmatter.name;
         let plugin = resolved.plugin;
@@ -534,7 +763,7 @@ impl TargetAcc {
                 source_path,
             },
             bytes,
-            mode: file_mode(Path::new(&candidate.relative_path)),
+            mode: file_mode(logical),
             budget: resolved.cell.budget,
         });
         Ok(())
@@ -569,6 +798,25 @@ fn companion_warning(
         .with_artifact(ArtifactKind::Skill, name)
         .with_host(host)
         .with_plugin(plugin)
+}
+
+fn artifact_render_message(error: &WeftError) -> String {
+    let WeftError::Render { source, .. } = error else {
+        return error.to_string();
+    };
+    let expression = source
+        .range()
+        .and_then(|range| source.template_source()?.get(range))
+        .filter(|text| {
+            !text.is_empty()
+                && text
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.'))
+        });
+    match expression {
+        Some(expression) => format!("{error}: {source} at `{expression}`"),
+        None => format!("{error}: {source}"),
+    }
 }
 
 fn companion_discovery_error(
@@ -809,6 +1057,7 @@ mod tests {
             info: info(BTreeMap::from([("strictness".to_owned(), strictness)])),
             artifacts: Vec::new(),
             shadowed_skills: Vec::new(),
+            root_files: Default::default(),
         };
         let project = Project {
             info: info(BTreeMap::new()),

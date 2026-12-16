@@ -290,6 +290,35 @@ fn codex_budget_error_preserves_existing_archive() {
 }
 
 #[test]
+fn zip_render_failure_still_reports_project_load_warnings() {
+    let scratch = Scratch::new();
+    let project = scratch.0.join("project");
+    write(
+        &project.join("weaft.yaml"),
+        "name: zip-warnings\nversion: 0.1.0\ntargets: {supported: [claude-code]}\nplugins_dir: plugins\nmarketplace: {name: fixture-market, owner: {name: Fixture}}\n",
+    );
+    write(
+        &project.join("plugins/review/plugin.yaml"),
+        "version: 1.0.0\ndescription: Reviews files.\nauthor: {name: Fixture}\n",
+    );
+    write(
+        &project.join("plugins/review/skills/review/SKILL.md"),
+        "---\nname: review\ndescription: Reviews files.\n---\n{{ host.nope }}\n",
+    );
+    // An unknown visible entry at the plugin root yields WLP021 at project load.
+    write(
+        &project.join("plugins/review/bin/run"),
+        "#!/bin/bash\nexit 0\n",
+    );
+    build(&project, &scratch.0.join("out"), "claude-code")
+        .arg("--zip")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("template render failed"))
+        .stderr(predicate::str::contains("plugin-entry-skipped"));
+}
+
+#[test]
 fn collection_asset_collision_preserves_existing_archive() {
     let fixture = BuildFixture::new("claude-code", &example("plugin-collection"));
     fixture.write(

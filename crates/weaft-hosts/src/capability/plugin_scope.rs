@@ -129,7 +129,6 @@ mod tests {
     use crate::capability::{self, Disposition};
     use std::path::{Component, Path};
 
-    // D4D5 PACKAGE SPEC TEST START
     #[test]
     fn package_specs_match_adr_0013() {
         struct ExpectedPackage {
@@ -203,7 +202,6 @@ mod tests {
             }
         }
     }
-    // D4D5 PACKAGE SPEC TEST END
 
     #[test]
     fn plugin_scope_cells_match_adr_0013_and_0019() {

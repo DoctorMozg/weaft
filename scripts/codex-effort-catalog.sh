@@ -4,8 +4,7 @@
 # For every stable openai/codex tag from the floor to the pin, resolve the tag object and its
 # commit with `git ls-remote`, resolve the catalog blob in that commit's tree, fetch the raw
 # catalog and check its git blob ID, then record its sha256 and per-model effort lists.
-# Both modes refuse a tag object, commit, blob or sha256 that differs from the committed record;
-# only tags the fixture does not record yet are added.
+# Both modes require every recorded tag in range and refuse tag, commit, blob or sha256 drift.
 #
 #   scripts/codex-effort-catalog.sh check   regenerate and diff against the committed fixture
 #   scripts/codex-effort-catalog.sh write   replace the committed fixture
@@ -76,6 +75,16 @@ done < <(awk -F'\t' '$2 ~ /^refs\/tags\/rust-v[0-9]+\.[0-9]+\.[0-9]+$/ { sub("re
 [[ ${#tags[@]} -gt 0 ]] || { echo "no stable tags between $FLOOR and $PIN" >&2; exit 1; }
 [[ ${tags[0]} == "rust-v$FLOOR" ]] || { echo "floor tag rust-v$FLOOR not found" >&2; exit 1; }
 [[ ${tags[${#tags[@]} - 1]} == "rust-v$PIN" ]] || { echo "pin tag rust-v$PIN not found" >&2; exit 1; }
+
+jq -r '.tags[].tag' "$work/recorded.json" >"$work/recorded-tags"
+while IFS= read -r tag; do
+    version=${tag#rust-v}
+    if version_le "$FLOOR" "$version" && version_le "$version" "$PIN" &&
+        ! awk -v ref="refs/tags/$tag" '$2 == ref { found = 1; exit } END { exit !found }' "$work/refs"; then
+        echo "$tag: recorded release missing upstream" >&2
+        exit 1
+    fi
+done <"$work/recorded-tags"
 
 git init -q --bare "$work/repo"
 fetch=()

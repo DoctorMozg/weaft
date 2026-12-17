@@ -75,22 +75,19 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     let input = CompileInput::new(&project, &overrides, args.target.is_some(), &filter);
 
     let mut all_diags: Vec<Diagnostic> = project.warnings.clone();
-    let mut compile_failed = false;
     let mut total_files = 0usize;
 
     for target in &targets {
         if args.zip {
             return build_zip(&input, *target, &args.out);
         }
-        let Some(mut compiled) =
-            compile_host(&input, *target, &mut all_diags, &mut compile_failed)?
-        else {
+        let Some(mut compiled) = compile_host(&input, *target, &mut all_diags)? else {
             continue;
         };
         let omitted = std::mem::take(&mut compiled.omitted);
         let hooks = HookOutputs::capture(&compiled, &project, &filter);
         let (members, target_diags) = finish_target(compiled, &filter);
-        let withhold = withholds_host(&target_diags) || has_invalid_override(&target_diags);
+        let withhold = withholds_target(&target_diags);
         all_diags.extend(target_diags);
         if withhold {
             continue;
@@ -109,7 +106,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
         args.out.display()
     );
 
-    Ok(if tally.has_errors() || compile_failed {
+    Ok(if tally.has_errors() {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
@@ -122,7 +119,6 @@ fn compile_host(
     input: &CompileInput<'_>,
     target: &dyn Target,
     all_diags: &mut Vec<Diagnostic>,
-    failed: &mut bool,
 ) -> miette::Result<Option<CompileOutput>> {
     let failure = match compile_target(input, target) {
         Ok(compiled) => return Ok(Some(compiled)),
@@ -132,7 +128,6 @@ fn compile_host(
     all_diags.extend(failure.diags);
     if withholds {
         eprintln!("{:?}", failure.error);
-        *failed = true;
         return Ok(None);
     }
     report(all_diags);
@@ -189,11 +184,12 @@ fn build_zip(
     Ok(ExitCode::SUCCESS)
 }
 
-/// An invalid `targets.<host>` block (WLC016) withholds the whole host, like a package error.
-pub(super) fn has_invalid_override(diags: &[Diagnostic]) -> bool {
-    diags
-        .iter()
-        .any(|d| d.is_error() && d.rule() == &rules::WLC016)
+/// A package or hook error, or an invalid `targets.<host>` block (WLC016), withholds the host.
+pub(super) fn withholds_target(diags: &[Diagnostic]) -> bool {
+    withholds_host(diags)
+        || diags
+            .iter()
+            .any(|d| d.is_error() && d.rule() == &rules::WLC016)
 }
 
 /// Invalidate the old map before writing, and publish the new one after all member writes.

@@ -9,6 +9,7 @@ use super::build::{
 use super::gate::GateEntry;
 use super::plugin_filter::PluginFilter;
 use miette::{IntoDiagnostic, WrapErr, bail};
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use weaft_core::companions::{
@@ -20,7 +21,7 @@ use weaft_core::fs;
 use weaft_core::ir::{Artifact, Project, Unit};
 use weaft_core::lint;
 use weaft_core::overrides::{self, OverrideView};
-use weaft_core::params::{self, ParamValues};
+use weaft_core::params::{self, ParamValues, SelectionParams};
 use weaft_core::pipeline::emit::{EmittedSpec, output_path};
 use weaft_core::pipeline::map::{map_fields, mapped_value_findings};
 use weaft_core::pipeline::resolve::{Placement, Resolved, Scope, resolve};
@@ -74,7 +75,8 @@ pub(crate) struct CompileInput<'a> {
     pub overrides: &'a [(String, String)],
     pub explicit_target: bool,
     pub filter: &'a PluginFilter,
-    sources: SourceDiscovery,
+    pub(super) flat_params: Option<ParamValues>,
+    sources: OnceCell<SourceDiscovery>,
 }
 
 impl<'a> CompileInput<'a> {
@@ -84,8 +86,14 @@ impl<'a> CompileInput<'a> {
         explicit_target: bool,
         filter: &'a PluginFilter,
     ) -> Self {
-        let sources = SourceDiscovery::new(project);
-        Self::with_sources(project, overrides, explicit_target, filter, sources)
+        Self {
+            project,
+            overrides,
+            explicit_target,
+            filter,
+            flat_params: None,
+            sources: OnceCell::new(),
+        }
     }
 
     /// Like [`Self::new`], but reuses a discovery the caller already built.
@@ -97,12 +105,14 @@ impl<'a> CompileInput<'a> {
         sources: SourceDiscovery,
     ) -> Self {
         Self {
-            project,
-            overrides,
-            explicit_target,
-            filter,
-            sources,
+            sources: OnceCell::from(sources),
+            ..Self::new(project, overrides, explicit_target, filter)
         }
+    }
+
+    fn sources(&self) -> &SourceDiscovery {
+        self.sources
+            .get_or_init(|| SourceDiscovery::new(self.project))
     }
 }
 
@@ -181,6 +191,7 @@ struct TargetAcc {
     path_meta: BTreeMap<String, (Option<Budget>, &'static str)>,
     // Valid override views by (unit, artifact) position, selected before any render.
     views: BTreeMap<(usize, usize), OverrideView>,
+    params: BTreeMap<usize, ParamValues>,
     // Selected units whose parameters failed, kept until the compile loop reaches them.
     param_errors: BTreeMap<usize, miette::Report>,
 }
@@ -364,7 +375,7 @@ fn compile_unit(
     acc: &mut TargetAcc,
 ) -> miette::Result<()> {
     let host = target.capabilities();
-    let sources = &input.sources;
+    let sources = input.sources();
     let plugin = unit.plugin_name();
     let included = input.filter.includes(plugin);
     let host_enabled = plugin.is_none() || lint::unit_hosts(unit).iter().any(|h| h.id == host.id);
@@ -374,7 +385,7 @@ fn compile_unit(
     let mut unit_assets = (host_enabled && host.supports_assets && acc.mode != CompileMode::Zip)
         .then(|| fs::list_assets(unit.source_dir()))
         .transpose()?;
-    let mut params: Option<ParamValues> = None;
+    let params = acc.params.remove(&index);
     let mut reserves_package = false;
     for (position, artifact) in unit.artifacts().iter().enumerate() {
         let resolved = resolve(artifact, host, Scope::for_unit(unit));
@@ -393,7 +404,7 @@ fn compile_unit(
             continue;
         }
         // Selection, rendering and a hook package's root files all use the unit's parameters.
-        let resolved_params = acc.lazy_params(&mut params, (index, unit), input.overrides)?;
+        let resolved_params = acc.params_for_render(params.as_ref(), index)?;
         let Some(view) = acc.views.remove(&(index, position)) else {
             continue;
         };
@@ -455,20 +466,15 @@ fn validate_zip_layout_name(
 }
 
 impl TargetAcc {
-    /// Surface the preselected error at the unit's first render, or resolve its values on demand.
-    fn lazy_params<'p>(
+    fn params_for_render<'p>(
         &mut self,
-        params: &'p mut Option<ParamValues>,
-        (index, unit): (usize, Unit<'_>),
-        overrides: &[(String, String)],
+        params: Option<&'p ParamValues>,
+        index: usize,
     ) -> miette::Result<&'p ParamValues> {
-        Ok(if let Some(values) = params {
-            values
-        } else {
-            if let Some(error) = self.param_errors.remove(&index) {
-                return Err(error);
-            }
-            params.insert(unit_params(unit, overrides)?)
+        params.ok_or_else(|| {
+            self.param_errors
+                .remove(&index)
+                .expect("unit was preselected")
         })
     }
 
@@ -554,16 +560,24 @@ impl TargetAcc {
                 {
                     continue;
                 }
-                let params = params
-                    .get_or_insert_with(|| unit_params(unit, input.overrides))
-                    .as_ref()
-                    .ok();
+                let params = params.get_or_insert_with(|| match &input.flat_params {
+                    Some(values) => SelectionParams {
+                        values: values.clone(),
+                        unresolved: Default::default(),
+                        error: None,
+                    },
+                    None => params::resolve_for_selection(&unit.info().parameters, input.overrides),
+                });
                 if let Some(view) = self.select_overrides(unit, artifact, &resolved, params) {
                     self.views.insert((index, position), view);
                 }
             }
-            if let Some(Err(error)) = params {
-                self.param_errors.insert(index, error);
+            if let Some(params) = params {
+                if let Some(error) = params.error {
+                    self.param_errors.insert(index, error.into());
+                } else {
+                    self.params.insert(index, params.values);
+                }
             }
         }
     }
@@ -576,24 +590,14 @@ impl TargetAcc {
         unit: Unit<'_>,
         artifact: &Artifact,
         resolved: &Resolved<'_>,
-        params: Option<&ParamValues>,
+        params: &SelectionParams,
     ) -> Option<OverrideView> {
-        if params.is_none()
-            && artifact
-                .frontmatter
-                .targets
-                .override_for(resolved.host_id)
-                .and_then(|block| block.get("when"))
-                .is_some()
-        {
-            return None;
-        }
-        let empty = ParamValues::new();
-        match overrides::select(
+        match overrides::select_known(
             artifact,
             resolved.host_id,
             &unit.info().parameters,
-            params.unwrap_or(&empty),
+            &params.values,
+            &params.unresolved,
         ) {
             Ok(view) => {
                 self.diags.extend(mapped_value_findings(
@@ -602,16 +606,14 @@ impl TargetAcc {
                     &view,
                     &unit.project.root,
                 ));
-                // A condition-free view can supply findings even when its unit cannot render.
-                params.map(|_| view)
+                params.error.is_none().then_some(view)
             },
-            Err(errors) if params.is_some() => {
+            Err(errors) => {
                 let plugin = unit.plugin_name();
                 self.diags
                     .extend(errors.into_iter().map(|error| error.with_plugin(plugin)));
                 None
             },
-            Err(_) => None,
         }
     }
 

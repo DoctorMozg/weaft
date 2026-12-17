@@ -61,9 +61,10 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     let project = super::load(manifest)?;
     let filter = PluginFilter::from_names(&project, args.plugins.names())?;
     let overrides = parse_overrides(&args.params)?;
-    validate_flat_params(&project, &overrides)?;
-    let targets = select_targets(&project, args.target.as_deref())?;
-    let input = CompileInput::new(&project, &overrides, args.target.is_some(), &filter);
+    let targets = select_targets(&project, args.target.as_deref());
+    let mut input = CompileInput::new(&project, &overrides, args.target.is_some(), &filter);
+    validate_flat_compile_params(&mut input, targets.iter().flatten().copied())?;
+    let targets = targets?;
     if report_logical_duplicates(&input, &targets) {
         return Ok(ExitCode::FAILURE);
     }
@@ -86,11 +87,19 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
         if withhold {
             continue;
         }
-        if let Some(unsafe_output) = hooks.check(&args.out, target.id(), members.keys())? {
-            all_diags.push(unsafe_output);
-            continue;
-        }
-        total_files += write_target(*target, args, members, omitted, hooks.carries_hooks())?;
+        let written = hooks
+            .check(&args.out, target.id(), members.keys())
+            .and_then(|unsafe_output| {
+                if let Some(diag) = unsafe_output {
+                    all_diags.push(diag);
+                    Ok(0)
+                } else {
+                    write_target(*target, args, members, omitted, hooks.carries_hooks())
+                }
+            });
+        total_files += written.inspect_err(|_| {
+            report(&all_diags);
+        })?;
     }
 
     let tally = report(&all_diags);
@@ -193,10 +202,11 @@ fn build_zip(
     let (members, target_diags) = finish_target(compiled, input.filter);
     let mut diags = input.project.warnings.clone();
     diags.extend(target_diags);
-    if report(&diags).has_errors() {
+    let tally = report(&diags);
+    archive_paths?;
+    if tally.has_errors() {
         return Ok(ExitCode::FAILURE);
     }
-    archive_paths?;
 
     let entries: Vec<_> = members
         .into_iter()
@@ -301,6 +311,26 @@ pub(crate) fn validate_flat_params(
 ) -> miette::Result<()> {
     if !project.is_collection() {
         unit_params(project.units()[0], overrides)?;
+    }
+    Ok(())
+}
+
+/// Retain the upfront flat-project error along with independent selected findings.
+pub(super) fn validate_flat_compile_params(
+    input: &mut CompileInput<'_>,
+    targets: impl Iterator<Item = &'static dyn Target>,
+) -> miette::Result<()> {
+    if !input.project.is_collection() {
+        match unit_params(input.project.units()[0], input.overrides) {
+            Ok(values) => input.flat_params = Some(values),
+            Err(error) => {
+                for target in targets {
+                    let (findings, _) = selection_findings(input, target);
+                    report(&findings);
+                }
+                return Err(error);
+            },
+        }
     }
     Ok(())
 }

@@ -92,6 +92,12 @@ impl Fixture {
         command
     }
 
+    fn mapped_build(&self, out: &str) -> Command {
+        let mut command = self.build(out);
+        command.arg("--sourcemap");
+        command
+    }
+
     fn codex_zip(&self) -> Command {
         let mut command = self.build("out");
         command.args(["--target", "codex", "--zip"]);
@@ -2649,11 +2655,35 @@ mod selected_scope {
         ]
     }
 
+    fn codex_runs(
+        fixture: &Fixture,
+        build: Command,
+        param: &str,
+    ) -> impl Iterator<Item = (&'static str, Run)> {
+        codex_commands(fixture, build)
+            .into_iter()
+            .map(move |(command, mut invocation)| {
+                invocation.args(["--param", param]);
+                (command, run(invocation))
+            })
+    }
+
     fn assert_fast_error(command: &str, stderr: &str) {
         assert_eq!(
             lines_with(stderr, FAST_ERROR).len(),
             1,
             "{command}: {stderr}"
+        );
+    }
+
+    fn assert_fast_failure(command: &str, failed: &Run) {
+        assert_eq!(failed.code, Some(1), "{command}: {}", failed.stderr);
+        assert_fast_error(command, &failed.stderr);
+        assert!(failed.stdout.is_empty(), "{command}: {}", failed.stdout);
+        assert!(
+            !failed.stderr.contains("template render failed"),
+            "{command}: {}",
+            failed.stderr
         );
     }
 
@@ -2724,16 +2754,35 @@ mod selected_scope {
     }
 
     fn held_effort_line(stderr: &str) -> &str {
+        let held = effort_line(
+            stderr,
+            "model_reasoning_effort",
+            "plugins/b/agents/reviewer.md",
+        );
+        assert!(held.contains("[b]"), "{stderr}");
+        held
+    }
+
+    fn effort_line<'a>(stderr: &'a str, field: &str, source: &str) -> &'a str {
         let held = lines_with(stderr, "WLC017");
         assert_eq!(held.len(), 1, "{stderr}");
         assert!(
-            held[0].contains("[b]")
-                && held[0]
-                    .contains("`targets.codex.model_reasoning_effort` rejected value `ultra`")
-                && held[0].contains("reviewer → codex, plugins/b/agents/reviewer.md"),
+            held[0].contains(&format!("`targets.codex.{field}` rejected value `ultra`"))
+                && held[0].contains(&format!("reviewer → codex, {source}")),
             "{stderr}"
         );
         held[0]
+    }
+
+    fn shape_line<'a>(stderr: &'a str, field: &str, host: &str) -> &'a str {
+        let shape = lines_with(stderr, "WLC016");
+        assert_eq!(shape.len(), 1, "{stderr}");
+        assert!(
+            shape[0].contains(&format!("`targets.{host}.{field}`"))
+                && shape[0].contains(&format!("reviewer → {host}")),
+            "{stderr}"
+        );
+        shape[0]
     }
 
     /// ADR-0030 D6: `a`'s malformed root variant must not hide `c`'s parameter error. The lookup
@@ -2742,11 +2791,7 @@ mod selected_scope {
     fn a_malformed_root_variant_keeps_another_plugins_parameter_error() {
         let fixture = root_variant_fixture("root-variant-param");
         add_fast_checker(&fixture, "c", "checker");
-        let mapped = |mut build: Command| {
-            build.arg("--sourcemap");
-            build
-        };
-        let held = held_effort_control(&fixture, mapped(fixture.build("dist")));
+        let held = held_effort_control(&fixture, fixture.mapped_build("dist"));
         let agent_before = fixture.bytes(&format!("dist/{CODEX_AGENT}"));
         let map_before = fixture.bytes("dist/.weaft/codex.sourcemap.json");
         let zip_before = fixture.bytes("out/codex.zip");
@@ -2756,9 +2801,7 @@ mod selected_scope {
             fixture.0.join(MALFORMED_VARIANT),
         )
         .unwrap();
-        for (command, mut invalid) in codex_commands(&fixture, mapped(fixture.build("dist"))) {
-            invalid.args(["--param", "fast=maybe"]);
-            let failed = run(invalid);
+        for (command, failed) in codex_runs(&fixture, fixture.mapped_build("dist"), "fast=maybe") {
             assert_eq!(failed.code, Some(1), "{command}: {}", failed.stderr);
             assert_variant_and_effort(command, &failed.stderr, &held);
             assert_fast_error(command, &failed.stderr);
@@ -2802,17 +2845,13 @@ mod selected_scope {
             );
             assert!(run.stdout.is_empty(), "{command}: {}", run.stdout);
         };
-        for (command, mut invalid) in codex_commands(&fixture, fixture.build("dist")) {
-            invalid.args(["--param", "fast=maybe"]);
-            let control = run(invalid);
+        for (command, control) in codex_runs(&fixture, fixture.build("dist"), "fast=maybe") {
             assert_eq!(control.code, Some(1), "{command}: {}", control.stderr);
             assert_fast_error(command, &control.stderr);
             assert_eq!(lines_with(&control.stderr, "WLC017"), [held.as_str()]);
         }
         add_duplicate(&fixture);
-        for (command, mut invalid) in codex_commands(&fixture, fixture.build("dist")) {
-            invalid.args(["--param", "fast=maybe"]);
-            let failed = run(invalid);
+        for (command, failed) in codex_runs(&fixture, fixture.build("dist"), "fast=maybe") {
             check_duplicate(command, &failed);
             assert_fast_error(command, &failed.stderr);
         }
@@ -2868,9 +2907,7 @@ mod selected_scope {
         let zip_before = fixture.bytes("out/codex.zip");
 
         fixture.source("plugins/a/agents/first.md", "First.", "", "{{ missing }}");
-        for (command, mut invalid) in codex_commands(&fixture, fixture.build("dist")) {
-            invalid.args(["--param", "fast=maybe"]);
-            let failed = run(invalid);
+        for (command, failed) in codex_runs(&fixture, fixture.build("dist"), "fast=maybe") {
             assert_eq!(failed.code, Some(1), "{command}: {}", failed.stderr);
             let render = "template render failed for codex: first";
             assert_eq!(
@@ -2896,15 +2933,11 @@ mod selected_scope {
         for checker in ["a-checker", "z-checker"] {
             let fixture = root_variant_fixture(checker);
             add_fast_checker(&fixture, "b", checker);
-            let controls = codex_commands(&fixture, fixture.build("dist"));
-            let rejected = codex_commands(&fixture, fixture.build("dist"));
-            for ((command, mut valid), (_, mut invalid)) in controls.into_iter().zip(rejected) {
-                valid.args(["--param", "fast=false"]);
-                let control = run(valid);
+            let controls = codex_runs(&fixture, fixture.build("dist"), "fast=false");
+            let rejected = codex_runs(&fixture, fixture.build("dist"), "fast=maybe");
+            for ((command, control), (_, failed)) in controls.zip(rejected) {
                 assert!(control.success, "{command}: {}", control.stderr);
                 let held = held_effort_line(&control.stderr);
-                invalid.args(["--param", "fast=maybe"]);
-                let failed = run(invalid);
                 assert_eq!(failed.code, Some(1), "{command}: {}", failed.stderr);
                 assert_fast_error(command, &failed.stderr);
                 assert_eq!(
@@ -2916,6 +2949,238 @@ mod selected_scope {
                 assert!(failed.stdout.is_empty(), "{command}: {}", failed.stdout);
             }
         }
+    }
+
+    #[test]
+    fn repair5_an_invalid_boolean_keeps_effort_from_a_known_selector() {
+        let fixture = root_variant_fixture("known-effort-selector");
+        fixture.write(
+            "plugins/b/plugin.yaml",
+            format!("{PLUGIN}{FAST_PARAM}  effort: {{type: bool, default: true}}\n"),
+        );
+        fixture.source(
+            "plugins/b/agents/reviewer.md",
+            "Reviews files.",
+            "targets:\n  codex:\n    model_reasoning_effort: low\n    when:\n      effort: {model_reasoning_effort: ultra}\n",
+            "REVIEW-BODY",
+        );
+        for (command, failed) in codex_runs(&fixture, fixture.build("dist"), "fast=maybe") {
+            assert_fast_failure(command, &failed);
+            let held = effort_line(
+                &failed.stderr,
+                "when.effort.model_reasoning_effort",
+                "plugins/b/agents/reviewer.md",
+            );
+            assert!(held.contains("[b]"), "{command}: {}", failed.stderr);
+        }
+        for (command, control) in codex_runs(&fixture, fixture.build("dist"), "effort=false") {
+            assert!(control.success, "{command}: {}", control.stderr);
+            assert!(
+                !control.stderr.contains("WLC017"),
+                "{command}: {}",
+                control.stderr
+            );
+        }
+    }
+
+    #[test]
+    fn repair5_an_unresolved_selector_blocks_only_fields_it_can_replace() {
+        let fixture = root_variant_fixture("unresolved-effort-selector");
+        fixture.write("plugins/b/plugin.yaml", format!("{PLUGIN}{FAST_PARAM}"));
+        for (branch, warns) in [
+            ("model_reasoning_effort: low", false),
+            ("model: gpt-6.2-sol", true),
+        ] {
+            fixture.source(
+                "plugins/b/agents/reviewer.md",
+                "Reviews files.",
+                &format!("targets:\n  codex:\n    model_reasoning_effort: ultra\n    when:\n      fast: {{{branch}}}\n"),
+                "REVIEW-BODY",
+            );
+            for (command, failed) in codex_runs(&fixture, fixture.build("dist"), "fast=maybe") {
+                assert_fast_failure(command, &failed);
+                if warns {
+                    held_effort_line(&failed.stderr);
+                } else {
+                    assert!(
+                        !failed.stderr.contains("WLC017"),
+                        "{command}: {}",
+                        failed.stderr
+                    );
+                }
+            }
+        }
+        for (command, control) in codex_runs(&fixture, fixture.build("dist"), "fast=false") {
+            assert!(control.success, "{command}: {}", control.stderr);
+            held_effort_line(&control.stderr);
+        }
+    }
+
+    #[test]
+    fn repair5_an_invalid_boolean_keeps_shape_errors_and_the_later_clean_host() {
+        let fixture = Fixture::new("param-and-shape", COLLECTION);
+        let bad_agent = "plugins/bad/agents/reviewer.md";
+        let clean_agent = "plugins/clean/agents/reviewer.md";
+        fixture.write(
+            "plugins/bad/plugin.yaml",
+            format!("{PLUGIN}targets: {{supported: [codex]}}\n{FAST_PARAM}  inactive: {{type: bool, default: false}}\n"),
+        );
+        fixture.write(
+            "plugins/clean/plugin.yaml",
+            format!("{PLUGIN}targets: {{supported: [claude-code]}}\n"),
+        );
+        fixture.source(bad_agent, "Reviews files.", "", "BEFORE");
+        fixture.mapped_build("dist").assert().success();
+        assert!(run(fixture.codex_zip()).success);
+        let agent_path = format!("dist/{CODEX_AGENT}");
+        let map_path = "dist/.weaft/codex.sourcemap.json";
+        let agent_before = fixture.bytes(&agent_path);
+        let map_before = fixture.bytes(map_path);
+        let zip_before = fixture.bytes("out/codex.zip");
+        for (block, leaf) in [
+            ("model: [gpt-6.2-sol]", "model"),
+            (
+                "when: {inactive: {model: [gpt-6.2-sol]}}",
+                "when.inactive.model",
+            ),
+            ("when: {ghost: {model: gpt-6.2-sol}}", "when.ghost"),
+            ("when: {inactive: []}", "when.inactive"),
+        ] {
+            let clean_body = format!("Clean body for {leaf}.");
+            fixture.source(clean_agent, "Reviews files.", "", &clean_body);
+            fixture.source(
+                bad_agent,
+                "Reviews files.",
+                &format!("targets:\n  codex:\n    {block}\n"),
+                "FAILED-AFTER {{ missing }}",
+            );
+            for (command, failed) in
+                codex_runs(&fixture, fixture.mapped_build("dist"), "fast=maybe")
+            {
+                assert_fast_failure(command, &failed);
+                assert!(
+                    shape_line(&failed.stderr, leaf, "codex").contains("[bad]"),
+                    "{command}: {}",
+                    failed.stderr
+                );
+            }
+            assert_eq!(fixture.bytes(&agent_path), agent_before);
+            assert_eq!(fixture.bytes(map_path), map_before);
+            assert_eq!(fixture.bytes("out/codex.zip"), zip_before);
+            assert!(
+                fixture
+                    .read(&format!("dist/claude-code/{clean_agent}"))
+                    .contains(&clean_body)
+            );
+        }
+    }
+
+    #[test]
+    fn repair5_directory_io_failure_keeps_rejected_effort() {
+        let flat = Fixture::new("output-file-flat", "targets: {supported: [codex]}\n");
+        flat.agent("reviewer", HELD_EFFORT);
+        let collection = root_variant_fixture("output-file-collection");
+        for (fixture, error, source) in [
+            (&flat, "creating blocked", AGENT),
+            (
+                &collection,
+                "inspecting output destination blocked",
+                "plugins/b/agents/reviewer.md",
+            ),
+        ] {
+            fixture.write("blocked", "Prior file.");
+            let failed = run(fixture.build("blocked"));
+            assert_eq!(failed.code, Some(1), "{}", failed.stderr);
+            assert!(failed.stderr.contains(error), "{}", failed.stderr);
+            effort_line(&failed.stderr, "model_reasoning_effort", source);
+            assert_eq!(fixture.read("blocked"), "Prior file.");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn repair5_zip_keeps_shape_and_portable_member_errors() {
+        let fixture = Fixture::new(
+            "zip-shape-inventory",
+            "targets: {supported: [claude-code]}\n",
+        );
+        fixture.source(SKILL, "Reviews files.", "", "Review.");
+        let zip = || {
+            let mut zip = fixture.build("out");
+            zip.args(["--target", "claude-code", "--zip"]);
+            run(zip)
+        };
+        assert!(zip().success);
+        let archive = "out/claude-code.zip";
+        let before = fixture.bytes(archive);
+        fixture.write("assets/CON.bin", "Not portable.");
+        let control = zip();
+        assert_eq!(control.code, Some(1), "{}", control.stderr);
+        assert!(
+            control
+                .stderr
+                .contains("invalid archive path component \"CON.bin\""),
+            "{}",
+            control.stderr
+        );
+
+        fixture.agent(
+            "reviewer",
+            "targets:\n  claude-code:\n    when: {ghost: {tools: [Read]}}\n",
+        );
+        let failed = zip();
+        assert_eq!(failed.code, Some(1), "{}", failed.stderr);
+        shape_line(&failed.stderr, "when.ghost", "claude-code");
+        assert!(
+            failed.stderr.contains(control.stderr.trim()),
+            "{}",
+            failed.stderr
+        );
+        assert_eq!(fixture.bytes(archive), before);
+    }
+
+    #[test]
+    fn repair5_flat_invalid_params_keep_effort_without_publishing() {
+        let fixture = Fixture::new(
+            "flat-param-effort",
+            &format!("targets: {{supported: [codex]}}\n{FAST_PARAM}"),
+        );
+        fixture.agent("reviewer", HELD_EFFORT);
+        for (command, control) in codex_runs(&fixture, fixture.mapped_build("dist"), "fast=false") {
+            assert!(control.success, "{command}: {}", control.stderr);
+            effort_line(&control.stderr, "model_reasoning_effort", AGENT);
+        }
+        let paths = [
+            format!("dist/{CODEX_AGENT}"),
+            "dist/.weaft/codex.sourcemap.json".into(),
+            "out/codex.zip".into(),
+        ];
+        let before = paths.each_ref().map(|path| fixture.bytes(path));
+        fixture.source(
+            AGENT,
+            "Reviews files.",
+            HELD_EFFORT,
+            "CHANGED {{ missing }}",
+        );
+        for (command, failed) in codex_runs(&fixture, fixture.mapped_build("dist"), "fast=maybe") {
+            assert_fast_failure(command, &failed);
+            effort_line(&failed.stderr, "model_reasoning_effort", AGENT);
+        }
+        fs::remove_file(fixture.0.join(AGENT)).unwrap();
+        for (command, failed) in codex_runs(&fixture, fixture.mapped_build("dist"), "fast=maybe") {
+            assert_fast_failure(command, &failed);
+            assert_eq!(
+                failed
+                    .stderr
+                    .lines()
+                    .filter(|line| !line.is_empty())
+                    .count(),
+                2,
+                "{command}: {}",
+                failed.stderr
+            );
+        }
+        assert_eq!(paths.each_ref().map(|path| fixture.bytes(path)), before);
     }
 
     #[test]

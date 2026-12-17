@@ -253,19 +253,22 @@ fn read_source<'v>(
     source: FieldSource,
 ) -> (Option<Value>, Option<&'v AuthoredLeaf>) {
     let key = source.key();
-    let from_override = match source {
+    let reads_override = match source {
         FieldSource::TargetOverride(_) => true,
         FieldSource::TopLevel(_) => {
             capability::reads_override_first(resolved.host_id, resolved.effective_kind, key)
-                && view.get(key).is_some()
         },
         FieldSource::Const { .. } | FieldSource::TopLevelFlag { .. } => false,
     };
-    if from_override {
-        (view.get(key).cloned(), view.leaf(key))
-    } else {
-        (read_canonical(artifact, source), None)
+    if reads_override {
+        if view.is_unresolved(key) {
+            return (None, None);
+        }
+        if let Some(value) = view.get(key) {
+            return (Some(value.clone()), view.leaf(key));
+        }
     }
+    (read_canonical(artifact, source), None)
 }
 
 /// Expand a config singleton's packed value into ordered output fields.

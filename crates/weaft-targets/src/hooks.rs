@@ -807,7 +807,6 @@ fn map_tokens(
     Ok(out.join("|"))
 }
 
-// BEGIN D6D7 TESTS: weaft-targets hooks
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2092,4 +2091,3 @@ mod tests {
         }
     }
 }
-// END D6D7 TESTS: weaft-targets hooks

@@ -585,7 +585,6 @@ mod tests {
     }
 }
 
-// BEGIN D6D7 TESTS: weaft-core resolve hooks
 #[cfg(test)]
 mod hook_resolve_tests {
     use super::{Placement, Scope, resolve};
@@ -696,4 +695,3 @@ mod hook_resolve_tests {
         assert_eq!(rule.layout.path_template, "rules/{name}.mdc");
     }
 }
-// END D6D7 TESTS: weaft-core resolve hooks

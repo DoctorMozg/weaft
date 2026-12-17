@@ -2329,7 +2329,6 @@ mod skill_dir_layout_tests {
     }
 }
 
-// BEGIN D6D7 TESTS: weaft-core parse hooks loader
 #[cfg(test)]
 mod hook_loader_tests {
     use crate::diag::Diagnostic;
@@ -2679,4 +2678,3 @@ mod hook_loader_tests {
         }
     }
 }
-// END D6D7 TESTS: weaft-core parse hooks loader

@@ -37,6 +37,7 @@ pub struct AuthoredLeaf {
 pub struct OverrideView {
     effective: Option<Mapping>,
     leaves: Vec<AuthoredLeaf>,
+    unresolved_fields: BTreeSet<String>,
 }
 
 impl OverrideView {
@@ -69,6 +70,10 @@ impl OverrideView {
             .find(|leaf| leaf.active && leaf.param.is_some());
         selected.or_else(|| matching.find(|leaf| leaf.param.is_none()))
     }
+
+    pub(crate) fn is_unresolved(&self, key: &str) -> bool {
+        self.unresolved_fields.contains(key)
+    }
 }
 
 /// Validate `artifact`'s `targets.<host_id>` block against the owning unit's `declared`
@@ -81,6 +86,17 @@ pub fn select(
     host_id: &str,
     declared: &BTreeMap<String, Parameter>,
     params: &ParamValues,
+) -> Result<OverrideView, Vec<Diagnostic>> {
+    select_known(artifact, host_id, declared, params, &BTreeSet::new())
+}
+
+/// Validate every branch and select known values for diagnostics after a parameter error.
+pub fn select_known(
+    artifact: &Artifact,
+    host_id: &str,
+    declared: &BTreeMap<String, Parameter>,
+    params: &ParamValues,
+    unresolved: &BTreeSet<String>,
 ) -> Result<OverrideView, Vec<Diagnostic>> {
     let Some(Value::Mapping(block)) = artifact.frontmatter.targets.override_for(host_id) else {
         return Ok(OverrideView::empty());
@@ -112,6 +128,16 @@ pub fn select(
     }
     Ok(OverrideView {
         effective: Some(effective),
+        unresolved_fields: selection
+            .leaves
+            .iter()
+            .filter(|leaf| {
+                leaf.param
+                    .as_ref()
+                    .is_some_and(|name| unresolved.contains(name))
+            })
+            .map(|leaf| leaf.key.clone())
+            .collect(),
         leaves: selection.leaves,
     })
 }

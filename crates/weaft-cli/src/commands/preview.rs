@@ -2,7 +2,7 @@
 
 use super::build::{
     Member, MemberKind, filesystem_member_path, report_logical_duplicates, report_param_errors,
-    select_targets, validate_flat_params, withholds_target,
+    select_targets, validate_flat_compile_params, withholds_target,
 };
 use super::pipeline::{CompileInput, compile_target, finish_target, parse_overrides};
 use super::plugin_filter::{PluginArgs, PluginFilter};
@@ -29,15 +29,16 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     let project = super::load(manifest)?;
     let filter = PluginFilter::from_names(&project, args.plugins.names())?;
     let overrides = parse_overrides(&args.params)?;
-    validate_flat_params(&project, &overrides)?;
 
     // Default to the first selected target rather than every one.
-    let target = *select_targets(&project, args.target.as_deref())?
+    let targets = select_targets(&project, args.target.as_deref());
+    let mut input = CompileInput::new(&project, &overrides, args.target.is_some(), &filter);
+    validate_flat_compile_params(&mut input, targets.iter().flatten().copied().take(1))?;
+    let target = *targets?
         .first()
         .ok_or_else(|| WeftError::unknown_target("<none supported>"))?;
 
     // Same merge + hard-byte path as `build`, so preview shows exactly the files build writes.
-    let input = CompileInput::new(&project, &overrides, args.target.is_some(), &filter);
     if report_logical_duplicates(&input, &[target]) {
         return Ok(ExitCode::FAILURE);
     }

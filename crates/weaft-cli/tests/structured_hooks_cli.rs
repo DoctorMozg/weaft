@@ -2461,6 +2461,31 @@ mod linked_destinations {
         );
     }
 
+    /// A host that carries no hooks keeps the ordinary writer, which follows links (ADR-0027 §5).
+    #[test]
+    fn hookless_build_writes_through_a_linked_host_or_package_directory() {
+        for (linked, target) in [
+            ("out/claude-code", "elsewhere"),
+            ("out/claude-code/plugins/recall", "elsewhere/plugins/recall"),
+        ] {
+            let project = Collection::new(BOTH, "");
+            project.write("plugins/recall/plugin.yaml", PLUGIN_INFO);
+            add_skill(&project, "recall");
+            fs::create_dir_all(project.root().join(target)).unwrap();
+            fs::create_dir_all(project.root().join(linked).parent().unwrap()).unwrap();
+            symlink(project.root().join(target), project.root().join(linked)).unwrap();
+
+            let built = project.run(&["build", "--out", "out"]);
+            succeeded(&built, &format!("hookless build through linked {linked}"));
+            assert!(!stderr(&built).contains("[WLH008 "), "{}", log(&built));
+            assert!(
+                project.exists("elsewhere/plugins/recall/skills/recall/SKILL.md"),
+                "{linked}: the skill is written through the link\n{}",
+                log(&built)
+            );
+        }
+    }
+
     #[test]
     fn linked_hook_leaf_into_an_excluded_sibling_package_withholds_the_host() {
         let project = Collection::new(BOTH, "");

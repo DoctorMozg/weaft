@@ -14,7 +14,7 @@ use super::plugin_filter::{PluginArgs, PluginFilter};
 use super::{report, write_file, write_member};
 use miette::{IntoDiagnostic, WrapErr};
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -64,17 +64,8 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     validate_flat_params(&project, &overrides)?;
     let targets = select_targets(&project, args.target.as_deref())?;
     let input = CompileInput::new(&project, &overrides, args.target.is_some(), &filter);
-    if project.is_collection() {
-        let dup_diags = logical_duplicates(&project);
-        if !dup_diags.is_empty() {
-            let mut diags = project.warnings.clone();
-            diags.extend(dup_diags);
-            for target in &targets {
-                diags.extend(selection_findings(&input, *target));
-            }
-            report(&diags);
-            return Ok(ExitCode::FAILURE);
-        }
+    if report_logical_duplicates(&input, &targets) {
+        return Ok(ExitCode::FAILURE);
     }
 
     let mut all_diags: Vec<Diagnostic> = project.warnings.clone();
@@ -116,6 +107,37 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     })
 }
 
+/// The collection-wide duplicate gate also reports findings from each distinct selected host.
+pub(super) fn report_logical_duplicates(input: &CompileInput<'_>, targets: &[&dyn Target]) -> bool {
+    if !input.project.is_collection() {
+        return false;
+    }
+    let duplicates = logical_duplicates(input.project);
+    if duplicates.is_empty() {
+        return false;
+    }
+    let mut diags = input.project.warnings.clone();
+    diags.extend(duplicates);
+    let mut param_errors = Vec::new();
+    let mut seen = BTreeSet::new();
+    for &target in targets {
+        if seen.insert(target.id()) {
+            let (findings, errors) = selection_findings(input, target);
+            diags.extend(findings);
+            param_errors.extend(errors);
+        }
+    }
+    report(&diags);
+    report_param_errors(&param_errors);
+    true
+}
+
+pub(super) fn report_param_errors(errors: &[miette::Report]) {
+    for error in errors {
+        eprintln!("{error:?}");
+    }
+}
+
 /// Compile one host. When its retained findings already withhold it, print the compile error
 /// beside them and let later hosts build; otherwise the error stops the build (ADR-0031 D4).
 fn compile_host(
@@ -129,12 +151,16 @@ fn compile_host(
     };
     let withholds = failure.withholds();
     all_diags.extend(failure.diags);
+    if !withholds {
+        report(all_diags);
+    }
+    report_param_errors(&failure.param_errors);
     if withholds {
         eprintln!("{:?}", failure.error);
-        return Ok(None);
+        Ok(None)
+    } else {
+        Err(failure.error)
     }
-    report(all_diags);
-    Err(failure.error)
 }
 
 fn build_zip(
@@ -149,6 +175,7 @@ fn build_zip(
             let mut diags = input.project.warnings.clone();
             diags.extend(failure.diags);
             report(&diags);
+            report_param_errors(&failure.param_errors);
             return Err(failure.error);
         },
     };

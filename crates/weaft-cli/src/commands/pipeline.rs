@@ -29,7 +29,7 @@ use weaft_hosts::capability::HostCapabilities;
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::{self, Rule};
 use weaft_hosts::sourcemap::{SourceEntry, SourceMapOmitted};
-use weaft_targets::{ArtifactEmission, InlineArtifact, Target};
+use weaft_targets::{ArtifactEmission, EmittedFile, InlineArtifact, Target};
 
 /// An emitted spec with its optional source (None for generated manifests/indexes, alignment A10)
 /// and the budget assigned to its output path.
@@ -234,6 +234,10 @@ fn compile(
         }
     }
 
+    // A host with a failed hook route publishes no hooks, so it accounts for no admitted route.
+    if acc.diags.iter().any(|d| d.rule() == &rules::WLH006) {
+        acc.diags.retain(|d| d.rule() != &rules::WLH005);
+    }
     target.post_emit(&mut acc.files);
 
     let specs = acc
@@ -343,15 +347,18 @@ fn compile_unit(
         if !acc.accept_artifact(target, artifact, resolved.plugin)? {
             continue;
         }
+        if artifact.kind == ArtifactKind::Hook {
+            // Surviving hooks make a package, whose root files render with the unit's parameters.
+            lazy_params(&mut params, unit, input.overrides)?;
+            acc.publish_hooks(artifact, &resolved, &unit.project.root, target)?;
+            continue;
+        }
         // Give a reached include's render error precedence over a companion walk error.
         let prepared = acc.prepare_companions(unit, artifact, &resolved, (sources, Render));
         if matches!(&prepared, Ok(Some(p)) if !p.variants.errors.is_empty()) {
             continue;
         }
-        let resolved_params = match &params {
-            Some(p) => p,
-            None => params.insert(unit_params(unit, input.overrides)?),
-        };
+        let resolved_params = lazy_params(&mut params, unit, input.overrides)?;
         let ctx = RenderCtx::with_sources(unit, host, resolved_params, sources);
         let plan = acc.render_artifact(artifact, &resolved, &ctx, target)?;
         if let Some(prepared) = prepared? {
@@ -367,6 +374,18 @@ fn compile_unit(
         acc.plan_plugin_files(unit, host, ctx.as_ref(), included)?;
     }
     Ok(())
+}
+
+/// Resolve the unit's parameters on first use, so a unit that renders nothing never resolves them.
+fn lazy_params<'p>(
+    params: &'p mut Option<ParamValues>,
+    unit: Unit<'_>,
+    overrides: &[(String, String)],
+) -> miette::Result<&'p ParamValues> {
+    Ok(match params {
+        Some(params) => params,
+        None => params.insert(unit_params(unit, overrides)?),
+    })
 }
 
 fn should_render(resolved: &Resolved<'_>, included: bool, in_plugin: bool) -> bool {
@@ -511,6 +530,34 @@ impl TargetAcc {
 
         let framed = target.frame_artifact(resolved, mapped, &body);
         let file = target.emit_artifact(resolved, &artifact.frontmatter.name, framed);
+        self.push_emitted(resolved, file, source_entry(artifact, ctx.project_root)?);
+        Ok(CompanionPlan::Select(ctx))
+    }
+
+    /// Translate a Hook artifact for this host; only a non-empty result emits a file.
+    fn publish_hooks(
+        &mut self,
+        artifact: &Artifact,
+        resolved: &Resolved<'_>,
+        project_root: &Path,
+        target: &dyn Target,
+    ) -> miette::Result<()> {
+        let source = source_entry(artifact, project_root)?;
+        let published = super::package::hooks::publish(
+            artifact,
+            target.capabilities(),
+            resolved.plugin,
+            &source.source_path,
+        )?;
+        self.diags.extend(published.diags);
+        if let Some(json) = published.json {
+            let file = target.emit_artifact(resolved, &artifact.frontmatter.name, json);
+            self.push_emitted(resolved, file, source);
+        }
+        Ok(())
+    }
+
+    fn push_emitted(&mut self, resolved: &Resolved<'_>, file: EmittedFile, source: SourceEntry) {
         if resolved.placement == Placement::Package {
             if let Some(plugin) = resolved.plugin {
                 self.package_paths
@@ -522,12 +569,8 @@ impl TargetAcc {
         let key = normalize_separators(&file.relative_path);
         self.path_meta
             .entry(key)
-            .or_insert((resolved.cell.budget, target.capabilities().id));
-        self.files.push(ArtifactEmission {
-            file,
-            source: source_entry(artifact, ctx.project_root)?,
-        });
-        Ok(CompanionPlan::Select(ctx))
+            .or_insert((resolved.cell.budget, resolved.host_id));
+        self.files.push(ArtifactEmission { file, source });
     }
     fn prepare_companions(
         &mut self,

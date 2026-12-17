@@ -44,6 +44,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     if project.is_collection() {
         diags.extend(logical_duplicates(&project));
     }
+    diags.extend(super::package::hooks::unread_routes(&project, &filter));
     let input = CompileInput::with_sources(&project, &[], false, &filter, sources);
     let mut dry = dry_run(&input, &mut diags, &profiles);
     dry.extend(authored.findings(&project, &filter, &profiles));

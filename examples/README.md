@@ -67,7 +67,7 @@ step. Its host branches change the question guidance, asset reference, and subag
 | [Subagent](support-toolkit/agents/ticket-reviewer.md) | Claude Code emits `tools` and `disallowedTools`, Cursor keeps `readonly`, OpenCode emits `mode: subagent`, and Codex puts the rendered prompt into `developer_instructions` in TOML. It skips Antigravity, which rejects restricted tools, so the Antigravity skill drops its mention of the reviewer. |
 | [Project assets](support-toolkit/assets/triage-rubric.txt) | The build copies the rubric alongside each emitted skill for asset-capable hosts: Claude Code, Codex, Antigravity and Pi. |
 | [MCP and settings](support-toolkit/weaft.yaml) | Claude Code puts both MCP servers in `.mcp.json` and settings in `.claude/settings.json`. The MCP entries are configuration examples. The build does not start servers. |
-| [Command](support-toolkit/commands/triage-status.md), [hook](support-toolkit/hooks/ticket-ready.md), plugin identity, and ignore list | Every project-scope target reports `WLC001` for these kinds. |
+| [Command](support-toolkit/commands/triage-status.md), [hook](support-toolkit/hooks/hooks.json), plugin identity, and ignore list | Every project-scope target reports `WLC001` for these kinds. The hook is a project-scope `hooks/hooks.json`, so no host gets a hook file. Hooks ship only in [plugin packages](../docs/src/plugin-packages.md). |
 
 The manifest's `lint` block sets levels by category and rule ID, and allows `WLC004` for the
 ticket reviewer. Removing the allowance reveals that Claude Code's read-only mapping still

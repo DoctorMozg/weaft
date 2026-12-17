@@ -25,7 +25,7 @@
 //! double-injection: if the field were present `frame` would skip injection, and if it is absent
 //! (the case the transform guarantees) `frame` injects exactly once.
 
-use crate::package::{ManifestRules, SourceStyle, manifest_and_index};
+use crate::package::{ManifestRules, SourceStyle, manifest_and_index_with_hooks};
 use crate::{EmittedFile, PluginPackage, Target};
 use weaft_core::diag::Diagnostic;
 use weaft_core::ir::Artifact;
@@ -67,7 +67,7 @@ impl Target for Codex {
         packages: &[PluginPackage<'_>],
         marketplace: Option<&Marketplace>,
     ) -> Result<Vec<EmittedFile>, Vec<Diagnostic>> {
-        manifest_and_index(self.capabilities(), &MANIFEST_RULES, packages, marketplace)
+        manifest_and_index_with_hooks(self.capabilities(), &MANIFEST_RULES, packages, marketplace)
     }
 }
 

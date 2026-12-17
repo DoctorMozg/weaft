@@ -366,3 +366,97 @@ fn source_bundle_reports_unshipped_entries_and_preserves_previous_zip_on_icon_er
         .stderr(predicate::str::contains("icon.gif"));
     assert_eq!(fs::read(&archive).unwrap(), previous);
 }
+
+const ROUTED_HOOKS: &str = r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"\"${CLAUDE_PLUGIN_ROOT}\"/scripts/handoff-stop.sh","timeout":10,"targets":{"codex":{"drop":true}}}]}]}}"#;
+const STRIPPED_HOOKS: &str = "{\n  \"hooks\": {\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"\\\"${CLAUDE_PLUGIN_ROOT}\\\"/scripts/handoff-stop.sh\",\n            \"timeout\": 10\n          }\n        ]\n      }\n    ]\n  }\n}\n";
+
+fn hook_collection(project: &Path, hooks: &str) {
+    write(
+        &project.join("weaft.yaml"),
+        "name: hooks\nversion: 0.1.0\ntargets: {supported: [claude-code, codex]}\nplugins_dir: plugins\nmarketplace: {name: fixture-market, owner: {name: Fixture}}\n",
+    );
+    write(
+        &project.join("plugins/handoff/plugin.yaml"),
+        "version: 1.0.0\ndescription: Handoff hooks.\nauthor: {name: Fixture}\n",
+    );
+    write(&project.join("plugins/handoff/hooks/hooks.json"), hooks);
+    write(
+        &project.join("plugins/handoff/scripts/handoff-stop.sh"),
+        "#!/bin/sh\nexit 0\n",
+    );
+}
+
+#[test]
+fn source_bundle_keeps_authored_hook_routes_and_the_extracted_build_strips_them() {
+    let scratch = Scratch::new();
+    let project = scratch.0.join("project");
+    let unpacked = scratch.0.join("unpacked");
+    let archive = scratch.0.join("source.zip");
+    hook_collection(&project, ROUTED_HOOKS);
+
+    bundle(&project, &archive).assert().success();
+    let members = read_stored_zip(&archive);
+    assert_eq!(
+        members
+            .get("plugins/handoff/hooks/hooks.json")
+            .cloned()
+            .flatten(),
+        Some(ROUTED_HOOKS.as_bytes().to_vec())
+    );
+    materialize(&unpacked, &members);
+    let direct = scratch.0.join("direct");
+    let rebuilt = scratch.0.join("rebuilt");
+    build(&project, &direct, "claude-code").assert().success();
+    build(&unpacked, &rebuilt, "claude-code").assert().success();
+    let emitted = rebuilt.join("claude-code/plugins/handoff/hooks/hooks.json");
+    assert_eq!(fs::read_to_string(emitted).unwrap(), STRIPPED_HOOKS);
+    assert_eq!(
+        inventory(&direct.join("claude-code")),
+        inventory(&rebuilt.join("claude-code"))
+    );
+
+    // Codex reads the authored `drop` route from the extracted source and withdraws the handler.
+    let rebuilt_codex = scratch.0.join("rebuilt-codex");
+    let codex = build(&unpacked, &rebuilt_codex, "codex").assert().success();
+    let log = String::from_utf8_lossy(&codex.get_output().stderr).replace('\\', "/");
+    let notices: Vec<_> = log
+        .lines()
+        .filter(|line| line.contains("WLH005 hook-route"))
+        .collect();
+    assert_eq!(notices.len(), 1, "{log}");
+    assert!(
+        notices[0].starts_with(
+            "warning[WLH005 hook-route]: [handoff] codex: hook `Stop` at /hooks/Stop/0/hooks/0 withdrawn (drop)"
+        ) && notices[0].contains("plugins/handoff/hooks/hooks.json"),
+        "{log}"
+    );
+    assert!(
+        rebuilt_codex.join("codex").is_dir()
+            && rebuilt_codex
+                .join("codex/plugins/handoff")
+                .symlink_metadata()
+                .is_err(),
+        "a plugin whose every hook drops ships no Codex package\n{log}"
+    );
+}
+
+#[test]
+fn malformed_hook_source_withholds_the_source_archive() {
+    let scratch = Scratch::new();
+    let project = scratch.0.join("project");
+    let archive = scratch.0.join("source.zip");
+    hook_collection(&project, ROUTED_HOOKS);
+    bundle(&project, &archive).assert().success();
+    let previous = fs::read(&archive).unwrap();
+    for malformed in [
+        r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"x","timeout":1,"timeout":2}]}]}}"#,
+        r#"{"hooks":{"Stop":[{"hooks":[{"type":"command""#,
+    ] {
+        write(&project.join("plugins/handoff/hooks/hooks.json"), malformed);
+        bundle(&project, &archive)
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("hooks.json"));
+        assert_eq!(fs::read(&archive).unwrap(), previous, "{malformed}");
+    }
+}

@@ -110,9 +110,9 @@ marketplace:
 
 | Host | Manifest | Marketplace index | Package kinds | Project-scope kinds | Namespaced |
 | --- | --- | --- | --- | --- | --- |
-| `claude-code` | `.claude-plugin/plugin.json` | `.claude-plugin/marketplace.json` | `skill`, `subagent`, `mcp_server` | `instruction`, `settings` | yes |
+| `claude-code` | `.claude-plugin/plugin.json` | `.claude-plugin/marketplace.json` | `skill`, `subagent`, `mcp_server`, `hook` | `instruction`, `settings` | yes |
 | `cursor` | `.cursor-plugin/plugin.json` | `.cursor-plugin/marketplace.json` | `skill`, `subagent` | — | no |
-| `codex` | `.codex-plugin/plugin.json` | `.agents/plugins/marketplace.json` | `skill` | `instruction`, `subagent` | yes (`$<plugin>:<skill>`) |
+| `codex` | `.codex-plugin/plugin.json` | `.agents/plugins/marketplace.json` | `skill`, `hook` | `instruction`, `subagent` | yes (`$<plugin>:<skill>`) |
 | `agents-md` | — | — | — | `instruction`, `skill` | — |
 | `opencode` | `plugins/<plugin>/index.ts` (code plugin) | — | `skill`, `subagent` (`inline`, prefixed `<plugin>/<name>`) | — | yes (`<plugin>/<name>`) |
 | `antigravity` | — | — | — | — | — |
@@ -121,6 +121,52 @@ marketplace:
 A package is non-empty only when it contains at least one package-scoped or inlined artifact. A
 plugin that emits only project-scope files on a host (for example a Codex subagent-only plugin)
 gets no manifest, no index entry, and no host manifest metadata validation on that host.
+
+## Hook packages
+
+A plugin declares hooks in one `plugins/<plugin>/hooks/hooks.json`. It uses the Claude Code
+plugin shape: a `hooks` object that maps each event to matcher groups, and an optional
+`description`. Claude Code and Codex ship it as `hooks/hooks.json` inside the package with
+mode `0644`. Scripts the hooks run ship from the plugin's `scripts/` directory with mode
+`0755` (see [Plugin-root files](#plugin-root-files)). Any other file under `hooks/` draws
+[WLP022](rules/wlp022.md) and is not shipped. A `hooks/*.md` file is a build error.
+
+Each selected host translates the file before it ships:
+
+- Claude Code gets the authored file with the compiler's `targets` keys removed.
+- Codex keeps the events and handler fields it runs.
+- A handler can carry a `targets.<host>` route that drops it, moves it to another event
+  or replaces it on that host. Each accepted route prints one [WLH005](rules/wlh005.md)
+  notice in `build`, `build --zip`, `preview` and `lint`. Rule levels and `--strict` do
+  not hide it.
+- A handler the host cannot publish is a [WLH006](rules/wlh006.md) error that withholds
+  that host.
+
+Codex's `.codex-plugin/plugin.json` gets a top-level `"hooks": "./hooks/hooks.json"` only
+when hooks survive translation. The Claude Code manifest never lists hooks, because Claude
+Code loads `hooks/hooks.json` from its fixed place in the package. Manifests of plugins
+without hooks do not change.
+
+A plugin that only has hooks gets a package with a manifest and the hook file. If no
+handler is left for a host, [WLH007](rules/wlh007.md) warns and the host gets no hook
+file, manifest pointer, ZIP member or source map entry. Empty hooks alone do not create a
+package. A directory build that would leave a stale hook from an earlier build, or write
+through a linked or misplaced destination, fails that host with
+[WLH008](rules/wlh008.md) before writing.
+
+`weaft lint` checks the emitted hook commands with [WLH002](rules/wlh002.md) and
+[WLH003](rules/wlh003.md) against the planned file modes. Routes for hosts that do not
+publish hooks get [WLC003](rules/wlc003.md#hook-routes-and-keys) or
+[WLC005](rules/wlc005.md#hook-routes).
+
+Compiling a hook checks its declaration, routes, script paths and file modes. It does not
+check what the script does at runtime. A script written for one host's input and output
+protocol still compiles for another host, so test the packaged hook on each host you
+ship.
+
+Hooks ship only in plugin packages. A flat project's `hooks/hooks.json` drops on every
+host with one [WLC001](rules/wlc001.md) per host, and no hook file is written. weaft does
+not install user-scope hooks.
 
 ## Claude Code dependencies
 
@@ -218,6 +264,8 @@ Plugin diagnostics use `WLP` rule IDs (see [Lint rules](./lint-rules.md)):
   `WLP007 marketplace`, `WLP015 duplicate`): any `WLP` error withholds the affected host's files
   and assets in `build` (and prints nothing for that host in `preview`), while clean hosts still
   write and the command exits 1. Within-plugin logical duplicates fail before any host writes.
+  Hook errors (`WLH006 hook-translation-failed`, `WLH008 hook-output-unsafe`) withhold the host
+  the same way.
 - **Placement warnings:** `WLP001` (`outside-package`) flags project-scope files emitted outside
   packages on package hosts. `WLP004` (`opencode-pending`) remains registered for pending
   plugin cells, with an OpenCode-specific diagnostic. The enabled OpenCode cells no longer

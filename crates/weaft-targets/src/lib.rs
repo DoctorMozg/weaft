@@ -29,6 +29,7 @@ pub use package::{InlineArtifact, PluginPackage};
 
 use weaft_core::diag::{Diagnostic, WeftError};
 use weaft_core::ir::Artifact;
+use weaft_core::overrides::OverrideView;
 use weaft_core::pipeline::emit::emit;
 use weaft_core::pipeline::map::{FieldTransformSet, MappedFields, NoTransforms};
 use weaft_core::pipeline::resolve::Resolved;
@@ -90,8 +91,13 @@ pub trait Target {
     fn id(&self) -> &'static str;
     fn capabilities(&self) -> &'static HostCapabilities;
 
-    /// Reject declarations the selected host cannot represent before rendering.
-    fn validate_artifact(&self, _artifact: &Artifact) -> Result<(), WeftError> {
+    /// Reject declarations the selected host cannot represent before rendering. `view` is the
+    /// artifact's validated, selected `targets.<host>` block with its authored leaves.
+    fn validate_artifact(
+        &self,
+        _artifact: &Artifact,
+        _view: &OverrideView,
+    ) -> Result<(), WeftError> {
         Ok(())
     }
 
@@ -140,8 +146,35 @@ pub trait Target {
     }
 }
 
-/// Reject unsupported configuration that can alter an agent's callable tool boundary.
-fn reject_agent_overrides(host: &'static str, artifact: &Artifact) -> Result<(), WeftError> {
+/// Whether every leaf of a raw override block is an `admitted` key the view accounted for.
+fn only_admitted(block: &yaml_serde::Value, view: &OverrideView, admitted: &[&str]) -> bool {
+    let leaves = view.leaves();
+    // The view must account for every raw key, so a malformed or unselected block stays closed.
+    !admitted.is_empty()
+        && block.as_mapping().is_some_and(|mapping| {
+            mapping.keys().all(|key| {
+                key.as_str().is_some_and(|key| {
+                    key == "when"
+                        || leaves
+                            .iter()
+                            .any(|leaf| leaf.param.is_none() && leaf.key == key)
+                })
+            })
+        })
+        && leaves
+            .iter()
+            .all(|leaf| admitted.contains(&leaf.key.as_str()))
+}
+
+/// Reject unsupported configuration that can alter an agent's callable tool boundary. Authored
+/// override leaves whose key is in `admitted` (direct or under a valid condition) are allowed;
+/// any other leaf, including one in an inactive branch, keeps the block rejected.
+fn reject_agent_overrides(
+    host: &'static str,
+    artifact: &Artifact,
+    view: &OverrideView,
+    admitted: &[&str],
+) -> Result<(), WeftError> {
     let overrides = artifact.frontmatter.targets.override_for(host);
     let extra_key = [
         "allowedTools",
@@ -177,6 +210,7 @@ fn reject_agent_overrides(host: &'static str, artifact: &Artifact) -> Result<(),
             !value
                 .as_mapping()
                 .is_some_and(yaml_serde::Mapping::is_empty)
+                && !only_admitted(value, view, admitted)
         }) =>
         {
             format!("cannot represent authored `targets.{host}` subagent overrides")
@@ -254,6 +288,7 @@ mod new_backend_tests {
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
     use weaft_core::ir::{Artifact, ArtifactMeta, Targets};
+    use weaft_core::overrides::OverrideView;
     use weaft_core::pipeline::map::map_fields;
     use weaft_core::pipeline::resolve::{Scope, resolve};
     use weaft_hosts::capability;
@@ -286,7 +321,12 @@ mod new_backend_tests {
             .unwrap_or_else(|| panic!("target_by_id({id:?}) must resolve to a backend"));
         let host = backend.capabilities();
         let resolved = resolve(art, host, Scope::Project);
-        let mapped = map_fields(&resolved, art, backend.field_transforms());
+        let mapped = map_fields(
+            &resolved,
+            art,
+            &OverrideView::empty(),
+            backend.field_transforms(),
+        );
         let framed = backend.frame_artifact(&resolved, mapped, &art.body);
         backend.emit_artifact(&resolved, &art.frontmatter.name, framed)
     }

@@ -103,6 +103,7 @@ fn dry_run(
                 );
                 out.extend(target_diags.into_iter().filter(|d| {
                     !COMPILE_OWNED.contains(&d.rule())
+                        && !reported_by_core(d, existing)
                         && keep_render_error(d, existing, &mut rendered_paths)
                 }));
             },
@@ -114,6 +115,24 @@ fn dry_run(
         }
     }
     out
+}
+
+/// Core lint already selects overrides and looks up mapped values with the declared defaults,
+/// so drop the dry-run copy of the same source, rule, host and field.
+fn reported_by_core(diag: &Diagnostic, existing: &[Diagnostic]) -> bool {
+    let same = |other: &Diagnostic| {
+        other.rule() == diag.rule()
+            && other.host == diag.host
+            && other.plugin == diag.plugin
+            && other.location == diag.location
+            && other.message == diag.message
+            && other
+                .artifact
+                .as_ref()
+                .zip(diag.artifact.as_ref())
+                .is_some_and(|(a, b)| a.kind == b.kind && a.name == b.name)
+    };
+    [&rules::WLC016, &rules::WLC017].contains(&diag.rule()) && existing.iter().any(same)
 }
 
 fn keep_render_error(

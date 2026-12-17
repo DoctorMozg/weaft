@@ -34,6 +34,8 @@ See [Lint configuration](lint-config.md) for source project settings.
 | [`WLC013`](rules/wlc013.md) | ungranted-tool-reference | `weaft-lint` | `WLC` | true | true | false | live |
 | [`WLC014`](rules/wlc014.md) | unscoped-bash-grant | `weaft-lint` | `WLC` | true | true | false | live |
 | [`WLC015`](rules/wlc015.md) | companion-skipped | `weaft` | `WLC` | true | true | false | live |
+| [`WLC016`](rules/wlc016.md) | conditional-override | `weaft` | `WLC` | true | false | false | live |
+| [`WLC017`](rules/wlc017.md) | model-value-unmapped | `weaft` | `WLC` | true | true | false | live |
 | [`WLS001`](rules/wls001.md) | required-field | `weaft` | `WLS` | true | false | false | live |
 | [`WLS002`](rules/wls002.md) | invalid-name | `weaft` | `WLS` | true | false | false | live |
 | [`WLS003`](rules/wls003.md) | missing-skill-md | `weaft` | `WLS` | true | false | false | live |

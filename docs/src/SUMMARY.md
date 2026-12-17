@@ -27,6 +27,8 @@
   - [ungranted-tool-reference (WLC013)](./rules/wlc013.md)
   - [unscoped-bash-grant (WLC014)](./rules/wlc014.md)
   - [companion-skipped (WLC015)](./rules/wlc015.md)
+  - [conditional-override (WLC016)](./rules/wlc016.md)
+  - [model-value-unmapped (WLC017)](./rules/wlc017.md)
   - [required-field (WLS001)](./rules/wls001.md)
   - [invalid-name (WLS002)](./rules/wls002.md)
   - [missing-skill-md (WLS003)](./rules/wls003.md)

@@ -6,7 +6,7 @@ use crate::ir::{Artifact, Project, Unit};
 use crate::pipeline::resolve::{Placement, Scope, resolve};
 use std::collections::BTreeSet;
 use weaft_hosts::capability::{
-    CLAUDE_CODE, CLAUDE_NON_WRITING_TOOLS, CLAUDE_WRITE_TOOLS, FieldSource, HostCapabilities,
+    self, CLAUDE_CODE, CLAUDE_NON_WRITING_TOOLS, CLAUDE_WRITE_TOOLS, FieldSource, HostCapabilities,
     KindCapabilities,
 };
 use weaft_hosts::kind::ArtifactKind;
@@ -73,6 +73,8 @@ fn check_host_fields(
         if !known.contains(key)
             || !is_set(value)
             || emits_at(cell, position, key)
+            || (position == FieldPosition::Override
+                && capability::reads_override_first(host.id, cell.kind, key))
             || (host.id == "pi"
                 && host.agent_supports_tools
                 && artifact.kind == ArtifactKind::Subagent
@@ -297,11 +299,8 @@ mod tests {
             "tools: null\ntargets:\n  claude-code:\n    tools: [Read]",
             &["claude-code"],
         );
-        assert_eq!(actual.len(), 1, "{actual:?}");
-        assert_finding(&actual[0], &WLC003, &["tools", "claude-code"]);
-        let help = actual[0].help.as_deref().expect("Claude tools help");
-        assert!(help.contains("default tools"), "{help}");
-        assert!(help.contains("allowlist is not enforced"), "{help}");
+        // ADR-0031 §3: Claude Code reads `targets.claude-code.tools` before the top-level list.
+        assert!(actual.is_empty(), "{actual:?}");
     }
 
     #[test]
@@ -598,15 +597,15 @@ mod tests {
     fn claude_subagent_top_level_fields_are_unrepresented_in_an_override() {
         let fields = "targets:\n  claude-code:\n    tools: [Bash]\n    readonly: true";
         let actual = subagent_findings(fields, &["claude-code"]);
-        assert_eq!(actual.len(), 2, "{actual:?}");
-        for path in ["targets.claude-code.tools", "targets.claude-code.readonly"] {
-            assert!(
-                actual
-                    .iter()
-                    .any(|finding| { finding.rule() == &WLC003 && finding.message.contains(path) }),
-                "missing override-position warning for {path}: {actual:?}"
-            );
-        }
+        // ADR-0031 §3: the tools override is read; only `readonly` stays unrepresented there.
+        assert_eq!(actual.len(), 1, "{actual:?}");
+        let path = "targets.claude-code.readonly";
+        assert!(
+            actual
+                .iter()
+                .any(|finding| { finding.rule() == &WLC003 && finding.message.contains(path) }),
+            "missing override-position warning for {path}: {actual:?}"
+        );
     }
 
     #[test]

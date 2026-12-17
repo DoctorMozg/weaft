@@ -311,13 +311,14 @@ fn compiler_authoring_checks_the_effective_claude_agent_contract() {
     );
     let result = fixture.lint(&[], 0);
     let contract = rule_lines(&result, "WLG002");
-    assert_eq!(contract.len(), 2, "{result}");
+    // ADR-0031 §3: Claude Code emits the `[Read]` override, so the base `[Agent]` grant is not checked.
+    assert_eq!(contract.len(), 1, "{result}");
     assert!(
         contract.iter().any(|line| line.contains("inheriting")),
         "{result}"
     );
     assert!(
-        contract.iter().any(|line| line.contains("scoped")),
+        !contract.iter().any(|line| line.contains("scoped")),
         "{result}"
     );
 }

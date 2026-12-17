@@ -13,6 +13,7 @@ pub mod fs;
 pub mod hooks;
 pub mod ir;
 pub mod lint;
+pub mod overrides;
 pub mod params;
 pub mod parse;
 pub mod pipeline;

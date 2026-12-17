@@ -18,7 +18,9 @@ use std::path::Path;
 use std::process::ExitCode;
 use weaft_core::companions::SourceDiscovery;
 use weaft_core::compile::{self, RenderCtx};
+use weaft_core::ir::{Artifact, Unit};
 use weaft_core::lint;
+use weaft_core::overrides::{self, OverrideView};
 use weaft_core::params::ParamValues;
 use weaft_core::pipeline::resolve::{Scope, resolve};
 use weaft_hosts::budget::{Budget, BudgetUnit};
@@ -51,6 +53,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     report(&project.warnings);
 
     let sources = SourceDiscovery::new(&project);
+    let mut rejected = false;
     for target in targets {
         let host = target.capabilities();
         println!("{} ({}):", host.display_name, host.id);
@@ -79,11 +82,15 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
                 if !resolved.writes_file() {
                     continue;
                 }
-                target.validate_artifact(artifact)?;
                 let resolved_params = match &params {
                     Some(p) => p,
                     None => params.insert(unit_params(unit, &overrides)?),
                 };
+                let Some(view) = select_view(unit, artifact, host.id, resolved_params) else {
+                    rejected = true;
+                    continue;
+                };
+                target.validate_artifact(artifact, &view)?;
                 let ctx = RenderCtx::with_sources(unit, host, resolved_params, &sources);
                 let body = compile::render(artifact, &ctx)?;
                 let label = match unit.plugin_name() {
@@ -99,12 +106,39 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     println!(
         "note: token counts are tokenizer approximations and token budgets are weaft heuristics. Byte counts measure rendered bodies."
     );
-    Ok(ExitCode::SUCCESS)
+    Ok(if rejected {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
+/// Select the artifact's `targets.<host>` view, reporting invalid overrides before the
+/// artifact's line would print so the remaining artifacts are still counted.
+fn select_view(
+    unit: Unit<'_>,
+    artifact: &Artifact,
+    host: &str,
+    params: &ParamValues,
+) -> Option<OverrideView> {
+    match overrides::select(artifact, host, &unit.info().parameters, params) {
+        Ok(view) => Some(view),
+        Err(errors) => {
+            let plugin = unit.plugin_name();
+            report(
+                &errors
+                    .into_iter()
+                    .map(|e| e.with_plugin(plugin))
+                    .collect::<Vec<_>>(),
+            );
+            None
+        },
+    }
 }
 
 /// Display label for an artifact line: the bare name for skills, name plus kind tag otherwise, so
 /// a mixed-kind report stays readable (e.g. `code-reviewer (subagent)`).
-fn artifact_label(artifact: &weaft_core::ir::Artifact) -> String {
+fn artifact_label(artifact: &Artifact) -> String {
     match artifact.kind {
         ArtifactKind::Skill => artifact.frontmatter.name.clone(),
         kind => format!("{} ({})", artifact.frontmatter.name, kind.serde_name()),

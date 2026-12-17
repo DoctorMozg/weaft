@@ -5,7 +5,7 @@
 //! struct with a [`Severity`].
 
 use miette::SourceSpan;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use thiserror::Error;
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::{Owner, Rule};
@@ -303,15 +303,28 @@ impl Diagnostic {
         self
     }
 
-    /// Preserve source attribution for both display and artifact allowances. Mapped-value
-    /// findings (WLC017) also name their source file beside the artifact.
+    /// Preserve source attribution for display and artifact allowances.
     #[must_use]
     pub fn with_source_location(mut self, location: impl Into<String>) -> Self {
         debug_assert!(
-            self.rule.owner() == Owner::WeaftLint || self.rule == &weaft_hosts::rules::WLC017
+            self.rule.owner() == Owner::WeaftLint
+                || self.rule == &weaft_hosts::rules::WLC016
+                || self.rule == &weaft_hosts::rules::WLC017
         );
         self.location = Some(location.into());
         self
+    }
+
+    /// Attach a source file relative to the project root when possible.
+    #[must_use]
+    pub fn with_project_source(self, source: &Path, root: &Path) -> Self {
+        self.with_source_location(
+            source
+                .strip_prefix(root)
+                .unwrap_or(source)
+                .display()
+                .to_string(),
+        )
     }
 
     /// The parenthesized context appended to the diagnostic message.

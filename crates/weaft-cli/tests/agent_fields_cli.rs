@@ -2547,7 +2547,9 @@ mod selected_scope {
         assert!(
             findings[0].contains("[other]")
                 && findings[0].contains("targets.codex.when.ghost")
-                && findings[0].contains("guide"),
+                && findings[0]
+                    .replace('\\', "/")
+                    .contains("plugins/other/instructions/guide.md"),
             "{}",
             build.stderr
         );
@@ -2564,10 +2566,45 @@ mod selected_scope {
         assert!(
             lines_with(&lint.stderr, "WLC016")
                 .iter()
-                .any(|line| line.contains("[other]") && line.contains("guide")),
+                .any(|line| line.contains("[other]")
+                    && line
+                        .replace('\\', "/")
+                        .contains("plugins/other/instructions/guide.md")),
             "{}",
             lint.stderr
         );
+    }
+
+    #[test]
+    fn same_named_override_errors_identify_each_source_file() {
+        let fixture = Fixture::new("same-named-instructions", "targets: {supported: [codex]}\n");
+        let sources = ["instructions/left.md", "instructions/right.md"];
+        for source in sources {
+            fixture.write(
+                source,
+                format!("---\nname: guide\ndescription: Guides.\n{GHOST}---\nGuide.\n"),
+            );
+        }
+
+        for command in [
+            fixture.build("dist"),
+            fixture.cmd("preview"),
+            fixture.cmd("lint"),
+        ] {
+            let result = run(command);
+            assert!(!result.success, "{}", result.stderr);
+            let findings = lines_with(&result.stderr, "WLC016");
+            assert_eq!(findings.len(), sources.len(), "{}", result.stderr);
+            for source in sources {
+                assert!(
+                    findings
+                        .iter()
+                        .any(|line| line.replace('\\', "/").contains(source)),
+                    "missing {source} in {}",
+                    result.stderr,
+                );
+            }
+        }
     }
 
     /// Every render registers the project fragments, so a non-UTF-8 one stops lint's dry run.
@@ -3161,6 +3198,10 @@ mod selected_scope {
             "Reviews files.",
             HELD_EFFORT,
             "CHANGED {{ missing }}",
+        );
+        fixture.write(
+            "weaft.yaml",
+            format!("name: fixture\nversion: 0.1.0\ntargets: {{supported: [codex, codex]}}\n{FAST_PARAM}"),
         );
         for (command, failed) in codex_runs(&fixture, fixture.mapped_build("dist"), "fast=maybe") {
             assert_fast_failure(command, &failed);

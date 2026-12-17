@@ -324,7 +324,8 @@ pub(super) fn validate_flat_compile_params(
         match unit_params(input.project.units()[0], input.overrides) {
             Ok(values) => input.flat_params = Some(values),
             Err(error) => {
-                for target in targets {
+                let mut seen = BTreeSet::new();
+                for target in targets.filter(|target| seen.insert(target.id())) {
                     let (findings, _) = selection_findings(input, target);
                     report(&findings);
                 }

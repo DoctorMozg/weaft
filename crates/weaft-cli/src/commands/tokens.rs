@@ -130,7 +130,10 @@ fn admit(
             report(
                 &errors
                     .into_iter()
-                    .map(|e| e.with_plugin(plugin))
+                    .map(|e| {
+                        e.with_plugin(plugin)
+                            .with_project_source(&artifact.source_path, &unit.project.root)
+                    })
                     .collect::<Vec<_>>(),
             );
             return Ok(false);

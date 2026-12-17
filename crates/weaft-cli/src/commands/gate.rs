@@ -375,24 +375,33 @@ pub(crate) mod containment {
         }
 
         /// The first stale or unsafe destination under `out`, as the host's one `WLH008` error.
-        /// `members` are host-relative and inspected only on hosts that carry hooks; every selected
-        /// plugin is scanned for a leftover hook, even one whose `hooks/` source was deleted.
+        /// Every selected plugin is scanned for a leftover hook, even one whose `hooks/` source was
+        /// deleted; link checks (and `members`) apply only on hosts that carry hooks.
         pub(crate) fn check<'a>(
             &self,
             out: &Path,
             host: &str,
             members: impl IntoIterator<Item = &'a PathBuf>,
         ) -> miette::Result<Option<Diagnostic>> {
+            let carries_hooks = self.carries_hooks();
             for unit in self.units.iter().filter(|unit| !unit.emits_hook) {
                 let hook = Path::new(host).join(&unit.hook);
-                if let Some(diag) = inspect(out, &hook, host)? {
-                    return Ok(Some(diag.with_plugin(Some(&unit.plugin))));
+                if carries_hooks {
+                    if let Some(diag) = inspect(out, &hook, host)? {
+                        return Ok(Some(diag.with_plugin(Some(&unit.plugin))));
+                    }
                 }
-                if lstat(&out.join(&hook))?.is_some() {
+                // A hookless host keeps the ordinary writer, so its leftover check follows links too.
+                let leftover = if carries_hooks {
+                    lstat(&out.join(&hook))?.is_some()
+                } else {
+                    exists(&out.join(&hook))?
+                };
+                if leftover {
                     return Ok(Some(stale(host, unit)));
                 }
             }
-            if !self.carries_hooks() {
+            if !carries_hooks {
                 return Ok(None);
             }
             for member in members {
@@ -471,6 +480,12 @@ pub(crate) mod containment {
                 .into_diagnostic()
                 .wrap_err_with(|| format!("inspecting output destination {}", path.display())),
         }
+    }
+
+    fn exists(path: &Path) -> miette::Result<bool> {
+        path.try_exists()
+            .into_diagnostic()
+            .wrap_err_with(|| format!("inspecting output destination {}", path.display()))
     }
 
     /// Create `relative` under `root` one component at a time, refusing any existing component that

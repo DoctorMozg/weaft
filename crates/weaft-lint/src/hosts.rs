@@ -27,6 +27,13 @@ pub fn resolve_host(id: &str) -> Option<&'static str> {
     capability::by_id(canonical.unwrap_or(id)).map(|host| host.id)
 }
 
+/// Whether the host's hook dialect runs handlers registered under this event.
+pub(crate) fn hook_event_known(host: &str, event: &str) -> bool {
+    capability::by_id(host)
+        .and_then(|host| host.hook_dialect)
+        .is_some_and(|dialect| dialect.event(event).is_some())
+}
+
 /// Read-side view of one compiler output layout.
 pub struct EmittedLayout {
     pub kind: ArtifactKind,

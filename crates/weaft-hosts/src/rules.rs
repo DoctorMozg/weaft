@@ -334,6 +334,10 @@ declare_rules! {
     WLH002, "hook-script-missing-or-not-exec", Hooks, WeaftLint, Status::Live, true, false, embedded;
     WLH003, "hook-computed-or-inline-command", Hooks, WeaftLint, Status::Live, true, false, embedded;
     WLH004, "hook-shell-safety", Hooks, WeaftLint, Status::Live, true, false, embedded;
+    WLH005, "hook-route", Hooks, Weaft, Status::Live, false, false;
+    WLH006, "hook-translation-failed", Hooks, Weaft, Status::Live, false, false;
+    WLH007, "hook-empty", Hooks, Weaft, Status::Live, true, false;
+    WLH008, "hook-output-unsafe", Hooks, Weaft, Status::Live, false, false;
     WLG001, "all-caps-emphasis", Guidelines, WeaftLint, Status::Live, true, false, embedded;
     WLG002, "explicit-agent-contract", Guidelines, WeaftLint, Status::Live, true, false, embedded;
     WLG003, "description-hygiene", Guidelines, WeaftLint, Status::Live, true, false, embedded;
@@ -756,7 +760,7 @@ mod tests {
             assert_eq!(by_code(rule.code()), Some(*rule));
             assert!(rule.is_live());
         }
-        assert_eq!(all().len(), 91);
+        assert_eq!(all().len(), 95);
         assert_eq!(WLC003.to_string(), "WLC003 field-not-represented");
         assert!(!names.contains("asset-unsupported-by-target"));
         assert!(!names.contains("subagent-unsupported-by-target"));

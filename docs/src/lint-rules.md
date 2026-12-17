@@ -98,6 +98,10 @@ See [Lint configuration](lint-config.md) for source project settings.
 | [`WLH002`](rules/wlh002.md) | hook-script-missing-or-not-exec | `weaft-lint` | `WLH` | true | true | false | live |
 | [`WLH003`](rules/wlh003.md) | hook-computed-or-inline-command | `weaft-lint` | `WLH` | true | true | false | live |
 | [`WLH004`](rules/wlh004.md) | hook-shell-safety | `weaft-lint` | `WLH` | true | true | false | live |
+| [`WLH005`](rules/wlh005.md) | hook-route | `weaft` | `WLH` | true | false | false | live |
+| [`WLH006`](rules/wlh006.md) | hook-translation-failed | `weaft` | `WLH` | true | false | false | live |
+| [`WLH007`](rules/wlh007.md) | hook-empty | `weaft` | `WLH` | true | true | false | live |
+| [`WLH008`](rules/wlh008.md) | hook-output-unsafe | `weaft` | `WLH` | true | false | false | live |
 | [`WLG001`](rules/wlg001.md) | all-caps-emphasis | `weaft-lint` | `WLG` | true | true | false | live |
 | [`WLG002`](rules/wlg002.md) | explicit-agent-contract | `weaft-lint` | `WLG` | true | true | false | live |
 | [`WLG003`](rules/wlg003.md) | description-hygiene | `weaft-lint` | `WLG` | true | true | false | live |
@@ -146,8 +150,8 @@ See [Lint configuration](lint-config.md) for source project settings.
 | `WLM001` | recommendation | warning |  | An explicit prompt file has a leading YAML frontmatter block that fails to parse. | docs/decisions/0011-standalone-weaft-lint-cli.md (D4, D8) | 2026-12-12 |  |
 | `WLM002` | heuristic | warning |  | An explicit prompt body exceeds 5,000 tokens using cl100k_base as an approximation. | https://agentskills.io/specification#progressive-disclosure | 2026-12-12 |  |
 | `WLH001` | hard | warning | claude-code, cursor | An evidenced Claude or Cursor hook configuration has malformed JSON, a verifiably invalid field or matcher, or an unrecognized event. | https://code.claude.com/docs/en/hooks | 2026-12-13 |  |
-| `WLH002` | hard | warning | claude-code, cursor | A hook invokes a missing static script in a known runtime root, or directly invokes a file with no Unix execute bit. | https://code.claude.com/docs/en/hooks#reference-scripts-by-path | 2026-12-13 |  |
-| `WLH003` | recommendation | warning | claude-code, cursor | A known shell expands an unquoted hook root, or uses a computed script path or inline interpreter code covered by the authoring profile. | https://code.claude.com/docs/en/hooks#exec-form-and-shell-form | 2026-12-13 |  |
+| `WLH002` | hard | warning | claude-code, cursor, codex | A hook invokes a missing static script in a known runtime root, or directly invokes a file with no Unix execute bit. | https://code.claude.com/docs/en/hooks#reference-scripts-by-path | 2026-12-13 |  |
+| `WLH003` | recommendation | warning | claude-code, cursor, codex | A known shell expands an unquoted hook root, or uses a computed script path or inline interpreter code covered by the authoring profile. | https://code.claude.com/docs/en/hooks#exec-form-and-shell-form | 2026-12-13 |  |
 | `WLH004` | recommendation | warning | claude-code, cursor | A hook uses a provable unsafe shell idiom or returns compaction context the event does not apply. | https://code.claude.com/docs/en/hooks | 2026-12-13 |  |
 | `WLG001` | convention | warning |  | Prompt prose uses all-caps emphasis outside quotations or code. | https://github.com/doctormozg/claude-mozg-pipelines/blob/8f47844/guidelines/AGENTS_GUIDELINES.md | 2026-12-13 |  |
 | `WLG002` | convention | warning | claude-code | A Claude agent relies on an implicit or broad tool, model, effort or turn contract. | https://github.com/doctormozg/claude-mozg-pipelines/blob/8f47844/guidelines/AGENTS_GUIDELINES.md | 2026-12-13 |  |

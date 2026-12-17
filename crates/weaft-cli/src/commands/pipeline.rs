@@ -3,10 +3,11 @@
 use self::CompanionPreparation::{Render, Reserve, Validate};
 use super::archive::file_mode;
 use super::build::{
-    Member, MemberKind, check_hard_bytes, filesystem_member_path, merge_and_check,
-    normalize_separators,
+    Member, MemberKind, check_hard_bytes, filesystem_member_path, has_invalid_override,
+    merge_and_check, normalize_separators,
 };
 use super::gate::GateEntry;
+use super::package::withholds_host;
 use super::plugin_filter::PluginFilter;
 use miette::{IntoDiagnostic, WrapErr, bail};
 use std::collections::BTreeMap;
@@ -50,6 +51,21 @@ pub(crate) const COMPILE_OWNED: &[&Rule] = &[
     &rules::WLP004,
     &rules::WLP014,
 ];
+
+/// A host compile stopped by `error`, with the findings retained before it (ADR-0030 D6).
+#[derive(Debug)]
+pub(crate) struct CompileFailure {
+    pub diags: Vec<Diagnostic>,
+    pub error: miette::Report,
+}
+
+impl CompileFailure {
+    /// Whether a retained finding already withholds the host, so `error` joins the report and
+    /// later hosts still build (ADR-0031 D4).
+    pub(crate) fn withholds(&self) -> bool {
+        withholds_host(&self.diags) || has_invalid_override(&self.diags)
+    }
+}
 
 /// What one compile needs besides the target: the project, parsed `--param` overrides, whether
 /// `--target` was passed explicitly, and the active `--plugin` filter.
@@ -163,6 +179,8 @@ struct TargetAcc {
     // Budget + host id keyed by normalized emit path: path-scoped metadata that survives any
     // reordering `post_emit` might do, mirroring how `merge_and_check` keys budgets by path.
     path_meta: BTreeMap<String, (Option<Budget>, &'static str)>,
+    // Valid override views by (unit, artifact) position, selected before any render.
+    views: BTreeMap<(usize, usize), OverrideView>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -200,21 +218,21 @@ struct RenderedCompanion {
 pub(crate) fn compile_target(
     input: &CompileInput<'_>,
     target: &dyn Target,
-) -> miette::Result<CompileOutput> {
+) -> Result<CompileOutput, CompileFailure> {
     compile(input, target, CompileMode::Build)
 }
 
 pub(super) fn compile_zip_target(
     input: &CompileInput<'_>,
     target: &dyn Target,
-) -> miette::Result<CompileOutput> {
+) -> Result<CompileOutput, CompileFailure> {
     compile(input, target, CompileMode::Zip)
 }
 
 pub(super) fn compile_lint_target(
     input: &CompileInput<'_>,
     target: &dyn Target,
-) -> miette::Result<CompileOutput> {
+) -> Result<CompileOutput, CompileFailure> {
     compile(input, target, CompileMode::Lint)
 }
 
@@ -222,7 +240,7 @@ fn compile(
     input: &CompileInput<'_>,
     target: &dyn Target,
     mode: CompileMode,
-) -> miette::Result<CompileOutput> {
+) -> Result<CompileOutput, CompileFailure> {
     let mut acc = TargetAcc {
         mode,
         ..TargetAcc::default()
@@ -230,9 +248,7 @@ fn compile(
 
     let named = validate_root_names(input, target, &mut acc);
     if !named {
-        for unit in input.project.units() {
-            compile_unit(input, unit, target, &mut acc)?;
-        }
+        compile_units(input, target, &mut acc).map_err(|error| acc.failure(input.filter, error))?;
     }
 
     // A host with a failed hook route publishes no hooks, so it accounts for no admitted route.
@@ -306,13 +322,26 @@ fn validate_root_names(input: &CompileInput<'_>, target: &dyn Target, acc: &mut 
     acc.mode != CompileMode::Lint && acc.diags.iter().any(Diagnostic::is_error)
 }
 
+/// Select every unit's overrides, then compile the units in order.
+fn compile_units(
+    input: &CompileInput<'_>,
+    target: &dyn Target,
+    acc: &mut TargetAcc,
+) -> miette::Result<()> {
+    acc.preselect(input, target);
+    for (index, unit) in input.project.units().into_iter().enumerate() {
+        compile_unit(input, (index, unit), target, acc)?;
+    }
+    Ok(())
+}
+
 /// Compile one unit's artifacts for `target`: skip narrowed plugin hosts (warning `WLP012` on
 /// `--target`), plan asset copies for every `writes_file()` skill (including excluded plugins for
 /// the gate), skip non-merged artifacts of excluded plugins without rendering, and resolve
 /// parameters lazily only when the unit renders at least one artifact on this host.
 fn compile_unit(
     input: &CompileInput<'_>,
-    unit: Unit<'_>,
+    (index, unit): (usize, Unit<'_>),
     target: &dyn Target,
     acc: &mut TargetAcc,
 ) -> miette::Result<()> {
@@ -329,7 +358,7 @@ fn compile_unit(
         .transpose()?;
     let mut params: Option<ParamValues> = None;
     let mut reserves_package = false;
-    for artifact in unit.artifacts() {
+    for (position, artifact) in unit.artifacts().iter().enumerate() {
         let resolved = resolve(artifact, host, Scope::for_unit(unit));
         let supported = host_enabled && artifact.frontmatter.targets.supports(target.id());
         if supported {
@@ -347,7 +376,7 @@ fn compile_unit(
         }
         // Selection, rendering and a hook package's root files all use the unit's parameters.
         let resolved_params = lazy_params(&mut params, unit, input.overrides)?;
-        let Some(view) = acc.select_overrides(unit, artifact, &resolved, resolved_params) else {
+        let Some(view) = acc.views.remove(&(index, position)) else {
             continue;
         };
         if !acc.accept_artifact(target, artifact, &view, resolved.plugin)? {
@@ -466,6 +495,47 @@ impl TargetAcc {
             self.plan_companions(artifact, resolved, CompanionPlan::Reserve, prepared)?;
         }
         Ok(())
+    }
+
+    /// The failure for `error`, keeping the findings retained so far.
+    fn failure(&mut self, filter: &PluginFilter, error: miette::Report) -> CompileFailure {
+        let diags = std::mem::take(&mut self.diags)
+            .into_iter()
+            .filter(|d| retains(filter, d))
+            .collect();
+        CompileFailure { diags, error }
+    }
+
+    /// Select the overrides of every artifact this host renders before any render or host
+    /// validation, so an unrelated failure cannot hide a finding (ADR-0030 D6). A unit whose
+    /// parameters do not resolve is skipped; its parameter error surfaces when it compiles.
+    fn preselect(&mut self, input: &CompileInput<'_>, target: &dyn Target) {
+        let host = target.capabilities();
+        for (index, unit) in input.project.units().into_iter().enumerate() {
+            let plugin = unit.plugin_name();
+            let included = input.filter.includes(plugin);
+            if plugin.is_some() && !lint::unit_hosts(unit).iter().any(|h| h.id == host.id) {
+                continue;
+            }
+            let mut params = None;
+            for (position, artifact) in unit.artifacts().iter().enumerate() {
+                let resolved = resolve(artifact, host, Scope::for_unit(unit));
+                if !artifact.frontmatter.targets.supports(target.id())
+                    || !should_render(&resolved, included, plugin.is_some())
+                {
+                    continue;
+                }
+                let Ok(params) = params
+                    .get_or_insert_with(|| unit_params(unit, input.overrides))
+                    .as_ref()
+                else {
+                    break;
+                };
+                if let Some(view) = self.select_overrides(unit, artifact, &resolved, params) {
+                    self.views.insert((index, position), view);
+                }
+            }
+        }
     }
 
     /// Select the artifact's `targets.<host>` block with the unit's parameters (ADR-0031). An
@@ -1100,15 +1170,19 @@ pub(super) fn finish_target(
             members.insert(asset.dest, Member::asset(asset.source, asset.mode));
         }
     }
-    // An invalid merged contributor keeps its plugin-attributed error despite the filter.
     let diags = gate_diags
         .into_iter()
         .chain(out.diags)
         .chain(merge_diags)
         .chain(byte_diags)
-        .filter(|d| filter.keeps(d) || d.rule() == &rules::WLC016)
+        .filter(|d| retains(filter, d))
         .collect();
     (members, diags)
+}
+
+/// An invalid merged contributor keeps its plugin-attributed error despite the filter.
+fn retains(filter: &PluginFilter, diag: &Diagnostic) -> bool {
+    filter.keeps(diag) || diag.rule() == &rules::WLC016
 }
 
 /// Parse raw `--param key=value` flags; values are coerced per unit by [`unit_params`].

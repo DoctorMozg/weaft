@@ -8,7 +8,7 @@
 use crate::diag::Diagnostic;
 use crate::ir::{Artifact, Parameter};
 use crate::params::{ParamValue, ParamValues};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use weaft_hosts::capability::{self, FieldSource};
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::model_aliases;
@@ -85,12 +85,7 @@ pub fn select(
     let Some(Value::Mapping(block)) = artifact.frontmatter.targets.override_for(host_id) else {
         return Ok(OverrideView::empty());
     };
-    let mut selection = Selection {
-        artifact,
-        host: host_id,
-        leaves: Vec::new(),
-        errors: Vec::new(),
-    };
+    let mut selection = Selection::new(artifact, host_id);
     let mut effective = Mapping::new();
     for (key, value) in block {
         match key.as_str() {
@@ -107,7 +102,12 @@ pub fn select(
     if !selection.errors.is_empty() {
         return Err(selection.errors);
     }
-    for leaf in selection.leaves.iter().filter(|leaf| leaf.active) {
+    // Only true branches overlay the direct block, so authored key order never changes the winner.
+    for leaf in selection
+        .leaves
+        .iter()
+        .filter(|leaf| leaf.active && leaf.param.is_some())
+    {
         effective.insert(Value::String(leaf.key.clone()), leaf.value.clone());
     }
     Ok(OverrideView {
@@ -117,29 +117,33 @@ pub fn select(
 }
 
 /// The `when.<param>` names of `artifact` that are valid selectors for the `declared` parameters,
-/// whether or not they are active (ADR-0031 §7).
+/// whether or not they are active (ADR-0031 §7). Branches under unregistered hosts, and branches
+/// with any grammar or shape error, do not count.
 pub fn valid_selectors<'a>(
     artifact: &'a Artifact,
     declared: &BTreeMap<String, Parameter>,
 ) -> Vec<&'a str> {
-    let branches = artifact
-        .frontmatter
-        .targets
-        .overrides
-        .values()
-        .filter_map(|block| block.as_mapping()?.get(WHEN)?.as_mapping());
-    branches
-        .flatten()
-        .filter_map(|(name, branch)| {
-            let name = name.as_str()?;
-            let fields = branch.as_mapping()?;
-            let well_formed = fields
+    let mut names = Vec::new();
+    for (host, block) in &artifact.frontmatter.targets.overrides {
+        let Some(when @ Value::Mapping(branches)) =
+            block.as_mapping().and_then(|block| block.get(WHEN))
+        else {
+            continue;
+        };
+        if capability::by_id(host).is_none() {
+            continue;
+        }
+        let mut selection = Selection::new(artifact, host);
+        selection.branches(when, declared, &ParamValues::new());
+        selection.check_shapes();
+        names.extend(
+            branches
                 .keys()
-                .all(|key| key.as_str().is_some_and(|key| key != WHEN));
-            (well_formed && matches!(declared.get(name), Some(Parameter::Bool { .. })))
-                .then_some(name)
-        })
-        .collect()
+                .filter_map(Value::as_str)
+                .filter(|name| !selection.rejected.contains(*name)),
+        );
+    }
+    names
 }
 
 struct Selection<'a> {
@@ -147,9 +151,21 @@ struct Selection<'a> {
     host: &'a str,
     leaves: Vec<AuthoredLeaf>,
     errors: Vec<Diagnostic>,
+    /// The `when.<param>` names whose branch has an error.
+    rejected: BTreeSet<String>,
 }
 
-impl Selection<'_> {
+impl<'a> Selection<'a> {
+    fn new(artifact: &'a Artifact, host: &'a str) -> Self {
+        Self {
+            artifact,
+            host,
+            leaves: Vec::new(),
+            errors: Vec::new(),
+            rejected: BTreeSet::new(),
+        }
+    }
+
     fn branches(
         &mut self,
         when: &Value,
@@ -172,34 +188,40 @@ impl Selection<'_> {
             };
             let branch_path = format!("{path}.{name}");
             let Value::Mapping(fields) = branch else {
-                self.error(format!("`{branch_path}` must be a mapping of fields"));
+                self.reject(name, format!("`{branch_path}` must be a mapping of fields"));
                 continue;
             };
             let declared_bool = match declared.get(name) {
                 Some(Parameter::Bool { .. }) => true,
                 Some(_) => {
-                    self.error(format!(
-                        "`{branch_path}`: parameter `{name}` is not a Boolean"
-                    ));
+                    self.reject(
+                        name,
+                        format!("`{branch_path}`: parameter `{name}` is not a Boolean"),
+                    );
                     false
                 },
                 None => {
-                    self.error(format!(
-                        "`{branch_path}`: `{name}` is not a declared Boolean parameter"
-                    ));
+                    self.reject(
+                        name,
+                        format!("`{branch_path}`: `{name}` is not a declared Boolean parameter"),
+                    );
                     false
                 },
             };
             let active = declared_bool && params.get(name) == Some(&ParamValue::Bool(true));
             for (key, value) in fields {
                 match key.as_str() {
-                    Some(WHEN) => self.error(format!(
-                        "`{branch_path}.{WHEN}` nests a condition; `when` branches cannot nest"
-                    )),
+                    Some(WHEN) => self.reject(
+                        name,
+                        format!(
+                            "`{branch_path}.{WHEN}` nests a condition; `when` branches cannot nest"
+                        ),
+                    ),
                     Some(key) => self.push(key, Some(name), value, active),
-                    None => self.error(format!(
-                        "`{branch_path}` has a field name that is not a string"
-                    )),
+                    None => self.reject(
+                        name,
+                        format!("`{branch_path}` has a field name that is not a string"),
+                    ),
                 }
             }
         }
@@ -230,10 +252,13 @@ impl Selection<'_> {
                 continue;
             };
             if let Some(problem) = shape.problem(&leaf.value) {
-                errors.push(format!("`{}` {problem}", leaf.path));
+                errors.push((leaf.param.clone(), format!("`{}` {problem}", leaf.path)));
             }
         }
-        for message in errors {
+        for (param, message) in errors {
+            if let Some(param) = param {
+                self.rejected.insert(param);
+            }
             self.error(message);
         }
     }
@@ -271,6 +296,11 @@ impl Selection<'_> {
         for message in messages {
             self.error(message);
         }
+    }
+
+    fn reject(&mut self, param: &str, message: String) {
+        self.rejected.insert(param.to_owned());
+        self.error(message);
     }
 
     fn error(&mut self, message: String) {

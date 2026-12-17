@@ -274,11 +274,16 @@ fn assert_dated(table: &ValueTable) {
 
 const FLAT_BOOLS: &str = "parameters:\n  fast: {type: bool, default: false}\n  deep: {type: bool, default: false}\n  quick: {type: bool, default: false}\n  tone: {type: string, default: calm}\n";
 
-fn flat_api_fixture(tag: &str, overrides: &str) -> Fixture {
-    let fixture = Fixture::new(
+/// A flat project supporting `hosts` (a comma-separated list) with the [`FLAT_BOOLS`] parameters.
+fn flat_fixture(tag: &str, hosts: &str) -> Fixture {
+    Fixture::new(
         tag,
-        &format!("targets: {{supported: [claude-code, codex, cursor]}}\n{FLAT_BOOLS}"),
-    );
+        &format!("targets: {{supported: [{hosts}]}}\n{FLAT_BOOLS}"),
+    )
+}
+
+fn flat_api_fixture(tag: &str, overrides: &str) -> Fixture {
+    let fixture = flat_fixture(tag, "claude-code, codex, cursor");
     fixture.agent("reviewer", &format!("targets:\n{overrides}"));
     fixture
 }
@@ -332,6 +337,49 @@ mod effective_view {
         assert_eq!(leaf.param.as_deref(), Some("fast"));
         assert!(leaf.active);
         assert_eq!(json(&leaf.value), json!("gpt-6.2-sol"));
+    }
+
+    #[test]
+    fn a_true_branch_wins_over_a_direct_value_authored_after_it() {
+        let fixture = flat_api_fixture(
+            "when-first",
+            "  codex:\n    when:\n      deep: {model: gpt-6.2-astra}\n    model: gpt-6.2-sol\n  claude-code:\n    when:\n      deep: {tools: [Write]}\n    tools: [Read, Grep]\n",
+        );
+        let project = fixture.load();
+        for (host, key, selected, direct) in [
+            (
+                "codex",
+                "model",
+                json!("gpt-6.2-astra"),
+                json!("gpt-6.2-sol"),
+            ),
+            (
+                "claude-code",
+                "tools",
+                json!(["Write"]),
+                json!(["Read", "Grep"]),
+            ),
+        ] {
+            let deep = view(select_flat(&project, "reviewer", host, &[("deep", "true")]));
+            assert_eq!(get(&deep, key), Some(selected.clone()), "{host}");
+            let leaf = deep.leaf(key).unwrap();
+            assert_eq!(leaf.path, format!("targets.{host}.when.deep.{key}"));
+            assert_eq!(json(&leaf.value), selected, "{host}");
+            for overrides in [&[][..], &[("deep", "false")][..]] {
+                let base = view(select_flat(&project, "reviewer", host, overrides));
+                assert_eq!(get(&base, key), Some(direct.clone()), "{host}");
+                assert_eq!(
+                    base.leaf(key).unwrap().path,
+                    format!("targets.{host}.{key}")
+                );
+            }
+        }
+        let mut build = fixture.build("dist");
+        build.args(["--param", "deep=true"]);
+        let run = run(build);
+        assert!(run.success, "{}", run.stderr);
+        let codex = fixture.read(&format!("dist/{CODEX_AGENT}"));
+        assert_eq!(toml_value(&codex, "model"), Some("gpt-6.2-astra"));
     }
 
     #[test]
@@ -710,10 +758,7 @@ mod conditional_validation {
             }
         };
 
-        let fixture = Fixture::new(
-            "duplicate-build",
-            &format!("targets: {{supported: [codex]}}\n{FLAT_BOOLS}"),
-        );
+        let fixture = flat_fixture("duplicate-build", "codex");
         fixture.agent("reviewer", block);
         fixture
             .build("single")
@@ -741,10 +786,7 @@ mod conditional_validation {
 
     #[test]
     fn inactive_malformed_cursor_always_apply_is_rejected() {
-        let fixture = Fixture::new(
-            "cursor-always",
-            &format!("targets: {{supported: [cursor]}}\n{FLAT_BOOLS}"),
-        );
+        let fixture = flat_fixture("cursor-always", "cursor");
         fixture.source(
             SKILL,
             "Reviews.",
@@ -767,10 +809,7 @@ mod conditional_validation {
             ("globs-string", "\"src/**/*.rs\""),
             ("globs-list", "[\"src/**/*.rs\", \"tests/**\"]"),
         ] {
-            let fixture = Fixture::new(
-                tag,
-                &format!("targets: {{supported: [cursor]}}\n{FLAT_BOOLS}"),
-            );
+            let fixture = flat_fixture(tag, "cursor");
             fixture.source(
                 SKILL,
                 "Reviews.",
@@ -838,10 +877,7 @@ mod conditional_validation {
 
     #[test]
     fn claude_skill_allowed_tools_accepts_string_and_list_forms() {
-        let fixture = Fixture::new(
-            "allowed-tools",
-            &format!("targets: {{supported: [claude-code]}}\n{FLAT_BOOLS}"),
-        );
+        let fixture = flat_fixture("allowed-tools", "claude-code");
         for (allowed, valid) in [
             ("\"Read, Grep\"", true),
             ("[Read, Grep]", true),
@@ -872,10 +908,7 @@ mod conditional_validation {
 
     #[test]
     fn a_valid_conditional_always_apply_selects_the_cursor_value() {
-        let fixture = Fixture::new(
-            "cursor-valid",
-            &format!("targets: {{supported: [cursor]}}\n{FLAT_BOOLS}"),
-        );
+        let fixture = flat_fixture("cursor-valid", "cursor");
         fixture.source(
             SKILL,
             "Reviews.",
@@ -927,10 +960,7 @@ mod claude_skill_fields {
     use super::*;
 
     fn skill_fixture(tag: &str, overrides: &str) -> Fixture {
-        let fixture = Fixture::new(
-            tag,
-            &format!("targets: {{supported: [claude-code]}}\n{FLAT_BOOLS}"),
-        );
+        let fixture = flat_fixture(tag, "claude-code");
         fixture.source(
             SKILL,
             "Reviews.",
@@ -1336,11 +1366,6 @@ mod antigravity_model {
     #[test]
     fn the_alias_table_is_case_sensitive_and_closed() {
         for (value, expected) in [
-            (Some("opus"), "mapped:pro"),
-            (Some("fable"), "mapped:pro"),
-            (Some("sonnet"), "mapped:inherit"),
-            (Some("haiku"), "mapped:flash"),
-            (Some("inherit"), "mapped:inherit"),
             (None, "absent"),
             (Some("Opus"), "rejected:Opus"),
             (Some(""), "rejected:"),
@@ -1442,6 +1467,9 @@ mod antigravity_model {
             for fallback in ["`opus`", "`pro`"] {
                 assert!(!findings[0].contains(fallback), "{fallback}: {output}");
             }
+            let message = "warning[WLC017 model-value-unmapped]: `targets.antigravity.model` \
+                           rejected value `gemini`: `antigravity` omits the `model` field (";
+            assert!(findings[0].starts_with(message), "{output}");
         }
     }
 
@@ -1604,11 +1632,11 @@ mod codex_model {
         fixture.agent("model-only", "targets:\n  codex: {model: gpt-6.2-sol}\n");
         fixture.agent(
             "effort-only",
-            "targets:\n  codex: {model_reasoning_effort: medium}\n",
+            "targets:\n  codex: {model_reasoning_effort: xhigh}\n",
         );
         fixture.agent(
             "paired",
-            "targets:\n  codex: {model: gpt-6.2-astra, model_reasoning_effort: high}\n",
+            "targets:\n  codex: {model: gpt-6.2-astra, model_reasoning_effort: xhigh}\n",
         );
         fixture.agent("alias-only", "model: opus\n");
         fixture.agent(
@@ -1624,10 +1652,12 @@ mod codex_model {
         let build = run(fixture.build("dist"));
         assert!(build.success, "{}", build.stderr);
         assert!(!build.stderr.contains("WLC017"), "{}", build.stderr);
+        let lint = run(fixture.cmd("lint"));
+        assert!(!lint.stderr.contains("WLC017"), "{}", lint.stderr);
         for (name, model, effort) in [
             ("model-only", Some("gpt-6.2-sol"), None),
-            ("effort-only", None, Some("medium")),
-            ("paired", Some("gpt-6.2-astra"), Some("high")),
+            ("effort-only", None, Some("xhigh")),
+            ("paired", Some("gpt-6.2-astra"), Some("xhigh")),
             ("alias-only", None, None),
             ("fast-pin", None, None),
         ] {
@@ -1695,8 +1725,7 @@ mod codex_model {
         );
         let build = run(fixture.build("dist"));
         assert!(build.success, "{}", build.stderr);
-        let lint = run(fixture.cmd("lint"));
-        for output in [&build.stderr, &lint.stderr] {
+        for output in [&build.stderr, &run(fixture.cmd("lint")).stderr] {
             let findings = lines_with(output, "WLC017");
             assert_eq!(findings.len(), 3, "{output}");
             // The rejected value is rendered between backticks, so whitespace and emptiness show.
@@ -1717,6 +1746,17 @@ mod codex_model {
                     "{name}: {output}"
                 );
             }
+            // Only the effort row names the pinned release; model slugs keep their text.
+            let release = "`ultra` is outside weaft's accepted Codex effort vocabulary for \
+                           openai/codex rust-v0.177.4";
+            let named: Vec<&&str> = findings
+                .iter()
+                .filter(|l| l.contains("vocabulary"))
+                .collect();
+            assert!(
+                named.len() == 1 && named[0].contains("held-effort") && named[0].contains(release),
+                "{output}"
+            );
         }
         for (name, model, effort) in [
             ("spaced-model", None, Some("low")),
@@ -1735,17 +1775,18 @@ mod codex_model {
     }
 
     #[test]
-    fn baseline_efforts_are_admitted_and_native_only_efforts_are_held() {
+    fn catalog_shared_efforts_are_admitted_and_others_are_held() {
         for (effort, expected) in [
             ("low", "mapped:low"),
             ("medium", "mapped:medium"),
             ("high", "mapped:high"),
-            ("xhigh", "rejected:xhigh"),
+            ("xhigh", "mapped:xhigh"),
             ("max", "rejected:max"),
             ("ultra", "rejected:ultra"),
             ("persistent", "rejected:persistent"),
             ("Low", "rejected:Low"),
             ("", "rejected:"),
+            (" low ", "rejected: low "),
         ] {
             assert_eq!(
                 subagent_lookup("codex", "model_reasoning_effort", Some(effort)),
@@ -1772,10 +1813,16 @@ mod codex_model {
         }
     }
 
-    fn evidence() -> Json {
+    fn fixture_json(name: &str) -> Json {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/port_agent_fields/codex-0.173.0-reasoning-efforts.json");
+            .join("tests/fixtures/port_agent_fields")
+            .join(name);
         serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    /// The upstream catalog evidence `scripts/codex-effort-catalog.sh` writes (ADR-0039).
+    fn catalogs() -> Json {
+        fixture_json("codex-effort-catalogs.json")
     }
 
     fn codex_effort_table() -> &'static ValueTable {
@@ -1785,69 +1832,83 @@ mod codex_model {
     }
 
     #[test]
-    fn the_codex_effort_table_is_dated_and_admits_exactly_the_baseline() {
-        let table = codex_effort_table();
-        assert_dated(table);
-        assert!(table.source.contains("rust-v0.173.0"), "{}", table.source);
-        let admitted: Vec<&str> = table.entries.iter().map(|&(from, _)| from).collect();
-        let distinct: BTreeSet<&str> = admitted.iter().copied().collect();
-        assert_eq!(admitted.len(), distinct.len(), "{admitted:?}");
-        assert_eq!(distinct, BTreeSet::from(["high", "low", "medium"]));
-        for &(from, to) in table.entries {
-            assert_eq!(from, to);
-            assert_eq!(
-                subagent_lookup("codex", "model_reasoning_effort", Some(from)),
-                format!("mapped:{to}")
-            );
+    fn the_catalog_fixture_records_the_floor_to_pin_range() {
+        let evidence = catalogs();
+        assert_eq!(evidence["floor"], "rust-v0.173.0");
+        assert_eq!(evidence["pin"], "rust-v0.177.4");
+        let tags = evidence["tags"].as_array().unwrap();
+        assert_eq!(tags.first().unwrap()["tag"], "rust-v0.173.0");
+        let pin = tags.last().unwrap();
+        assert_eq!(pin["tag"], "rust-v0.177.4");
+        assert_eq!(
+            pin["tag_object"],
+            "14cc20e95e9a22439fdd9a5ae1a52a6b3269263e"
+        );
+        assert_eq!(pin["commit"], "50c90d2e9294930c2a5ee77eb106498f1e2a096e");
+        assert_eq!(
+            pin["catalog_blob"],
+            "4a770ec93bc3850a64b7335cd47bcae47e129a5e"
+        );
+        let catalogs = evidence["catalogs"].as_object().unwrap();
+        let blobs: BTreeSet<&str> = tags
+            .iter()
+            .map(|tag| tag["catalog_blob"].as_str().unwrap())
+            .collect();
+        assert_eq!(blobs, catalogs.keys().map(String::as_str).collect());
+        let pinned = &catalogs["4a770ec93bc3850a64b7335cd47bcae47e129a5e"];
+        assert_eq!(
+            pinned["sha256"],
+            "46a084eb29fd60c0c70794695f30cf0a427f02622e5c5888001bd010de64d8cb"
+        );
+        assert_eq!(pinned["models"].as_object().unwrap().len(), 15);
+        for tag in tags {
+            // No tagged schema closes the vocabulary; the catalogs are the evidence.
+            let schema = &tag["schema_reasoning_effort"];
+            assert_eq!(schema["type"], "string", "{tag}");
+            assert!(schema.get("enum").is_none(), "{tag}");
         }
     }
 
-    /// Every admitted effort is advertised by every model in the pinned 0.173.0 catalog.
+    /// The table is exactly the intersection of every model's efforts across every catalog.
     #[test]
-    fn admitted_efforts_are_advertised_by_every_pinned_catalog_model() {
-        let evidence = evidence();
-        assert_eq!(evidence["codex_tag"], "rust-v0.173.0");
-        assert_eq!(
-            evidence["catalog_sha256"],
-            "d50b6749506d97e5f334dbabcb666eb1689f423cf3e88cfabdcf3c536b873068"
-        );
-        let models = evidence["models"].as_object().unwrap();
-        assert_eq!(models.len(), 14);
-
-        // Every effort the pinned catalogs advertise, including 0.177.4's `persistent`.
-        let mut advertised: BTreeSet<&str> = models
+    fn the_codex_effort_table_is_the_catalog_intersection() {
+        let evidence = catalogs();
+        let mut lists = evidence["catalogs"]
+            .as_object()
+            .unwrap()
             .values()
-            .flat_map(|efforts| efforts.as_array().unwrap())
-            .map(|effort| effort.as_str().unwrap())
-            .collect();
-        advertised.insert("persistent");
-        let admitted: Vec<&str> = advertised
-            .into_iter()
-            .filter(|effort| {
-                subagent_lookup("codex", "model_reasoning_effort", Some(*effort))
-                    .starts_with("mapped:")
-            })
-            .collect();
-        assert_eq!(admitted, ["high", "low", "medium"]);
+            .flat_map(|catalog| catalog["models"].as_object().unwrap().values())
+            .map(|efforts| {
+                efforts
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|effort| effort.as_str().unwrap())
+                    .collect::<BTreeSet<&str>>()
+            });
+        let first = lists.next().expect("at least one catalog model");
+        let shared = lists.fold(first, |shared, efforts| &shared & &efforts);
 
-        for &(effort, _) in codex_effort_table().entries {
-            for (model, efforts) in models {
-                assert!(
-                    efforts
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .any(|value| value == effort),
-                    "{model} does not advertise admitted effort {effort}"
-                );
-            }
+        let table = codex_effort_table();
+        assert_dated(table);
+        assert!(
+            table.source.contains("rust-v0.177.4") && table.source.contains("46a084eb"),
+            "{}",
+            table.source
+        );
+        let admitted: Vec<&str> = table.entries.iter().map(|&(from, _)| from).collect();
+        let distinct: BTreeSet<&str> = admitted.iter().copied().collect();
+        assert_eq!(admitted.len(), distinct.len(), "{admitted:?}");
+        assert_eq!(distinct, shared);
+        assert_eq!(shared, BTreeSet::from(["high", "low", "medium", "xhigh"]));
+        for &(from, to) in table.entries {
+            assert_eq!(from, to);
         }
     }
 
     #[test]
     fn the_pinned_port_inventory_uses_only_admitted_efforts() {
-        let evidence = evidence();
-        let inventory = &evidence["port_inventory"];
+        let inventory = fixture_json("port-effort-inventory.json");
         assert_eq!(inventory["repo"], "mozg-pipelines-weaft");
         assert_eq!(
             inventory["commit"],
@@ -2066,6 +2127,103 @@ mod commands {
         assert_eq!(fixture.bytes("out/codex.zip"), before);
     }
 
+    /// A WLC016 `bad` agent, a WLC017 `m-padded` agent and a `broken` agent whose body fails to
+    /// render on Codex only. The names choose the source order.
+    fn mixed_failures(fixture: &Fixture, bad: &str, broken: &str) {
+        let withheld = "targets:\n  codex:\n    when: false\n";
+        fixture.source(&format!("agents/{bad}.md"), "Bad.", withheld, "Bad body.");
+        let padded = "targets:\n  codex:\n    model: \" gpt-6.2-sol \"\n";
+        fixture.source("agents/m-padded.md", "Padded.", padded, "Padded body.");
+        let body = "{% if host.id == \"codex\" %}{{ missing_value }}{% endif %}Broken body.";
+        fixture.source(&format!("agents/{broken}.md"), "Broken.", "", body);
+    }
+
+    fn assert_mixed(stderr: &str, bad: &str, broken: &str) {
+        let invalid = lines_with(stderr, "WLC016");
+        assert_eq!(invalid.len(), 1, "{stderr}");
+        assert!(invalid[0].contains(bad), "{stderr}");
+        let unmapped = lines_with(stderr, "WLC017");
+        assert_eq!(unmapped.len(), 1, "{stderr}");
+        assert!(unmapped[0].contains("m-padded"), "{stderr}");
+        let render = format!("template render failed for codex: {broken}");
+        assert!(stderr.contains(&render), "{stderr}");
+    }
+
+    #[test]
+    fn override_findings_survive_an_independent_render_error_in_either_order() {
+        for (bad, broken) in [("a-bad", "z-broken"), ("z-bad", "a-broken")] {
+            let fixture = Fixture::new(
+                &format!("mixed-{bad}"),
+                "targets: {supported: [codex, claude-code]}\n",
+            );
+            reviewer(&fixture, "", "", "First body.");
+            fixture.build("dist").assert().success();
+            let codex_before = fixture.bytes(&format!("dist/{CODEX_AGENT}"));
+
+            reviewer(&fixture, "", "", "Second body.");
+            mixed_failures(&fixture, bad, broken);
+            let build = run(fixture.build("dist"));
+            assert!(!build.success, "{}", build.stderr);
+            assert_mixed(&build.stderr, bad, broken);
+            assert_eq!(fixture.bytes(&format!("dist/{CODEX_AGENT}")), codex_before);
+            assert!(
+                fixture
+                    .read(&format!("dist/{CLAUDE_AGENT}"))
+                    .contains("Second body."),
+                "the later clean host must still build"
+            );
+
+            let mut zip = fixture.build("out");
+            zip.args(["--target", "codex", "--zip"]);
+            let zip = run(zip);
+            assert_eq!(zip.code, Some(1), "{}", zip.stderr);
+            assert_mixed(&zip.stderr, bad, broken);
+            assert!(!fixture.0.join("out/codex.zip").exists());
+
+            let mut preview = fixture.cmd("preview");
+            preview.args(["--target", "codex"]);
+            let preview = run(preview);
+            assert!(!preview.success, "{}", preview.stderr);
+            assert_mixed(&preview.stderr, bad, broken);
+            assert!(
+                !preview.stdout.contains("Padded body."),
+                "{}",
+                preview.stdout
+            );
+        }
+    }
+
+    #[test]
+    fn a_render_error_without_a_withheld_host_stays_fatal_and_keeps_its_findings() {
+        let fixture = Fixture::new(
+            "mixed-fatal",
+            "targets: {supported: [codex, claude-code]}\n",
+        );
+        let padded = "targets:\n  codex:\n    model: \" gpt-6.2-sol \"\n";
+        fixture.source("agents/m-padded.md", "Padded.", padded, "Padded body.");
+        let body = "{% if host.id == \"codex\" %}{{ missing_value }}{% endif %}Broken body.";
+        fixture.source("agents/a-broken.md", "Broken.", "", body);
+        let build = run(fixture.build("dist"));
+        assert!(!build.success, "{}", build.stderr);
+        assert_eq!(
+            lines_with(&build.stderr, "WLC017").len(),
+            1,
+            "{}",
+            build.stderr
+        );
+        assert!(
+            build
+                .stderr
+                .contains("template render failed for codex: a-broken"),
+            "{}",
+            build.stderr
+        );
+        assert!(
+            !fixture.0.join("dist/claude-code").exists(),
+            "a render error without a withheld host still stops the build"
+        );
+    }
+
     #[test]
     fn preview_prints_no_body_for_an_invalid_artifact() {
         let fixture = Fixture::new("preview", "targets: {supported: [codex]}\n");
@@ -2115,6 +2273,36 @@ mod commands {
             tokens.stdout
         );
         assert!(!tokens.stdout.contains("alpha"), "{}", tokens.stdout);
+    }
+
+    #[test]
+    fn tokens_reports_a_host_validation_error_and_counts_later_artifacts() {
+        let fixture = Fixture::new(
+            "tokens-pi",
+            "targets: {supported: [pi], pi: {subagents: pi-subagents-0.90.0}}\nparameters:\n  fast: {type: bool, default: false}\n",
+        );
+        fixture.source(
+            "agents/a-bad.md",
+            "Reviews files.",
+            "targets:\n  pi:\n    when:\n      fast: {model: flash}\n",
+            "Bad body.",
+        );
+        fixture.source("agents/z-valid.md", "Helps.", "", "Valid body.");
+        let tokens = run(fixture.cmd("tokens"));
+        assert_eq!(tokens.code, Some(1), "{}", tokens.stderr);
+        let rejected = lines_with(&tokens.stderr, "a-bad");
+        assert_eq!(rejected.len(), 1, "{}", tokens.stderr);
+        assert!(
+            rejected[0].starts_with("error[WLC003") && rejected[0].contains("pi"),
+            "{}",
+            tokens.stderr
+        );
+        assert!(
+            tokens.stdout.contains("z-valid (subagent)"),
+            "{}",
+            tokens.stdout
+        );
+        assert!(!tokens.stdout.contains("a-bad"), "{}", tokens.stdout);
     }
 
     #[test]

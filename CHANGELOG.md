@@ -53,6 +53,7 @@ All notable changes to this project are documented here. The format is based on
 - Ship directory-skill companion files, which ADR-0007 left unemitted, next to `SKILL.md` on hosts that support skill assets: `.md` companions render as templates and other files are copied as is (PR pending)
 - Set an explicit mode on every host file `weaft build` writes: companion, plugin and skill asset files get 0755 for a `scripts` path component or `.sh` suffix and 0644 otherwise, compiled artifacts get 0644; ZIP archives always record the mode, directory builds apply it on Unix only, and source-map sidecars and `weaft init` files keep the default mode (PR pending)
 - Show skill `assets/`, skill companion and plugin files in `weaft preview`, print binary files as a byte count, and add a row for each file a `when:` header omitted (PR pending)
+- Admit Codex `model_reasoning_effort` values `low`, `medium`, `high` and `xhigh` (`xhigh` added), the efforts every bundled model advertises from Codex 0.173.0 to 0.177.4; other values are omitted with `WLC017` (PR pending)
 
 #### Breaking changes
 

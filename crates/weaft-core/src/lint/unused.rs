@@ -254,6 +254,31 @@ mod conditional_reference_tests {
             ]
         );
     }
+
+    #[test]
+    fn rejected_branches_and_unregistered_hosts_are_not_references() {
+        let tree = Tree::collection("conditional-rejected", "targets: {supported: [codex]}\n");
+        tree.file(
+            "plugins/alpha/plugin.yaml",
+            &format!(
+                "{PLUGIN}parameters:\n  shaped: {{type: bool, default: false}}\n  misspelled: {{type: bool, default: false}}\n  kept: {{type: bool, default: false}}\n"
+            ),
+        );
+        agent(
+            &tree,
+            "alpha",
+            "reviewer",
+            "targets:\n  codex:\n    when:\n      shaped: {model: [not-a-string]}\n      kept: {model: gpt-6.2-sol}\n  curzor:\n    when:\n      misspelled: {model: gpt-6.2-sol}\n",
+        );
+
+        assert_eq!(
+            unused(&tree),
+            [
+                "parameter `misspelled` is declared but never referenced",
+                "parameter `shaped` is declared but never referenced",
+            ]
+        );
+    }
 }
 
 #[cfg(test)]

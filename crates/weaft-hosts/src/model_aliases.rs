@@ -8,16 +8,18 @@
 //!
 //! ## Codex effort evidence
 //!
-//! The admitted Codex effort set is catalog evidence, not schema evidence:
-//! - openai/codex tag `rust-v0.173.0`, `codex-rs/models-manager/models.json` (sha256
-//!   `d50b6749506d97e5f334dbabcb666eb1689f423cf3e88cfabdcf3c536b873068`): all 14 bundled models
-//!   advertise `low`, `medium` and `high`. `xhigh` (14/14), `max` (13/14), `ultra` (10/14) and
-//!   0.177.4's `persistent` are not advertised by every model, so they are held.
-//! - The tagged 0.173.0 and 0.177.4 `codex-rs/core/config.schema.json` declare `ReasoningEffort`
-//!   as an open string (`minLength: 1`, "advertised by the model"), not the pinned enum ADR-0030
-//!   asks for. The table below is therefore the catalog baseline.
-//! - The pinned port (mozg-pipelines-weaft `4c2c86b27a7968af8ea7fef66eab043b53bd6fc9`) authors
-//!   107 efforts: 11 `low`, 78 `medium`, 18 `high`, all inside the baseline.
+//! ADR-0039 admits exactly the efforts that every model advertises in every bundled
+//! `codex-rs/models-manager/models.json` from the floor `rust-v0.173.0` to the pin
+//! `rust-v0.177.4`, hidden models included:
+//! - The ten stable tags ship two catalogs: blob `56e0f43c` (14 models, sha256 `d50b6749`)
+//!   through 0.177.1 and blob `4a770ec9` (15 models, sha256 `46a084eb`) from 0.177.2. Both
+//!   intersect to `low | medium | high | xhigh`. `max`, `ultra` and `persistent` are each missing
+//!   from some model, so they are held, as are unknown, empty and whitespace-padded values.
+//! - Every tagged `codex-rs/core/config.schema.json` declares `ReasoningEffort` as an open string
+//!   (`minLength: 1`, "advertised by the model"), so the catalogs, not the schema, are the
+//!   vocabulary.
+//! - `scripts/codex-effort-catalog.sh` verifies the tags, blobs and hashes and writes the catalog
+//!   fixture that the CLI tests intersect and compare with [`CODEX_REASONING_EFFORTS`].
 
 use crate::kind::ArtifactKind;
 
@@ -70,14 +72,20 @@ pub const ANTIGRAVITY_MODEL_NATIVE: ValueTable = ValueTable {
     entries: &[("pro", "pro"), ("flash", "flash"), ("inherit", "inherit")],
 };
 
-/// Codex `model_reasoning_effort` values every bundled model of the pinned catalog advertises.
+/// Codex `model_reasoning_effort` values every bundled model advertises in every catalog from
+/// the floor to the pinned release (ADR-0039).
 pub const CODEX_REASONING_EFFORTS: ValueTable = ValueTable {
     host: "codex",
     kind: ArtifactKind::Subagent,
     field: "model_reasoning_effort",
-    source: "openai/codex rust-v0.173.0 codex-rs/models-manager/models.json (sha256 d50b6749)",
+    source: "openai/codex rust-v0.177.4 models.json (sha256 46a084eb), stable tags from rust-v0.173.0",
     checked_on: "2026-12-17",
-    entries: &[("low", "low"), ("medium", "medium"), ("high", "high")],
+    entries: &[
+        ("low", "low"),
+        ("medium", "medium"),
+        ("high", "high"),
+        ("xhigh", "xhigh"),
+    ],
 };
 
 static TABLES: &[ValueTable] = &[

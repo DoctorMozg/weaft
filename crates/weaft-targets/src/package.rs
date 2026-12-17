@@ -64,6 +64,27 @@ pub(crate) fn manifest_and_index(
     packages: &[PluginPackage<'_>],
     marketplace: Option<&Marketplace>,
 ) -> Result<Vec<EmittedFile>, Vec<Diagnostic>> {
+    package_metadata(host, manifest_rules, packages, marketplace, false)
+}
+
+/// Like [`manifest_and_index`], but a manifest whose package ships the host's plugin hook file
+/// points at it under `hooks` (Codex reads plugin hooks only through this key, ADR-0027 D6).
+pub(crate) fn manifest_and_index_with_hooks(
+    host: &HostCapabilities,
+    manifest_rules: &ManifestRules,
+    packages: &[PluginPackage<'_>],
+    marketplace: Option<&Marketplace>,
+) -> Result<Vec<EmittedFile>, Vec<Diagnostic>> {
+    package_metadata(host, manifest_rules, packages, marketplace, true)
+}
+
+fn package_metadata(
+    host: &HostCapabilities,
+    manifest_rules: &ManifestRules,
+    packages: &[PluginPackage<'_>],
+    marketplace: Option<&Marketplace>,
+    hook_pointers: bool,
+) -> Result<Vec<EmittedFile>, Vec<Diagnostic>> {
     let Some(spec) = host.package else {
         return Ok(Vec::new());
     };
@@ -102,7 +123,8 @@ pub(crate) fn manifest_and_index(
     let mut files = Vec::new();
     if let Some(manifest_path) = spec.manifest_path {
         for pkg in &non_empty {
-            let value = build_manifest_json(pkg, manifest_rules);
+            let hooks = hook_pointers.then(|| hook_pointer(host, pkg)).flatten();
+            let value = build_manifest_json(pkg, manifest_rules, hooks);
             let json = serde_json::to_string_pretty(&value).unwrap_or_else(|_| "{}".to_owned());
             let mut file = EmittedFile::text(package_root(pkg.name).join(manifest_path), json);
             file.plugin = Some(pkg.name.to_owned());
@@ -279,9 +301,22 @@ fn is_valid_url(value: &str) -> bool {
         && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'.' | b'-'))
 }
 
+/// `./<layout>` when `pkg` ships the host's plugin hook file, so an all-dropped package has none.
+fn hook_pointer(host: &HostCapabilities, pkg: &PluginPackage<'_>) -> Option<String> {
+    let layout = host
+        .kinds
+        .get(ArtifactKind::Hook)
+        .plugin
+        .layout
+        .path_template;
+    let path = package_root(pkg.name).join(layout);
+    pkg.files.contains(&path).then(|| format!("./{layout}"))
+}
+
 fn build_manifest_json(
     pkg: &PluginPackage<'_>,
     manifest_rules: &ManifestRules,
+    hooks: Option<String>,
 ) -> serde_json::Value {
     let mut obj = serde_json::Map::new();
     let m = pkg.manifest;
@@ -319,6 +354,9 @@ fn build_manifest_json(
                     .collect(),
             ),
         );
+    }
+    if let Some(hooks) = hooks {
+        obj.insert("hooks".into(), serde_json::Value::String(hooks));
     }
     obj.insert(
         "name".into(),

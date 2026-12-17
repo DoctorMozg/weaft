@@ -306,6 +306,8 @@ fn parse_level(
 fn issue_diagnostic(issue: &ConfigIssue) -> Option<Diagnostic> {
     let diagnostic = match issue {
         ConfigIssue::Alias { key, .. } if key == EMPTY_RENDER_ALIAS => return None,
+        // Route notices accept configuration without effect (ADR-0028 D5, owner ruling 2).
+        ConfigIssue::NotConfigurable { code, .. } if *code == rules::WLH005.code() => return None,
         ConfigIssue::NotConfigurable { .. } | ConfigIssue::Conflict { .. } => {
             Diagnostic::error(&rules::WLF001, issue.message())
         },

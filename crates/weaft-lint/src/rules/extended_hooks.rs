@@ -1,4 +1,4 @@
-//! Static schema and script checks for Claude and Cursor hooks.
+//! Static schema and script checks for Claude, Cursor and Codex hooks.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -11,12 +11,15 @@ use super::extended_plugins::{excluded, plain_metadata};
 use crate::context::{CheckedFile, Context};
 use crate::discovery::{FileKind, normalize_from};
 use crate::finding::{Finding, Severity};
+use crate::hosts::hook_event_known;
 use crate::hosts::rules::{Rule, WLH001, WLH002, WLH003, WLH004};
 use crate::spec::{Basis, Example, RuleSpec};
 
 const CLAUDE: &str = "claude-code";
 const CURSOR: &str = "cursor";
+const CODEX: &str = "codex";
 const HOSTS: &[&str] = &[CLAUDE, CURSOR];
+const SCRIPT_HOSTS: &[&str] = &[CLAUDE, CURSOR, CODEX];
 const SOURCE: &str = "https://code.claude.com/docs/en/hooks";
 const CHECKED: &str = "2026-12-13";
 const SETTINGS: &str = ".claude/settings.json";
@@ -51,7 +54,7 @@ pub const SPECS: &[RuleSpec] = &[
         basis: Basis::Hard,
         default: Severity::Warning,
         trigger: "A hook invokes a missing static script in a known runtime root, or directly invokes a file with no Unix execute bit.",
-        hosts: HOSTS,
+        hosts: SCRIPT_HOSTS,
         source: "https://code.claude.com/docs/en/hooks#reference-scripts-by-path",
         checked_on: CHECKED,
         counterparts: &[],
@@ -69,7 +72,7 @@ pub const SPECS: &[RuleSpec] = &[
         basis: Basis::Recommendation,
         default: Severity::Warning,
         trigger: "A known shell expands an unquoted hook root, or uses a computed script path or inline interpreter code covered by the authoring profile.",
-        hosts: HOSTS,
+        hosts: SCRIPT_HOSTS,
         source: "https://code.claude.com/docs/en/hooks#exec-form-and-shell-form",
         checked_on: CHECKED,
         counterparts: &[],
@@ -351,14 +354,14 @@ impl<'a> HookFile<'a> {
             );
             return;
         };
-        let names = if self.host == CLAUDE {
-            CLAUDE_EVENTS
-        } else {
-            CURSOR_EVENTS
+        let known = |event: &str| match self.host {
+            CLAUDE => CLAUDE_EVENTS.contains(&event),
+            CURSOR => CURSOR_EVENTS.contains(&event),
+            host => hook_event_known(host, event),
         };
         for (event, groups) in events {
             let subject = format!("{prefix}{event}");
-            if !names.contains(&event.as_str()) {
+            if !known(event) {
                 self.schema(findings, &subject, "unrecognized hook event for this host");
                 continue;
             }
@@ -368,7 +371,9 @@ impl<'a> HookFile<'a> {
             };
             for (index, group) in groups.iter().enumerate() {
                 let subject = format!("{prefix}{event}[{index}]");
-                if self.host == CLAUDE {
+                if self.host == CURSOR {
+                    self.handler(group, event, &subject, findings);
+                } else {
                     let Some(group) = group.as_object() else {
                         self.schema(findings, &subject, "expected a matcher group object");
                         continue;
@@ -386,8 +391,6 @@ impl<'a> HookFile<'a> {
                         let subject = format!("{subject}.hooks[{handler_index}]");
                         self.handler(handler, event, &subject, findings);
                     }
-                } else {
-                    self.handler(group, event, &subject, findings);
                 }
             }
         }
@@ -424,11 +427,13 @@ impl<'a> HookFile<'a> {
             event,
             subject,
         };
-        if self.host == CURSOR {
-            self.matcher(handler, findings, subject);
-            self.cursor_handler(handler, kind, subject, findings);
-        } else {
-            self.claude_handler(handler, kind, &runner, findings);
+        match self.host {
+            CURSOR => {
+                self.matcher(handler, findings, subject);
+                self.cursor_handler(handler, kind, subject, findings);
+            },
+            CLAUDE => self.claude_handler(handler, kind, &runner, findings),
+            _ => {},
         }
         self.handler_keys(handler, kind, subject, findings);
         if kind == "command" {
@@ -818,11 +823,15 @@ fn known_checkout(ctx: &Context, root: &str) -> bool {
 
 pub(crate) fn check(ctx: &Context, findings: &mut Vec<Finding>) {
     for file in &ctx.files {
-        for host in HOSTS
+        for host in SCRIPT_HOSTS
             .iter()
             .copied()
             .filter(|host| ctx.host_reads(host, file))
         {
+            if host == CODEX {
+                codex_package_hooks(ctx, file, findings);
+                continue;
+            }
             let applicable = matches!(file.kind, FileKind::HookConfig | FileKind::HostSettings)
                 || (host == CLAUDE
                     && matches!(
@@ -837,6 +846,20 @@ pub(crate) fn check(ctx: &Context, findings: &mut Vec<Finding>) {
             }
         }
     }
+}
+
+/// Codex package hooks get script and command checks only; WLH001 keeps its Claude and Cursor scope.
+fn codex_package_hooks(ctx: &Context, file: &CheckedFile, findings: &mut Vec<Finding>) {
+    if file.kind != FileKind::HookConfig || ctx.discovery.plugin_root(CODEX, &file.rel).is_none() {
+        return;
+    }
+    let mut codex = Vec::new();
+    HookFile::new(ctx, file, CODEX).document(&mut codex);
+    findings.extend(
+        codex
+            .into_iter()
+            .filter(|finding| [&WLH002, &WLH003].contains(&finding.rule())),
+    );
 }
 
 #[derive(Clone, Copy)]
@@ -913,6 +936,13 @@ impl Runner<'_> {
             Some("powershell") if self.file.host == CLAUDE => Shell::Pwsh,
             Some(_) if self.file.host == CLAUDE => return,
             _ if cfg!(unix) && self.file.ctx.virtual_assets.is_none() => Shell::Posix,
+            // Planned package hooks run under the host's POSIX command form at a known plugin root.
+            _ if self.file.ctx.virtual_assets.is_some()
+                && self.file.plugin.is_some()
+                && self.file.file.kind == FileKind::HookConfig =>
+            {
+                Shell::Posix
+            },
             _ => Shell::Unknown,
         };
         self.shell_command(command, shell, findings);
@@ -1037,10 +1067,11 @@ impl Runner<'_> {
     }
 
     fn resolve(&self, path: &str, syntax: Syntax) -> Option<ResolvedScript> {
-        let plugin_names = if self.file.host == CLAUDE {
-            "CLAUDE_PLUGIN_ROOT"
-        } else {
-            "CURSOR_PLUGIN_ROOT"
+        let plugin_names: &[&str] = match self.file.host {
+            CLAUDE => &["CLAUDE_PLUGIN_ROOT"],
+            // Codex documents `PLUGIN_ROOT` and keeps the Claude spelling as an alias.
+            CODEX => &["PLUGIN_ROOT", "CLAUDE_PLUGIN_ROOT"],
+            _ => &["CURSOR_PLUGIN_ROOT"],
         };
         let (base, bundled, tail) = if Path::new(path).is_absolute() {
             if self.file.ctx.virtual_assets.is_some() {
@@ -1053,7 +1084,10 @@ impl Runner<'_> {
                 self.file.plugin.is_some(),
                 Path::new(path).strip_prefix(absolute_base).ok()?.to_str()?,
             )
-        } else if let Some(path) = root_tail(path, plugin_names, syntax) {
+        } else if let Some(path) = plugin_names
+            .iter()
+            .find_map(|name| root_tail(path, name, syntax))
+        {
             (self.file.plugin?, true, path)
         } else if let Some(path) = root_tail(path, "CLAUDE_PROJECT_DIR", syntax) {
             if self.file.host != CLAUDE {
@@ -1346,6 +1380,7 @@ fn simple_words(line: &str) -> Option<Vec<Word>> {
                     "CLAUDE_PROJECT_DIR",
                     "CLAUDE_PLUGIN_ROOT",
                     "CURSOR_PLUGIN_ROOT",
+                    "PLUGIN_ROOT",
                 ]
                 .iter()
                 .any(|variable| starts_posix_expansion(&line[index + 1..], variable));

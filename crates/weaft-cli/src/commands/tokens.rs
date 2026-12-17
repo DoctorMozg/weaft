@@ -23,6 +23,7 @@ use weaft_core::params::ParamValues;
 use weaft_core::pipeline::resolve::{Scope, resolve};
 use weaft_hosts::budget::{Budget, BudgetUnit};
 use weaft_hosts::capability::HostCapabilities;
+use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::tokens;
 
 /// Report token usage per target.
@@ -66,7 +67,10 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
             let scope = Scope::for_unit(unit);
             let mut params: Option<ParamValues> = None;
             for artifact in unit.artifacts() {
-                if !artifact.frontmatter.targets.supports(target.id()) {
+                // Hooks are validated at load and translated per host, never counted.
+                if artifact.kind == ArtifactKind::Hook
+                    || !artifact.frontmatter.targets.supports(target.id())
+                {
                     continue;
                 }
                 // Gate on placement: only report budgets for artifacts that write a file on this
@@ -102,7 +106,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
 /// a mixed-kind report stays readable (e.g. `code-reviewer (subagent)`).
 fn artifact_label(artifact: &weaft_core::ir::Artifact) -> String {
     match artifact.kind {
-        weaft_hosts::kind::ArtifactKind::Skill => artifact.frontmatter.name.clone(),
+        ArtifactKind::Skill => artifact.frontmatter.name.clone(),
         kind => format!("{} ({})", artifact.frontmatter.name, kind.serde_name()),
     }
 }

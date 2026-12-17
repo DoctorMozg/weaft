@@ -4,7 +4,8 @@ use super::archive::{
     ArchiveEntry, ArchiveOrigin, EntryKind, publish_archive, validate_inventory_with_origins,
 };
 use super::fence::join_sections;
-use super::package::{has_plugin_error, logical_duplicates};
+use super::gate::containment::{self, HookOutputs};
+use super::package::{logical_duplicates, withholds_host};
 use super::pipeline::{
     CompileInput, TaggedSpec, compile_target, compile_zip_target, finish_target, parse_overrides,
     unit_params,
@@ -88,12 +89,18 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
             },
         };
         let omitted = std::mem::take(&mut compiled.omitted);
+        let hooks = HookOutputs::capture(&compiled, &filter);
         let (members, target_diags) = finish_target(compiled, &filter);
-        let withhold = has_plugin_error(&target_diags);
+        let withhold = withholds_host(&target_diags);
         all_diags.extend(target_diags);
-        if !withhold {
-            total_files += write_target(*target, args, members, omitted)?;
+        if withhold {
+            continue;
         }
+        if let Some(unsafe_output) = hooks.check(&args.out, target.id(), members.keys())? {
+            all_diags.push(unsafe_output);
+            continue;
+        }
+        total_files += write_target(*target, args, members, omitted, hooks.carries_hooks())?;
     }
 
     let tally = report(&all_diags);
@@ -159,22 +166,36 @@ fn build_zip(
 }
 
 /// Invalidate the old map before writing, and publish the new one after all member writes.
+/// A `contained` host (one that carries hooks) never writes through a link (ADR-0027 D6).
 fn write_target(
     target: &dyn Target,
     args: &Args,
     members: BTreeMap<PathBuf, Member>,
     omitted: Vec<SourceMapOmitted>,
+    contained: bool,
 ) -> miette::Result<usize> {
     let relative_sidecar = sidecar_path(Path::new(""), target.id());
     let sidecar = args.out.join(&relative_sidecar);
     remove_sidecar(&sidecar)?;
 
     let target_dir = args.out.join(target.id());
+    // A published host keeps its directory even when every file drops (e.g. all hooks withdrawn).
+    if contained {
+        containment::create_dirs(&args.out, Path::new(target.id()))?;
+    } else {
+        std::fs::create_dir_all(&target_dir)
+            .into_diagnostic()
+            .wrap_err_with(|| format!("creating {}", target_dir.display()))?;
+    }
     let mut files = Vec::new();
     let count = members.len();
     for (path, member) in members {
         let bytes = member.bytes()?;
-        write_member(&target_dir, &path, &bytes, member.mode)?;
+        if contained {
+            containment::write(&target_dir, &path, &bytes, member.mode)?;
+        } else {
+            write_member(&target_dir, &path, &bytes, member.mode)?;
+        }
         if args.sourcemap && !matches!(member.kind, MemberKind::LegacyAsset(_)) {
             files.push(SourceMapFile {
                 path: filesystem_member_path(&path),
@@ -190,8 +211,13 @@ fn write_target(
             files,
             omitted,
         };
-        write_file(&args.out, &relative_sidecar, map.to_json().as_bytes())
-            .wrap_err_with(|| format!("writing source map {}", sidecar.display()))?;
+        let json = map.to_json();
+        if contained {
+            containment::write(&args.out, &relative_sidecar, json.as_bytes(), 0o644)
+        } else {
+            write_file(&args.out, &relative_sidecar, json.as_bytes())
+        }
+        .wrap_err_with(|| format!("writing source map {}", sidecar.display()))?;
     }
 
     Ok(count)

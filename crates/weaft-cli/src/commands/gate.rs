@@ -297,6 +297,240 @@ fn check_ancestor_conflicts(
     }
 }
 
+pub(crate) mod containment {
+    //! Stale and unsafe destination checks and link-free writes for directory builds of hosts that
+    //! carry hooks (ADR-0027 D6 determinations 5 and 12).
+
+    use crate::commands::build::filesystem_member_path;
+    use crate::commands::check_relative;
+    use crate::commands::pipeline::CompileOutput;
+    use crate::commands::plugin_filter::PluginFilter;
+    use miette::{IntoDiagnostic, WrapErr};
+    use std::io::{ErrorKind, Write};
+    use std::path::{Path, PathBuf};
+    use weaft_core::diag::Diagnostic;
+    use weaft_core::pipeline::resolve::Placement;
+    use weaft_core::plugin::package_root;
+    use weaft_hosts::kind::ArtifactKind;
+    use weaft_hosts::rules;
+    use weaft_hosts::sourcemap::sidecar_path;
+
+    /// A selected plugin whose Hook artifact targets this host's package, recorded before empty
+    /// hook results are pruned from the plan.
+    struct HookUnit {
+        plugin: String,
+        hook: PathBuf,
+        emits_hook: bool,
+        packaged: bool,
+    }
+
+    /// The selected hook-bearing plugins of one host's compile.
+    pub(crate) struct HookOutputs {
+        units: Vec<HookUnit>,
+    }
+
+    impl HookOutputs {
+        pub(crate) fn capture(out: &CompileOutput, filter: &PluginFilter) -> Self {
+            let layout = &out.host.kinds.get(ArtifactKind::Hook).plugin.layout;
+            let units = out
+                .entries
+                .iter()
+                .filter(|entry| {
+                    entry.kind == ArtifactKind::Hook && entry.placement == Placement::Package
+                })
+                .filter_map(|entry| {
+                    let plugin = entry.plugin.as_deref()?;
+                    if !filter.includes(Some(plugin)) {
+                        return None;
+                    }
+                    let hook = package_root(plugin)
+                        .join(layout.path_template.replace("{name}", &entry.name));
+                    let paths = out.package_paths.get(plugin);
+                    Some(HookUnit {
+                        plugin: plugin.to_owned(),
+                        emits_hook: paths.is_some_and(|paths| paths.contains(&hook)),
+                        packaged: paths.is_some() || out.inline.contains_key(plugin),
+                        hook,
+                    })
+                })
+                .collect();
+            Self { units }
+        }
+
+        /// True when a selected plugin declares hooks for this host, even if they all dropped.
+        pub(crate) fn carries_hooks(&self) -> bool {
+            !self.units.is_empty()
+        }
+
+        /// The first stale or unsafe destination under `out`, as the host's one `WLH008` error.
+        /// `members` are host-relative. Hosts without hooks are not inspected.
+        pub(crate) fn check<'a>(
+            &self,
+            out: &Path,
+            host: &str,
+            members: impl IntoIterator<Item = &'a PathBuf>,
+        ) -> miette::Result<Option<Diagnostic>> {
+            if !self.carries_hooks() {
+                return Ok(None);
+            }
+            for unit in self.units.iter().filter(|unit| !unit.emits_hook) {
+                let hook = Path::new(host).join(&unit.hook);
+                if let Some(diag) = inspect(out, &hook, host)? {
+                    return Ok(Some(diag.with_plugin(Some(&unit.plugin))));
+                }
+                if lstat(&out.join(&hook))?.is_some() {
+                    return Ok(Some(stale(host, unit)));
+                }
+            }
+            for member in members {
+                if let Some(diag) = inspect(out, &Path::new(host).join(member), host)? {
+                    return Ok(Some(diag));
+                }
+            }
+            inspect(out, &sidecar_path(Path::new(""), host), host)
+        }
+    }
+
+    fn stale(host: &str, unit: &HookUnit) -> Diagnostic {
+        let hook = filesystem_member_path(&Path::new(host).join(&unit.hook));
+        let message = if unit.packaged {
+            format!(
+                "{host}: output withheld: `{hook}` is stale: plugin `{}` publishes no hook for \
+                 `{host}` now, but the host would still load this file",
+                unit.plugin
+            )
+        } else {
+            let package = filesystem_member_path(&Path::new(host).join(package_root(&unit.plugin)));
+            format!(
+                "{host}: output withheld: `{package}` is stale: plugin `{}` ships no package for \
+                 `{host}` now, but its earlier hook output `{hook}` is still discoverable",
+                unit.plugin
+            )
+        };
+        Diagnostic::error(&rules::WLH008, message)
+            .with_host(host)
+            .with_plugin(Some(&unit.plugin))
+            .with_help("remove the stale output or build into a fresh `--out`")
+    }
+
+    /// Walk `relative` under the trusted `out` root without following links: every existing parent
+    /// must be a real directory and an existing leaf a regular file.
+    fn inspect(out: &Path, relative: &Path, host: &str) -> miette::Result<Option<Diagnostic>> {
+        let mut path = out.to_path_buf();
+        let mut shown = PathBuf::new();
+        let mut components = relative.components().peekable();
+        while let Some(component) = components.next() {
+            path.push(component);
+            shown.push(component);
+            let Some(kind) = lstat(&path)? else {
+                return Ok(None);
+            };
+            let leaf = components.peek().is_none();
+            let reason = if kind.is_symlink() {
+                "is linked, so writing through it could change files outside this host's planned output"
+            } else if leaf && !kind.is_file() {
+                "is non-regular (not a plain file), so it cannot be replaced safely"
+            } else if !leaf && !kind.is_dir() {
+                "is non-regular: a directory is expected there"
+            } else {
+                continue;
+            };
+            return Ok(Some(unsafe_destination(host, &shown, reason)));
+        }
+        Ok(None)
+    }
+
+    fn unsafe_destination(host: &str, shown: &Path, reason: &str) -> Diagnostic {
+        let shown = filesystem_member_path(shown);
+        Diagnostic::error(
+            &rules::WLH008,
+            format!("{host}: output withheld: `{shown}` {reason}"),
+        )
+        .with_host(host)
+        .with_help("replace it with a plain file or directory, or build into a fresh `--out`")
+    }
+
+    fn lstat(path: &Path) -> miette::Result<Option<std::fs::FileType>> {
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) => Ok(Some(meta.file_type())),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error)
+                .into_diagnostic()
+                .wrap_err_with(|| format!("inspecting output destination {}", path.display())),
+        }
+    }
+
+    /// Create `relative` under `root` one component at a time, refusing any existing component that
+    /// is not a real directory (`create_dir_all` would follow a linked one).
+    pub(crate) fn create_dirs(root: &Path, relative: &Path) -> miette::Result<()> {
+        // The root is the invocation's own `--out` (or a host directory already verified under it).
+        std::fs::create_dir_all(root)
+            .into_diagnostic()
+            .wrap_err_with(|| format!("creating {}", root.display()))?;
+        let mut path = root.to_path_buf();
+        for component in relative.components() {
+            path.push(component);
+            match std::fs::create_dir(&path) {
+                Ok(()) => continue,
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {},
+                Err(error) => {
+                    return Err(error)
+                        .into_diagnostic()
+                        .wrap_err_with(|| format!("creating {}", path.display()));
+                },
+            }
+            let real_dir = lstat(&path)?.is_some_and(|kind| kind.is_dir() && !kind.is_symlink());
+            if !real_dir {
+                return Err(miette::miette!(
+                    "refusing to write under {}: it is no longer a real directory",
+                    path.display()
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Write `contents` to `root/relative` through a fresh temporary file in the verified parent,
+    /// renamed over the leaf so an existing link is replaced, never followed.
+    pub(crate) fn write(
+        root: &Path,
+        relative: &Path,
+        contents: &[u8],
+        mode: u32,
+    ) -> miette::Result<()> {
+        check_relative(relative)?;
+        // shortcut: parents are re-verified by path, not held open; move to openat-style no-follow
+        // opens if builds must withstand a concurrent process swapping output directories.
+        let parent = relative.parent().unwrap_or_else(|| Path::new(""));
+        create_dirs(root, parent)?;
+        let dir = root.join(parent);
+        let path = root.join(relative);
+        let mut staged = tempfile::NamedTempFile::new_in(&dir)
+            .into_diagnostic()
+            .wrap_err_with(|| format!("staging {}", path.display()))?;
+        staged
+            .write_all(contents)
+            .into_diagnostic()
+            .wrap_err_with(|| format!("staging {}", path.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            staged
+                .as_file()
+                .set_permissions(std::fs::Permissions::from_mode(mode))
+                .into_diagnostic()
+                .wrap_err_with(|| format!("setting mode {mode:o} on {}", path.display()))?;
+        }
+        #[cfg(not(unix))]
+        let _ = mode;
+        staged
+            .persist(&path)
+            .into_diagnostic()
+            .wrap_err_with(|| format!("publishing {}", path.display()))?;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{GateEntry, check};

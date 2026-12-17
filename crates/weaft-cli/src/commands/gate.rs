@@ -309,49 +309,61 @@ pub(crate) mod containment {
     use std::io::{ErrorKind, Write};
     use std::path::{Path, PathBuf};
     use weaft_core::diag::Diagnostic;
+    use weaft_core::ir::Project;
     use weaft_core::pipeline::resolve::Placement;
     use weaft_core::plugin::package_root;
+    use weaft_hosts::capability::PluginDisposition;
     use weaft_hosts::kind::ArtifactKind;
     use weaft_hosts::rules;
     use weaft_hosts::sourcemap::sidecar_path;
 
-    /// A selected plugin whose Hook artifact targets this host's package, recorded before empty
-    /// hook results are pruned from the plan.
+    /// A selected plugin of a host that loads package hooks, recorded before empty hook results
+    /// are pruned from the plan, whether or not the plugin still declares a hook.
     struct HookUnit {
         plugin: String,
         hook: PathBuf,
+        declares_hook: bool,
         emits_hook: bool,
         packaged: bool,
     }
 
-    /// The selected hook-bearing plugins of one host's compile.
+    /// The selected plugins of one host's compile whose package could hold a discoverable hook.
     pub(crate) struct HookOutputs {
         units: Vec<HookUnit>,
     }
 
     impl HookOutputs {
-        pub(crate) fn capture(out: &CompileOutput, filter: &PluginFilter) -> Self {
-            let layout = &out.host.kinds.get(ArtifactKind::Hook).plugin.layout;
-            let units = out
-                .entries
+        pub(crate) fn capture(
+            out: &CompileOutput,
+            project: &Project,
+            filter: &PluginFilter,
+        ) -> Self {
+            let cell = &out.host.kinds.get(ArtifactKind::Hook).plugin;
+            let plugins = match &project.collection {
+                Some(collection) if cell.disposition == PluginDisposition::Native => {
+                    collection.plugins.as_slice()
+                },
+                _ => &[],
+            };
+            let units = plugins
                 .iter()
-                .filter(|entry| {
-                    entry.kind == ArtifactKind::Hook && entry.placement == Placement::Package
-                })
-                .filter_map(|entry| {
-                    let plugin = entry.plugin.as_deref()?;
-                    if !filter.includes(Some(plugin)) {
-                        return None;
-                    }
-                    let hook = package_root(plugin)
-                        .join(layout.path_template.replace("{name}", &entry.name));
+                .map(|plugin| plugin.name.as_str())
+                .filter(|plugin| filter.includes(Some(plugin)))
+                .map(|plugin| {
+                    // The hook cell is the singleton `hooks/hooks.json`, so its path needs no name.
+                    let hook = package_root(plugin).join(cell.layout.path_template);
                     let paths = out.package_paths.get(plugin);
-                    Some(HookUnit {
+                    HookUnit {
                         plugin: plugin.to_owned(),
+                        declares_hook: out.entries.iter().any(|entry| {
+                            entry.kind == ArtifactKind::Hook
+                                && entry.placement == Placement::Package
+                                && entry.plugin.as_deref() == Some(plugin)
+                        }),
                         emits_hook: paths.is_some_and(|paths| paths.contains(&hook)),
                         packaged: paths.is_some() || out.inline.contains_key(plugin),
                         hook,
-                    })
+                    }
                 })
                 .collect();
             Self { units }
@@ -359,20 +371,18 @@ pub(crate) mod containment {
 
         /// True when a selected plugin declares hooks for this host, even if they all dropped.
         pub(crate) fn carries_hooks(&self) -> bool {
-            !self.units.is_empty()
+            self.units.iter().any(|unit| unit.declares_hook)
         }
 
         /// The first stale or unsafe destination under `out`, as the host's one `WLH008` error.
-        /// `members` are host-relative. Hosts without hooks are not inspected.
+        /// `members` are host-relative and inspected only on hosts that carry hooks; every selected
+        /// plugin is scanned for a leftover hook, even one whose `hooks/` source was deleted.
         pub(crate) fn check<'a>(
             &self,
             out: &Path,
             host: &str,
             members: impl IntoIterator<Item = &'a PathBuf>,
         ) -> miette::Result<Option<Diagnostic>> {
-            if !self.carries_hooks() {
-                return Ok(None);
-            }
             for unit in self.units.iter().filter(|unit| !unit.emits_hook) {
                 let hook = Path::new(host).join(&unit.hook);
                 if let Some(diag) = inspect(out, &hook, host)? {
@@ -381,6 +391,9 @@ pub(crate) mod containment {
                 if lstat(&out.join(&hook))?.is_some() {
                     return Ok(Some(stale(host, unit)));
                 }
+            }
+            if !self.carries_hooks() {
+                return Ok(None);
             }
             for member in members {
                 if let Some(diag) = inspect(out, &Path::new(host).join(member), host)? {

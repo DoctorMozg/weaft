@@ -89,7 +89,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
             },
         };
         let omitted = std::mem::take(&mut compiled.omitted);
-        let hooks = HookOutputs::capture(&compiled, &filter);
+        let hooks = HookOutputs::capture(&compiled, &project, &filter);
         let (members, target_diags) = finish_target(compiled, &filter);
         let withhold = withholds_host(&target_diags);
         all_diags.extend(target_diags);

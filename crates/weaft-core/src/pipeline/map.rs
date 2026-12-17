@@ -164,10 +164,6 @@ pub fn mapped_value_findings(
     view: &OverrideView,
     root: &Path,
 ) -> Vec<Diagnostic> {
-    let source = artifact
-        .source_path
-        .strip_prefix(root)
-        .unwrap_or(&artifact.source_path);
     rejected_fields(resolved, artifact, view)
         .into_iter()
         .map(|rejected| {
@@ -185,7 +181,7 @@ pub fn mapped_value_findings(
             .with_artifact(artifact.kind, &artifact.frontmatter.name)
             .with_host(resolved.host_id)
             .with_plugin(resolved.plugin)
-            .with_source_location(source.display().to_string())
+            .with_project_source(&artifact.source_path, root)
         })
         .collect()
 }

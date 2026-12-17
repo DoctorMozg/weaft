@@ -610,8 +610,11 @@ impl TargetAcc {
             },
             Err(errors) => {
                 let plugin = unit.plugin_name();
-                self.diags
-                    .extend(errors.into_iter().map(|error| error.with_plugin(plugin)));
+                self.diags.extend(errors.into_iter().map(|error| {
+                    error
+                        .with_plugin(plugin)
+                        .with_project_source(&artifact.source_path, &unit.project.root)
+                }));
                 None
             },
         }

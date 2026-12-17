@@ -102,7 +102,10 @@ fn effective_overrides(
                         &view,
                         &project.root,
                     )),
-                    Err(errors) => out.extend(errors.into_iter().map(|d| d.with_plugin(plugin))),
+                    Err(errors) => out.extend(errors.into_iter().map(|d| {
+                        d.with_plugin(plugin)
+                            .with_project_source(&artifact.source_path, &project.root)
+                    })),
                 }
             }
         }

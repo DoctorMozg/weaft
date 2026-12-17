@@ -4,6 +4,8 @@
 # For every stable openai/codex tag from the floor to the pin, resolve the tag object and its
 # commit with `git ls-remote`, resolve the catalog blob in that commit's tree, fetch the raw
 # catalog and check its git blob ID, then record its sha256 and per-model effort lists.
+# Both modes refuse a tag object, commit, blob or sha256 that differs from the committed record;
+# only tags the fixture does not record yet are added.
 #
 #   scripts/codex-effort-catalog.sh check   regenerate and diff against the committed fixture
 #   scripts/codex-effort-catalog.sh write   replace the committed fixture
@@ -46,6 +48,22 @@ version_le() {
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
+if [[ -f $FIXTURE ]]; then
+    cp "$FIXTURE" "$work/recorded.json"
+else
+    echo '{"tags": [], "catalogs": {}}' >"$work/recorded.json"
+fi
+
+# Fail when upstream changed an identity the fixture records at the jq path $2.
+expect_recorded() {
+    local label=$1 path=$2 observed=$3 recorded
+    recorded=$(jq -r "$path // empty" "$work/recorded.json")
+    [[ -z $recorded || $recorded == "$observed" ]] || {
+        echo "$label: upstream $observed differs from recorded $recorded" >&2
+        exit 1
+    }
+}
+
 git ls-remote --tags "$REPO" 'refs/tags/rust-v*' >"$work/refs"
 
 # Stable tags only, in version order, from the floor to the pin.
@@ -84,6 +102,10 @@ for tag in "${tags[@]}"; do
         exit 1
     }
     blob=$(git -C "$work/repo" rev-parse "$commit:$CATALOG")
+    record=".tags[] | select(.tag == \"$tag\")"
+    expect_recorded "$tag tag object" "$record | .tag_object" "$object"
+    expect_recorded "$tag commit" "$record | .commit" "$commit"
+    expect_recorded "$tag catalog blob" "$record | .catalog_blob" "$blob"
 
     if [[ $(jq --arg blob "$blob" 'has($blob)' "$work/catalogs.json") == false ]]; then
         curl -fsSL --retry 3 -o "$work/$blob.json" "$RAW/$commit/$CATALOG"
@@ -93,6 +115,7 @@ for tag in "${tags[@]}"; do
             exit 1
         }
         digest=$(sha256 "$work/$blob.json")
+        expect_recorded "$tag catalog $blob sha256" ".catalogs[\"$blob\"].sha256" "$digest"
         jq -e '[.models[].slug] | length == (unique | length)' "$work/$blob.json" >/dev/null || {
             echo "$tag: catalog $blob repeats a model slug" >&2
             exit 1

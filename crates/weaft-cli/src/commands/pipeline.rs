@@ -3,11 +3,10 @@
 use self::CompanionPreparation::{Render, Reserve, Validate};
 use super::archive::file_mode;
 use super::build::{
-    Member, MemberKind, check_hard_bytes, filesystem_member_path, has_invalid_override,
-    merge_and_check, normalize_separators,
+    Member, MemberKind, check_hard_bytes, filesystem_member_path, merge_and_check,
+    normalize_separators, withholds_target,
 };
 use super::gate::GateEntry;
-use super::package::withholds_host;
 use super::plugin_filter::PluginFilter;
 use miette::{IntoDiagnostic, WrapErr, bail};
 use std::collections::BTreeMap;
@@ -63,7 +62,7 @@ impl CompileFailure {
     /// Whether a retained finding already withholds the host, so `error` joins the report and
     /// later hosts still build (ADR-0031 D4).
     pub(crate) fn withholds(&self) -> bool {
-        withholds_host(&self.diags) || has_invalid_override(&self.diags)
+        withholds_target(&self.diags)
     }
 }
 
@@ -247,6 +246,8 @@ fn compile(
     };
 
     let named = validate_root_names(input, target, &mut acc);
+    // Selection is independent of plugin-root files, so their name errors keep its findings.
+    acc.preselect(input, target);
     if !named {
         compile_units(input, target, &mut acc).map_err(|error| acc.failure(input.filter, error))?;
     }
@@ -322,13 +323,12 @@ fn validate_root_names(input: &CompileInput<'_>, target: &dyn Target, acc: &mut 
     acc.mode != CompileMode::Lint && acc.diags.iter().any(Diagnostic::is_error)
 }
 
-/// Select every unit's overrides, then compile the units in order.
+/// Compile the units in order with the overrides [`TargetAcc::preselect`] chose.
 fn compile_units(
     input: &CompileInput<'_>,
     target: &dyn Target,
     acc: &mut TargetAcc,
 ) -> miette::Result<()> {
-    acc.preselect(input, target);
     for (index, unit) in input.project.units().into_iter().enumerate() {
         compile_unit(input, (index, unit), target, acc)?;
     }

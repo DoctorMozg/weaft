@@ -1653,6 +1653,7 @@ mod codex_model {
         assert!(build.success, "{}", build.stderr);
         assert!(!build.stderr.contains("WLC017"), "{}", build.stderr);
         let lint = run(fixture.cmd("lint"));
+        assert!(lint.success, "{}", lint.stderr);
         assert!(!lint.stderr.contains("WLC017"), "{}", lint.stderr);
         for (name, model, effort) in [
             ("model-only", Some("gpt-6.2-sol"), None),
@@ -2224,6 +2225,83 @@ mod commands {
         );
     }
 
+    /// Two rejected mapped values with an agent between them that fails to render on Codex.
+    fn rejected_around_a_failure(fixture: &Fixture, padded: &str, held: &str) {
+        let model = "targets:\n  codex:\n    model: \" gpt-6.2-sol \"\n";
+        let path = format!("agents/{padded}.md");
+        fixture.source(&path, "Padded.", model, "Padded body.");
+        let effort = "targets:\n  codex: {model_reasoning_effort: ultra}\n";
+        let path = format!("agents/{held}.md");
+        fixture.source(&path, "Held.", effort, "Held body.");
+        let body = "{% if host.id == \"codex\" %}{{ missing_value }}{% endif %}Broken body.";
+        fixture.source("agents/m-broken.md", "Broken.", "", body);
+    }
+
+    fn assert_rejected_around(command: &str, stderr: &str, padded: &str, held: &str) {
+        let unmapped = lines_with(stderr, "WLC017");
+        assert_eq!(unmapped.len(), 2, "{command}: {stderr}");
+        for (name, path, value) in [
+            (padded, "`targets.codex.model` ", "` gpt-6.2-sol `"),
+            (held, "`targets.codex.model_reasoning_effort` ", "`ultra`"),
+        ] {
+            assert!(
+                unmapped
+                    .iter()
+                    .any(|line| line.contains(name) && line.contains(path) && line.contains(value)),
+                "{command} {name}: {stderr}"
+            );
+        }
+        let render = if command == "lint" {
+            lines_with(stderr, "WLT001")
+                .iter()
+                .any(|line| line.contains("m-broken"))
+        } else {
+            stderr.contains("template render failed for codex: m-broken")
+        };
+        assert!(render, "{command}: {stderr}");
+    }
+
+    /// ADR-0030 confirmation 3: an unrelated render failure between two rejected values.
+    #[test]
+    fn two_rejected_values_survive_a_render_error_between_them_in_either_order() {
+        for (padded, held) in [("a-padded", "z-held"), ("z-padded", "a-held")] {
+            let fixture = Fixture::new(
+                &format!("between-{padded}"),
+                "targets: {supported: [codex]}\n",
+            );
+            let zip = |fixture: &Fixture| {
+                let mut command = fixture.build("out");
+                command.args(["--target", "codex", "--zip"]);
+                run(command)
+            };
+            reviewer(&fixture, "", "", "First body.");
+            fixture.build("dist").assert().success();
+            assert!(zip(&fixture).success);
+            let codex_before = fixture.bytes(&format!("dist/{CODEX_AGENT}"));
+            let zip_before = fixture.bytes("out/codex.zip");
+
+            rejected_around_a_failure(&fixture, padded, held);
+            let build = run(fixture.build("dist"));
+            assert!(!build.success, "{}", build.stderr);
+            assert_rejected_around("build", &build.stderr, padded, held);
+            assert_eq!(fixture.bytes(&format!("dist/{CODEX_AGENT}")), codex_before);
+
+            let failed = zip(&fixture);
+            assert_eq!(failed.code, Some(1), "{}", failed.stderr);
+            assert_rejected_around("zip", &failed.stderr, padded, held);
+            assert_eq!(fixture.bytes("out/codex.zip"), zip_before);
+
+            let preview = run(fixture.cmd("preview"));
+            assert!(!preview.success, "{}", preview.stderr);
+            assert_rejected_around("preview", &preview.stderr, padded, held);
+            assert!(!preview.stdout.contains("body."), "{}", preview.stdout);
+
+            let lint = run(fixture.cmd("lint"));
+            assert!(!lint.success, "{}", lint.stderr);
+            assert_rejected_around("lint", &lint.stderr, padded, held);
+        }
+    }
+
     #[test]
     fn preview_prints_no_body_for_an_invalid_artifact() {
         let fixture = Fixture::new("preview", "targets: {supported: [codex]}\n");
@@ -2484,6 +2562,155 @@ mod selected_scope {
             "{}",
             lint.stderr
         );
+    }
+
+    /// Every render registers the project fragments, so a non-UTF-8 one stops lint's dry run.
+    #[test]
+    fn lint_keeps_an_excluded_contributor_error_beside_a_fatal_dry_run_read() {
+        let fixture = Fixture::new("excluded-merged-read", COLLECTION);
+        fixture.write("plugins/demo/plugin.yaml", PLUGIN);
+        fixture.write("plugins/other/plugin.yaml", PLUGIN);
+        fixture.source(
+            "plugins/demo/agents/reviewer.md",
+            "Reviews files.",
+            "",
+            "Review.",
+        );
+        fixture.source(
+            "plugins/other/instructions/guide.md",
+            "Guides.",
+            GHOST,
+            "MERGED-GUIDE",
+        );
+        fixture.write("fragments/broken.md", b"\xff\xfe\n");
+
+        for plugin in [Some("demo"), None] {
+            let lint = match plugin {
+                Some(plugin) => filtered(&fixture, "lint", plugin),
+                None => run(fixture.cmd("lint")),
+            };
+            assert!(!lint.success, "{plugin:?}: {}", lint.stderr);
+            let failed = lines_with(&lint.stderr, "WLT001");
+            assert!(
+                !failed.is_empty()
+                    && failed
+                        .iter()
+                        .all(|line| line.contains("fragments/broken.md")),
+                "{plugin:?}: {}",
+                lint.stderr
+            );
+            // One finding: the core lint copy and the dry-run copy collapse when unfiltered.
+            let invalid = lines_with(&lint.stderr, "WLC016");
+            assert_eq!(invalid.len(), 1, "{plugin:?}: {}", lint.stderr);
+            assert!(
+                invalid[0].starts_with("error[")
+                    && invalid[0].contains("[other]")
+                    && invalid[0].contains("targets.codex.when.ghost")
+                    && invalid[0].contains("guide → codex"),
+                "{plugin:?}: {}",
+                lint.stderr
+            );
+            if plugin.is_some() {
+                assert_eq!(lines_with(&lint.stderr, "[other]"), invalid);
+            }
+        }
+    }
+
+    const VALID_VARIANT: &str = "plugins/a/scripts/run##codex.sh";
+    const MALFORMED_VARIANT: &str = "plugins/a/scripts/run##cdoex.sh";
+
+    /// Plugin `a` carries a root variant file; plugin `b` a Codex role with a held effort.
+    fn root_variant_fixture() -> Fixture {
+        let fixture = Fixture::new(
+            "root-variant",
+            "plugins_dir: plugins\ntargets: {supported: [codex]}\nmarketplace: {name: fixture-market, owner: {name: Fixture}}\n",
+        );
+        fixture.write("plugins/a/plugin.yaml", PLUGIN);
+        fixture.write("plugins/b/plugin.yaml", PLUGIN);
+        fixture.write(VALID_VARIANT, "echo run\n");
+        fixture.source(
+            "plugins/b/agents/reviewer.md",
+            "Reviews files.",
+            "targets:\n  codex: {model_reasoning_effort: ultra}\n",
+            "REVIEW-BODY",
+        );
+        fixture
+    }
+
+    /// One WLP019 for `a`'s malformed variant beside `b`'s unchanged `held` WLC017 line.
+    fn assert_variant_and_effort(command: &str, stderr: &str, held: &str) {
+        let variant = lines_with(stderr, "WLP019");
+        assert_eq!(variant.len(), 1, "{command}: {stderr}");
+        assert!(
+            variant[0].starts_with("error[")
+                && variant[0].contains("[a] `codex`")
+                && variant[0].contains(MALFORMED_VARIANT),
+            "{command}: {stderr}"
+        );
+        assert_eq!(lines_with(stderr, "WLC017"), [held], "{command}");
+    }
+
+    /// A malformed root variant in plugin `a` must not hide plugin `b`'s held effort.
+    #[test]
+    fn a_malformed_root_variant_keeps_another_plugins_rejected_effort() {
+        let fixture = root_variant_fixture();
+        let zip = |fixture: &Fixture| {
+            let mut command = fixture.build("out");
+            command.args(["--target", "codex", "--zip"]);
+            run(command)
+        };
+        let rename = |from: &str, to: &str| fs::rename(fixture.0.join(from), fixture.0.join(to));
+
+        let control = run(fixture.build("dist"));
+        assert!(control.success, "{}", control.stderr);
+        assert!(!control.stderr.contains("WLP019"), "{}", control.stderr);
+        let held = lines_with(&control.stderr, "WLC017");
+        assert_eq!(held.len(), 1, "{}", control.stderr);
+        assert!(
+            held[0].contains("[b]")
+                && held[0]
+                    .contains("`targets.codex.model_reasoning_effort` rejected value `ultra`")
+                && held[0].contains("reviewer → codex, plugins/b/agents/reviewer.md"),
+            "{}",
+            control.stderr
+        );
+        let held = held[0].to_owned();
+        assert!(zip(&fixture).success);
+        let agent_before = fixture.bytes(&format!("dist/{CODEX_AGENT}"));
+        let zip_before = fixture.bytes("out/codex.zip");
+
+        rename(VALID_VARIANT, MALFORMED_VARIANT).unwrap();
+        let assert_both = |command: &str, stderr: &str| {
+            assert_variant_and_effort(command, stderr, &held);
+        };
+        let build = run(fixture.build("dist"));
+        assert!(!build.success, "{}", build.stderr);
+        assert_both("build", &build.stderr);
+        assert_eq!(fixture.bytes(&format!("dist/{CODEX_AGENT}")), agent_before);
+
+        let failed = zip(&fixture);
+        assert_eq!(failed.code, Some(1), "{}", failed.stderr);
+        assert_both("zip", &failed.stderr);
+        assert_eq!(fixture.bytes("out/codex.zip"), zip_before);
+
+        let preview = run(fixture.cmd("preview"));
+        assert!(!preview.success, "{}", preview.stderr);
+        assert_both("preview", &preview.stderr);
+        assert!(
+            !preview.stdout.contains("REVIEW-BODY"),
+            "{}",
+            preview.stdout
+        );
+
+        let lint = run(fixture.cmd("lint"));
+        assert!(!lint.success, "{}", lint.stderr);
+        assert_both("lint", &lint.stderr);
+
+        rename(MALFORMED_VARIANT, VALID_VARIANT).unwrap();
+        let fixed = run(fixture.build("dist"));
+        assert!(fixed.success, "{}", fixed.stderr);
+        assert!(!fixed.stderr.contains("WLP019"), "{}", fixed.stderr);
+        assert_eq!(lines_with(&fixed.stderr, "WLC017"), [held.as_str()]);
     }
 
     #[test]

@@ -91,7 +91,7 @@ fn dry_run(
     let mut out = Vec::new();
     let mut rendered_paths = BTreeSet::new();
     for target in project_targets(project) {
-        match compile_lint_target(input, target) {
+        let target_diags = match compile_lint_target(input, target) {
             Ok(mut compiled) => {
                 let prepared = lint_embedded::TargetEvidence::new(project, &mut compiled, filter);
                 let (merged, target_diags) = finish_target(compiled, filter);
@@ -101,18 +101,21 @@ fn dry_run(
                         .into_iter()
                         .filter(|finding| filter.keeps(finding)),
                 );
-                out.extend(target_diags.into_iter().filter(|d| {
-                    !COMPILE_OWNED.contains(&d.rule())
-                        && !reported_by_core(d, existing)
-                        && keep_render_error(d, existing, &mut rendered_paths)
-                }));
+                target_diags
             },
-            Err(failure) => out.push(
-                Diagnostic::error(&rules::WLT001, failure.error.to_string())
+            // The findings retained before the failure still report (ADR-0031 D4).
+            Err(failure) => {
+                let error = Diagnostic::error(&rules::WLT001, failure.error.to_string())
                     .with_host(target.id())
-                    .with_help("check `host.*` references and `{% include %}` paths"),
-            ),
-        }
+                    .with_help("check `host.*` references and `{% include %}` paths");
+                failure.diags.into_iter().chain([error]).collect()
+            },
+        };
+        out.extend(target_diags.into_iter().filter(|d| {
+            !COMPILE_OWNED.contains(&d.rule())
+                && !reported_by_core(d, existing)
+                && keep_render_error(d, existing, &mut rendered_paths)
+        }));
     }
     out
 }

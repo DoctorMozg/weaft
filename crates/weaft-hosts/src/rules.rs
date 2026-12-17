@@ -269,6 +269,7 @@ declare_rules! {
     WLC012, "unknown-or-stripped-tool", Capability, WeaftLint, Status::Live, true, false, embedded;
     WLC013, "ungranted-tool-reference", Capability, WeaftLint, Status::Live, true, false, embedded;
     WLC014, "unscoped-bash-grant", Capability, WeaftLint, Status::Live, true, false, embedded;
+    WLC015, "companion-skipped", Capability, Weaft, Status::Live, true, false;
     WLS001, "required-field", Schema, Weaft, Status::Live, false, false;
     WLS002, "invalid-name", Schema, Weaft, Status::Live, false, false;
     WLS003, "missing-skill-md", Schema, Weaft, Status::Live, false, false;
@@ -291,6 +292,9 @@ declare_rules! {
     WLX007, "unknown-dispatched-agent", Conflict, WeaftLint, Status::Live, true, false, embedded;
     WLT001, "render", Template, Weaft, Status::Live, false, false;
     WLT002, "unused-parameter", Template, Weaft, Status::Live, true, false;
+    WLT003, "empty-render", Template, Weaft, Status::Live, true, false;
+    WLT004, "dynamic-include", Template, Weaft, Status::Live, true, false;
+    WLT005, "conditional-include", Template, Weaft, Status::Live, true, false;
     WLF001, "lint-config", Config, Weaft, Status::Live, false, false;
     WLF002, "invalid-target-id", Config, Weaft, Status::Live, false, false;
     WLF003, "config-notice", Config, WeaftLint, Status::Live, false, false;
@@ -313,6 +317,10 @@ declare_rules! {
     WLP016, "undeclared-plugin-dependency", Plugin, WeaftLint, Status::Live, true, false, embedded;
     WLP017, "plugin-symlink", Plugin, WeaftLint, Status::Live, true, false, embedded;
     WLP018, "version-drift", Plugin, WeaftLint, Status::Live, true, false, embedded;
+    WLP019, "malformed-variant-name", Plugin, Weaft, Status::Live, false, false;
+    WLP020, "missing-variant-fallback", Plugin, Weaft, Status::Live, true, false;
+    WLP021, "plugin-entry-skipped", Plugin, Weaft, Status::Live, true, false;
+    WLP022, "plugin-files-skipped", Plugin, Weaft, Status::Live, true, false;
     WLA001, "portable-unknown-key", AgentSkills, WeaftLint, Status::Live, true, true, embedded;
     WLA002, "portable-required", AgentSkills, WeaftLint, Status::Live, true, true, embedded;
     WLA003, "portable-name-format", AgentSkills, WeaftLint, Status::Live, true, true, embedded;
@@ -748,7 +756,7 @@ mod tests {
             assert_eq!(by_code(rule.code()), Some(*rule));
             assert!(rule.is_live());
         }
-        assert_eq!(all().len(), 83);
+        assert_eq!(all().len(), 91);
         assert_eq!(WLC003.to_string(), "WLC003 field-not-represented");
         assert!(!names.contains("asset-unsupported-by-target"));
         assert!(!names.contains("subagent-unsupported-by-target"));

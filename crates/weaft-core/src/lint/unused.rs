@@ -1,12 +1,17 @@
 //! Heuristic lint over the raw template source: parameters that are declared but never
 //! referenced. A warning.
 
+use crate::companions::SourceDiscovery;
+use crate::compile::companion_header;
 use crate::diag::Diagnostic;
-use crate::ir::Project;
+use crate::ir::{Project, Unit};
+use crate::lint::{artifact_hosts, unit_hosts};
+use crate::pipeline::resolve::{Placement, Scope, resolve};
+use crate::plugin::files::renders_markdown;
 use std::collections::BTreeSet;
 use weaft_hosts::rules;
 
-pub fn check(project: &Project) -> Vec<Diagnostic> {
+pub fn check(project: &Project, sources: &SourceDiscovery) -> Vec<Diagnostic> {
     let mut out = Vec::new();
 
     // Concatenate every artifact body once; parameter references are project-wide. Singleton
@@ -19,6 +24,10 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
     for artifact in units.iter().flat_map(|unit| unit.artifacts()) {
         all_bodies.push_str(&artifact.body);
         all_bodies.push('\n');
+    }
+    for unit in &units {
+        add_companion_sources(*unit, sources, &mut all_bodies);
+        add_plugin_sources(*unit, sources, &mut all_bodies);
     }
     let declared: BTreeSet<&str> = units
         .iter()
@@ -41,6 +50,86 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
     }
 
     out
+}
+
+fn add_companion_sources(unit: Unit<'_>, sources: &SourceDiscovery, bodies: &mut String) {
+    let scope = Scope::for_unit(unit);
+    for skill in unit.skills() {
+        let Some(host) = artifact_hosts(unit, &skill.frontmatter.targets)
+            .into_iter()
+            .find(|host| {
+                let resolved = resolve(skill, host, scope);
+                host.supports_assets
+                    && resolved.writes_file()
+                    && !resolved.layout.merge
+                    && resolved.layout.path_template.ends_with("/{name}/SKILL.md")
+            })
+        else {
+            continue;
+        };
+        // The compile pass reports discovery and header errors with the owning host.
+        let Ok(discovered) = sources.companions(skill, unit, false) else {
+            continue;
+        };
+        for (_, candidate) in discovered.variants.select(host.id) {
+            let Some(candidate) = candidate.filter(|candidate| {
+                candidate.is_markdown()
+                    && !sources.is_variant(&candidate.file.authored, &candidate.file.target)
+            }) else {
+                continue;
+            };
+            let Ok(bytes) = candidate.read_bytes() else {
+                continue;
+            };
+            add_markdown(&candidate.source_path, &bytes, bodies);
+        }
+    }
+}
+
+fn add_plugin_sources(unit: Unit<'_>, sources: &SourceDiscovery, bodies: &mut String) {
+    let Some(plugin) = unit.plugin else {
+        return;
+    };
+    let host = unit_hosts(unit).into_iter().find(|host| {
+        host.package.is_some_and(|spec| spec.plugin_files)
+            && unit.artifacts().iter().any(|artifact| {
+                artifact.frontmatter.targets.supports(host.id)
+                    && matches!(
+                        resolve(artifact, host, Scope::for_unit(unit)).placement,
+                        Placement::Package | Placement::Inline
+                    )
+            })
+    });
+    let Some(host) = host else {
+        return;
+    };
+    // Markdown has no variant families, so one eligible host covers all authored Markdown.
+    for (logical, source) in plugin.root_files.files.select(host.id) {
+        let Some(file) = source.filter(|file| {
+            renders_markdown(logical) && !sources.is_variant(&file.authored, &file.target)
+        }) else {
+            continue;
+        };
+        let Ok(bytes) = file.read_bytes() else {
+            continue;
+        };
+        add_markdown(&file.authored, &bytes, bodies);
+    }
+}
+
+fn add_markdown(path: &std::path::Path, bytes: &[u8], bodies: &mut String) {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return;
+    };
+    let Ok((when, body)) = companion_header(path, text) else {
+        return;
+    };
+    if let Some(when) = when {
+        bodies.push_str(&when);
+        bodies.push('\n');
+    }
+    bodies.push_str(body);
+    bodies.push('\n');
 }
 
 /// Does the source reference `params.<name>` (allowing whitespace after `params.`)?
@@ -100,7 +189,7 @@ mod tests {
             .parameters
             .insert("alpha_only".into(), param());
 
-        let found = check(&project);
+        let found = check(&project, &SourceDiscovery::new(&project));
         let names: Vec<&str> = found.iter().map(|d| d.message.as_str()).collect();
         assert_eq!(
             names,

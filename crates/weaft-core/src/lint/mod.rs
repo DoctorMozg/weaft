@@ -12,6 +12,7 @@ pub mod targets;
 mod unknown_field;
 pub mod unused;
 
+use crate::companions::SourceDiscovery;
 use crate::diag::{Diagnostic, Severity};
 use crate::ir::{Project, ProjectInfo, Targets, Unit};
 use std::collections::BTreeSet;
@@ -27,17 +28,19 @@ pub fn run(
     strict: bool,
     include: &dyn Fn(Option<&str>) -> bool,
 ) -> Vec<Diagnostic> {
-    let mut out = collect(project, strict, include);
+    let mut out = collect(project, strict, include, &SourceDiscovery::new(project));
     apply_config(project, &mut out);
     out.retain(|d| include(d.plugin.as_deref()));
     out
 }
 
-/// Collect core findings before selector overrides are applied.
+/// Collect core findings before selector overrides are applied. Budget and unused-parameter lint
+/// share the caller's `sources`, so one invocation walks the project once.
 pub fn collect(
     project: &Project,
     strict: bool,
     include: &dyn Fn(Option<&str>) -> bool,
+    sources: &SourceDiscovery,
 ) -> Vec<Diagnostic> {
     let mut out = project.warnings.clone();
     out.extend(plugin::check(project));
@@ -47,8 +50,8 @@ pub fn collect(
     out.extend(ask_user::check(project));
     out.extend(represented::check(project));
     out.extend(unknown_field::check(project));
-    out.extend(unused::check(project));
-    out.extend(budget::check(project, include));
+    out.extend(unused::check(project, sources));
+    out.extend(budget::check(project, include, sources));
     if strict {
         for diagnostic in &mut out {
             if diagnostic.severity == Severity::Warning && diagnostic.rule().escalates() {

@@ -1,11 +1,7 @@
-//! Collision gate (`WLP002 clash` / `WLP015 duplicate`) over a target's full inventory.
-//!
-//! Runs as the first step of [`super::pipeline::finish_target`] in package mode only, on the
-//! unfiltered inventory (every unit's entries, every emitted spec including manifests/indexes,
-//! every unrendered path of excluded plugins, and every planned asset destination). Diagnostics
-//! are untagged errors so `--plugin` can never hide a collision.
+//! Collision gate over the selected and conservatively reserved host inventory.
 
-use super::build::normalize_separators;
+use super::archive::portable_path_key;
+use super::build::{filesystem_member_path, normalize_separators};
 use super::pipeline::CompileOutput;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -33,22 +29,114 @@ pub(crate) struct GateEntry {
     pub placement: Placement,
 }
 
-/// Check all four package-mode collision rules on `out` and return untagged errors in a
-/// deterministic order (each colliding pair reported once).
+/// Check all package claims, or collisions involving companions in a flat build.
 pub(crate) fn check(out: &CompileOutput) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
+    if !out.is_collection && out.companions.is_empty() {
+        return diags;
+    }
     let host_id = out.host.id;
 
-    check_unnamespaced_packages(out, host_id, &mut diags);
-    check_path_collisions(out, host_id, &mut diags);
-    check_ancestor_conflicts(out, host_id, &mut diags);
+    if out.is_collection {
+        check_unnamespaced_packages(out, host_id, &mut diags);
+    }
+
+    if out.is_collection {
+        check_collisions(out, false, &mut diags);
+    }
+    if !out.companions.is_empty() {
+        check_collisions(out, true, &mut diags);
+    }
 
     diags
 }
 
+fn check_collisions(out: &CompileOutput, companions: bool, diags: &mut Vec<Diagnostic>) {
+    let mut paths: BTreeMap<String, Vec<Claim<'_>>> = BTreeMap::new();
+    for claim in out.claims() {
+        let path = if companions {
+            claim.destination_path()
+        } else {
+            gate_path(claim.path)
+        };
+        let key = if companions {
+            portable_path_key(&path)
+        } else {
+            path
+        };
+        paths.entry(key).or_default().push(claim);
+    }
+    check_path_collisions(&paths, out.host.id, companions, diags);
+    check_ancestor_conflicts(&paths, out.host.id, companions, diags);
+}
+
 type KindKey<'a> = (usize, &'a str);
 type KindGroup<'a> = (ArtifactKind, BTreeSet<&'a str>);
-type PathPair<'a> = (&'a str, Option<&'a str>, Option<&'a str>);
+pub(super) struct Claim<'a> {
+    pub path: &'a Path,
+    plugin: Option<&'a str>,
+    pub(super) authored: Option<&'a str>,
+    merge: bool,
+    legacy_asset: bool,
+    pub(super) companion: bool,
+}
+
+impl Claim<'_> {
+    fn destination_path(&self) -> String {
+        if self.legacy_asset || self.companion {
+            filesystem_member_path(self.path)
+        } else {
+            gate_path(self.path)
+        }
+    }
+}
+
+impl CompileOutput {
+    pub(super) fn claims(&self) -> impl Iterator<Item = Claim<'_>> {
+        self.specs
+            .iter()
+            .map(|item| Claim {
+                path: &item.spec.relative_path,
+                plugin: item.spec.plugin.as_deref(),
+                authored: item
+                    .source
+                    .as_ref()
+                    .map(|source| source.source_path.as_str()),
+                merge: item.spec.merge,
+                legacy_asset: false,
+                companion: false,
+            })
+            .chain(self.unrendered.iter().map(|item| {
+                Claim {
+                    path: &item.path,
+                    plugin: item.plugin.as_deref(),
+                    authored: item
+                        .source
+                        .as_ref()
+                        .map(|source| source.source_path.as_str()),
+                    merge: false,
+                    legacy_asset: false,
+                    companion: false,
+                }
+            }))
+            .chain(self.assets.iter().map(|item| Claim {
+                path: &item.dest,
+                plugin: item.plugin.as_deref(),
+                authored: Some(&item.source_path),
+                merge: false,
+                legacy_asset: true,
+                companion: false,
+            }))
+            .chain(self.companions.iter().map(|item| Claim {
+                path: &item.path,
+                plugin: item.plugin.as_deref(),
+                authored: Some(&item.source.source_path),
+                merge: false,
+                legacy_asset: false,
+                companion: true,
+            }))
+    }
+}
 
 /// Rule (a): `Package` entries of different plugins sharing `(kind, name)` when the host's plugin
 /// cell has `namespaced == false`. `Inline` entries are excluded (weaft prefixes opencode ids).
@@ -89,71 +177,56 @@ fn check_unnamespaced_packages(out: &CompileOutput, host_id: &str, diags: &mut V
     }
 }
 
-/// Rules (b) and (c): exact path collisions among non-merged specs, `unrendered` paths of excluded
-/// plugins, planned asset destinations, and any of those hitting a merged path (merged specs do
-/// not collide with one another). Same owner → `WLP015 duplicate`; different owners →
-/// `WLP002 clash`.
-fn check_path_collisions(out: &CompileOutput, host_id: &str, diags: &mut Vec<Diagnostic>) {
-    let mut by_path: BTreeMap<String, Vec<Option<&str>>> = BTreeMap::new();
-    let mut merged_owners: BTreeMap<String, BTreeSet<Option<&str>>> = BTreeMap::new();
-
-    for tagged in &out.specs {
-        let path = gate_path(&tagged.spec.relative_path);
-        if tagged.spec.merge {
-            merged_owners
-                .entry(path)
-                .or_default()
-                .insert(tagged.spec.plugin.as_deref());
-        } else {
-            by_path
-                .entry(path)
-                .or_default()
-                .push(tagged.spec.plugin.as_deref());
-        }
-    }
-    for (plugin, path) in &out.unrendered {
-        let norm = gate_path(path);
-        by_path.entry(norm).or_default().push(plugin.as_deref());
-    }
-    for asset in &out.assets {
-        let norm = gate_path(&asset.dest);
-        by_path
-            .entry(norm)
-            .or_default()
-            .push(asset.plugin.as_deref());
-    }
-
-    let mut pairs: BTreeSet<PathPair<'_>> = BTreeSet::new();
-    for (path, owners) in &by_path {
-        if owners.len() >= 2 {
-            for i in 0..owners.len() {
-                for j in (i + 1)..owners.len() {
-                    let (a, b) = if owners[i] <= owners[j] {
-                        (owners[i], owners[j])
-                    } else {
-                        (owners[j], owners[i])
-                    };
-                    pairs.insert((path.as_str(), a, b));
+fn check_path_collisions(
+    paths: &BTreeMap<String, Vec<Claim<'_>>>,
+    host: &str,
+    companions: bool,
+    diags: &mut Vec<Diagnostic>,
+) {
+    for (path, claims) in paths {
+        let mut owners = BTreeSet::new();
+        for (i, a) in claims.iter().enumerate() {
+            for b in &claims[i + 1..] {
+                if companions != (a.companion || b.companion) {
+                    continue;
+                }
+                if companions {
+                    diags.push(companion_collision(
+                        host,
+                        a,
+                        b,
+                        "both write",
+                        &a.destination_path(),
+                    ));
+                } else if !(a.merge && b.merge) {
+                    owners.insert((a.plugin.min(b.plugin), a.plugin.max(b.plugin)));
                 }
             }
         }
-        if let Some(m_owners) = merged_owners.get(path) {
-            for &owner in owners {
-                for &m_owner in m_owners {
-                    let (a, b) = if owner <= m_owner {
-                        (owner, m_owner)
-                    } else {
-                        (m_owner, owner)
-                    };
-                    pairs.insert((path.as_str(), a, b));
-                }
-            }
+        for (a, b) in owners {
+            diags.push(path_collision_diag(path, a, b, host));
         }
     }
+}
 
-    for (path, a, b) in pairs {
-        diags.push(path_collision_diag(path, a, b, host_id));
-    }
+fn companion_collision(
+    host: &str,
+    a: &Claim<'_>,
+    b: &Claim<'_>,
+    reason: &str,
+    path: &str,
+) -> Diagnostic {
+    let rule = if a.plugin == b.plugin {
+        &rules::WLP015
+    } else {
+        &rules::WLP002
+    };
+    let source_a = a.authored.unwrap_or("generated output");
+    let source_b = b.authored.unwrap_or("generated output");
+    Diagnostic::error(
+        rule,
+        format!("`{source_a}` and `{source_b}` {reason} `{path}` on `{host}`"),
+    )
 }
 
 fn path_collision_diag(path: &str, a: Option<&str>, b: Option<&str>, host_id: &str) -> Diagnostic {
@@ -177,71 +250,57 @@ fn path_collision_diag(path: &str, a: Option<&str>, b: Option<&str>, host_id: &s
     }
 }
 
-/// Rule (d): file/directory conflicts over D = all spec paths (merged ones once) ∪ `unrendered` ∪
-/// asset destinations. Checked via `BTreeSet` lookup per proper `/`-separated ancestor so a sibling
-/// like `a/b-x` never matches `a/b`.
-fn check_ancestor_conflicts(out: &CompileOutput, host_id: &str, diags: &mut Vec<Diagnostic>) {
-    let mut dest_owners: BTreeMap<String, BTreeSet<Option<&str>>> = BTreeMap::new();
-    for tagged in &out.specs {
-        let path = gate_path(&tagged.spec.relative_path);
-        dest_owners
-            .entry(path)
-            .or_default()
-            .insert(tagged.spec.plugin.as_deref());
-    }
-    for (plugin, path) in &out.unrendered {
-        let norm = gate_path(path);
-        dest_owners
-            .entry(norm)
-            .or_default()
-            .insert(plugin.as_deref());
-    }
-    for asset in &out.assets {
-        let norm = gate_path(&asset.dest);
-        dest_owners
-            .entry(norm)
-            .or_default()
-            .insert(asset.plugin.as_deref());
-    }
-
-    let dest_set: BTreeSet<&str> = dest_owners.keys().map(String::as_str).collect();
-    let mut conflicts: BTreeSet<(&str, &str)> = BTreeSet::new();
-
-    for path in dest_owners.keys() {
-        let mut start = 0;
-        while let Some(offset) = path[start..].find('/') {
-            let slash = start + offset;
+/// A file may conflict with any proper path ancestor, even if the claims differ in depth.
+fn check_ancestor_conflicts(
+    paths: &BTreeMap<String, Vec<Claim<'_>>>,
+    host: &str,
+    companions: bool,
+    diags: &mut Vec<Diagnostic>,
+) {
+    for (path, children) in paths {
+        for (slash, _) in path.match_indices('/') {
             let ancestor = &path[..slash];
-            if !ancestor.is_empty() && dest_set.contains(ancestor) {
-                conflicts.insert((ancestor, path.as_str()));
+            let Some(parents) = paths.get(ancestor) else {
+                continue;
+            };
+            let mut legacy_same_owner = None;
+            for parent in parents {
+                for child in children {
+                    if companions != (parent.companion || child.companion) {
+                        continue;
+                    }
+                    if companions {
+                        diags.push(companion_collision(
+                            host,
+                            parent,
+                            child,
+                            "have a file/directory conflict at",
+                            &parent.destination_path(),
+                        ));
+                    } else {
+                        *legacy_same_owner.get_or_insert(true) &= parent.plugin == child.plugin;
+                    }
+                }
             }
-            start = slash + 1;
+            if let Some(same_owner) = legacy_same_owner {
+                let rule = if same_owner {
+                    &rules::WLP015
+                } else {
+                    &rules::WLP002
+                };
+                diags.push(Diagnostic::error(
+                    rule,
+                    format!("`{ancestor}` is written as a file on `{host}`, but `{path}` needs it as a directory"),
+                ));
+            }
         }
-    }
-
-    for (ancestor, child) in conflicts {
-        let ancestor_owners = &dest_owners[ancestor];
-        let child_owners = &dest_owners[child];
-        let same_owner = ancestor_owners.len() == 1 && ancestor_owners == child_owners;
-        let rule = if same_owner {
-            &rules::WLP015
-        } else {
-            &rules::WLP002
-        };
-        diags.push(Diagnostic::error(
-            rule,
-            format!(
-                "`{ancestor}` is written as a file on `{host_id}`, but `{child}` needs it as a \
-                 directory"
-            ),
-        ));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{GateEntry, check};
-    use crate::commands::pipeline::{AssetCopy, CompileOutput, TaggedSpec};
+    use crate::commands::pipeline::{AssetCopy, CompileOutput, TaggedSpec, Unrendered};
     use std::collections::BTreeMap;
     use std::path::PathBuf;
     use weaft_core::pipeline::emit::EmittedSpec;
@@ -260,6 +319,9 @@ mod tests {
             inline: BTreeMap::new(),
             package_paths: BTreeMap::new(),
             unrendered: Vec::new(),
+            companions: Vec::new(),
+            omitted: Vec::new(),
+            incomplete_companion_roots: Vec::new(),
             entries: Vec::new(),
         }
     }
@@ -283,6 +345,8 @@ mod tests {
             plugin: plugin.map(str::to_owned),
             source: PathBuf::from("src"),
             dest: PathBuf::from(dest),
+            source_path: "src".to_owned(),
+            mode: 0o644,
         }
     }
 
@@ -415,10 +479,67 @@ mod tests {
         // unrendered path equal to another plugin's spec -> clash.
         let mut out = empty_out(cursor);
         out.specs = vec![spec(".codex/agents/r.toml", Some("alpha"), false)];
-        out.unrendered = vec![(Some("beta".into()), PathBuf::from(".codex/agents/r.toml"))];
+        out.unrendered = vec![Unrendered {
+            plugin: Some("beta".into()),
+            path: PathBuf::from(".codex/agents/r.toml"),
+            source: None,
+        }];
         let diags = check(&out);
         assert_eq!(diags.len(), 1, "got: {diags:#?}");
         assert_eq!(diags[0].rule(), &rules::WLP002);
         assert!(diags[0].message.contains("`.codex/agents/r.toml`"));
+    }
+
+    #[test]
+    fn selected_variant_collides_with_an_excluded_reservation_at_the_same_destination() {
+        use crate::commands::pipeline::Companion;
+        use weaft_hosts::sourcemap::SourceEntry;
+
+        // Valid collection packages have separate roots. Build the shared destination at the gate.
+        let destination = "plugins/selected/skills/review/scripts/run.sh";
+        let selected = "plugins/selected/skills/review/scripts/run##claude-code.sh";
+        let excluded = "plugins/excluded/skills/review/scripts/run##claude-code.sh";
+        let mut out = empty_out(capability::by_id("claude-code").unwrap());
+        out.companions.push(Companion {
+            path: PathBuf::from(destination),
+            plugin: Some("selected".into()),
+            source: SourceEntry {
+                artifact: "review".into(),
+                kind: "companion".into(),
+                source_path: selected.into(),
+            },
+            bytes: Some(b"#!/bin/sh\n".to_vec()),
+            mode: 0o755,
+            budget: None,
+            icon: false,
+        });
+        assert!(check(&out).is_empty());
+
+        out.companions.push(Companion {
+            path: PathBuf::from(destination),
+            plugin: Some("excluded".into()),
+            source: SourceEntry {
+                artifact: "review".into(),
+                kind: "companion".into(),
+                source_path: excluded.into(),
+            },
+            bytes: None,
+            mode: 0o755,
+            budget: None,
+            icon: false,
+        });
+        let diags = check(&out);
+        assert_eq!(diags.len(), 1, "{diags:#?}");
+        assert_eq!(diags[0].rule(), &rules::WLP002);
+        assert!(
+            [selected, excluded, destination, "claude-code"]
+                .iter()
+                .all(|text| diags[0].message.contains(text)),
+            "{diags:#?}"
+        );
+
+        out.companions.last_mut().unwrap().path =
+            PathBuf::from("plugins/excluded/skills/review/scripts/run.sh");
+        assert!(check(&out).is_empty());
     }
 }

@@ -1,15 +1,18 @@
 //! `weaft build` — compile skills and subagents to host-specific files under `dist/`.
 
-use super::archive::{ArchiveEntry, EntryKind, publish_archive, validate_inventory};
+use super::archive::{
+    ArchiveEntry, ArchiveOrigin, EntryKind, publish_archive, validate_inventory_with_origins,
+};
 use super::fence::join_sections;
 use super::package::{has_plugin_error, logical_duplicates};
 use super::pipeline::{
-    AssetCopy, CompileInput, TaggedSpec, compile_target, compile_zip_target, finish_target,
-    parse_overrides, unit_params,
+    CompileInput, TaggedSpec, compile_target, compile_zip_target, finish_target, parse_overrides,
+    unit_params,
 };
 use super::plugin_filter::{PluginArgs, PluginFilter};
-use super::{report, write_file};
+use super::{report, write_file, write_member};
 use miette::{IntoDiagnostic, WrapErr};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -21,7 +24,7 @@ use weaft_hosts::budget::{Budget, BudgetSeverity, BudgetUnit};
 use weaft_hosts::capability;
 use weaft_hosts::rules;
 use weaft_hosts::sourcemap::{
-    SourceEntry, SourceMap, SourceMapFile, VERSION, fnv1a64_hex, sidecar_path,
+    SourceEntry, SourceMap, SourceMapFile, SourceMapOmitted, VERSION, fnv1a64_hex, sidecar_path,
 };
 use weaft_targets::{Target, target_for_host};
 
@@ -68,12 +71,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
             return Ok(ExitCode::FAILURE);
         }
     }
-    let input = CompileInput {
-        project: &project,
-        overrides: &overrides,
-        explicit_target: args.target.is_some(),
-        filter: &filter,
-    };
+    let input = CompileInput::new(&project, &overrides, args.target.is_some(), &filter);
 
     let mut all_diags: Vec<Diagnostic> = project.warnings.clone();
     let mut total_files = 0usize;
@@ -82,13 +80,19 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
         if args.zip {
             return build_zip(&input, *target, &args.out);
         }
-        let compiled = compile_target(&input, *target)?;
-        let assets = compiled.assets.clone();
-        let (merged, target_diags) = finish_target(compiled, &filter);
-        let withhold = project.is_collection() && has_plugin_error(&target_diags);
+        let mut compiled = match compile_target(&input, *target) {
+            Ok(compiled) => compiled,
+            Err(error) => {
+                report(&all_diags);
+                return Err(error);
+            },
+        };
+        let omitted = std::mem::take(&mut compiled.omitted);
+        let (members, target_diags) = finish_target(compiled, &filter);
+        let withhold = has_plugin_error(&target_diags);
         all_diags.extend(target_diags);
         if !withhold {
-            total_files += write_target(*target, args, &filter, merged, &assets)?;
+            total_files += write_target(*target, args, members, omitted)?;
         }
     }
 
@@ -111,21 +115,26 @@ fn build_zip(
     target: &dyn Target,
     out: &Path,
 ) -> miette::Result<ExitCode> {
-    let compiled = compile_zip_target(input, target)?;
-    let assets = compiled.assets.clone();
-    // Check raw paths before merge while giving the existing build diagnostics precedence.
-    let archive_paths = validate_inventory(
-        compiled
-            .specs
-            .iter()
-            .map(|tagged| (tagged.spec.relative_path.as_path(), EntryKind::File))
-            .chain(
-                assets
-                    .iter()
-                    .map(|asset| (asset.dest.as_path(), EntryKind::File)),
-            ),
-    );
-    let (merged, target_diags) = finish_target(compiled, input.filter);
+    let compiled = match compile_zip_target(input, target) {
+        Ok(compiled) => compiled,
+        Err(error) => {
+            // Project-load warnings would otherwise be lost behind the compile error.
+            report(&input.project.warnings);
+            return Err(error);
+        },
+    };
+    // Check original path spellings before merge normalizes separators.
+    let archive_paths = validate_inventory_with_origins(compiled.claims().map(|claim| {
+        (
+            claim.path,
+            EntryKind::File,
+            Some(ArchiveOrigin {
+                authored: claim.authored.unwrap_or("generated output"),
+                companion: claim.companion,
+            }),
+        )
+    }));
+    let (members, target_diags) = finish_target(compiled, input.filter);
     let mut diags = input.project.warnings.clone();
     diags.extend(target_diags);
     if report(&diags).has_errors() {
@@ -133,58 +142,59 @@ fn build_zip(
     }
     archive_paths?;
 
-    let mut inventory: BTreeMap<_, _> = merged
+    let entries: Vec<_> = members
         .into_iter()
-        .map(|(path, file)| (path.clone(), ArchiveEntry::bytes(path, file.contents)))
+        .map(|(path, member)| {
+            match member.kind {
+                MemberKind::LegacyAsset(source) => ArchiveEntry::file(path, source),
+                _ => ArchiveEntry::bytes(path, member.contents),
+            }
+            .with_mode(member.mode)
+        })
         .collect();
-    for asset in assets {
-        let path = PathBuf::from(normalize_separators(&asset.dest));
-        inventory.insert(path.clone(), ArchiveEntry::file(path, asset.source));
-    }
-    let entries: Vec<_> = inventory.into_values().collect();
     let archive = out.join(format!("{}.zip", target.id()));
     publish_archive(&archive, &entries)?;
     eprintln!("built {} file(s) → {}", entries.len(), archive.display());
     Ok(ExitCode::SUCCESS)
 }
 
-/// Invalidate the old map before writing, and publish the new one after copying assets.
+/// Invalidate the old map before writing, and publish the new one after all member writes.
 fn write_target(
     target: &dyn Target,
     args: &Args,
-    filter: &PluginFilter,
-    mut merged: BTreeMap<PathBuf, MergedFile>,
-    assets: &[AssetCopy],
+    members: BTreeMap<PathBuf, Member>,
+    omitted: Vec<SourceMapOmitted>,
 ) -> miette::Result<usize> {
     let relative_sidecar = sidecar_path(Path::new(""), target.id());
     let sidecar = args.out.join(&relative_sidecar);
     remove_sidecar(&sidecar)?;
 
     let target_dir = args.out.join(target.id());
-    for (relative, file) in &merged {
-        write_file(&target_dir, relative, &file.contents)?;
+    let mut files = Vec::new();
+    let count = members.len();
+    for (path, member) in members {
+        let bytes = member.bytes()?;
+        write_member(&target_dir, &path, &bytes, member.mode)?;
+        if args.sourcemap && !matches!(member.kind, MemberKind::LegacyAsset(_)) {
+            files.push(SourceMapFile {
+                path: filesystem_member_path(&path),
+                fnv1a64: fnv1a64_hex(&bytes),
+                sources: member.sources,
+            });
+        }
     }
 
-    let emitted = merged.len();
-    let copied = copy_assets(assets, &target_dir, filter, &mut merged)?;
-
-    if args.sourcemap && emitted != 0 {
+    if args.sourcemap && count != 0 {
         let map = SourceMap {
             version: VERSION,
-            files: merged
-                .into_iter()
-                .map(|(path, file)| SourceMapFile {
-                    path: normalize_separators(&path),
-                    fnv1a64: fnv1a64_hex(&file.contents),
-                    sources: file.sources,
-                })
-                .collect(),
+            files,
+            omitted,
         };
         write_file(&args.out, &relative_sidecar, map.to_json().as_bytes())
             .wrap_err_with(|| format!("writing source map {}", sidecar.display()))?;
     }
 
-    Ok(emitted + copied)
+    Ok(count)
 }
 
 /// A fresh output tree has no sidecar to invalidate.
@@ -254,10 +264,37 @@ pub(crate) fn project_targets(project: &Project) -> Vec<&'static dyn Target> {
         .collect()
 }
 
-/// The bytes build writes and the sources that contributed to those bytes.
-pub(crate) struct MergedFile {
-    pub(crate) contents: Vec<u8>,
-    pub(crate) sources: Vec<SourceEntry>,
+/// Metadata shared by directory builds, host ZIPs, preview, source maps and embedded lint.
+pub(super) struct Member {
+    pub contents: Vec<u8>,
+    pub sources: Vec<SourceEntry>,
+    pub mode: u32,
+    pub kind: MemberKind,
+}
+
+pub(super) enum MemberKind {
+    Artifact,
+    Companion { plugin: Option<String>, icon: bool },
+    // Keep legacy inputs streaming for ZIPs and source-less in the sidecar.
+    LegacyAsset(PathBuf),
+}
+
+impl Member {
+    pub(super) fn asset(source: PathBuf, mode: u32) -> Self {
+        Self {
+            contents: Vec::new(),
+            sources: Vec::new(),
+            mode,
+            kind: MemberKind::LegacyAsset(source),
+        }
+    }
+
+    pub(super) fn bytes(&self) -> miette::Result<Cow<'_, [u8]>> {
+        match &self.kind {
+            MemberKind::LegacyAsset(path) => Ok(Cow::Owned(fs::read_bytes(path)?)),
+            _ => Ok(Cow::Borrowed(&self.contents)),
+        }
+    }
 }
 
 /// The merge stage — deterministic concatenation + hard-byte enforcement.
@@ -277,7 +314,9 @@ pub(crate) struct MergedFile {
 /// 3. *After* merging, each final path's hard-byte budget (`Bytes` + `Hard`) is checked against
 ///    the final size; an overflow yields a blocking error naming the host and warning of silent
 ///    truncation. The over-budget file is still produced — the check reports, it does not drop.
-pub fn merge_and_check(items: Vec<TaggedSpec>) -> (BTreeMap<PathBuf, MergedFile>, Vec<Diagnostic>) {
+pub(super) fn merge_and_check(
+    items: Vec<TaggedSpec>,
+) -> (BTreeMap<PathBuf, Member>, Vec<Diagnostic>) {
     // Group on the normalized forward-slash path string so two specs that differ only in
     // separator style still merge into one entry. Insertion order is preserved within a path so
     // sections concatenate in emit order; the final BTreeMap re-sorts paths deterministically.
@@ -333,9 +372,11 @@ pub fn merge_and_check(items: Vec<TaggedSpec>) -> (BTreeMap<PathBuf, MergedFile>
             }
             (
                 PathBuf::from(key),
-                MergedFile {
+                Member {
                     contents: contents.into_bytes(),
                     sources,
+                    mode: 0o644,
+                    kind: MemberKind::Artifact,
                 },
             )
         })
@@ -370,7 +411,7 @@ impl PendingFile {
 /// Emit a blocking hard-byte diagnostic if a final merged file exceeds a `Bytes` + `Hard` budget.
 /// `check_bytes` returns `None` for non-byte budgets, so soft/token budgets are silently skipped
 /// here (they are enforced by core's lint on the rendered body instead).
-fn check_hard_bytes(
+pub(super) fn check_hard_bytes(
     budget: &Budget,
     final_len: usize,
     path: &str,
@@ -406,37 +447,21 @@ pub(crate) fn normalize_separators(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
+/// Join the actual filesystem components, including literal Unix backslashes.
+pub(super) fn filesystem_member_path(path: &Path) -> String {
+    path.components()
+        .filter_map(|component| match component {
+            std::path::Component::CurDir => None,
+            _ => Some(component.as_os_str().to_string_lossy()),
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 /// Normalize line endings to `\n` (C-DETERMINISM): a CRLF-bearing body emits with LF only, so
 /// output does not depend on the authoring platform.
 fn normalize_newlines(contents: &str) -> String {
     contents.replace("\r\n", "\n")
-}
-
-/// Copy the included asset-plan entries produced by [`compile_target`].
-fn copy_assets(
-    assets: &[AssetCopy],
-    target_dir: &Path,
-    filter: &PluginFilter,
-    merged: &mut BTreeMap<PathBuf, MergedFile>,
-) -> miette::Result<usize> {
-    let mut count = 0;
-    for (path, asset) in selected_assets(assets, filter) {
-        let bytes = fs::read_bytes(&asset.source)?;
-        write_file(target_dir, &asset.dest, &bytes)?;
-        merged.remove(Path::new(&path));
-        count += 1;
-    }
-    Ok(count)
-}
-
-pub(crate) fn selected_assets<'a>(
-    assets: &'a [AssetCopy],
-    filter: &'a PluginFilter,
-) -> impl Iterator<Item = (String, &'a AssetCopy)> {
-    assets
-        .iter()
-        .filter(|asset| filter.includes(asset.plugin.as_deref()))
-        .map(|asset| (normalize_separators(&asset.dest), asset))
 }
 
 /// `merge_and_check`: deterministic merge + hard-byte enforcement.

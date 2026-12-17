@@ -248,3 +248,121 @@ fn source_bundle_keeps_plugin_manifests() {
         assert!(members[&format!("plugins/{plugin}/plugin.yaml")].is_some());
     }
 }
+
+#[test]
+fn source_bundle_keeps_variant_source_names_and_uses_class_relative_modes() {
+    let scratch = Scratch::new();
+    let project = scratch.0.join("project");
+    let archive = scratch.0.join("source.zip");
+    materialize(&project, &inventory(&example("plugin-collection")));
+    write(
+        &project.join("plugins/greeter/skills/scripts/SKILL.md"),
+        "---\nname: scripts\ndescription: Reviews files.\n---\nReview files.\n",
+    );
+    let members = [
+        (
+            "plugins/greeter/scripts/prepare",
+            b"base\n".as_slice(),
+            0o755,
+        ),
+        (
+            "plugins/greeter/scripts/prepare##codex",
+            b"codex\r\n",
+            0o755,
+        ),
+        ("plugins/greeter/shared/scripts/tool", b"nested\n", 0o755),
+        (
+            "plugins/greeter/skills/scripts/helpers/readme.txt",
+            b"data\n",
+            0o644,
+        ),
+        (
+            "plugins/greeter/skills/scripts/helpers/actual.sh",
+            b"#!/bin/sh\n",
+            0o755,
+        ),
+    ];
+    for (path, bytes, mode) in members {
+        let path = project.join(path);
+        write(&path, bytes);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(path, fs::Permissions::from_mode(mode ^ 0o111)).unwrap();
+        }
+        #[cfg(not(unix))]
+        let _ = mode;
+    }
+
+    bundle(&project, &archive).assert().success();
+    let payloads = read_stored_zip(&archive);
+    let attributes = zip_posix_attributes(&fs::read(&archive).unwrap());
+    for (path, data, mode) in members {
+        assert_eq!(payloads[path].as_deref(), Some(data), "{path}");
+        assert_eq!(attributes[path], 0o100_000 | mode, "{path}");
+    }
+}
+
+fn zip_posix_attributes(bytes: &[u8]) -> std::collections::BTreeMap<String, u32> {
+    let u16_at = |i| u16::from_le_bytes(bytes[i..i + 2].try_into().unwrap()) as usize;
+    let u32_at = |i| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
+    let end = bytes.len() - 22;
+    assert_eq!(&bytes[end..end + 4], b"PK\x05\x06");
+    let mut cursor = u32_at(end + 16) as usize;
+    let mut entries = std::collections::BTreeMap::new();
+    for _ in 0..u16_at(end + 10) {
+        assert_eq!(&bytes[cursor..cursor + 4], b"PK\x01\x02");
+        assert_eq!(bytes[cursor + 5], 3, "Unix creator");
+        let name_len = u16_at(cursor + 28);
+        let name = std::str::from_utf8(&bytes[cursor + 46..cursor + 46 + name_len]).unwrap();
+        assert!(
+            entries
+                .insert(name.to_owned(), u32_at(cursor + 38) >> 16)
+                .is_none()
+        );
+        cursor += 46 + name_len + u16_at(cursor + 30) + u16_at(cursor + 32);
+    }
+    assert_eq!(cursor, end);
+    entries
+}
+
+#[test]
+fn source_bundle_reports_unshipped_entries_and_preserves_previous_zip_on_icon_errors() {
+    let scratch = Scratch::new();
+    let project = scratch.0.join("project");
+    let archive = scratch.0.join("source.zip");
+    materialize(&project, &inventory(&example("plugin-collection")));
+    let greeter = project.join("plugins/greeter");
+    write(&greeter.join("docs/x.md"), b"This remains a source file.\n");
+    write(&greeter.join("icon.png"), [0x89, b'P', b'N', b'G']);
+    let result = bundle(&project, &archive).assert().success();
+    let log = String::from_utf8_lossy(&result.get_output().stderr);
+    assert!(
+        log.lines().any(|line| line.contains("plugin-entry-skipped")
+            && line.contains("greeter")
+            && line.contains("docs")
+            && line.contains("compiled host packages")),
+        "{log}"
+    );
+    assert_eq!(
+        read_stored_zip(&archive)["plugins/greeter/docs/x.md"].as_deref(),
+        Some(b"This remains a source file.\n".as_slice())
+    );
+    let previous = fs::read(&archive).unwrap();
+
+    write(&greeter.join("icon.svg"), "<svg/>");
+    bundle(&project, &archive)
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("icon.png"))
+        .stderr(predicate::str::contains("icon.svg"));
+    assert_eq!(fs::read(&archive).unwrap(), previous);
+    fs::remove_file(greeter.join("icon.svg")).unwrap();
+    fs::remove_file(greeter.join("icon.png")).unwrap();
+    write(&greeter.join("icon.gif"), b"GIF89a");
+    bundle(&project, &archive)
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("icon.gif"));
+    assert_eq!(fs::read(&archive).unwrap(), previous);
+}

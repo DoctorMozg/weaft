@@ -28,5 +28,12 @@
         }
       ]
     }
+  ],
+  "omitted": [
+    {
+      "path": "skills/safe-deleter/references/extra.md",
+      "source_path": "skills/safe-deleter/references/extra.md",
+      "when": "params.extra"
+    }
   ]
 }

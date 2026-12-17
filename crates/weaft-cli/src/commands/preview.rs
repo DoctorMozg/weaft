@@ -1,13 +1,17 @@
 //! `weaft preview` — render artifacts for one target and print to stdout (no files).
 
-use super::build::{select_targets, validate_flat_params};
+use super::build::{
+    Member, MemberKind, filesystem_member_path, select_targets, validate_flat_params,
+};
 use super::package::{has_plugin_error, logical_duplicates};
 use super::pipeline::{CompileInput, compile_target, finish_target, parse_overrides};
 use super::plugin_filter::{PluginArgs, PluginFilter};
 use super::report;
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use weaft_core::diag::WeftError;
+use weaft_hosts::sourcemap::SourceMapOmitted;
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -43,15 +47,11 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     }
 
     // Same merge + hard-byte path as `build`, so preview shows exactly the files build writes.
-    let input = CompileInput {
-        project: &project,
-        overrides: &overrides,
-        explicit_target: args.target.is_some(),
-        filter: &filter,
-    };
-    let compiled = compile_target(&input, target)?;
-    let (merged, target_diags) = finish_target(compiled, &filter);
-    let withhold = project.is_collection() && has_plugin_error(&target_diags);
+    let input = CompileInput::new(&project, &overrides, args.target.is_some(), &filter);
+    let mut compiled = compile_target(&input, target)?;
+    let omitted = std::mem::take(&mut compiled.omitted);
+    let (members, target_diags) = finish_target(compiled, &filter);
+    let withhold = has_plugin_error(&target_diags);
     let mut diags = project.warnings.clone();
     diags.extend(target_diags);
     let tally = report(&diags);
@@ -62,10 +62,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
             target.capabilities().display_name,
             target.id()
         );
-        for (relative, file) in merged {
-            println!("# === {} ===", relative.display());
-            println!("{}\n", String::from_utf8_lossy(&file.contents));
-        }
+        print_sections(&members, &omitted)?;
     }
 
     Ok(if tally.has_errors() {
@@ -73,4 +70,42 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     } else {
         ExitCode::SUCCESS
     })
+}
+
+fn print_sections(
+    members: &BTreeMap<PathBuf, Member>,
+    omitted: &[SourceMapOmitted],
+) -> miette::Result<()> {
+    enum Section<'a> {
+        Emitted(&'a Member),
+        Omitted(&'a str),
+    }
+
+    let mut sections: Vec<_> = members
+        .iter()
+        .map(|(path, member)| (filesystem_member_path(path), Section::Emitted(member)))
+        .chain(
+            omitted
+                .iter()
+                .map(|row| (row.path.clone(), Section::Omitted(&row.when))),
+        )
+        .collect();
+    sections.sort_by(|a, b| a.0.cmp(&b.0));
+    for (path, section) in sections {
+        match section {
+            Section::Emitted(member) => {
+                let bytes = member.bytes()?;
+                if matches!(member.kind, MemberKind::Companion { icon: true, .. }) {
+                    println!("# === {path} ({} bytes) ===", bytes.len());
+                } else {
+                    match std::str::from_utf8(&bytes) {
+                        Ok(text) if !text.contains('\0') => println!("# === {path} ===\n{text}\n"),
+                        _ => println!("# === {path} (binary: {} bytes) ===", bytes.len()),
+                    }
+                }
+            },
+            Section::Omitted(when) => println!("# === {path} (omitted: when {when} is false) ==="),
+        }
+    }
+    Ok(())
 }

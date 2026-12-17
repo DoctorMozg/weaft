@@ -40,10 +40,19 @@ All notable changes to this project are documented here. The format is based on
 - Add `WLC003` for fields a target cannot represent, `WLC004` for partial representation, and `WLC005` for unknown fields. All three stay warnings under `--strict` by default ([#9](https://github.com/DoctorMozg/weaft/pull/9))
 - Add a `lint:` block in `weaft.yaml` to set rule levels or suppress findings for specific artifacts in `weaft lint` ([#10](https://github.com/DoctorMozg/weaft/pull/10))
 - Add `weaft build --sourcemap` to write per-host sidecars at `<out>/.weaft/<host>.sourcemap.json` ([#11](https://github.com/DoctorMozg/weaft/pull/11))
+- Add `when:` headers on Markdown skill companions and on `.md` files under a plugin's `shared/` and `references/` folders; a file whose condition is false is not emitted for that host, while plugin `scripts/` and `README.md` stay raw and keep the header as text (PR pending)
+- Add `##host` file variants (such as `run##codex.sh`) that replace the plain file on one host (PR pending)
+- Ship plugin-root `scripts/`, `shared/`, `references/` and `README.md` in plugin packages on hosts whose package spec enables plugin files (Claude Code and Codex) (PR pending)
+- Place the plugin icon at `.claude-plugin/icon.<ext>` for Claude Code; Codex, Cursor and OpenCode get no icon (PR pending)
+- Add rules `WLC015` (companion-skipped), `WLT003` (empty-render, configurable as `empty_render`), `WLT004` (dynamic-include) and `WLT005` (conditional-include) (PR pending)
+- Add rules `WLP019` (malformed-variant-name), `WLP020` (missing-variant-fallback), `WLP021` (plugin-entry-skipped) and `WLP022` (plugin-files-skipped) (PR pending)
 
 #### Changes
 
 - Stabilize `weaft build --sourcemap` CLI help and documentation ([#19](https://github.com/DoctorMozg/weaft/pull/19))
+- Ship directory-skill companion files, which ADR-0007 left unemitted, next to `SKILL.md` on hosts that support skill assets: `.md` companions render as templates and other files are copied as is (PR pending)
+- Set an explicit mode on every host file `weaft build` writes: companion, plugin and skill asset files get 0755 for a `scripts` path component or `.sh` suffix and 0644 otherwise, compiled artifacts get 0644; ZIP archives always record the mode, directory builds apply it on Unix only, and source-map sidecars and `weaft init` files keep the default mode (PR pending)
+- Show skill `assets/`, skill companion and plugin files in `weaft preview`, print binary files as a byte count, and add a row for each file a `when:` header omitted (PR pending)
 
 #### Breaking changes
 
@@ -84,6 +93,7 @@ All notable changes to this project are documented here. The format is based on
 #### Changes
 
 - Document compiler plugin diagnostics `WLP001`–`WLP015` ([#19](https://github.com/DoctorMozg/weaft/pull/19))
+- Add an optional sorted `omitted` array (`path`, `source_path`, `when`) to version 1 source maps; maps without omissions are byte-identical to before (PR pending)
 
 ### weaft-lint
 

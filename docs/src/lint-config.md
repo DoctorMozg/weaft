@@ -81,7 +81,14 @@ runs in the standalone command produces a notice in `weaft lint`.
 | `WLC005` | Unknown field |
 | `WLC006` | Target has no structured question tool |
 | `WLC007` | Target's question tool is unavailable to subagents |
+| `WLC015` | Host skips a surviving skill's companions |
 | `WLT002` | Unused parameter |
+| `WLT003` | Nonblank Markdown companion rendered to whitespace |
+| `WLT004` | Dynamic template include |
+| `WLT005` | Conditionally included file withheld from the package |
+
+Set `lint.rules.empty_render: off` (or `WLT003: off`) to silence the empty-render warning
+in `weaft lint`. Build and preview still report it.
 
 The plugin IDs `WLP001`, `WLP003`, `WLP004`, `WLP008`, `WLP009`, `WLP010`,
 `WLP011`, `WLP012`, `WLP013`, and `WLP014` are configurable in `lint:` blocks.

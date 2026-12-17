@@ -12,17 +12,23 @@
 //!
 //! `UndefinedBehavior::Strict` is set — a `{{ host.* }}` typo is a hard error by design.
 
+use crate::companions::{CompanionCandidate, CompanionFinding, SourceDiscovery};
 use crate::diag::WeftError;
-use crate::ir::{Agent, Artifact, ProjectInfo, Skill, Unit};
+use crate::fs::{CompanionFile, normalize_root};
+use crate::ir::{Agent, Artifact, ProjectInfo, Skill, SkillMeta, Unit};
 use crate::params::ParamValues;
-use minijinja::{Environment, ErrorKind, UndefinedBehavior, context, path_loader};
+use crate::parse::template_tags::{INCLUDE_GUARD, guard_includes};
+use crate::parse::{leading_frontmatter, parse_yaml, yaml_label, yaml_span};
+use minijinja::value::{DynObject, Rest, ValueKind};
+use minijinja::{Environment, Error, ErrorKind, State, UndefinedBehavior, Value, context};
 use serde::Serialize;
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use walkdir::WalkDir;
-use weaft_hosts::capability::{Disposition, HostCapabilities, KindCapabilities};
+use weaft_hosts::capability::{Disposition, HostCapabilities, KindCapabilities, by_id, known_ids};
 use weaft_hosts::kind::ArtifactKind;
 
 /// The built-in `ask` macro. Skills and subagents get the import auto-prepended by the
@@ -31,6 +37,7 @@ use weaft_hosts::kind::ArtifactKind;
 /// Registered as a borrowed template, which minijinja resolves *before* consulting the
 /// project-root loader — so it coexists with `{% include "fragments/..." %}` without
 /// shadowing project files.
+pub(crate) const ASK_NAME: &str = "weaft/ask.j2";
 const ASK_J2: &str = include_str!("templates/ask.j2");
 
 /// The auto-prepended import that makes the [`ASK_J2`] `ask` macro callable without a manual
@@ -52,25 +59,8 @@ fn skill_loader_root<'a>(source_path: &'a Path, source_dir: &'a Path) -> &'a Pat
     }
 }
 
-/// Normalize an empty path to `.` before canonicalization.
-fn normalize_root(project_root: &Path) -> &Path {
-    if project_root.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        project_root
-    }
-}
-
-fn canonicalize_root(project_root: &Path) -> Result<PathBuf, WeftError> {
-    let root = normalize_root(project_root);
-    std::fs::canonicalize(root).map_err(|source| WeftError::Read {
-        path: root.to_path_buf(),
-        source,
-    })
-}
-
 /// Match `minijinja::path_loader`'s path join rules without broadening accepted template paths.
-fn safe_join(base: &Path, template: &str) -> Option<PathBuf> {
+pub(crate) fn safe_join(base: &Path, template: &str) -> Option<PathBuf> {
     let mut rv = base.to_path_buf();
     for segment in template.split('/') {
         if segment.starts_with('.') || segment.contains('\\') {
@@ -82,7 +72,7 @@ fn safe_join(base: &Path, template: &str) -> Option<PathBuf> {
 }
 
 /// `path` relative to `root`, with `/` separators.
-fn relative_display(root: &Path, path: &Path) -> String {
+pub(crate) fn relative_display(root: &Path, path: &Path) -> String {
     path.strip_prefix(root)
         .unwrap_or(path)
         .components()
@@ -91,142 +81,173 @@ fn relative_display(root: &Path, path: &Path) -> String {
         .join("/")
 }
 
-/// Refuse a `fragments/` path that resolves outside `canonical_root`.
-fn check_fragment_containment(
-    rel: &str,
-    candidate: &Path,
-    canonical_root: &Path,
-) -> Result<(), WeftError> {
-    let target = std::fs::canonicalize(candidate).map_err(|_| WeftError::Render {
-        artifact: rel.to_owned(),
-        source: Box::new(minijinja::Error::new(
-            ErrorKind::InvalidOperation,
-            format!("`{rel}` is a symlink that cannot be resolved inside the project"),
-        )),
+pub(crate) fn check_fragment_root(project_root: &Path, contained: bool) -> std::io::Result<()> {
+    let fragments = project_root.join("fragments");
+    if !contained || !fragments.is_symlink() {
+        return Ok(());
+    }
+    let root = std::fs::canonicalize(normalize_root(project_root))?;
+    let target = std::fs::canonicalize(fragments).map_err(|source| {
+        std::io::Error::new(
+            source.kind(),
+            format!(
+                "`fragments` is a symlink that cannot be resolved inside the project: {source}"
+            ),
+        )
     })?;
-    if !target.starts_with(canonical_root) {
-        return Err(WeftError::Render {
-            artifact: rel.to_owned(),
-            source: Box::new(minijinja::Error::new(
-                ErrorKind::InvalidOperation,
-                format!("resolves outside the project: `{rel}`"),
-            )),
-        });
+    if !target.starts_with(root) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "resolves outside the project: `fragments`",
+        ));
     }
     Ok(())
 }
 
-fn set_template_loader(
-    env: &mut Environment<'static>,
-    loader_root: &Path,
-    project_root: &Path,
-    enforce_containment: bool,
-) {
-    if !enforce_containment {
-        let load = path_loader(loader_root);
-        env.set_loader(move |name| {
-            let source = load(name)?;
-            Ok(source.map(|body| normalize_template_newlines(body.into()).into_owned()))
-        });
-        return;
+#[derive(Debug, thiserror::Error)]
+#[error("{}", weaft_hosts::rules::WLP019.code())]
+struct RawVariantInclude;
+
+pub fn is_raw_variant_include(error: &WeftError) -> bool {
+    let mut cause: &(dyn std::error::Error + 'static) = error;
+    while let Some(source) = cause.source() {
+        if source.is::<RawVariantInclude>() {
+            return true;
+        }
+        cause = source;
     }
-    let loader_root_buf = loader_root.to_path_buf();
-    let project_root_buf = normalize_root(project_root).to_path_buf();
-    env.set_loader(move |name| {
-        let Some(candidate) = safe_join(&loader_root_buf, name) else {
+    false
+}
+
+fn raw_variant_error(name: &str, target: &Path) -> Error {
+    Error::new(
+        ErrorKind::InvalidOperation,
+        format!(
+            "use a separate include path for raw variant templates: `{name}` resolves to `{}`",
+            target.display()
+        ),
+    )
+    .with_source(RawVariantInclude)
+}
+
+fn template_loader(
+    loader_root: &Path,
+    containment_root: Option<(PathBuf, bool)>,
+    sources: SourceDiscovery,
+    project_root: PathBuf,
+) -> impl Fn(&str) -> Result<Option<String>, Error> + Send + Sync + 'static {
+    let loader_root = loader_root.to_path_buf();
+    move |name| {
+        let Some(candidate) = safe_join(&loader_root, name) else {
             return Ok(None);
         };
-        let canonical_candidate = match std::fs::canonicalize(&candidate) {
+        let target = match candidate.canonicalize() {
             Ok(path) => path,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                if std::fs::symlink_metadata(&candidate).is_ok() {
-                    return Err(minijinja::Error::new(
-                        ErrorKind::InvalidOperation,
-                        format!(
-                            "template `{name}` is a symlink that cannot be resolved inside the project"
-                        ),
-                    ));
-                }
+            Err(_) if containment_root.is_none() => return read_contained_template(&candidate),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound && !candidate.is_symlink() => {
                 return Ok(None);
             },
             Err(err) => {
-                return Err(minijinja::Error::new(
+                return Err(Error::new(
                     ErrorKind::InvalidOperation,
                     format!("template `{name}` cannot be resolved inside the project"),
                 )
                 .with_source(err));
             },
         };
-        let canonical_root = std::fs::canonicalize(&project_root_buf).map_err(|err| {
-            minijinja::Error::new(
-                ErrorKind::InvalidOperation,
-                format!(
-                    "project root `{}` cannot be resolved",
-                    project_root_buf.display()
-                ),
-            )
-            .with_source(err)
-        })?;
-        if !canonical_candidate.starts_with(&canonical_root) {
-            return Err(minijinja::Error::new(
-                ErrorKind::InvalidOperation,
-                format!("resolves outside the project: `{name}`"),
+        if let Some((root, plugin_file)) = &containment_root {
+            let root = normalize_root(root).canonicalize().map_err(|err| {
+                Error::new(
+                    ErrorKind::InvalidOperation,
+                    "could not resolve template unit",
+                )
+                .with_source(err)
+            })?;
+            if !target.starts_with(&root) {
+                let message = if *plugin_file {
+                    let target = relative_display(root.parent().unwrap_or(&root), &target);
+                    format!("template `{name}` resolves outside the plugin to `{target}`")
+                } else {
+                    format!("resolves outside the project: `{name}`")
+                };
+                return Err(Error::new(ErrorKind::InvalidOperation, message));
+            }
+        }
+        if sources.is_variant(&candidate, &target) {
+            return Err(raw_variant_error(
+                name,
+                variant_label(&project_root, &target),
             ));
         }
-        match std::fs::read_to_string(canonical_candidate) {
-            Ok(body) => Ok(Some(normalize_template_newlines(body.into()).into_owned())),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(err) => Err(minijinja::Error::new(ErrorKind::InvalidOperation, "could not read template")
-                .with_source(err)),
-        }
-    });
-}
-
-// Captures and filters observe line endings before host serializers see the rendered body.
-fn normalize_template_newlines(source: Cow<'_, str>) -> Cow<'_, str> {
-    if source.contains("\r\n") {
-        Cow::Owned(source.replace("\r\n", "\n"))
-    } else {
-        source
+        read_contained_template(&target)
     }
 }
 
-fn register_fragment_file(
-    env: &mut Environment<'static>,
-    project_root: &Path,
-    file_path: &Path,
-) -> Result<(), WeftError> {
-    // Project-root-relative, forward-slash name (e.g. "fragments/footer.md.j2"). The
-    // prefix always strips since file_path is under project_root/fragments.
-    let name = relative_display(project_root, file_path);
-    let body = std::fs::read_to_string(file_path).map_err(|source| WeftError::Read {
-        path: file_path.to_path_buf(),
-        source,
-    })?;
-    env.add_template_owned(
-        name.clone(),
-        normalize_template_newlines(body.into()).into_owned(),
-    )
-    .map_err(|source| WeftError::Render {
-        artifact: name,
-        source: Box::new(source),
-    })
+fn read_contained_template(candidate: &Path) -> Result<Option<String>, Error> {
+    match std::fs::read_to_string(candidate) {
+        Ok(body) => Ok(Some(body)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => {
+            Err(Error::new(ErrorKind::InvalidOperation, "could not read template").with_source(err))
+        },
+    }
+}
+
+// Normalize before the include parser and renderer inspect the template.
+fn prepare_template(source: Cow<'_, str>) -> Cow<'_, str> {
+    let source = if source.contains("\r\n") {
+        Cow::Owned(source.replace("\r\n", "\n"))
+    } else {
+        source
+    };
+    match guard_includes(&source) {
+        Cow::Owned(guarded) => Cow::Owned(guarded),
+        Cow::Borrowed(_) => source,
+    }
+}
+
+enum DeferredFragment {
+    Guarded(String),
+    Variant(PathBuf),
+}
+
+fn variant_label<'a>(root: &Path, target: &'a Path) -> &'a Path {
+    target.strip_prefix(root).unwrap_or(target)
 }
 
 fn register_fragments(
     env: &mut Environment<'static>,
-    project_root: &Path,
-    enforce_containment: bool,
-) -> Result<(), WeftError> {
-    let fragments_dir = project_root.join("fragments");
-    if enforce_containment
-        && std::fs::symlink_metadata(&fragments_dir).is_ok_and(|meta| meta.file_type().is_symlink())
-    {
-        let root = canonicalize_root(project_root)?;
-        check_fragment_containment("fragments", &fragments_dir, &root)?;
+    ctx: &RenderCtx<'_>,
+) -> Result<BTreeMap<String, DeferredFragment>, WeftError> {
+    let mut deferred = BTreeMap::new();
+    for (name, path) in fragment_files(ctx.project_root)? {
+        let target = path.canonicalize().map_err(|source| WeftError::Read {
+            path: path.clone(),
+            source,
+        })?;
+        if ctx.sources.is_variant(&path, &target) {
+            let label = variant_label(ctx.project_root, &target).to_path_buf();
+            deferred.insert(name, DeferredFragment::Variant(label));
+            continue;
+        }
+        let body =
+            std::fs::read_to_string(&target).map_err(|source| WeftError::Read { path, source })?;
+        if declares_when(&body) {
+            // Diagnose a reached annotation even when the annotated body does not parse.
+            deferred.insert(name, DeferredFragment::Guarded(body));
+        } else {
+            env.add_template_owned(name.clone(), prepare_template(body.into()).into_owned())
+                .map_err(|source| render_error(ctx.host.id, &name, source))?;
+        }
     }
+    Ok(deferred)
+}
+
+pub(crate) fn fragment_files(project_root: &Path) -> Result<Vec<(String, PathBuf)>, WeftError> {
+    let fragments_dir = project_root.join("fragments");
+    let mut files = Vec::new();
     if !fragments_dir.is_dir() {
-        return Ok(());
+        return Ok(files);
     }
     for entry in WalkDir::new(&fragments_dir).sort_by_file_name() {
         let entry = entry.map_err(|source| WeftError::Read {
@@ -236,54 +257,161 @@ fn register_fragments(
             source: source.into(),
         })?;
         if entry.file_type().is_file() {
-            register_fragment_file(env, project_root, entry.path())?;
+            let path = entry.into_path();
+            files.push((relative_display(project_root, &path), path));
         }
     }
-    Ok(())
+    Ok(files)
+}
+
+pub(crate) fn declares_when(src: &str) -> bool {
+    leading_frontmatter(src)
+        .and_then(|(header, _)| parse_yaml::<yaml_serde::Mapping>(header).ok())
+        .is_some_and(|header| header.contains_key("when"))
+}
+
+fn check_include(
+    state: &State<'_, '_>,
+    argument: Value,
+    annotations: &Mutex<BTreeSet<String>>,
+) -> Result<Value, Error> {
+    // MiniJinja tries iterable choices in order, and stops at the first existing template.
+    let object = argument.as_object();
+    let choices = object
+        .and_then(DynObject::try_iter)
+        .into_iter()
+        .flatten()
+        .chain(object.is_none().then(|| argument.clone()));
+    for choice in choices {
+        let Some(name) = choice.as_str() else {
+            break;
+        };
+        let template = state.get_template(name);
+        if annotations
+            .lock()
+            .expect("annotation index poisoned")
+            .contains(name)
+        {
+            return Err(Error::new(
+                ErrorKind::InvalidOperation,
+                format!(
+                    "included template `{name}` declares `when:`; use a caller-side {{% if %}} guard instead"
+                ),
+            ));
+        }
+        match template {
+            Ok(_) => break,
+            Err(err) if err.kind() == ErrorKind::TemplateNotFound => {},
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(argument)
 }
 
 /// Build a minijinja environment whose loader is rooted at `loader_root` and whose named-template
 /// table is pre-seeded from `project_root/fragments/`.
 ///
 /// `loader_root` serves `{% include "phases/..." %}` (relative to a directory skill, or the
-/// project root for flat sources). Every file under `project_root/fragments/` is registered as a
-/// named template keyed by its project-root-relative, forward-slash path, so
+/// project root for flat sources). Eligible files under `project_root/fragments/` are keyed by
+/// their project-root-relative, forward-slash paths, so
 /// `{% include "fragments/..." %}` resolves via the table for both flat and directory skills —
 /// named templates resolve before the loader is consulted. A missing `fragments/` directory is not
 /// an error; a read failure on a file that exists is (ADR-0007 §4).
-fn environment(
+fn environment(loader_root: &Path, ctx: &RenderCtx<'_>) -> Result<Environment<'static>, WeftError> {
+    render_environment(loader_root, ctx, false)
+}
+
+fn render_environment(
     loader_root: &Path,
-    project_root: &Path,
-    enforce_containment: bool,
+    ctx: &RenderCtx<'_>,
+    plugin_file: bool,
 ) -> Result<Environment<'static>, WeftError> {
+    let project_root = ctx.project_root;
+    let enforce_containment = ctx.project.plugins_dir.is_some();
+    let host = ctx.host.id;
     let mut env = Environment::new();
     env.set_undefined_behavior(UndefinedBehavior::Strict);
     env.set_keep_trailing_newline(true);
-    set_template_loader(&mut env, loader_root, project_root, enforce_containment);
     // A parse error here is a weaft bug, not user input — fail loudly at first render.
-    env.add_template("weaft/ask.j2", ASK_J2)
+    env.add_template(ASK_NAME, ASK_J2)
         .expect("built-in weaft/ask.j2 macro template must compile");
-    register_fragments(&mut env, project_root, enforce_containment)?;
+    check_fragment_root(project_root, enforce_containment).map_err(|source| {
+        let error = Error::new(ErrorKind::InvalidOperation, source.to_string()).with_source(source);
+        render_error(host, "fragments", error)
+    })?;
+    let deferred = register_fragments(&mut env, ctx)?;
+    let containment_root = if plugin_file || loader_root != ctx.source_dir {
+        Some((ctx.source_dir.to_path_buf(), plugin_file))
+    } else {
+        enforce_containment.then(|| (project_root.to_path_buf(), false))
+    };
+    let loader = template_loader(
+        loader_root,
+        containment_root,
+        ctx.sources.clone(),
+        project_root.to_path_buf(),
+    );
+    let annotations = Arc::new(Mutex::new(BTreeSet::new()));
+    let loader_annotations = Arc::clone(&annotations);
+    env.set_loader(move |name| {
+        let source = match deferred.get(name) {
+            Some(DeferredFragment::Variant(target)) => return Err(raw_variant_error(name, target)),
+            Some(DeferredFragment::Guarded(body)) => Some(Cow::Borrowed(body.as_str())),
+            None => loader(name)?.map(Cow::Owned),
+        };
+        Ok(source.map(|body| {
+            if declares_when(&body) {
+                loader_annotations
+                    .lock()
+                    .expect("annotation index poisoned")
+                    .insert(name.to_owned());
+            }
+            prepare_template(body).into_owned()
+        }))
+    });
+    env.add_filter(
+        INCLUDE_GUARD,
+        move |state: &State<'_, '_>, argument: Value| check_include(state, argument, &annotations),
+    );
+    env.add_function("host_is", move |ids: Rest<String>| host_matches(host, &ids));
     Ok(env)
+}
+
+fn host_matches(host: &str, ids: &[String]) -> Result<bool, Error> {
+    let mut matches = false;
+    for id in ids {
+        if by_id(id).is_none() {
+            return Err(Error::new(
+                ErrorKind::InvalidOperation,
+                format!(
+                    "unknown host `{id}`; known hosts: {}",
+                    known_ids().join(", ")
+                ),
+            ));
+        }
+        matches |= id == host;
+    }
+    Ok(matches)
+}
+
+fn render_error(host: &'static str, label: &str, source: Error) -> WeftError {
+    WeftError::Render {
+        host,
+        artifact: label.to_owned(),
+        source: Box::new(source),
+    }
 }
 
 fn render_body(
     env: &Environment<'static>,
-    label: &str,
+    (host, label): (&'static str, &str),
     body: &str,
-    ctx: minijinja::Value,
+    ctx: Value,
 ) -> Result<String, WeftError> {
-    let body = normalize_template_newlines(body.into());
-    let tmpl = env
-        .template_from_str(&body)
-        .map_err(|source| WeftError::Render {
-            artifact: label.to_string(),
-            source: Box::new(source),
-        })?;
-    tmpl.render(ctx).map_err(|source| WeftError::Render {
-        artifact: label.to_string(),
-        source: Box::new(source),
-    })
+    let body = prepare_template(body.into());
+    env.template_from_str(&body)
+        .and_then(|template| template.render(ctx))
+        .map_err(|source| render_error(host, label, source))
 }
 
 /// The `{{ host.* }}` render context: host-wide facts (flattened, so
@@ -297,14 +425,18 @@ struct HostView<'a> {
     #[serde(flatten)]
     host: &'a HostCapabilities,
     /// The capability cell for the kind currently being rendered.
-    kind: &'a KindCapabilities,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kind: Option<&'a KindCapabilities>,
     /// `supports[k]` is true when host kind `k`'s disposition is not `Drop` — i.e. the host can
     /// represent that kind (C-TEMPLATE-CONTEXT). Keyed by the kind's canonical snake_case name.
     supports: BTreeMap<&'static str, bool>,
 }
 
 /// Build the kind-scoped `host` projection for `artifact_kind` on `host`.
-fn host_view(host: &HostCapabilities, artifact_kind: ArtifactKind) -> HostView<'_> {
+fn host_view(
+    host: &HostCapabilities,
+    artifact_kind: impl Into<Option<ArtifactKind>>,
+) -> HostView<'_> {
     let supports = ArtifactKind::all()
         .iter()
         .map(|k| {
@@ -314,13 +446,13 @@ fn host_view(host: &HostCapabilities, artifact_kind: ArtifactKind) -> HostView<'
         .collect();
     HostView {
         host,
-        kind: host.kinds.get(artifact_kind),
+        kind: artifact_kind.into().map(|kind| host.kinds.get(kind)),
         supports,
     }
 }
 
 /// Project metadata visible to templates. Lint-only input has no effect on rendering.
-fn project_view(project: &ProjectInfo) -> minijinja::Value {
+fn project_view(project: &ProjectInfo) -> Value {
     let ProjectInfo {
         name,
         version,
@@ -359,10 +491,11 @@ pub struct PluginView<'a> {
 }
 
 /// Everything one render needs besides the artifact itself.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct RenderCtx<'a> {
     /// The whole project's metadata: `{{ project.* }}`.
     pub project: &'a ProjectInfo,
+    sources: SourceDiscovery,
     pub host: &'a HostCapabilities,
     pub params: &'a ParamValues,
     /// Root of the shared `fragments/` table.
@@ -377,8 +510,18 @@ impl<'a> RenderCtx<'a> {
     /// from its plugin directory and exposes `{{ plugin.* }}`; a flat or project-level unit loads
     /// from the project root and has no `plugin` variable (plan decision 6).
     pub fn for_unit(unit: Unit<'a>, host: &'a HostCapabilities, params: &'a ParamValues) -> Self {
+        Self::with_sources(unit, host, params, &SourceDiscovery::new(unit.project))
+    }
+
+    pub fn with_sources(
+        unit: Unit<'a>,
+        host: &'a HostCapabilities,
+        params: &'a ParamValues,
+        sources: &SourceDiscovery,
+    ) -> Self {
         Self {
             project: &unit.project.info,
+            sources: sources.clone(),
             host,
             params,
             project_root: &unit.project.root,
@@ -394,7 +537,7 @@ impl<'a> RenderCtx<'a> {
 
 /// Add `plugin` to a render context only inside a plugin unit, so a flat project's context is
 /// unchanged and `{{ plugin.* }}` stays a strict-undefined error there.
-fn with_plugin(context: minijinja::Value, plugin: Option<PluginView<'_>>) -> minijinja::Value {
+fn with_plugin(context: Value, plugin: Option<PluginView<'_>>) -> Value {
     match plugin {
         Some(plugin) => context! { plugin => plugin, ..context },
         None => context,
@@ -405,30 +548,32 @@ fn with_plugin(context: minijinja::Value, plugin: Option<PluginView<'_>>) -> min
 /// context is the [`HostView`] projection scoped to the `Skill` kind cell.
 pub(crate) fn render_skill(skill: &Skill, ctx: &RenderCtx<'_>) -> Result<String, WeftError> {
     let loader_root = skill_loader_root(&skill.source_path, ctx.source_dir);
-    let env = environment(
-        loader_root,
-        ctx.project_root,
-        ctx.project.plugins_dir.is_some(),
-    )?;
-    let context = context! {
-        skill => &skill.frontmatter,
-        project => project_view(ctx.project),
-        host => host_view(ctx.host, ArtifactKind::Skill),
-        params => ctx.params,
-    };
+    let env = environment(loader_root, ctx)?;
     let body = format!("{ASK_IMPORT}\n{}", skill.body);
-    let context = with_plugin(context, ctx.plugin);
-    render_body(&env, &skill.frontmatter.name, &body, context)
+    render_body(
+        &env,
+        (ctx.host.id, &skill.frontmatter.name),
+        &body,
+        skill_context(&skill.frontmatter, ctx),
+    )
+}
+
+fn skill_context(skill: &SkillMeta, ctx: &RenderCtx<'_>) -> Value {
+    with_plugin(
+        context! {
+            skill => skill,
+            project => project_view(ctx.project),
+            host => host_view(ctx.host, ArtifactKind::Skill),
+            params => ctx.params,
+        },
+        ctx.plugin,
+    )
 }
 
 /// Render a subagent body. Templates see `agent`, `project`, `host`, and `params`. The `host`
 /// context is the [`HostView`] projection scoped to the `Subagent` kind cell.
 pub(crate) fn render_agent(agent: &Agent, ctx: &RenderCtx<'_>) -> Result<String, WeftError> {
-    let env = environment(
-        ctx.source_dir,
-        ctx.project_root,
-        ctx.project.plugins_dir.is_some(),
-    )?;
+    let env = environment(ctx.source_dir, ctx)?;
     let context = context! {
         agent => &agent.frontmatter,
         project => project_view(ctx.project),
@@ -437,7 +582,7 @@ pub(crate) fn render_agent(agent: &Agent, ctx: &RenderCtx<'_>) -> Result<String,
     };
     let body = format!("{ASK_IMPORT}\n{}", agent.body);
     let context = with_plugin(context, ctx.plugin);
-    render_body(&env, &agent.frontmatter.name, &body, context)
+    render_body(&env, (ctx.host.id, &agent.frontmatter.name), &body, context)
 }
 
 /// Render an instruction body. Unlike skills/subagents an instruction carries no kind-specific
@@ -445,18 +590,19 @@ pub(crate) fn render_agent(agent: &Agent, ctx: &RenderCtx<'_>) -> Result<String,
 /// prose (parsed from `instructions/*.md`) that the matrix merges into a shared file
 /// (`AGENTS.md` / `CLAUDE.md`), so it must be rendered, not discarded.
 fn render_instruction(artifact: &Artifact, ctx: &RenderCtx<'_>) -> Result<String, WeftError> {
-    let env = environment(
-        ctx.source_dir,
-        ctx.project_root,
-        ctx.project.plugins_dir.is_some(),
-    )?;
+    let env = environment(ctx.source_dir, ctx)?;
     let context = context! {
         project => project_view(ctx.project),
         host => host_view(ctx.host, ArtifactKind::Instruction),
         params => ctx.params,
     };
     let context = with_plugin(context, ctx.plugin);
-    render_body(&env, &artifact.frontmatter.name, &artifact.body, context)
+    render_body(
+        &env,
+        (ctx.host.id, &artifact.frontmatter.name),
+        &artifact.body,
+        context,
+    )
 }
 
 /// Render file-backed prose with its kind-scoped context, preserving authored trailing newlines as
@@ -489,6 +635,240 @@ pub fn render(artifact: &Artifact, ctx: &RenderCtx<'_>) -> Result<String, WeftEr
     }
 }
 
+#[derive(Debug)]
+pub enum CompanionRender {
+    Emitted {
+        bytes: Vec<u8>,
+        findings: Vec<CompanionFinding>,
+    },
+    Omitted {
+        when: String,
+    },
+}
+
+/// Render one discovered candidate in the owning skill's compiler-provided context.
+pub fn render_companion(
+    owner: &Artifact,
+    candidate: &CompanionCandidate,
+    ctx: &RenderCtx<'_>,
+) -> Result<CompanionRender, WeftError> {
+    let relative = relative_display(Path::new(""), &candidate.relative_path);
+    let label = format!("{}/{relative}", owner.frontmatter.name);
+    let skills_dir = ctx.source_dir.join(ArtifactKind::Skill.as_str());
+    if owner.source_path.strip_prefix(ctx.project_root).ok()
+        != Some(candidate.owner_source_path.as_path())
+        || owner.source_path.parent().and_then(Path::parent) != Some(skills_dir.as_path())
+    {
+        let message = format!(
+            "companion was discovered for owner `{}`, got skill `{}` in unit `{}`",
+            candidate.owner_source_path.display(),
+            relative_display(ctx.project_root, &owner.source_path),
+            normalize_root(ctx.source_dir).display(),
+        );
+        let error = Error::new(ErrorKind::InvalidOperation, message);
+        return Err(render_error(ctx.host.id, &label, error));
+    }
+    if !candidate.is_markdown() {
+        return Ok(CompanionRender::Emitted {
+            bytes: candidate.read_bytes()?,
+            findings: Vec::new(),
+        });
+    }
+    check_standalone_markdown(&candidate.file, ctx)?;
+    let bytes = candidate.read_bytes()?;
+    let skill = owner.frontmatter.to_skill_meta();
+    render_file_markdown(
+        (&candidate.source_path, &label),
+        &bytes,
+        ctx,
+        FileTemplate::Skill {
+            owner,
+            context: skill_context(&skill, ctx),
+        },
+    )
+}
+
+/// Render an eligible standalone plugin-root Markdown file in its owning plugin's context.
+pub fn render_plugin_markdown(
+    file: &CompanionFile,
+    ctx: &RenderCtx<'_>,
+) -> Result<CompanionRender, WeftError> {
+    check_standalone_markdown(file, ctx)?;
+    let bytes = file.read_bytes()?;
+    let source = file
+        .authored
+        .strip_prefix(ctx.project_root)
+        .unwrap_or(&file.authored);
+    let label = relative_display(ctx.project_root, &file.authored);
+    let context = with_plugin(
+        context! {
+            project => project_view(ctx.project),
+            host => host_view(ctx.host, None),
+            params => ctx.params,
+        },
+        ctx.plugin,
+    );
+    render_file_markdown(
+        (source, &label),
+        &bytes,
+        ctx,
+        FileTemplate::Plugin { context },
+    )
+}
+
+fn check_standalone_markdown(file: &CompanionFile, ctx: &RenderCtx<'_>) -> Result<(), WeftError> {
+    if ctx.sources.is_variant(&file.authored, &file.target) {
+        let label = relative_display(ctx.project_root, &file.authored);
+        return Err(render_error(
+            ctx.host.id,
+            &label,
+            raw_variant_error(&label, variant_label(ctx.project_root, &file.target)),
+        ));
+    }
+    Ok(())
+}
+
+enum FileTemplate<'a> {
+    Skill { owner: &'a Artifact, context: Value },
+    Plugin { context: Value },
+}
+
+fn render_file_markdown(
+    (source_path, label): (&Path, &str),
+    bytes: &[u8],
+    ctx: &RenderCtx<'_>,
+    template: FileTemplate<'_>,
+) -> Result<CompanionRender, WeftError> {
+    let source = std::str::from_utf8(bytes).map_err(|source| WeftError::Read {
+        path: ctx.project_root.join(source_path),
+        source: std::io::Error::new(std::io::ErrorKind::InvalidData, source),
+    })?;
+    let (when, body) = companion_header(source_path, source)?;
+    let plugin_file = matches!(template, FileTemplate::Plugin { .. });
+    let (env, body_template, context) = match template {
+        FileTemplate::Skill { owner, context } => {
+            let env = environment(skill_loader_root(&owner.source_path, ctx.source_dir), ctx)?;
+            // Separate the trimming import from the authored leading whitespace.
+            (
+                env,
+                Cow::Owned(format!("{ASK_IMPORT}{{# #}}{body}")),
+                context,
+            )
+        },
+        FileTemplate::Plugin { context } => {
+            let env = render_environment(ctx.source_dir, ctx, true)?;
+            (env, Cow::Borrowed(body), context)
+        },
+    };
+    if let Some(when) = when {
+        if !eval_when(&env, label, &when, ctx)? {
+            return Ok(CompanionRender::Omitted { when });
+        }
+    }
+    let rendered =
+        render_body(&env, (ctx.host.id, label), &body_template, context).map_err(|error| {
+            match error {
+                WeftError::Render {
+                    host,
+                    artifact,
+                    source,
+                } if plugin_file
+                    && source.kind() == ErrorKind::UnknownFunction
+                    && source.detail() == Some("ask is unknown") =>
+                {
+                    let context = Error::new(
+                        ErrorKind::UndefinedError,
+                        "the `ask` macro requires an explicit import in plugin Markdown",
+                    );
+                    render_error(host, &artifact, context.with_source(*source))
+                },
+                error => error,
+            }
+        })?;
+    let mut findings = Vec::new();
+    if !body.trim().is_empty() && rendered.trim().is_empty() {
+        findings.push(CompanionFinding::EmptyRender {
+            host: ctx.host.id,
+            message: format!(
+                "{}: {label} rendered as whitespace; use `when:` for an intentional omission",
+                ctx.host.id
+            ),
+        });
+    }
+    Ok(CompanionRender::Emitted {
+        bytes: rendered.into_bytes(),
+        findings,
+    })
+}
+
+pub(crate) fn companion_header<'a>(
+    path: &Path,
+    source: &'a str,
+) -> Result<(Option<String>, &'a str), WeftError> {
+    let Some((header, body)) = leading_frontmatter(source) else {
+        return Ok((None, source));
+    };
+    if header.trim().is_empty() {
+        return Ok((None, body));
+    }
+    let invalid = |label, span| WeftError::Frontmatter {
+        path: path.to_path_buf(),
+        src: header.to_owned(),
+        span,
+        label,
+    };
+    let mapping = parse_yaml::<yaml_serde::Mapping>(header)
+        .map_err(|err| invalid(yaml_label(&err), yaml_span(&err, header)))?;
+    let span = (0, header.len()).into();
+    for key in mapping.keys() {
+        if key.as_str() != Some("when") {
+            return Err(invalid(
+                format!("unknown companion frontmatter key {key:?}; expected `when`"),
+                span,
+            ));
+        }
+    }
+    let when = mapping
+        .get("when")
+        .map(|value| {
+            value.as_str().map(str::to_owned).ok_or_else(|| {
+                invalid(
+                    "`when` must be a YAML string containing an expression".to_owned(),
+                    span,
+                )
+            })
+        })
+        .transpose()?;
+    Ok((when, body))
+}
+
+fn eval_when(
+    env: &Environment<'static>,
+    label: &str,
+    when: &str,
+    ctx: &RenderCtx<'_>,
+) -> Result<bool, WeftError> {
+    let value = env
+        .compile_expression_owned(when.to_owned())
+        .and_then(|expr| expr.eval(context! { host => ctx.host, params => ctx.params }))
+        .map_err(|source| render_error(ctx.host.id, label, source))?;
+    if value.kind() == ValueKind::Bool {
+        Ok(value.is_true())
+    } else {
+        Err(render_error(
+            ctx.host.id,
+            label,
+            Error::new(
+                ErrorKind::InvalidOperation,
+                format!(
+                    "`when:` must return a Boolean, got {}; declare its parameter with `type: bool`",
+                    value.kind()
+                ),
+            ),
+        ))
+    }
+}
+
 /// A flat-project render context rooted at `root`, for the unit tests below.
 #[cfg(test)]
 fn flat_ctx<'a>(
@@ -497,8 +877,16 @@ fn flat_ctx<'a>(
     params: &'a ParamValues,
     root: &'a Path,
 ) -> RenderCtx<'a> {
+    let loaded = crate::ir::Project {
+        info: project.clone(),
+        artifacts: Vec::new(),
+        root: root.to_path_buf(),
+        collection: None,
+        warnings: Vec::new(),
+    };
     RenderCtx {
         project,
+        sources: SourceDiscovery::new(&loaded),
         host,
         params,
         project_root: root,
@@ -708,6 +1096,35 @@ mod tests {
     }
 
     #[test]
+    fn plugin_markdown_unknown_function_keeps_template_location() {
+        let tree = crate::plugin::test_support::Tree::new("plugin-markdown-location", "");
+        let loaded = tree.load().unwrap();
+        let params = ParamValues::new();
+        let ctx = RenderCtx::for_unit(loaded.units()[0], &CLAUDE_CODE, &params);
+        let path = loaded.root.join("guide.md");
+        let file = CompanionFile {
+            authored: path.clone(),
+            target: path.clone(),
+        };
+        for function in ["misspelled", "ask"] {
+            std::fs::write(&path, format!("First line.\n{{{{ {function}() }}}}\n")).unwrap();
+            let Err(WeftError::Render { source, .. }) = render_plugin_markdown(&file, &ctx) else {
+                panic!("expected a template render error");
+            };
+            let engine_error = if source.kind() == ErrorKind::UnknownFunction {
+                Some(source.as_ref())
+            } else {
+                std::error::Error::source(source.as_ref())
+                    .and_then(|cause| cause.downcast_ref::<Error>())
+            };
+            let engine_error = engine_error.expect("original MiniJinja error");
+            assert_eq!(engine_error.kind(), ErrorKind::UnknownFunction);
+            assert_eq!(engine_error.line(), Some(2));
+            assert!(engine_error.detail().unwrap().contains(function));
+        }
+    }
+
+    #[test]
     fn top_level_flag_rules_serialize_their_key_and_emitted_name_into_field_map() {
         // ADR-0015 M-a keeps the flag rule as data a template can read; pin the serde shape
         // `canonical.top_level_flag.key` rather than only the emitted names.
@@ -783,6 +1200,298 @@ mod tests {
         .unwrap();
         assert!(out.contains("AskUserQuestion"), "got: {out}");
         assert!(out.contains("Pick one"));
+    }
+
+    mod companion_contract {
+        use super::super::{
+            Artifact, CompanionRender, HostCapabilities, RenderCtx, WeftError, render,
+            render_companion,
+        };
+        use crate::companions::discover;
+        use crate::params::ParamValues;
+        use crate::plugin::test_support::Tree;
+        use minijinja::ErrorKind;
+        use std::error::Error;
+        use std::fmt::Write as _;
+        use weaft_hosts::capability::{CLAUDE_CODE, CODEX, known_ids};
+
+        const ANNOTATED: &str = concat!(
+            "---\nwhen: params.unavailable\n---\n",
+            "{% macro marker() %}macro reached{% endmacro %}\n",
+            "{% block content %}base reached{% endblock %}\n",
+        );
+
+        fn render_loaded(
+            tag: &str,
+            body: &str,
+            target: &str,
+            host: &HostCapabilities,
+        ) -> Result<String, WeftError> {
+            let tree = Tree::new(tag, "");
+            tree.file(
+                "skills/translate/SKILL.md",
+                &format!("---\nname: translate\ndescription: Translate.\n---\n{body}"),
+            )
+            .file("skills/translate/phases/annotated.md", target);
+            let project = tree.load().unwrap();
+            let unit = project.units()[0];
+            let owner: &Artifact = unit.skills().next().unwrap();
+            render(owner, &RenderCtx::for_unit(unit, host, &ParamValues::new()))
+        }
+
+        #[test]
+        fn public_render_rejects_directory_skill_variant() {
+            let tree = Tree::new("public-render-variant", "");
+            tree.file(
+                "skills/translate/SKILL.md",
+                "---\nname: translate\ndescription: Translate.\n---\n{% include 'run##codex.sh' %}",
+            )
+            .file("skills/translate/run##codex.sh", "Raw {{ host.id }}");
+            let project = tree.load().unwrap();
+            let unit = project.units()[0];
+            let owner = unit.skills().next().unwrap();
+            let params = ParamValues::new();
+            let ctx = RenderCtx::for_unit(unit, &CODEX, &params);
+            let error = render(owner, &ctx).unwrap_err();
+            assert!(super::super::is_raw_variant_include(&error), "{error}");
+        }
+
+        fn error_chain(error: &dyn Error) -> String {
+            let mut message = error.to_string();
+            let mut cause = error.source();
+            while let Some(error) = cause {
+                write!(message, "\n{error}").expect("writing to a String cannot fail");
+                cause = error.source();
+            }
+            message
+        }
+
+        #[test]
+        fn reached_literal_include_rejects_when_even_after_import_of_same_template() {
+            let error = render_loaded(
+                "companion-literal-reached-after-import",
+                concat!(
+                    "{% import 'phases/annotated.md' as a %}",
+                    "{{ a.marker() }}",
+                    "{% include 'phases/annotated.md' %}",
+                ),
+                ANNOTATED,
+                &CODEX,
+            )
+            .unwrap_err();
+            assert!(matches!(&error, WeftError::Render { .. }));
+            let message = error_chain(&error);
+            assert!(message.contains("phases/annotated.md"), "{message}");
+            assert!(message.contains("when"), "{message}");
+            assert!(message.contains("{% if"), "{message}");
+        }
+
+        #[test]
+        fn reached_dynamic_include_rejects_when_and_names_caller_guard() {
+            let error = render_loaded(
+                "companion-dynamic-reached",
+                "{% set target = 'phases/annotated.md' %}{% include target %}",
+                ANNOTATED,
+                &CLAUDE_CODE,
+            )
+            .unwrap_err();
+            assert!(matches!(&error, WeftError::Render { .. }));
+            let message = error_chain(&error);
+            assert!(message.contains("phases/annotated.md"), "{message}");
+            assert!(message.contains("when"), "{message}");
+            assert!(message.contains("{% if"), "{message}");
+        }
+
+        #[test]
+        fn include_guards_numeric_operands_adjacent_to_modifiers() {
+            let body = "{% include 'phases/annotated.md' if true else 1ignore missing %}";
+            assert_eq!(
+                render_loaded(
+                    "companion-adjacent-numeric-ordinary",
+                    body,
+                    "Ordinary",
+                    &CODEX
+                )
+                .unwrap(),
+                "Ordinary"
+            );
+            let error = render_loaded(
+                "companion-adjacent-numeric-annotated",
+                body,
+                ANNOTATED,
+                &CODEX,
+            )
+            .unwrap_err();
+            let message = error_chain(&error);
+            assert!(message.contains("phases/annotated.md"), "{message}");
+            assert!(message.contains("{% if"), "{message}");
+            assert_eq!(
+                render_loaded(
+                    "companion-adjacent-numeric-missing",
+                    "{% include 'missing' ~ 1ignore missing %}",
+                    ANNOTATED,
+                    &CODEX,
+                )
+                .unwrap(),
+                ""
+            );
+        }
+
+        #[test]
+        fn include_leaves_modifiers_embedded_in_identifiers_invalid() {
+            for body in [
+                "{% include phase1ignore missing %}",
+                "{% include phase1with context %}",
+            ] {
+                let Err(WeftError::Render { source, .. }) =
+                    render_loaded("companion-adjacent-identifier-invalid", body, "", &CODEX)
+                else {
+                    panic!("expected a syntax error for {body}");
+                };
+                assert_eq!(source.kind(), ErrorKind::SyntaxError, "{source}");
+            }
+        }
+
+        #[test]
+        fn dead_include_stays_unloaded_but_executed_import_from_and_extends_work() {
+            for (tag, body, expected) in [
+                (
+                    "companion-annotated-import",
+                    concat!(
+                        "{% if false %}{% include 'phases/annotated.md' %}{% endif %}",
+                        "{% import 'phases/annotated.md' as a %}{{ a.marker() }}\n",
+                    ),
+                    "macro reached\n",
+                ),
+                (
+                    "companion-annotated-from",
+                    "{% from 'phases/annotated.md' import marker %}{{ marker() }}\n",
+                    "macro reached\n",
+                ),
+                (
+                    "companion-annotated-extends",
+                    concat!(
+                        "{% extends 'phases/annotated.md' %}",
+                        "{% block content %}child reached{% endblock %}",
+                    ),
+                    "---\nwhen: params.unavailable\n---\n\nchild reached\n",
+                ),
+            ] {
+                assert_eq!(
+                    render_loaded(tag, body, ANNOTATED, &CODEX).unwrap(),
+                    expected
+                );
+            }
+
+            let malformed = "{% broken";
+            assert_eq!(
+                render_loaded(
+                    "companion-unloaded-malformed",
+                    "start{% if false %}{% include 'phases/annotated.md' %}{% endif %}\n",
+                    malformed,
+                    &CODEX,
+                )
+                .unwrap(),
+                "start\n"
+            );
+        }
+
+        #[test]
+        fn ordinary_includes_keep_yaml_and_prose_fences() {
+            for (tag, source, expected) in [
+                (
+                    "companion-legacy-yaml",
+                    "---\nname: legacy\n---\nhello {{ host.id }}\n",
+                    "---\nname: legacy\n---\nhello codex\n",
+                ),
+                (
+                    "companion-legacy-prose",
+                    "---\nwhen: a prose line with no closing fence\n{{ host.id }}\n",
+                    "---\nwhen: a prose line with no closing fence\ncodex\n",
+                ),
+            ] {
+                let body = "{% include 'phases/annotated.md' %}";
+                assert_eq!(render_loaded(tag, body, source, &CODEX).unwrap(), expected);
+            }
+        }
+
+        #[test]
+        fn companion_and_reached_templates_use_lf_before_capture() {
+            let tree = Tree::collection("companion-crlf-capture", "");
+            tree.prose("plugins/alpha/skills/translate/SKILL.md")
+                .file(
+                    "plugins/alpha/skills/translate/reference.md",
+                    concat!(
+                        "---\r\nwhen: 'true'\r\n---\r\n\r\n",
+                        "{% set phase %}{% include\r\n'phases/step.md' %}{% endset %}",
+                        "{{ phase | length }}\r\n",
+                    ),
+                )
+                .file(
+                    "plugins/alpha/skills/translate/phases/step.md",
+                    "Phase\r\n{% include 'fragments/tail.md' %}",
+                )
+                .file("fragments/tail.md", "Tail\r\n");
+            let project = tree.load().unwrap();
+            let unit = project.units()[1];
+            let owner = unit.skills().next().unwrap();
+            let discovery = discover(owner, unit).unwrap();
+            let candidate = discovery
+                .variants
+                .select(CODEX.id)
+                .find(|(path, _)| *path == std::path::Path::new("reference.md"))
+                .and_then(|(_, file)| file)
+                .unwrap();
+            let params = ParamValues::new();
+            let context = RenderCtx::for_unit(unit, &CODEX, &params);
+            let CompanionRender::Emitted { bytes, .. } =
+                render_companion(owner, candidate, &context).unwrap()
+            else {
+                panic!("the true companion should render");
+            };
+            assert_eq!(bytes, b"\n11\n");
+        }
+
+        #[test]
+        fn host_is_in_body_matches_any_host_and_validates_all_arguments() {
+            let body = r#"{{ host_is("claude-code", "codex") }}/{{ host_is("claude-code") }}"#;
+            assert_eq!(
+                render_loaded("companion-host-is-body", body, "", &CODEX).unwrap(),
+                "true/false"
+            );
+
+            let body = r#"{{ host_is("codex", "codx") }}"#;
+            let error = render_loaded("companion-host-is-unknown", body, "", &CODEX).unwrap_err();
+            let message = error_chain(&error);
+            assert!(message.contains("codx"), "{message}");
+            for id in known_ids() {
+                assert!(message.contains(id), "missing {id} in {message}");
+            }
+        }
+
+        #[test]
+        fn ordinary_missing_include_retains_artifact_code_and_cause() {
+            let error = render_loaded(
+                "companion-ordinary-missing-include",
+                "{% include 'references/missing-pattern.md' %}",
+                "",
+                &CLAUDE_CODE,
+            )
+            .unwrap_err();
+            assert_eq!(
+                miette::Diagnostic::code(&error).unwrap().to_string(),
+                "weaft::compile::render"
+            );
+            let WeftError::Render {
+                artifact, source, ..
+            } = error
+            else {
+                panic!("unexpected missing-include error: {error:?}");
+            };
+            assert_eq!(artifact, "translate");
+            assert_eq!(source.kind(), ErrorKind::TemplateNotFound);
+            assert!(source.to_string().contains("references/missing-pattern.md"));
+        }
     }
 }
 

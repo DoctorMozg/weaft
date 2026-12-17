@@ -11,7 +11,7 @@ use weaft_hosts::rules::{self, Category};
 use weaft_targets::{PluginPackage, Target};
 
 /// True when any diagnostic is a plugin-category error (`WLP*`, ADR-0016 §5 / alignment A4).
-/// Hosts with such errors are withheld in collection builds and previews.
+/// These errors withhold the affected host in builds and previews.
 pub(crate) fn has_plugin_error(diags: &[Diagnostic]) -> bool {
     diags
         .iter()
@@ -169,12 +169,7 @@ mod tests {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugin-collection");
         let project = parse::load_project(&fixture).expect("load install fixture");
         let filter = PluginFilter::All;
-        let input = CompileInput {
-            project: &project,
-            overrides: &[],
-            explicit_target: false,
-            filter: &filter,
-        };
+        let input = CompileInput::new(&project, &[], false, &filter);
         let out = compile_target(&input, &Opencode).expect("compile opencode");
         let (merged, diags) = finish_target(out, &filter);
 

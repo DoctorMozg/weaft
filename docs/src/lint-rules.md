@@ -33,6 +33,7 @@ See [Lint configuration](lint-config.md) for source project settings.
 | [`WLC012`](rules/wlc012.md) | unknown-or-stripped-tool | `weaft-lint` | `WLC` | true | true | false | live |
 | [`WLC013`](rules/wlc013.md) | ungranted-tool-reference | `weaft-lint` | `WLC` | true | true | false | live |
 | [`WLC014`](rules/wlc014.md) | unscoped-bash-grant | `weaft-lint` | `WLC` | true | true | false | live |
+| [`WLC015`](rules/wlc015.md) | companion-skipped | `weaft` | `WLC` | true | true | false | live |
 | [`WLS001`](rules/wls001.md) | required-field | `weaft` | `WLS` | true | false | false | live |
 | [`WLS002`](rules/wls002.md) | invalid-name | `weaft` | `WLS` | true | false | false | live |
 | [`WLS003`](rules/wls003.md) | missing-skill-md | `weaft` | `WLS` | true | false | false | live |
@@ -55,6 +56,9 @@ See [Lint configuration](lint-config.md) for source project settings.
 | [`WLX007`](rules/wlx007.md) | unknown-dispatched-agent | `weaft-lint` | `WLX` | true | true | false | live |
 | [`WLT001`](rules/wlt001.md) | render | `weaft` | `WLT` | true | false | false | live |
 | [`WLT002`](rules/wlt002.md) | unused-parameter | `weaft` | `WLT` | true | true | false | live |
+| [`WLT003`](rules/wlt003.md) | empty-render | `weaft` | `WLT` | true | true | false | live |
+| [`WLT004`](rules/wlt004.md) | dynamic-include | `weaft` | `WLT` | true | true | false | live |
+| [`WLT005`](rules/wlt005.md) | conditional-include | `weaft` | `WLT` | true | true | false | live |
 | [`WLF001`](rules/wlf001.md) | lint-config | `weaft` | `WLF` | true | false | false | live |
 | [`WLF002`](rules/wlf002.md) | invalid-target-id | `weaft` | `WLF` | true | false | false | live |
 | [`WLF003`](rules/wlf003.md) | config-notice | `weaft-lint` | `WLF` | false | false | false | live |
@@ -77,6 +81,10 @@ See [Lint configuration](lint-config.md) for source project settings.
 | [`WLP016`](rules/wlp016.md) | undeclared-plugin-dependency | `weaft-lint` | `WLP` | true | true | false | live |
 | [`WLP017`](rules/wlp017.md) | plugin-symlink | `weaft-lint` | `WLP` | true | true | false | live |
 | [`WLP018`](rules/wlp018.md) | version-drift | `weaft-lint` | `WLP` | true | true | false | live |
+| [`WLP019`](rules/wlp019.md) | malformed-variant-name | `weaft` | `WLP` | true | false | false | live |
+| [`WLP020`](rules/wlp020.md) | missing-variant-fallback | `weaft` | `WLP` | true | true | false | live |
+| [`WLP021`](rules/wlp021.md) | plugin-entry-skipped | `weaft` | `WLP` | true | true | false | live |
+| [`WLP022`](rules/wlp022.md) | plugin-files-skipped | `weaft` | `WLP` | true | true | false | live |
 | [`WLA001`](rules/wla001.md) | portable-unknown-key | `weaft-lint` | `WLA` | true | true | true | live |
 | [`WLA002`](rules/wla002.md) | portable-required | `weaft-lint` | `WLA` | true | true | true | live |
 | [`WLA003`](rules/wla003.md) | portable-name-format | `weaft-lint` | `WLA` | true | true | true | live |

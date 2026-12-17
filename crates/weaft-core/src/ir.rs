@@ -70,6 +70,23 @@ impl<'a> Unit<'a> {
             .filter(|a| a.kind == ArtifactKind::Skill)
     }
 
+    pub(crate) fn directory_skill_root(self, owner: &'a Artifact) -> Option<&'a Path> {
+        let relative = owner.source_path.strip_prefix(self.source_dir()).ok()?;
+        let mut parts = relative.iter();
+        if owner.kind == ArtifactKind::Skill
+            && parts
+                .next()
+                .is_some_and(|part| part == ArtifactKind::Skill.as_str())
+            && parts.next().is_some()
+            && parts.next().is_some_and(|part| part == "SKILL.md")
+            && parts.next().is_none()
+        {
+            owner.source_path.parent()
+        } else {
+            None
+        }
+    }
+
     /// The unit's `Subagent`-kind artifacts, in declaration order.
     pub fn agents(self) -> impl Iterator<Item = &'a Artifact> {
         self.artifacts()

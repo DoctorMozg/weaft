@@ -845,6 +845,8 @@ pub const CLAUDE_CODE: HostCapabilities = HostCapabilities {
     package: Some(PackageSpec::new(
         Some(".claude-plugin/plugin.json"),
         Some(".claude-plugin/marketplace.json"),
+        Some(".claude-plugin/icon.{ext}"),
+        true,
     )),
 };
 
@@ -878,6 +880,8 @@ pub const CURSOR: HostCapabilities = HostCapabilities {
     package: Some(PackageSpec::new(
         Some(".cursor-plugin/plugin.json"),
         Some(".cursor-plugin/marketplace.json"),
+        None,
+        false,
     )),
 };
 
@@ -936,7 +940,7 @@ pub const OPENCODE: HostCapabilities = HostCapabilities {
     skill_layout: SkillLayout::OpencodeSkill,
     frontmatter_dialect: FrontmatterDialect::YamlDashes,
     kinds: opencode_kinds(),
-    package: Some(PackageSpec::new(None, None)),
+    package: Some(PackageSpec::new(None, None, None, false)),
 };
 
 pub const CODEX: HostCapabilities = HostCapabilities {
@@ -973,6 +977,8 @@ pub const CODEX: HostCapabilities = HostCapabilities {
     package: Some(PackageSpec::new(
         Some(".codex-plugin/plugin.json"),
         Some(".agents/plugins/marketplace.json"),
+        None,
+        true,
     )),
 };
 

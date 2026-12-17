@@ -16,6 +16,8 @@ pub mod targets;
 pub mod tokens;
 
 use miette::IntoDiagnostic;
+#[cfg(unix)]
+use miette::WrapErr;
 use std::path::Path;
 use weaft_core::diag::{Diagnostic, Severity};
 use weaft_core::ir::Project;
@@ -99,7 +101,26 @@ pub fn write_file(base: &Path, relative: &Path, contents: &[u8]) -> miette::Resu
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).into_diagnostic()?;
     }
-    std::fs::write(&path, contents).into_diagnostic()?;
+    std::fs::write(&path, contents).into_diagnostic()
+}
+
+pub(super) fn write_member(
+    base: &Path,
+    relative: &Path,
+    contents: &[u8],
+    mode: u32,
+) -> miette::Result<()> {
+    write_file(base, relative, contents)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let path = base.join(relative);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode))
+            .into_diagnostic()
+            .wrap_err_with(|| format!("setting mode {mode:o} on {}", path.display()))?;
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
     Ok(())
 }
 

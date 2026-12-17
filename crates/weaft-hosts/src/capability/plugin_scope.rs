@@ -96,6 +96,10 @@ impl PluginCell {
 pub struct PackageSpec {
     pub manifest_path: Option<&'static str>,
     pub index_path: Option<&'static str>,
+    /// Package-relative path with `{ext}` replaced by the lowercased icon extension.
+    pub icon_path: Option<&'static str>,
+    /// Whether scripts, shared files, references and README ship at the package root.
+    pub plugin_files: bool,
 }
 
 impl PackageSpec {
@@ -103,15 +107,23 @@ impl PackageSpec {
     pub const fn new(
         manifest_path: Option<&'static str>,
         index_path: Option<&'static str>,
+        icon_path: Option<&'static str>,
+        plugin_files: bool,
     ) -> Self {
         Self {
             manifest_path,
             index_path,
+            icon_path,
+            plugin_files,
         }
     }
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the pinned package matrix enumerates the expected fields independently"
+)]
 mod tests {
     use super::*;
     use crate::capability::{self, Disposition};
@@ -119,38 +131,75 @@ mod tests {
 
     #[test]
     fn package_specs_match_adr_0013() {
-        let expected_packages: [(&str, Option<PackageSpec>); 7] = [
+        struct ExpectedPackage {
+            manifest: Option<&'static str>,
+            index: Option<&'static str>,
+            icon: Option<&'static str>,
+            plugin_files: bool,
+        }
+
+        let expected_packages = [
             (
                 "claude-code",
-                Some(PackageSpec::new(
-                    Some(".claude-plugin/plugin.json"),
-                    Some(".claude-plugin/marketplace.json"),
-                )),
+                Some(ExpectedPackage {
+                    manifest: Some(".claude-plugin/plugin.json"),
+                    index: Some(".claude-plugin/marketplace.json"),
+                    icon: Some(".claude-plugin/icon.{ext}"),
+                    plugin_files: true,
+                }),
             ),
             (
                 "cursor",
-                Some(PackageSpec::new(
-                    Some(".cursor-plugin/plugin.json"),
-                    Some(".cursor-plugin/marketplace.json"),
-                )),
+                Some(ExpectedPackage {
+                    manifest: Some(".cursor-plugin/plugin.json"),
+                    index: Some(".cursor-plugin/marketplace.json"),
+                    icon: None,
+                    plugin_files: false,
+                }),
             ),
             ("agents-md", None),
-            ("opencode", Some(PackageSpec::new(None, None))),
+            (
+                "opencode",
+                Some(ExpectedPackage {
+                    manifest: None,
+                    index: None,
+                    icon: None,
+                    plugin_files: false,
+                }),
+            ),
             (
                 "codex",
-                Some(PackageSpec::new(
-                    Some(".codex-plugin/plugin.json"),
-                    Some(".agents/plugins/marketplace.json"),
-                )),
+                Some(ExpectedPackage {
+                    manifest: Some(".codex-plugin/plugin.json"),
+                    index: Some(".agents/plugins/marketplace.json"),
+                    icon: None,
+                    plugin_files: true,
+                }),
             ),
             ("antigravity", None),
             ("pi", None),
         ];
 
         assert_eq!(capability::all().len(), expected_packages.len());
-        for (id, pkg) in expected_packages {
+        for (id, expected) in expected_packages {
             let host = capability::by_id(id).unwrap_or_else(|| panic!("missing host {id}"));
-            assert_eq!(host.package, pkg, "{id} package spec mismatch");
+            assert_eq!(
+                host.package.is_some(),
+                expected.is_some(),
+                "{id} package availability"
+            );
+            if let (Some(package), Some(expected)) = (host.package, expected) {
+                assert_eq!(
+                    package.manifest_path, expected.manifest,
+                    "{id} manifest path"
+                );
+                assert_eq!(package.index_path, expected.index, "{id} index path");
+                assert_eq!(package.icon_path, expected.icon, "{id} icon path");
+                assert_eq!(
+                    package.plugin_files, expected.plugin_files,
+                    "{id} plugin root files"
+                );
+            }
         }
     }
 

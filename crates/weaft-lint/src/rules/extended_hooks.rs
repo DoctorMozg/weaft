@@ -1128,13 +1128,15 @@ impl Runner<'_> {
             (text, execute_mode(&metadata))
         };
         if matches!(mode, RunMode::Direct) && executable == Some(false) {
-            self.warn(
-                &WLH002,
-                format!(
-                    "direct hook script `{}` has no Unix execute bit",
-                    script.relative
-                ),
-                findings,
+            let path = &script.relative;
+            findings.push(
+                self.file
+                    .finding(
+                        &WLH002,
+                        self.subject,
+                        format!("direct hook script `{path}` has no Unix execute bit"),
+                    )
+                    .with_related_path(path),
             );
         }
         let Some(text) = text else { return };
@@ -1301,6 +1303,17 @@ struct Word {
     literal_dollar: bool,
 }
 
+fn starts_posix_expansion(value: &str, variable: &str) -> bool {
+    if let Some(braced) = value.strip_prefix('{') {
+        return braced
+            .strip_prefix(variable)
+            .is_some_and(|tail| tail.starts_with('}'));
+    }
+    value
+        .strip_prefix(variable)
+        .is_some_and(|tail| !tail.starts_with(|ch: char| ch.is_ascii_alphanumeric() || ch == '_'))
+}
+
 fn simple_words(line: &str) -> Option<Vec<Word>> {
     let mut words = Vec::new();
     let mut current = Word::default();
@@ -1335,7 +1348,7 @@ fn simple_words(line: &str) -> Option<Vec<Word>> {
                     "CURSOR_PLUGIN_ROOT",
                 ]
                 .iter()
-                .any(|variable| root_tail(&line[index..], variable, Syntax::Posix).is_some());
+                .any(|variable| starts_posix_expansion(&line[index + 1..], variable));
                 current.text.push('$');
                 started = true;
             },

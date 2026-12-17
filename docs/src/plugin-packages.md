@@ -136,6 +136,80 @@ Older compilers reject `dependencies` as an unknown manifest key. The [Claude
 Code dependency documentation](https://code.claude.com/docs/en/plugins/dependencies)
 describes installation and scope rules.
 
+## Skill companion files
+
+A directory skill can ship files beside its `SKILL.md`. Paths under
+`skills/<name>/` stay relative to the installed skill directory. Flat skills have no
+companions. Hidden paths and files reached through literal template includes stay out of
+the installed set. Claude Code and Codex carry companions in plugin packages.
+
+Standalone `.md` companions render in the parent skill's template context. Put an optional
+`when:` expression in the opening YAML fence to control presence. For example,
+`skills/review/references/host-notes.md` can ship only for Claude Code and Codex when
+`params.extra_notes` is a declared Boolean and is true.
+
+```markdown
+---
+when: host_is("claude-code", "codex") and params.extra_notes
+---
+Use these notes for {{ host.display_name }}.
+```
+
+The expression sees `params` and host-wide capabilities. It must be a YAML string
+that evaluates to a Boolean. `host_is()` checks its arguments against the host registry.
+A false result skips the body entirely. To keep a literal opening YAML fence in the
+output, put an empty fence (two lines containing `---`) before it. Included files use
+conditions around their include call. Raw companions and legacy `assets/` files are
+copied byte for byte and cannot use `when:`.
+
+A path under `scripts/` or a file name ending in `.sh` gets mode `0755`. Other files
+get mode `0644`. The same mode is recorded in host ZIPs and applied to Unix builds.
+Companion path collisions with compiled files or assets block writes for the affected host.
+
+Preview shows omissions in path order. With `--sourcemap`, a host's v1 source map lists
+selected companions with their authored path and emitted-byte digest. Its optional
+`omitted` array records the output path, authored path, and false expression for each
+omission. An in-place rebuild leaves files from earlier builds on disk. Use a fresh
+output directory or ZIP to inspect the current set of files.
+
+## Plugin-root files
+
+Claude Code and Codex preserve paths under a package's `scripts/`, `shared/` and
+`references/` directories and copy its exact `README.md`. The host must emit a
+package artifact before any of these files can ship. Other visible root entries
+outside the recognized package inputs draw [WLP021](rules/wlp021.md). The
+`partials/` folder remains available to templates.
+
+Standalone `.md` files in `shared/` and `references/` render with `project`,
+`host`, `params` and `plugin`. The loader resolves includes from the plugin root
+and also supports project `fragments/`. These templates have no skill or kind
+context and can import the ask macro explicitly. A file remains eligible to ship
+when another template includes it. The optional YAML string `when:` controls
+standalone placement under the same rules as skill companions. Scripts, icons,
+the README and non-Markdown files are copied byte for byte.
+
+Use one `icon.<ext>` with PNG, SVG, JPG, JPEG or WebP. Discovery checks the icon name
+case-insensitively and rejects unsupported or multiple icons even in filtered
+commands. Claude Code copies it to `.claude-plugin/icon.<ext>` with a lowercase
+extension. See the [capability matrix](./capability-matrix.md#plugin-scope-disposition)
+for the release gate and other hosts. [WLP022](rules/wlp022.md) lists selected files
+that have no placement on a host where the plugin emits a package.
+
+## Per-host raw file variants
+
+For a raw skill companion or package-root file under `scripts/`, `shared/` or
+`references/`, place `##<host-id>` before the final extension or after an
+extensionless name. For example, `scripts/run##codex.sh` takes the place of
+`scripts/run.sh` on Codex. Other hosts use the plain file when present.
+Without a matching variant or plain file, hosts that could ship it report
+[WLP020](rules/wlp020.md). Markdown destinations and include-only families cannot
+use variants. [WLP019](rules/wlp019.md) describes the naming errors.
+
+Directory builds and host ZIPs use the selected bytes at the logical path. A file
+with a `scripts/` component relative to its skill or plugin, or a name ending in
+`.sh`, gets mode `0755`. Other files get mode `0644`. Source ZIPs preserve authored
+variant names and use the canonical destination to determine each member's mode.
+
 ## Warnings and errors
 
 Plugin diagnostics use `WLP` rule IDs (see [Lint rules](./lint-rules.md)):

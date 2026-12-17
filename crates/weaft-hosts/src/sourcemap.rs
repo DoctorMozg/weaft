@@ -13,6 +13,16 @@ pub const VERSION: u32 = 1;
 pub struct SourceMap {
     pub version: u32,
     pub files: Vec<SourceMapFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub omitted: Vec<SourceMapOmitted>,
+}
+
+/// A file deliberately excluded from this host by its authored condition.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceMapOmitted {
+    pub path: String,
+    pub source_path: String,
+    pub when: String,
 }
 
 /// An emitted file and its contributing artifacts in section order.

@@ -1760,3 +1760,82 @@ fn targets_prints_plugin_scope_column() {
         "expected opencode subagent cell to be `inline`:\n{stdout}"
     );
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "checks the same warning across CLI surfaces and lint settings"
+)]
+fn readme_and_icon_placement_advisories_are_grouped_and_can_be_muted_only_in_lint() {
+    let fixture = Fixture::new("package-root-advisories", &["cursor", "opencode", "codex"])
+        .skill("alpha", "s", "Review changes.\n")
+        .file("plugins/alpha/README.md", "# Raw {{ never_rendered }}\n")
+        .file("plugins/alpha/icon.jpg", "test image")
+        .file("plugins/alpha/docs/x.md", "Private notes.\n");
+
+    let check = |log: &str, host: &str| {
+        let lines: Vec<_> = log
+            .lines()
+            .filter(|line| {
+                line.contains("plugin-files-skipped")
+                    && line.contains(host)
+                    && line.contains("alpha")
+            })
+            .collect();
+        assert_eq!(lines.len(), 1, "{host}: {log}");
+        let line = lines[0];
+        assert!(
+            line.starts_with("warning[") && line.contains("icon.jpg"),
+            "{line}"
+        );
+        if host == "codex" {
+            assert!(!line.contains("README.md"), "{line}");
+        } else {
+            assert!(
+                line.find("README.md").unwrap() < line.find("icon.jpg").unwrap(),
+                "{line}"
+            );
+        }
+    };
+    let first = fixture.cmd("lint").arg("--strict").assert().success();
+    let log = String::from_utf8_lossy(&first.get_output().stderr);
+    for host in ["cursor", "opencode", "codex"] {
+        check(&log, host);
+    }
+    let rule = log
+        .lines()
+        .find_map(|line| {
+            if line.contains("plugin-files-skipped") {
+                line.strip_prefix("warning[")?.split_whitespace().next()
+            } else {
+                None
+            }
+        })
+        .expect("registered plugin-files-skipped rule");
+    let fixture = fixture.manifest_extra(&format!("lint:\n  rules:\n    {rule}: off\n"));
+    let muted = fixture.cmd("lint").arg("--strict").assert().success();
+    let muted = String::from_utf8_lossy(&muted.get_output().stderr);
+    assert!(
+        !muted.contains("plugin-files-skipped") && muted.contains("plugin-entry-skipped"),
+        "{muted}"
+    );
+
+    for host in ["cursor", "opencode", "codex"] {
+        for (sub, flags) in [
+            ("build", &[][..]),
+            ("build", &["--zip"][..]),
+            ("preview", &[][..]),
+        ] {
+            let run = fixture
+                .cmd(sub)
+                .args(["--target", host])
+                .args(flags)
+                .assert()
+                .success();
+            check(&String::from_utf8_lossy(&run.get_output().stderr), host);
+        }
+        let root = fixture.out().join(host).join("plugins/alpha");
+        assert_eq!(root.join("README.md").exists(), host == "codex", "{host}");
+        assert!(!root.join("icon.jpg").exists(), "{host}");
+    }
+}

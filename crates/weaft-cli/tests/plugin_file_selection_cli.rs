@@ -141,14 +141,25 @@ fn single_host_commands_validate_skills_without_placement_on_that_host() {
 #[cfg(unix)]
 fn non_utf8_marked_plugin_basename_is_malformed() {
     use std::ffi::OsStr;
+    use std::fs;
     use std::os::unix::ffi::OsStrExt;
 
     let project = Collection::new();
     let basename = OsStr::from_bytes(b"run\xff##codex.sh");
-    write(
-        &project.0.0.join("plugins/review/scripts").join(basename),
-        "Codex-only script bytes.",
+    let scripts = project.0.0.join("plugins/review/scripts");
+    let authored = scripts.join(basename);
+    assert_eq!(
+        weaft_core::companions::variant_path(&authored),
+        Err("variant file name is not UTF-8".into())
     );
+    fs::create_dir_all(scripts).unwrap();
+    if let Err(error) = fs::write(&authored, "Codex-only script bytes.") {
+        // APFS can reject these bytes before they reach the directory walk.
+        if cfg!(target_os = "macos") && error.raw_os_error() == Some(92) {
+            return;
+        }
+        panic!("could not create variant fixture {authored:?}: {error}");
+    }
     let output = project.cmd("build", "claude-code").output().unwrap();
     let log = stderr(&output);
     assert!(

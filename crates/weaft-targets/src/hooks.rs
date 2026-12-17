@@ -1086,7 +1086,7 @@ mod tests {
             let src = one(
                 "MadeUpEvent",
                 r#""matcher": "Anything.*", "#,
-                r#"{"type": "command", "command": "a.sh", "colour": "red"}"#,
+                r#"{"type": "command", "command": "a.sh", "accent": "red"}"#,
             );
             let t = ok("claude-code", Some("p"), &src);
             assert_eq!(json(&t), pretty(&src));

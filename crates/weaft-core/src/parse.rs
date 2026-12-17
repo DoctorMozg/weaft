@@ -2490,7 +2490,7 @@ mod hook_loader_tests {
         let tree = Tree::new("hooks-unknown-advisory", "");
         tree.file(
             "hooks/hooks.json",
-            r#"{"hooks": {"MadeUpEvent": [{"hooks": [{"type": "command", "command": "a.sh", "colour": "red"}]}]}}"#,
+            r#"{"hooks": {"MadeUpEvent": [{"hooks": [{"type": "command", "command": "a.sh", "accent": "red"}]}]}}"#,
         );
         let project = tree.load().unwrap();
         assert_eq!(hooks(&project.artifacts).len(), 1);
@@ -2502,7 +2502,7 @@ mod hook_loader_tests {
         assert_eq!(advisories.len(), 2, "{:?}", project.warnings);
         assert!(advisories.iter().all(|w| !w.is_error()));
         assert!(advisories.iter().any(|w| w.message.contains("MadeUpEvent")));
-        assert!(advisories.iter().any(|w| w.message.contains("colour")));
+        assert!(advisories.iter().any(|w| w.message.contains("accent")));
     }
 
     #[cfg(unix)]

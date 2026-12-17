@@ -493,6 +493,12 @@ fn parse_artifact(
     // frontmatter as an `AgentMeta` here so a mistyped value (`tools: Read`, `readonly: maybe`)
     // surfaces as a span-bearing frontmatter error at parse time instead of a compile-time panic.
     if kind == ArtifactKind::Subagent {
+        parse_yaml::<RawModel>(fm_src).map_err(|e| WeftError::Frontmatter {
+            path: path.to_path_buf(),
+            label: yaml_label(&e),
+            span: frontmatter_span(&e, src, fm_src),
+            src: src.to_string(),
+        })?;
         parse_yaml::<AgentMeta>(fm_src).map_err(|e| WeftError::Frontmatter {
             path: path.to_path_buf(),
             label: yaml_label(&e),
@@ -506,6 +512,51 @@ fn parse_artifact(
         body,
         source_path: path.to_path_buf(),
     })
+}
+
+/// A subagent's raw `model`, checked before typed reconstruction (ADR-0030 determination 1): a
+/// YAML string or null. Bare Booleans, numbers, sequences and mappings are rejected at the value.
+#[derive(Deserialize)]
+struct RawModel {
+    #[serde(default)]
+    #[expect(dead_code, reason = "deserialized only to validate the raw node")]
+    model: Option<ModelText>,
+}
+
+struct ModelText;
+
+impl<'de> Deserialize<'de> for ModelText {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(ModelTextVisitor)
+    }
+}
+
+struct ModelTextVisitor;
+
+impl Visitor<'_> for ModelTextVisitor {
+    type Value = ModelText;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(
+            "a `model` string or null (quote a model id YAML reads as a Boolean or number)",
+        )
+    }
+
+    fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<ModelText, E> {
+        Ok(ModelText)
+    }
+
+    fn visit_unit<E: serde::de::Error>(self) -> Result<ModelText, E> {
+        Ok(ModelText)
+    }
+}
+
+/// A `yaml_serde` error span inside `fm_src`, shifted to its position in the whole file `src`.
+fn frontmatter_span(err: &yaml_serde::Error, src: &str, fm_src: &str) -> miette::SourceSpan {
+    // `fm_src` is always a subslice of `src` (see `leading_frontmatter`).
+    let base = fm_src.as_ptr() as usize - src.as_ptr() as usize;
+    let span = yaml_span(err, fm_src);
+    (base + span.offset(), span.len()).into()
 }
 
 /// Resolve a `--manifest-path` that may be the file itself or its directory.

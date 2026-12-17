@@ -303,10 +303,13 @@ impl Diagnostic {
         self
     }
 
-    /// Preserve source attribution for both display and artifact allowances.
+    /// Preserve source attribution for both display and artifact allowances. Mapped-value
+    /// findings (WLC017) also name their source file beside the artifact.
     #[must_use]
     pub fn with_source_location(mut self, location: impl Into<String>) -> Self {
-        debug_assert!(self.rule.owner() == Owner::WeaftLint);
+        debug_assert!(
+            self.rule.owner() == Owner::WeaftLint || self.rule == &weaft_hosts::rules::WLC017
+        );
         self.location = Some(location.into());
         self
     }

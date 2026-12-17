@@ -1,0 +1,369 @@
+//! Effective `targets.<host>` override views with `when.<param>` branches (ADR-0031).
+//!
+//! The effective block is the direct `targets.<host>` mapping without its `when` key, with every
+//! branch whose declared Boolean resolves to `true` merged over it key by key. A selected key
+//! replaces the whole direct value. Grammar and value shapes are checked in every branch,
+//! active or not, and each authored leaf keeps its exact dotted path for diagnostics.
+
+use crate::diag::Diagnostic;
+use crate::ir::{Artifact, Parameter};
+use crate::params::{ParamValue, ParamValues};
+use std::collections::BTreeMap;
+use weaft_hosts::capability::{self, FieldSource};
+use weaft_hosts::kind::ArtifactKind;
+use weaft_hosts::model_aliases;
+use weaft_hosts::rules::WLC016;
+use yaml_serde::{Mapping, Value};
+
+/// The reserved key that holds conditional branches inside a host block.
+const WHEN: &str = "when";
+
+/// One authored value under `targets.<host>` or `targets.<host>.when.<param>`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AuthoredLeaf {
+    /// The exact authored dotted path, such as `targets.codex.when.fast.model`.
+    pub path: String,
+    pub host: String,
+    /// The selecting parameter; `None` for a direct leaf.
+    pub param: Option<String>,
+    pub key: String,
+    pub value: Value,
+    /// Whether the leaf takes part in the effective block for this selection.
+    pub active: bool,
+}
+
+/// The validated, selected override block of one artifact for one host.
+#[derive(Debug, Clone, Default)]
+pub struct OverrideView {
+    effective: Option<Mapping>,
+    leaves: Vec<AuthoredLeaf>,
+}
+
+impl OverrideView {
+    /// The view of an artifact that authored no block for the host.
+    #[must_use]
+    pub fn empty() -> Self {
+        Self::default()
+    }
+
+    /// The effective block; `None` when the artifact authored no block for the host.
+    pub fn effective(&self) -> Option<&Mapping> {
+        self.effective.as_ref()
+    }
+
+    /// The effective value of `key`. An authored null is `Some(Value::Null)`.
+    pub fn get(&self, key: &str) -> Option<&Value> {
+        self.effective.as_ref()?.get(key)
+    }
+
+    /// Every direct and conditional leaf, active and inactive, in authored order.
+    pub fn leaves(&self) -> &[AuthoredLeaf] {
+        &self.leaves
+    }
+
+    /// The leaf that supplied the effective value of `key`.
+    pub fn leaf(&self, key: &str) -> Option<&AuthoredLeaf> {
+        let mut matching = self.leaves.iter().filter(|leaf| leaf.key == key);
+        let selected = matching
+            .clone()
+            .find(|leaf| leaf.active && leaf.param.is_some());
+        selected.or_else(|| matching.find(|leaf| leaf.param.is_none()))
+    }
+}
+
+/// Validate `artifact`'s `targets.<host_id>` block against the owning unit's `declared`
+/// parameters and select it with the resolved `params`.
+///
+/// Errors are WLC016 findings naming the full authored path, the artifact and the host; the
+/// caller adds the plugin.
+pub fn select(
+    artifact: &Artifact,
+    host_id: &str,
+    declared: &BTreeMap<String, Parameter>,
+    params: &ParamValues,
+) -> Result<OverrideView, Vec<Diagnostic>> {
+    let Some(Value::Mapping(block)) = artifact.frontmatter.targets.override_for(host_id) else {
+        return Ok(OverrideView::empty());
+    };
+    let mut selection = Selection {
+        artifact,
+        host: host_id,
+        leaves: Vec::new(),
+        errors: Vec::new(),
+    };
+    let mut effective = Mapping::new();
+    for (key, value) in block {
+        match key.as_str() {
+            Some(WHEN) => selection.branches(value, declared, params),
+            Some(key) => {
+                effective.insert(Value::String(key.to_owned()), value.clone());
+                selection.push(key, None, value, true);
+            },
+            None => {},
+        }
+    }
+    selection.check_shapes();
+    selection.check_writers();
+    if !selection.errors.is_empty() {
+        return Err(selection.errors);
+    }
+    for leaf in selection.leaves.iter().filter(|leaf| leaf.active) {
+        effective.insert(Value::String(leaf.key.clone()), leaf.value.clone());
+    }
+    Ok(OverrideView {
+        effective: Some(effective),
+        leaves: selection.leaves,
+    })
+}
+
+/// The `when.<param>` names of `artifact` that are valid selectors for the `declared` parameters,
+/// whether or not they are active (ADR-0031 §7).
+pub fn valid_selectors<'a>(
+    artifact: &'a Artifact,
+    declared: &BTreeMap<String, Parameter>,
+) -> Vec<&'a str> {
+    let branches = artifact
+        .frontmatter
+        .targets
+        .overrides
+        .values()
+        .filter_map(|block| block.as_mapping()?.get(WHEN)?.as_mapping());
+    branches
+        .flatten()
+        .filter_map(|(name, branch)| {
+            let name = name.as_str()?;
+            let fields = branch.as_mapping()?;
+            let well_formed = fields
+                .keys()
+                .all(|key| key.as_str().is_some_and(|key| key != WHEN));
+            (well_formed && matches!(declared.get(name), Some(Parameter::Bool { .. })))
+                .then_some(name)
+        })
+        .collect()
+}
+
+struct Selection<'a> {
+    artifact: &'a Artifact,
+    host: &'a str,
+    leaves: Vec<AuthoredLeaf>,
+    errors: Vec<Diagnostic>,
+}
+
+impl Selection<'_> {
+    fn branches(
+        &mut self,
+        when: &Value,
+        declared: &BTreeMap<String, Parameter>,
+        params: &ParamValues,
+    ) {
+        let path = format!("targets.{}.{WHEN}", self.host);
+        let Value::Mapping(branches) = when else {
+            self.error(format!(
+                "`{path}` must map Boolean parameter names to field mappings"
+            ));
+            return;
+        };
+        for (name, branch) in branches {
+            let Some(name) = name.as_str() else {
+                self.error(format!(
+                    "`{path}` has a parameter name that is not a string"
+                ));
+                continue;
+            };
+            let branch_path = format!("{path}.{name}");
+            let Value::Mapping(fields) = branch else {
+                self.error(format!("`{branch_path}` must be a mapping of fields"));
+                continue;
+            };
+            let declared_bool = match declared.get(name) {
+                Some(Parameter::Bool { .. }) => true,
+                Some(_) => {
+                    self.error(format!(
+                        "`{branch_path}`: parameter `{name}` is not a Boolean"
+                    ));
+                    false
+                },
+                None => {
+                    self.error(format!(
+                        "`{branch_path}`: `{name}` is not a declared Boolean parameter"
+                    ));
+                    false
+                },
+            };
+            let active = declared_bool && params.get(name) == Some(&ParamValue::Bool(true));
+            for (key, value) in fields {
+                match key.as_str() {
+                    Some(WHEN) => self.error(format!(
+                        "`{branch_path}.{WHEN}` nests a condition; `when` branches cannot nest"
+                    )),
+                    Some(key) => self.push(key, Some(name), value, active),
+                    None => self.error(format!(
+                        "`{branch_path}` has a field name that is not a string"
+                    )),
+                }
+            }
+        }
+    }
+
+    fn push(&mut self, key: &str, param: Option<&str>, value: &Value, active: bool) {
+        let path = match param {
+            Some(param) => format!("targets.{}.{WHEN}.{param}.{key}", self.host),
+            None => format!("targets.{}.{key}", self.host),
+        };
+        self.leaves.push(AuthoredLeaf {
+            path,
+            host: self.host.to_owned(),
+            param: param.map(str::to_owned),
+            key: key.to_owned(),
+            value: value.clone(),
+            active,
+        });
+    }
+
+    /// Check every leaf, active or not, against the row that receives it on this host.
+    fn check_shapes(&mut self) {
+        let kind = self.artifact.kind;
+        let mut errors = Vec::new();
+        for leaf in &self.leaves {
+            let Some(shape) = Shape::for_row(self.host, kind, &leaf.key, leaf.param.is_some())
+            else {
+                continue;
+            };
+            if let Some(problem) = shape.problem(&leaf.value) {
+                errors.push(format!("`{}` {problem}", leaf.path));
+            }
+        }
+        for message in errors {
+            self.error(message);
+        }
+    }
+
+    /// Two active branches may not set the same key.
+    fn check_writers(&mut self) {
+        let mut writers: BTreeMap<&str, Vec<&AuthoredLeaf>> = BTreeMap::new();
+        for leaf in self
+            .leaves
+            .iter()
+            .filter(|leaf| leaf.active && leaf.param.is_some())
+        {
+            writers.entry(&leaf.key).or_default().push(leaf);
+        }
+        let messages: Vec<String> = writers
+            .into_iter()
+            .filter(|(_, leaves)| leaves.len() > 1)
+            .map(|(key, leaves)| {
+                let paths: Vec<String> = leaves
+                    .iter()
+                    .map(|leaf| format!("`{}`", leaf.path))
+                    .collect();
+                let params: Vec<String> = leaves
+                    .iter()
+                    .filter_map(|leaf| leaf.param.as_deref())
+                    .map(|param| format!("`{param}`"))
+                    .collect();
+                format!(
+                    "{} set `{key}` because {} are true; only one active branch may set a key",
+                    paths.join(" and "),
+                    params.join(" and ")
+                )
+            })
+            .collect();
+        for message in messages {
+            self.error(message);
+        }
+    }
+
+    fn error(&mut self, message: String) {
+        self.errors.push(
+            Diagnostic::error(&WLC016, message)
+                .with_artifact(self.artifact.kind, &self.artifact.frontmatter.name)
+                .with_host(self.host),
+        );
+    }
+}
+
+/// The value shape a receiving field-map row accepts from an authored override (ADR-0031 §3).
+#[derive(Clone, Copy)]
+enum Shape {
+    /// A description with at least one non-whitespace character.
+    Text,
+    /// A Claude subagent tool list.
+    ToolList,
+    StringOrList,
+    NonEmptyString,
+    Boolean,
+    /// A value a mapped-value table checks next.
+    String,
+    /// A conditional position whose host wire shape is not yet verified.
+    Deferred,
+}
+
+impl Shape {
+    fn for_row(host: &str, kind: ArtifactKind, key: &str, conditional: bool) -> Option<Self> {
+        if capability::reads_override_first(host, kind, key) {
+            return match key {
+                "description" => Some(Self::Text),
+                "tools" => Some(Self::ToolList),
+                _ => Some(Self::String),
+            };
+        }
+        let cell = capability::by_id(host)?.kinds.get(kind);
+        let override_row =
+            cell.field_map.0.iter().any(
+                |rule| matches!(rule.canonical, FieldSource::TargetOverride(read) if read == key),
+            );
+        if !override_row {
+            return None;
+        }
+        if model_aliases::has_policy(host, kind, key) {
+            return Some(Self::String);
+        }
+        // Direct skill and Cursor values keep their existing, unchecked behavior.
+        if !conditional {
+            return None;
+        }
+        match key {
+            "globs" => Some(Self::Deferred),
+            "allowed_tools" => Some(Self::StringOrList),
+            "model" => Some(Self::NonEmptyString),
+            "always_apply" => Some(Self::Boolean),
+            _ => None,
+        }
+    }
+
+    /// Why `value` does not fit, or `None` when it does.
+    fn problem(self, value: &Value) -> Option<&'static str> {
+        let fits = match self {
+            Self::Text => value.as_str().is_some_and(|text| !text.trim().is_empty()),
+            Self::ToolList => value.as_sequence().is_some_and(|tools| {
+                !tools.is_empty()
+                    && tools
+                        .iter()
+                        .all(|tool| tool.as_str().is_some_and(|tool| !tool.is_empty()))
+            }),
+            Self::StringOrList => {
+                value.is_string()
+                    || value
+                        .as_sequence()
+                        .is_some_and(|items| items.iter().all(Value::is_string))
+            },
+            Self::NonEmptyString => value.as_str().is_some_and(|text| !text.is_empty()),
+            Self::Boolean => value.is_bool(),
+            Self::String => value.is_string(),
+            Self::Deferred => false,
+        };
+        (!fits).then_some(match self {
+            Self::Text => "must be a string with at least one non-whitespace character",
+            Self::ToolList => {
+                "must be a nonempty list of tool names; an explicit empty list is not supported yet"
+            },
+            Self::StringOrList => "must be a string or a list of strings",
+            Self::NonEmptyString => "must be a nonempty string",
+            Self::Boolean => "must be a Boolean",
+            Self::String => "must be a string",
+            Self::Deferred => {
+                "is not supported yet; set the direct `targets.cursor.globs` value instead"
+            },
+        })
+    }
+}

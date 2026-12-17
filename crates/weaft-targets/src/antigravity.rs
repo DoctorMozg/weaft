@@ -2,6 +2,7 @@
 
 use weaft_core::diag::WeftError;
 use weaft_core::ir::Artifact;
+use weaft_core::overrides::OverrideView;
 use weaft_core::pipeline::map::FieldTransformSet;
 use weaft_hosts::capability::{self, HostCapabilities};
 use weaft_hosts::kind::ArtifactKind;
@@ -20,11 +21,12 @@ impl Target for Antigravity {
         &capability::ANTIGRAVITY
     }
 
-    fn validate_artifact(&self, artifact: &Artifact) -> Result<(), WeftError> {
+    fn validate_artifact(&self, artifact: &Artifact, view: &OverrideView) -> Result<(), WeftError> {
         if artifact.kind != ArtifactKind::Subagent {
             return Ok(());
         }
-        reject_agent_overrides(self.id(), artifact)?;
+        // ADR-0029/0030: validated description and model metadata are not restrictions.
+        reject_agent_overrides(self.id(), artifact, view, &["description", "model"])?;
         let fields = &artifact.frontmatter.fields;
         if fields.contains_key("tools") || fields.get("readonly") == Some(&Value::Bool(true)) {
             return Err(WeftError::SubagentRestriction {

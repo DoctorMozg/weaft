@@ -9,6 +9,7 @@ use std::fs;
 use std::path::PathBuf;
 use weaft_core::compile::{self, RenderCtx};
 use weaft_core::ir::Artifact;
+use weaft_core::overrides::select;
 use weaft_core::params::{self, ParamValues};
 use weaft_core::parse;
 use weaft_core::pipeline::map::map_fields;
@@ -61,7 +62,14 @@ fn compile_project_artifact(
     let artifact = find_artifact(project, kind, name);
     let resolved = resolve(artifact, host, Scope::Project);
     let body = render_project_artifact(project, artifact, host);
-    let mapped = map_fields(&resolved, artifact, target.field_transforms());
+    let view = select(
+        artifact,
+        host.id,
+        &project.info.parameters,
+        &defaults(project),
+    )
+    .unwrap();
+    let mapped = map_fields(&resolved, artifact, &view, target.field_transforms());
     let framed = target.frame_artifact(&resolved, mapped, &body);
     let file = target.emit_artifact(&resolved, &artifact.frontmatter.name, framed);
     String::from_utf8(file.contents).unwrap()

@@ -6,6 +6,7 @@ use crate::compile::companion_header;
 use crate::diag::Diagnostic;
 use crate::ir::{Project, Unit};
 use crate::lint::{artifact_hosts, unit_hosts};
+use crate::overrides;
 use crate::pipeline::resolve::{Placement, Scope, resolve};
 use crate::plugin::files::renders_markdown;
 use std::collections::BTreeSet;
@@ -34,9 +35,19 @@ pub fn check(project: &Project, sources: &SourceDiscovery) -> Vec<Diagnostic> {
         .flat_map(|unit| unit.info().parameters.keys())
         .map(String::as_str)
         .collect();
+    // A valid `when.<param>` selector references its Boolean even while inactive (ADR-0031 §7).
+    let selectors: BTreeSet<&str> = units
+        .iter()
+        .flat_map(|unit| {
+            let declared = &unit.info().parameters;
+            unit.artifacts()
+                .iter()
+                .flat_map(move |artifact| overrides::valid_selectors(artifact, declared))
+        })
+        .collect();
 
     for name in declared {
-        if !references_param(&all_bodies, name) {
+        if !references_param(&all_bodies, name) && !selectors.contains(name) {
             out.push(
                 Diagnostic::warning(
                     &rules::WLT002,
@@ -143,6 +154,106 @@ fn references_param(src: &str, name: &str) -> bool {
             .next()
             .is_none_or(|c| !c.is_alphanumeric() && c != '_')
     })
+}
+
+#[cfg(test)]
+mod conditional_reference_tests {
+    use super::check;
+    use crate::companions::SourceDiscovery;
+    use crate::plugin::test_support::Tree;
+    use weaft_hosts::rules::WLT002;
+
+    const PLUGIN: &str = "description: Demo.\nversion: 0.1.0\nauthor: {name: Fixture}\n";
+
+    fn unused(tree: &Tree) -> Vec<String> {
+        let project = tree.load().expect("fixture loads");
+        check(&project, &SourceDiscovery::new(&project))
+            .into_iter()
+            .filter(|d| d.rule() == &WLT002)
+            .map(|d| d.message)
+            .collect()
+    }
+
+    fn agent(tree: &Tree, plugin: &str, name: &str, targets: &str) {
+        tree.file(
+            &format!("plugins/{plugin}/agents/{name}.md"),
+            &format!(
+                "---\nname: {name}\ndescription: About {name}.\n{targets}---\nNo parameters here.\n"
+            ),
+        );
+    }
+
+    #[test]
+    fn a_false_default_selector_counts_and_a_shared_unused_neighbor_is_reported_once() {
+        let tree = Tree::collection("conditional-reference", "targets: {supported: [codex]}\n");
+        tree.file(
+            "plugins/alpha/plugin.yaml",
+            &format!(
+                "{PLUGIN}parameters:\n  fast: {{type: bool, default: false}}\n  idle: {{type: bool}}\n"
+            ),
+        );
+        tree.file(
+            "plugins/beta/plugin.yaml",
+            &format!("{PLUGIN}parameters:\n  idle: {{type: bool, default: true}}\n"),
+        );
+        agent(
+            &tree,
+            "alpha",
+            "reviewer",
+            "targets:\n  codex:\n    when:\n      fast: {model: gpt-6.2-sol}\n",
+        );
+        agent(&tree, "beta", "helper", "");
+
+        assert_eq!(
+            unused(&tree),
+            ["parameter `idle` is declared but never referenced"]
+        );
+    }
+
+    #[test]
+    fn invalid_selector_lookalikes_are_not_references() {
+        let tree = Tree::collection("conditional-lookalike", "targets: {supported: [codex]}\n");
+        tree.file(
+            "plugins/alpha/plugin.yaml",
+            &format!(
+                "{PLUGIN}parameters:\n  fast: {{type: bool, default: true}}\n  tone: {{type: string, default: calm}}\n  scalar_branch: {{type: bool, default: true}}\n  listed: {{type: bool, default: true}}\n"
+            ),
+        );
+        tree.file(
+            "plugins/beta/plugin.yaml",
+            &format!("{PLUGIN}parameters:\n  beta_only: {{type: bool, default: true}}\n"),
+        );
+        agent(
+            &tree,
+            "alpha",
+            "reviewer",
+            "targets:\n  codex:\n    fast: true\n    when:\n      tone: {model: gpt-6.2-sol}\n      beta_only: {model: gpt-6.1-terra}\n",
+        );
+        agent(
+            &tree,
+            "alpha",
+            "scalar",
+            "targets:\n  codex:\n    when:\n      scalar_branch: gpt-6.2-sol\n",
+        );
+        agent(
+            &tree,
+            "alpha",
+            "listed",
+            "targets:\n  codex:\n    when: [listed]\n",
+        );
+        agent(&tree, "beta", "helper", "");
+
+        assert_eq!(
+            unused(&tree),
+            [
+                "parameter `beta_only` is declared but never referenced",
+                "parameter `fast` is declared but never referenced",
+                "parameter `listed` is declared but never referenced",
+                "parameter `scalar_branch` is declared but never referenced",
+                "parameter `tone` is declared but never referenced",
+            ]
+        );
+    }
 }
 
 #[cfg(test)]

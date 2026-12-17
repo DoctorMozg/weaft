@@ -15,6 +15,9 @@ pub mod unused;
 use crate::companions::SourceDiscovery;
 use crate::diag::{Diagnostic, Severity};
 use crate::ir::{Project, ProjectInfo, Targets, Unit};
+use crate::pipeline::map::mapped_value_findings;
+use crate::pipeline::resolve::{Placement, Scope, resolve};
+use crate::{overrides, params};
 use std::collections::BTreeSet;
 use weaft_hosts::capability::{self, FieldRule, FieldSource, HostCapabilities};
 use weaft_hosts::kind::ArtifactKind;
@@ -51,6 +54,8 @@ pub fn collect(
     out.extend(represented::check(project));
     out.extend(unknown_field::check(project));
     out.extend(unused::check(project, sources));
+    // Selected overrides and mapped values never render, so a broken body cannot hide them.
+    out.extend(effective_overrides(project, include));
     out.extend(budget::check(project, include, sources));
     if strict {
         for diagnostic in &mut out {
@@ -60,6 +65,48 @@ pub fn collect(
         }
     }
     out.retain(|d| include(d.plugin.as_deref()));
+    out
+}
+
+/// Select each included artifact's override block for every host that compiles it, with the
+/// unit's declared defaults: WLC016 for invalid blocks, else WLC017 for rejected mapped values.
+fn effective_overrides(
+    project: &Project,
+    include: &dyn Fn(Option<&str>) -> bool,
+) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    for unit in project.units() {
+        let plugin = unit.plugin_name();
+        if !include(plugin) {
+            continue;
+        }
+        let declared = &unit.info().parameters;
+        // An invalid declaration is reported as a parameter error, not through selection.
+        let Ok(params) = params::resolve(declared, &[]) else {
+            continue;
+        };
+        let scope = Scope::for_unit(unit);
+        for artifact in unit.artifacts() {
+            for host in artifact_hosts(unit, &artifact.frontmatter.targets) {
+                let resolved = resolve(artifact, host, scope);
+                if !matches!(
+                    resolved.placement,
+                    Placement::Project | Placement::Package | Placement::Inline
+                ) {
+                    continue;
+                }
+                match overrides::select(artifact, host.id, declared, &params) {
+                    Ok(view) => out.extend(mapped_value_findings(
+                        &resolved,
+                        artifact,
+                        &view,
+                        &project.root,
+                    )),
+                    Err(errors) => out.extend(errors.into_iter().map(|d| d.with_plugin(plugin))),
+                }
+            }
+        }
+    }
     out
 }
 
@@ -298,6 +345,58 @@ mod layout_registration_tests {
         );
 
         drop(fs::remove_dir_all(&root));
+    }
+}
+
+/// Core lint looks up selected native model values with declared defaults, without rendering.
+#[cfg(test)]
+mod effective_lookup_tests {
+    use super::collect;
+    use crate::companions::SourceDiscovery;
+    use crate::diag::Severity;
+    use crate::plugin::test_support::Tree;
+    use weaft_hosts::kind::ArtifactKind;
+    use weaft_hosts::rules::WLC017;
+
+    #[test]
+    fn collect_reports_rejected_effective_native_model_without_render() {
+        let tree = Tree::collection("effective-lookup", "targets: {supported: [codex]}\n");
+        tree.file(
+            "plugins/demo/plugin.yaml",
+            "description: Demo.\nversion: 0.1.0\nauthor: {name: Fixture}\nparameters:\n  fast: {type: bool, default: true}\n",
+        );
+        tree.file(
+            "plugins/demo/agents/reviewer.md",
+            "---\nname: reviewer\ndescription: Reviews files.\ntargets:\n  codex:\n    when:\n      fast:\n        model: \" gpt-6.2-sol \"\n---\n{{ host.nope }}\n",
+        );
+        let project = tree.load().expect("fixture loads");
+
+        let findings = collect(&project, false, &|_| true, &SourceDiscovery::new(&project));
+        let rejected: Vec<_> = findings.iter().filter(|d| d.rule() == &WLC017).collect();
+        assert_eq!(rejected.len(), 1, "{findings:?}");
+        let finding = rejected[0];
+        assert_eq!(finding.severity, Severity::Warning);
+        let artifact = finding.artifact.as_ref().expect("artifact attribution");
+        assert_eq!(artifact.kind, ArtifactKind::Subagent);
+        assert_eq!(artifact.name, "reviewer");
+        assert_eq!(finding.plugin.as_deref(), Some("demo"));
+        assert_eq!(finding.host.as_deref(), Some("codex"));
+        assert!(
+            finding.message.contains("targets.codex.when.fast.model"),
+            "{finding:?}"
+        );
+        // Backticks delimit the rejected value, so its surrounding whitespace is visible.
+        assert!(finding.message.contains("` gpt-6.2-sol `"), "{finding:?}");
+        // Source paths come from `PathBuf::display`, which uses backslashes on Windows.
+        let location = finding
+            .location
+            .as_deref()
+            .expect("source file location")
+            .replace('\\', "/");
+        assert!(
+            location.ends_with("plugins/demo/agents/reviewer.md"),
+            "{finding:?}"
+        );
     }
 }
 

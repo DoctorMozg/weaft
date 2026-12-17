@@ -91,7 +91,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
         let omitted = std::mem::take(&mut compiled.omitted);
         let hooks = HookOutputs::capture(&compiled, &project, &filter);
         let (members, target_diags) = finish_target(compiled, &filter);
-        let withhold = withholds_host(&target_diags);
+        let withhold = withholds_host(&target_diags) || has_invalid_override(&target_diags);
         all_diags.extend(target_diags);
         if withhold {
             continue;
@@ -163,6 +163,13 @@ fn build_zip(
     publish_archive(&archive, &entries)?;
     eprintln!("built {} file(s) → {}", entries.len(), archive.display());
     Ok(ExitCode::SUCCESS)
+}
+
+/// An invalid `targets.<host>` block (WLC016) withholds the whole host, like a package error.
+pub(super) fn has_invalid_override(diags: &[Diagnostic]) -> bool {
+    diags
+        .iter()
+        .any(|d| d.is_error() && d.rule() == &rules::WLC016)
 }
 
 /// Invalidate the old map before writing, and publish the new one after all member writes.

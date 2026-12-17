@@ -19,9 +19,10 @@ use weaft_core::diag::{Diagnostic, WeftError};
 use weaft_core::fs;
 use weaft_core::ir::{Artifact, Project, Unit};
 use weaft_core::lint;
+use weaft_core::overrides::{self, OverrideView};
 use weaft_core::params::{self, ParamValues};
 use weaft_core::pipeline::emit::{EmittedSpec, output_path};
-use weaft_core::pipeline::map::map_fields;
+use weaft_core::pipeline::map::{map_fields, mapped_value_findings};
 use weaft_core::pipeline::resolve::{Placement, Resolved, Scope, resolve};
 use weaft_core::plugin::{diags, files, package_root};
 use weaft_hosts::budget::Budget;
@@ -344,12 +345,15 @@ fn compile_unit(
             }
             continue;
         }
-        if !acc.accept_artifact(target, artifact, resolved.plugin)? {
+        // Selection, rendering and a hook package's root files all use the unit's parameters.
+        let resolved_params = lazy_params(&mut params, unit, input.overrides)?;
+        let Some(view) = acc.select_overrides(unit, artifact, &resolved, resolved_params) else {
+            continue;
+        };
+        if !acc.accept_artifact(target, artifact, &view, resolved.plugin)? {
             continue;
         }
         if artifact.kind == ArtifactKind::Hook {
-            // Surviving hooks make a package, whose root files render with the unit's parameters.
-            lazy_params(&mut params, unit, input.overrides)?;
             acc.publish_hooks(artifact, &resolved, &unit.project.root, target)?;
             continue;
         }
@@ -358,9 +362,8 @@ fn compile_unit(
         if matches!(&prepared, Ok(Some(p)) if !p.variants.errors.is_empty()) {
             continue;
         }
-        let resolved_params = lazy_params(&mut params, unit, input.overrides)?;
         let ctx = RenderCtx::with_sources(unit, host, resolved_params, sources);
-        let plan = acc.render_artifact(artifact, &resolved, &ctx, target)?;
+        let plan = acc.render_artifact((artifact, &view), &resolved, &ctx, target)?;
         if let Some(prepared) = prepared? {
             acc.plan_companions(artifact, &resolved, plan, prepared)?;
         }
@@ -465,13 +468,43 @@ impl TargetAcc {
         Ok(())
     }
 
+    /// Select the artifact's `targets.<host>` block with the unit's parameters (ADR-0031). An
+    /// invalid block is a WLC016 error that withholds the artifact; a selected value the host
+    /// rejects is a WLC017 warning and the field is omitted (ADR-0030).
+    fn select_overrides(
+        &mut self,
+        unit: Unit<'_>,
+        artifact: &Artifact,
+        resolved: &Resolved<'_>,
+        params: &ParamValues,
+    ) -> Option<OverrideView> {
+        match overrides::select(artifact, resolved.host_id, &unit.info().parameters, params) {
+            Ok(view) => {
+                self.diags.extend(mapped_value_findings(
+                    resolved,
+                    artifact,
+                    &view,
+                    &unit.project.root,
+                ));
+                Some(view)
+            },
+            Err(errors) => {
+                let plugin = unit.plugin_name();
+                self.diags
+                    .extend(errors.into_iter().map(|error| error.with_plugin(plugin)));
+                None
+            },
+        }
+    }
+
     fn accept_artifact(
         &mut self,
         target: &dyn Target,
         artifact: &Artifact,
+        view: &OverrideView,
         plugin: Option<&str>,
     ) -> Result<bool, WeftError> {
-        match target.validate_artifact(artifact) {
+        match target.validate_artifact(artifact, view) {
             Ok(()) => Ok(true),
             Err(error @ WeftError::SubagentRestriction { host, .. })
                 if self.mode == CompileMode::Lint =>
@@ -490,7 +523,7 @@ impl TargetAcc {
 
     fn render_artifact<'a, 'ctx>(
         &mut self,
-        artifact: &Artifact,
+        (artifact, view): (&Artifact, &OverrideView),
         resolved: &Resolved<'_>,
         ctx: &'a RenderCtx<'ctx>,
         target: &dyn Target,
@@ -511,7 +544,7 @@ impl TargetAcc {
             },
             Err(error) => return Err(error.into()),
         };
-        let mapped = map_fields(resolved, artifact, target.field_transforms());
+        let mapped = map_fields(resolved, artifact, view, target.field_transforms());
         if resolved.placement == Placement::Inline {
             if let Some(plugin) = resolved.plugin {
                 self.inline
@@ -1067,12 +1100,13 @@ pub(super) fn finish_target(
             members.insert(asset.dest, Member::asset(asset.source, asset.mode));
         }
     }
+    // An invalid merged contributor keeps its plugin-attributed error despite the filter.
     let diags = gate_diags
         .into_iter()
         .chain(out.diags)
         .chain(merge_diags)
         .chain(byte_diags)
-        .filter(|d| filter.keeps(d))
+        .filter(|d| filter.keeps(d) || d.rule() == &rules::WLC016)
         .collect();
     (members, diags)
 }

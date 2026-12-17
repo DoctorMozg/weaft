@@ -621,6 +621,17 @@ const CODEX_SUBAGENT_FIELDS: &[FieldRule] = &[
         emitted: Some("description"),
         transform: false,
     },
+    // ADR-0030: native pins come only from the effective `targets.codex` block.
+    FieldRule {
+        canonical: FieldSource::TargetOverride("model"),
+        emitted: Some("model"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::TargetOverride("model_reasoning_effort"),
+        emitted: Some("model_reasoning_effort"),
+        transform: false,
+    },
     FieldRule {
         canonical: FieldSource::TopLevel("developer_instructions"),
         emitted: Some("developer_instructions"),
@@ -711,6 +722,12 @@ const ANTIGRAVITY_RULE_FIELDS: &[FieldRule] = &[FieldRule {
 const ANTIGRAVITY_AGENT_FIELDS: &[FieldRule] = &[
     HOST_NAME,
     HOST_DESCRIPTION,
+    // ADR-0030: the canonical alias maps through `model_aliases` unless a native override exists.
+    FieldRule {
+        canonical: FieldSource::TopLevel("model"),
+        emitted: Some("model"),
+        transform: false,
+    },
     FieldRule {
         canonical: FieldSource::Const {
             field: "subagent",
@@ -1248,6 +1265,56 @@ impl FieldSource {
             | FieldSource::TopLevelFlag { key: k, .. } => k,
         }
     }
+}
+
+/// A top-level row that reads the effective `targets.<host>` value first (ADR-0031 §3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OverrideFirst {
+    pub host: &'static str,
+    pub kind: ArtifactKind,
+    pub field: &'static str,
+}
+
+/// Rows whose host reads its own override before the base value; other rows keep their source.
+pub const OVERRIDE_FIRST: &[OverrideFirst] = &[
+    OverrideFirst {
+        host: "codex",
+        kind: ArtifactKind::Skill,
+        field: "description",
+    },
+    OverrideFirst {
+        host: "codex",
+        kind: ArtifactKind::Subagent,
+        field: "description",
+    },
+    OverrideFirst {
+        host: "antigravity",
+        kind: ArtifactKind::Skill,
+        field: "description",
+    },
+    OverrideFirst {
+        host: "antigravity",
+        kind: ArtifactKind::Subagent,
+        field: "description",
+    },
+    OverrideFirst {
+        host: "antigravity",
+        kind: ArtifactKind::Subagent,
+        field: "model",
+    },
+    OverrideFirst {
+        host: "claude-code",
+        kind: ArtifactKind::Subagent,
+        field: "tools",
+    },
+];
+
+/// Whether `host` reads `field` of `kind` from its effective override before the base value.
+#[must_use]
+pub fn reads_override_first(host: &str, kind: ArtifactKind, field: &str) -> bool {
+    OVERRIDE_FIRST
+        .iter()
+        .any(|row| row.host == host && row.kind == kind && row.field == field)
 }
 
 /// One declarative field-mapping rule: where to read the canonical value, the key to emit it

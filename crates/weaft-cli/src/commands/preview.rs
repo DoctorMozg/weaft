@@ -1,7 +1,8 @@
 //! `weaft preview` — render artifacts for one target and print to stdout (no files).
 
 use super::build::{
-    Member, MemberKind, filesystem_member_path, select_targets, validate_flat_params,
+    Member, MemberKind, filesystem_member_path, has_invalid_override, select_targets,
+    validate_flat_params,
 };
 use super::package::{logical_duplicates, withholds_host};
 use super::pipeline::{CompileInput, compile_target, finish_target, parse_overrides};
@@ -51,7 +52,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     let mut compiled = compile_target(&input, target)?;
     let omitted = std::mem::take(&mut compiled.omitted);
     let (members, target_diags) = finish_target(compiled, &filter);
-    let withhold = withholds_host(&target_diags);
+    let withhold = withholds_host(&target_diags) || has_invalid_override(&target_diags);
     let mut diags = project.warnings.clone();
     diags.extend(target_diags);
     let tally = report(&diags);

@@ -2607,6 +2607,37 @@ mod selected_scope {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn override_error_identifies_a_non_utf8_merged_source() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let fixture = excluded_contributor_fixture("non-utf8-merged");
+        let guide = "plugins/other/instructions/guide.md";
+        let native_name = OsStr::from_bytes(b"guide\xfe.md");
+        fs::rename(
+            fixture.0.join(guide),
+            fixture.0.join(guide).with_file_name(native_name),
+        )
+        .unwrap();
+        let lookalike = "plugins/other/instructions/guide\u{fffd}.md";
+        fixture.source(lookalike, "Guides.", "", "CLEAN-GUIDE");
+
+        for command in ["build", "lint"] {
+            let result = filtered(&fixture, command, "demo");
+            assert!(!result.success, "{command}: {}", result.stderr);
+            let findings = lines_with(&result.stderr, "WLC016");
+            assert_eq!(findings.len(), 1, "{command}: {}", result.stderr);
+            assert!(
+                findings[0].contains(r#""plugins/other/instructions/guide\xFE.md""#)
+                    && !findings[0].contains(lookalike),
+                "{command}: {}",
+                result.stderr
+            );
+        }
+    }
+
     /// Every render registers the project fragments, so a non-UTF-8 one stops lint's dry run.
     #[test]
     fn lint_keeps_an_excluded_contributor_error_beside_a_fatal_dry_run_read() {

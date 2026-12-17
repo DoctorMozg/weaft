@@ -650,7 +650,6 @@ fn scan_dir(dir: &Path, top: bool, scan: &mut Scan) -> Result<(), WeftError> {
     Ok(())
 }
 
-// BEGIN D6D7 TESTS: weaft-core hooks
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1478,4 +1477,3 @@ mod tests {
         }
     }
 }
-// END D6D7 TESTS: weaft-core hooks

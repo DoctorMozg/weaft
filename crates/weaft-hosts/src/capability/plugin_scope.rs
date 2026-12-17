@@ -119,7 +119,6 @@ impl PackageSpec {
     }
 }
 
-// BEGIN D6D7 TESTS: weaft-hosts plugin_scope
 #[cfg(test)]
 #[expect(
     clippy::too_many_lines,
@@ -316,4 +315,3 @@ mod tests {
         }
     }
 }
-// END D6D7 TESTS: weaft-hosts plugin_scope

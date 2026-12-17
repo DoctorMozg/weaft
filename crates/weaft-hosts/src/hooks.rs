@@ -735,7 +735,6 @@ fn encode_string(s: &str, out: &mut String) {
     out.push_str(&serde_json::to_string(s).expect("a str always serializes"));
 }
 
-// BEGIN D6D7 TESTS: weaft-hosts hooks
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1394,4 +1393,3 @@ mod tests {
         }
     }
 }
-// END D6D7 TESTS: weaft-hosts hooks

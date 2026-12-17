@@ -1,0 +1,31 @@
+{
+  "description": "Session handoff hooks qualified for Antigravity",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/handoff-session.sh"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/handoff-stop.sh",
+            "timeout": 10,
+            "targets": {
+              "antigravity": {
+                "drop": true
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

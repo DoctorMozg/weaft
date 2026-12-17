@@ -5,6 +5,7 @@
 
 pub mod budget;
 pub mod capability;
+pub mod hooks;
 pub mod kind;
 pub mod rules;
 pub mod serfmt;

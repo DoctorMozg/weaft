@@ -119,6 +119,7 @@ impl PackageSpec {
     }
 }
 
+// BEGIN D6D7 TESTS: weaft-hosts plugin_scope
 #[cfg(test)]
 #[expect(
     clippy::too_many_lines,
@@ -216,6 +217,7 @@ mod tests {
                 },
                 ("claude-code", K::Subagent) => PluginCell::native("agents/{name}.md", true),
                 ("claude-code", K::McpServer) => PluginCell::native(".mcp.json", true),
+                ("claude-code" | "codex", K::Hook) => PluginCell::native("hooks/hooks.json", true),
                 ("cursor", K::Skill) => PluginCell::native("rules/{name}.mdc", false),
                 ("cursor", K::Subagent) => PluginCell::native("agents/{name}.md", false),
                 ("opencode", K::Skill | K::Subagent) => PluginCell::INLINE,
@@ -314,3 +316,4 @@ mod tests {
         }
     }
 }
+// END D6D7 TESTS: weaft-hosts plugin_scope

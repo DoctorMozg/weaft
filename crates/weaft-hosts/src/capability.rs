@@ -24,6 +24,7 @@ pub use plugin_scope::{PackageSpec, PluginCell, PluginDisposition};
 use serde::Serialize;
 
 use crate::budget::{Budget, BudgetSeverity, BudgetUnit};
+use crate::hooks::{ANTIGRAVITY_HOOKS, CLAUDE_CODE_HOOKS, CODEX_HOOKS, HookDialect};
 use crate::kind::ArtifactKind;
 use crate::serfmt::SerFormat;
 
@@ -105,6 +106,11 @@ pub struct HostCapabilities {
     /// Skipped from `Serialize` so the `{{ host.* }}` template context stays byte-identical.
     #[serde(skip)]
     pub package: Option<PackageSpec>,
+
+    /// Hook dialect for structured `hooks/hooks.json` translation (ADR-0027 D6); `None` when the
+    /// host has no hook support. Skipped from `Serialize` like `kinds`.
+    #[serde(skip)]
+    pub hook_dialect: Option<&'static HookDialect>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -351,6 +357,16 @@ const fn json_singleton_cell(
     }
 }
 
+/// A hook cell that ships only inside a plugin package as the singleton `hooks/hooks.json`; the
+/// project cell stays `Drop` (ADR-0027 D6).
+const fn package_hook_cell() -> KindCapabilities {
+    KindCapabilities {
+        format: SerFormat::Json,
+        plugin: PluginCell::native("hooks/hooks.json", true),
+        ..drop_cell(ArtifactKind::Hook)
+    }
+}
+
 const fn claude_code_kinds() -> KindCapabilitiesTable {
     KindCapabilitiesTable([
         // 0 Instruction
@@ -406,7 +422,7 @@ const fn claude_code_kinds() -> KindCapabilitiesTable {
         // 6 Plugin
         drop_cell(ArtifactKind::Plugin),
         // 7 Hook
-        drop_cell(ArtifactKind::Hook),
+        package_hook_cell(),
         // 8 Ignore
         drop_cell(ArtifactKind::Ignore),
     ])
@@ -667,7 +683,7 @@ const fn codex_kinds() -> KindCapabilitiesTable {
         drop_cell(ArtifactKind::McpServer),
         drop_cell(ArtifactKind::Settings),
         drop_cell(ArtifactKind::Plugin),
-        drop_cell(ArtifactKind::Hook),
+        package_hook_cell(),
         drop_cell(ArtifactKind::Ignore),
     ])
 }
@@ -848,6 +864,7 @@ pub const CLAUDE_CODE: HostCapabilities = HostCapabilities {
         Some(".claude-plugin/icon.{ext}"),
         true,
     )),
+    hook_dialect: Some(&CLAUDE_CODE_HOOKS),
 };
 
 pub const CURSOR: HostCapabilities = HostCapabilities {
@@ -883,6 +900,7 @@ pub const CURSOR: HostCapabilities = HostCapabilities {
         None,
         false,
     )),
+    hook_dialect: None,
 };
 
 pub const AGENTS_MD: HostCapabilities = HostCapabilities {
@@ -910,6 +928,7 @@ pub const AGENTS_MD: HostCapabilities = HostCapabilities {
     frontmatter_dialect: FrontmatterDialect::None,
     kinds: agents_md_kinds(),
     package: None,
+    hook_dialect: None,
 };
 
 pub const OPENCODE: HostCapabilities = HostCapabilities {
@@ -941,6 +960,7 @@ pub const OPENCODE: HostCapabilities = HostCapabilities {
     frontmatter_dialect: FrontmatterDialect::YamlDashes,
     kinds: opencode_kinds(),
     package: Some(PackageSpec::new(None, None, None, false)),
+    hook_dialect: None,
 };
 
 pub const CODEX: HostCapabilities = HostCapabilities {
@@ -980,6 +1000,7 @@ pub const CODEX: HostCapabilities = HostCapabilities {
         None,
         true,
     )),
+    hook_dialect: Some(&CODEX_HOOKS),
 };
 
 /// Antigravity workspace customizations (ADR 0019).
@@ -1008,6 +1029,7 @@ pub const ANTIGRAVITY: HostCapabilities = HostCapabilities {
     frontmatter_dialect: FrontmatterDialect::YamlDashes,
     kinds: antigravity_kinds(),
     package: None,
+    hook_dialect: Some(&ANTIGRAVITY_HOOKS),
 };
 
 /// Pi's built-in project skill layout (ADR 0019).
@@ -1036,6 +1058,7 @@ pub const PI: HostCapabilities = HostCapabilities {
     frontmatter_dialect: FrontmatterDialect::YamlDashes,
     kinds: pi_kinds(false),
     package: None,
+    hook_dialect: None,
 };
 
 /// Manifest value for the pinned unscoped nicobailon/pi-subagents extension.

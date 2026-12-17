@@ -446,6 +446,21 @@ impl Artifact {
             source_path: PathBuf::from(format!("<manifest:{name}>")),
         }
     }
+
+    /// A singleton read from a source file (`hooks/hooks.json`): packed like
+    /// [`Artifact::from_singleton`], but located at its real `source_path`.
+    #[must_use]
+    pub fn from_file_singleton(
+        kind: ArtifactKind,
+        name: &str,
+        value: yaml_serde::Value,
+        source_path: PathBuf,
+    ) -> Self {
+        Artifact {
+            source_path,
+            ..Self::from_singleton(kind, name, value)
+        }
+    }
 }
 
 /// Generic frontmatter common to every artifact kind.

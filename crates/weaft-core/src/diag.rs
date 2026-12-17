@@ -153,6 +153,10 @@ pub enum WeftError {
     #[error("plugin `{plugin}`: {message}")]
     #[diagnostic(code(weaft::plugin::config))]
     PluginConfig { plugin: String, message: String },
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    HookSource(#[from] crate::hooks::HookSourceError),
 }
 
 impl WeftError {

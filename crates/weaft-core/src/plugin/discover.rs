@@ -3,10 +3,11 @@
 use super::merge::effective_info;
 use super::{Collection, Marketplace, Plugin, PluginManifest};
 use crate::diag::{Diagnostic, WeftError};
+use crate::hooks::HookAdvisory;
 use crate::ir::ProjectInfo;
 use crate::parse::{
-    ArtifactObserver, load_artifacts_with_shadowed, parse_yaml, plugin_singletons, read,
-    subdirectories, yaml_label, yaml_span,
+    ArtifactObserver, LoadedArtifacts, load_artifacts_with_shadowed, parse_yaml, plugin_singletons,
+    read, subdirectories, yaml_label, yaml_span,
 };
 use std::path::{Component, Path, PathBuf};
 use weaft_hosts::kind::ArtifactKind;
@@ -134,12 +135,17 @@ pub(crate) fn load_collection(
             .unwrap_or_default();
         validate_plugin_name(&name)?;
         let root_files = super::files::discover(root, &name, &dir, &mut warnings)?;
-        let mut plugin = load_plugin(
+        let (mut plugin, hook_advisories) = load_plugin(
             (name, dir),
             info,
             (canonical_root.as_path(), marketplace.as_ref()),
             observe,
         )?;
+        warnings.extend(
+            hook_advisories
+                .iter()
+                .map(|a| a.to_diagnostic().with_plugin(Some(&plugin.name))),
+        );
         plugin.root_files = root_files;
         plugins.push(plugin);
     }
@@ -227,18 +233,21 @@ pub(crate) fn is_plugin_dir(dir: &Path) -> bool {
 }
 
 /// Load one plugin: its `plugin.yaml`, its effective info, its file-backed artifacts and its
-/// `McpServer` singleton.
+/// `McpServer` singleton, plus the advisories raised while reading its `hooks/`.
 fn load_plugin(
     (name, dir): (String, PathBuf),
     project: &ProjectInfo,
     (canonical_root, marketplace): (&Path, Option<&Marketplace>),
     observe: &mut ArtifactObserver<'_>,
-) -> Result<Plugin, WeftError> {
+) -> Result<(Plugin, Vec<HookAdvisory>), WeftError> {
     check_plugin_symlinks(&name, &dir, canonical_root)?;
     let manifest = read_manifest(&name, &dir, marketplace.map(|market| market.name.as_str()))?;
     let info = effective_info(project, &name, &manifest)?;
-    let (mut artifacts, shadowed) =
-        load_artifacts_with_shadowed(&dir, Some((&name, canonical_root)), observe)?;
+    let LoadedArtifacts {
+        mut artifacts,
+        shadowed,
+        hook_advisories,
+    } = load_artifacts_with_shadowed(&dir, Some((&name, canonical_root)), observe)?;
     // Plan decision 17: a manifest-only kind (reachable through a `kind:` override) belongs in
     // weaft.yaml, never in a plugin's Markdown.
     if let Some(artifact) = artifacts
@@ -259,15 +268,18 @@ fn load_plugin(
         .iter()
         .map(|path| path.strip_prefix(&dir).unwrap_or(path).to_path_buf())
         .collect();
-    Ok(Plugin {
-        name,
-        dir,
-        manifest,
-        info,
-        artifacts,
-        shadowed_skills,
-        root_files: Default::default(),
-    })
+    Ok((
+        Plugin {
+            name,
+            dir,
+            manifest,
+            info,
+            artifacts,
+            shadowed_skills,
+            root_files: Default::default(),
+        },
+        hook_advisories,
+    ))
 }
 
 /// Parse `plugin.yaml`; an absent or empty file means all defaults.

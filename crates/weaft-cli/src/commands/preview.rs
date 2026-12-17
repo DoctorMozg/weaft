@@ -5,7 +5,9 @@ use super::build::{
     withholds_target,
 };
 use super::package::logical_duplicates;
-use super::pipeline::{CompileInput, compile_target, finish_target, parse_overrides};
+use super::pipeline::{
+    CompileInput, compile_target, finish_target, parse_overrides, selection_findings,
+};
 use super::plugin_filter::{PluginArgs, PluginFilter};
 use super::report;
 use std::collections::BTreeMap;
@@ -37,18 +39,19 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
         .first()
         .ok_or_else(|| WeftError::unknown_target("<none supported>"))?;
 
+    // Same merge + hard-byte path as `build`, so preview shows exactly the files build writes.
+    let input = CompileInput::new(&project, &overrides, args.target.is_some(), &filter);
     if project.is_collection() {
         let dup_diags = logical_duplicates(&project);
         if !dup_diags.is_empty() {
             let mut diags = project.warnings.clone();
             diags.extend(dup_diags);
+            diags.extend(selection_findings(&input, target));
             report(&diags);
             return Ok(ExitCode::FAILURE);
         }
     }
 
-    // Same merge + hard-byte path as `build`, so preview shows exactly the files build writes.
-    let input = CompileInput::new(&project, &overrides, args.target.is_some(), &filter);
     let mut compiled = match compile_target(&input, target) {
         Ok(compiled) => compiled,
         Err(failure) => {

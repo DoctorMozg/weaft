@@ -247,9 +247,12 @@ fn compile(
 
     let named = validate_root_names(input, target, &mut acc);
     // Selection is independent of plugin-root files, so their name errors keep its findings.
-    acc.preselect(input, target);
+    let param_error = acc.preselect(input, target);
     if !named {
         compile_units(input, target, &mut acc).map_err(|error| acc.failure(input.filter, error))?;
+    } else if let Some(error) = param_error {
+        // Skipped units would have raised it lazily; report it beside the name errors (ADR-0030 D6).
+        return Err(acc.failure(input.filter, error));
     }
 
     // A host with a failed hook route publishes no hooks, so it accounts for no admitted route.
@@ -321,6 +324,16 @@ fn validate_root_names(input: &CompileInput<'_>, target: &dyn Target, acc: &mut 
         }
     }
     acc.mode != CompileMode::Lint && acc.diags.iter().any(Diagnostic::is_error)
+}
+
+/// The override findings `target` retains for its selected artifacts, without rendering, for a
+/// project-level failure that stops before compile (ADR-0030 D6, ADR-0039 D7).
+pub(crate) fn selection_findings(input: &CompileInput<'_>, target: &dyn Target) -> Vec<Diagnostic> {
+    let mut acc = TargetAcc::default();
+    // The project-level failure already stops the build, so a parameter error adds no outcome.
+    acc.preselect(input, target);
+    acc.diags.retain(|d| retains(input.filter, d));
+    acc.diags
 }
 
 /// Compile the units in order with the overrides [`TargetAcc::preselect`] chose.
@@ -508,9 +521,14 @@ impl TargetAcc {
 
     /// Select the overrides of every artifact this host renders before any render or host
     /// validation, so an unrelated failure cannot hide a finding (ADR-0030 D6). A unit whose
-    /// parameters do not resolve is skipped; its parameter error surfaces when it compiles.
-    fn preselect(&mut self, input: &CompileInput<'_>, target: &dyn Target) {
+    /// parameters do not resolve is skipped; the first such error is returned.
+    fn preselect(
+        &mut self,
+        input: &CompileInput<'_>,
+        target: &dyn Target,
+    ) -> Option<miette::Report> {
         let host = target.capabilities();
+        let mut first_error = None;
         for (index, unit) in input.project.units().into_iter().enumerate() {
             let plugin = unit.plugin_name();
             let included = input.filter.includes(plugin);
@@ -535,7 +553,11 @@ impl TargetAcc {
                     self.views.insert((index, position), view);
                 }
             }
+            if let Some(Err(error)) = params {
+                first_error.get_or_insert(error);
+            }
         }
+        first_error
     }
 
     /// Select the artifact's `targets.<host>` block with the unit's parameters (ADR-0031). An

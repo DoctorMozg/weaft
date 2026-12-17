@@ -8,7 +8,7 @@ use super::gate::containment::{self, HookOutputs};
 use super::package::{logical_duplicates, withholds_host};
 use super::pipeline::{
     CompileInput, CompileOutput, TaggedSpec, compile_target, compile_zip_target, finish_target,
-    parse_overrides, unit_params,
+    parse_overrides, selection_findings, unit_params,
 };
 use super::plugin_filter::{PluginArgs, PluginFilter};
 use super::{report, write_file, write_member};
@@ -63,16 +63,19 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     let overrides = parse_overrides(&args.params)?;
     validate_flat_params(&project, &overrides)?;
     let targets = select_targets(&project, args.target.as_deref())?;
+    let input = CompileInput::new(&project, &overrides, args.target.is_some(), &filter);
     if project.is_collection() {
         let dup_diags = logical_duplicates(&project);
         if !dup_diags.is_empty() {
             let mut diags = project.warnings.clone();
             diags.extend(dup_diags);
+            for target in &targets {
+                diags.extend(selection_findings(&input, *target));
+            }
             report(&diags);
             return Ok(ExitCode::FAILURE);
         }
     }
-    let input = CompileInput::new(&project, &overrides, args.target.is_some(), &filter);
 
     let mut all_diags: Vec<Diagnostic> = project.warnings.clone();
     let mut total_files = 0usize;

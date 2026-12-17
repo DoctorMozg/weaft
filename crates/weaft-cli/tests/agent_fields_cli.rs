@@ -92,6 +92,12 @@ impl Fixture {
         command
     }
 
+    fn codex_zip(&self) -> Command {
+        let mut command = self.build("out");
+        command.args(["--target", "codex", "--zip"]);
+        command
+    }
+
     fn read(&self, relative: &str) -> String {
         let path = self.0.join(relative);
         fs::read_to_string(&path)
@@ -2113,16 +2119,11 @@ mod commands {
     fn a_host_zip_failure_keeps_the_existing_archive() {
         let fixture = Fixture::new("zip", "targets: {supported: [codex]}\n");
         reviewer(&fixture, "", "", "First body.");
-        let zip = |fixture: &Fixture| {
-            let mut command = fixture.build("out");
-            command.args(["--target", "codex", "--zip"]);
-            run(command)
-        };
-        assert!(zip(&fixture).success);
+        assert!(run(fixture.codex_zip()).success);
         let before = fixture.bytes("out/codex.zip");
 
         reviewer(&fixture, "", INVALID, "Second body.");
-        let failed = zip(&fixture);
+        let failed = run(fixture.codex_zip());
         assert_eq!(failed.code, Some(1), "{}", failed.stderr);
         assert_reports_ghost(&failed.stderr, None);
         assert_eq!(fixture.bytes("out/codex.zip"), before);
@@ -2174,9 +2175,7 @@ mod commands {
                 "the later clean host must still build"
             );
 
-            let mut zip = fixture.build("out");
-            zip.args(["--target", "codex", "--zip"]);
-            let zip = run(zip);
+            let zip = run(fixture.codex_zip());
             assert_eq!(zip.code, Some(1), "{}", zip.stderr);
             assert_mixed(&zip.stderr, bad, broken);
             assert!(!fixture.0.join("out/codex.zip").exists());
@@ -2269,14 +2268,9 @@ mod commands {
                 &format!("between-{padded}"),
                 "targets: {supported: [codex]}\n",
             );
-            let zip = |fixture: &Fixture| {
-                let mut command = fixture.build("out");
-                command.args(["--target", "codex", "--zip"]);
-                run(command)
-            };
             reviewer(&fixture, "", "", "First body.");
             fixture.build("dist").assert().success();
-            assert!(zip(&fixture).success);
+            assert!(run(fixture.codex_zip()).success);
             let codex_before = fixture.bytes(&format!("dist/{CODEX_AGENT}"));
             let zip_before = fixture.bytes("out/codex.zip");
 
@@ -2286,7 +2280,7 @@ mod commands {
             assert_rejected_around("build", &build.stderr, padded, held);
             assert_eq!(fixture.bytes(&format!("dist/{CODEX_AGENT}")), codex_before);
 
-            let failed = zip(&fixture);
+            let failed = run(fixture.codex_zip());
             assert_eq!(failed.code, Some(1), "{}", failed.stderr);
             assert_rejected_around("zip", &failed.stderr, padded, held);
             assert_eq!(fixture.bytes("out/codex.zip"), zip_before);
@@ -2515,10 +2509,9 @@ mod selected_scope {
         );
     }
 
-    /// `should_render` still renders merged instructions of an excluded plugin into `AGENTS.md`.
-    #[test]
-    fn an_invalid_merged_contributor_from_an_excluded_plugin_withholds_its_host() {
-        let fixture = Fixture::new("excluded-merged", COLLECTION);
+    /// Plugin `demo` carries a plain role; plugin `other` merged instructions with a WLC016 block.
+    fn excluded_contributor_fixture(tag: &str) -> Fixture {
+        let fixture = Fixture::new(tag, COLLECTION);
         fixture.write("plugins/demo/plugin.yaml", PLUGIN);
         fixture.write("plugins/other/plugin.yaml", PLUGIN);
         fixture.source(
@@ -2533,6 +2526,13 @@ mod selected_scope {
             GHOST,
             "MERGED-GUIDE",
         );
+        fixture
+    }
+
+    /// `should_render` still renders merged instructions of an excluded plugin into `AGENTS.md`.
+    #[test]
+    fn an_invalid_merged_contributor_from_an_excluded_plugin_withholds_its_host() {
+        let fixture = excluded_contributor_fixture("excluded-merged");
 
         let build = filtered(&fixture, "build", "demo");
         assert!(!build.success, "{}", build.stderr);
@@ -2567,21 +2567,7 @@ mod selected_scope {
     /// Every render registers the project fragments, so a non-UTF-8 one stops lint's dry run.
     #[test]
     fn lint_keeps_an_excluded_contributor_error_beside_a_fatal_dry_run_read() {
-        let fixture = Fixture::new("excluded-merged-read", COLLECTION);
-        fixture.write("plugins/demo/plugin.yaml", PLUGIN);
-        fixture.write("plugins/other/plugin.yaml", PLUGIN);
-        fixture.source(
-            "plugins/demo/agents/reviewer.md",
-            "Reviews files.",
-            "",
-            "Review.",
-        );
-        fixture.source(
-            "plugins/other/instructions/guide.md",
-            "Guides.",
-            GHOST,
-            "MERGED-GUIDE",
-        );
+        let fixture = excluded_contributor_fixture("excluded-merged-read");
         fixture.write("fragments/broken.md", b"\xff\xfe\n");
 
         for plugin in [Some("demo"), None] {
@@ -2620,9 +2606,9 @@ mod selected_scope {
     const MALFORMED_VARIANT: &str = "plugins/a/scripts/run##cdoex.sh";
 
     /// Plugin `a` carries a root variant file; plugin `b` a Codex role with a held effort.
-    fn root_variant_fixture() -> Fixture {
+    fn root_variant_fixture(tag: &str) -> Fixture {
         let fixture = Fixture::new(
-            "root-variant",
+            tag,
             "plugins_dir: plugins\ntargets: {supported: [codex]}\nmarketplace: {name: fixture-market, owner: {name: Fixture}}\n",
         );
         fixture.write("plugins/a/plugin.yaml", PLUGIN);
@@ -2653,12 +2639,7 @@ mod selected_scope {
     /// A malformed root variant in plugin `a` must not hide plugin `b`'s held effort.
     #[test]
     fn a_malformed_root_variant_keeps_another_plugins_rejected_effort() {
-        let fixture = root_variant_fixture();
-        let zip = |fixture: &Fixture| {
-            let mut command = fixture.build("out");
-            command.args(["--target", "codex", "--zip"]);
-            run(command)
-        };
+        let fixture = root_variant_fixture("root-variant");
         let rename = |from: &str, to: &str| fs::rename(fixture.0.join(from), fixture.0.join(to));
 
         let control = run(fixture.build("dist"));
@@ -2675,7 +2656,7 @@ mod selected_scope {
             control.stderr
         );
         let held = held[0].to_owned();
-        assert!(zip(&fixture).success);
+        assert!(run(fixture.codex_zip()).success);
         let agent_before = fixture.bytes(&format!("dist/{CODEX_AGENT}"));
         let zip_before = fixture.bytes("out/codex.zip");
 
@@ -2688,7 +2669,7 @@ mod selected_scope {
         assert_both("build", &build.stderr);
         assert_eq!(fixture.bytes(&format!("dist/{CODEX_AGENT}")), agent_before);
 
-        let failed = zip(&fixture);
+        let failed = run(fixture.codex_zip());
         assert_eq!(failed.code, Some(1), "{}", failed.stderr);
         assert_both("zip", &failed.stderr);
         assert_eq!(fixture.bytes("out/codex.zip"), zip_before);
@@ -2711,6 +2692,126 @@ mod selected_scope {
         assert!(fixed.success, "{}", fixed.stderr);
         assert!(!fixed.stderr.contains("WLP019"), "{}", fixed.stderr);
         assert_eq!(lines_with(&fixed.stderr, "WLC017"), [held.as_str()]);
+    }
+
+    /// A clean build's one held-effort line for `b`, after which the Codex ZIP also exists.
+    fn held_effort_control(fixture: &Fixture, build: Command) -> String {
+        let control = run(build);
+        assert!(control.success, "{}", control.stderr);
+        let held = lines_with(&control.stderr, "WLC017");
+        assert_eq!(held.len(), 1, "{}", control.stderr);
+        assert!(
+            held[0].contains("[b]") && held[0].contains("plugins/b/agents/reviewer.md"),
+            "{}",
+            control.stderr
+        );
+        assert!(run(fixture.codex_zip()).success);
+        held[0].to_owned()
+    }
+
+    /// ADR-0030 D6: `a`'s malformed root variant must not hide `c`'s parameter error. The lookup
+    /// that needs the unresolved value is skipped; `b`'s independent held effort stays.
+    #[test]
+    fn a_malformed_root_variant_keeps_another_plugins_parameter_error() {
+        let fixture = root_variant_fixture("root-variant-param");
+        fixture.write(
+            "plugins/c/plugin.yaml",
+            format!("{PLUGIN}parameters:\n  fast: {{type: bool, default: false}}\n"),
+        );
+        let when_fast =
+            "targets:\n  codex:\n    when:\n      fast: {model_reasoning_effort: ultra}\n";
+        fixture.source(
+            "plugins/c/agents/checker.md",
+            "Checks.",
+            when_fast,
+            "CHECK-BODY",
+        );
+        let mapped = |mut build: Command| {
+            build.arg("--sourcemap");
+            build
+        };
+        let held = held_effort_control(&fixture, mapped(fixture.build("dist")));
+        let agent_before = fixture.bytes(&format!("dist/{CODEX_AGENT}"));
+        let map_before = fixture.bytes("dist/.weaft/codex.sourcemap.json");
+        let zip_before = fixture.bytes("out/codex.zip");
+
+        fs::rename(
+            fixture.0.join(VALID_VARIANT),
+            fixture.0.join(MALFORMED_VARIANT),
+        )
+        .unwrap();
+        for (command, mut invalid) in [
+            ("build", mapped(fixture.build("dist"))),
+            ("zip", fixture.codex_zip()),
+            ("preview", fixture.cmd("preview")),
+        ] {
+            let failed = run({
+                invalid.args(["--param", "fast=maybe"]);
+                invalid
+            });
+            assert_eq!(failed.code, Some(1), "{command}: {}", failed.stderr);
+            assert_variant_and_effort(command, &failed.stderr, &held);
+            let param = "parameter `fast` expects a bool value, got `maybe`";
+            assert_eq!(
+                lines_with(&failed.stderr, param).len(),
+                1,
+                "{command}: {}",
+                failed.stderr
+            );
+            assert!(
+                !failed.stdout.contains("-BODY"),
+                "{command}: {}",
+                failed.stdout
+            );
+        }
+        assert_eq!(fixture.bytes(&format!("dist/{CODEX_AGENT}")), agent_before);
+        assert_eq!(
+            fixture.bytes("dist/.weaft/codex.sourcemap.json"),
+            map_before
+        );
+        assert_eq!(fixture.bytes("out/codex.zip"), zip_before);
+    }
+
+    /// ADR-0012 item 11 keeps the collection-wide WLP015 stop, even with `a` filtered out, and
+    /// ADR-0039 D7 still reports `b`'s held effort once beside it.
+    #[test]
+    fn a_duplicate_in_one_plugin_keeps_another_plugins_rejected_effort() {
+        let fixture = root_variant_fixture("duplicate-effort");
+        let held = held_effort_control(&fixture, fixture.build("dist"));
+        let agent_before = fixture.bytes(&format!("dist/{CODEX_AGENT}"));
+        let zip_before = fixture.bytes("out/codex.zip");
+
+        fixture.source("plugins/a/skills/duplicate.md", "Example.", "", "Example.");
+        fixture.source(
+            "plugins/a/skills/duplicate/SKILL.md",
+            "Example.",
+            "",
+            "Example.",
+        );
+        for (command, failed) in [
+            ("build", run(fixture.build("dist"))),
+            ("zip", run(fixture.codex_zip())),
+            ("preview", run(fixture.cmd("preview"))),
+            ("filtered build", filtered(&fixture, "build", "b")),
+            ("filtered preview", filtered(&fixture, "preview", "b")),
+        ] {
+            assert_eq!(failed.code, Some(1), "{command}: {}", failed.stderr);
+            let duplicate = lines_with(&failed.stderr, "WLP015");
+            assert_eq!(duplicate.len(), 1, "{command}: {}", failed.stderr);
+            assert!(
+                duplicate[0].contains("plugin `a` declares skill `duplicate` twice"),
+                "{command}: {}",
+                failed.stderr
+            );
+            assert_eq!(
+                lines_with(&failed.stderr, "WLC017"),
+                [held.as_str()],
+                "{command}"
+            );
+            assert!(failed.stdout.is_empty(), "{command}: {}", failed.stdout);
+        }
+        assert_eq!(fixture.bytes(&format!("dist/{CODEX_AGENT}")), agent_before);
+        assert_eq!(fixture.bytes("out/codex.zip"), zip_before);
     }
 
     #[test]

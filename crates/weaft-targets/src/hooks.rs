@@ -106,7 +106,8 @@ pub enum HookTranslationAdvisory {
 }
 
 /// Handler keys that only change presentation, so leaving them out cannot change behavior.
-const COSMETIC_KEYS: [&str; 2] = ["statusMessage", "once"];
+/// `once` is not one: it limits how often a handler runs.
+const COSMETIC_KEYS: [&str; 1] = ["statusMessage"];
 const PLUGIN_ROOT_TOKEN: &str = "CLAUDE_PLUGIN_ROOT";
 
 /// Translate `doc` for one host. Every error is collected; any error fails the translation.
@@ -1364,11 +1365,11 @@ mod tests {
         }
 
         #[test]
-        fn native_keys_are_kept_and_cosmetic_once_is_omitted() {
+        fn native_keys_are_kept() {
             let src = one(
                 "Stop",
                 "",
-                r#"{"type": "command", "command": "a.sh", "once": true, "statusMessage": "Saving", "async": true, "timeout": 7}"#,
+                r#"{"type": "command", "command": "a.sh", "statusMessage": "Saving", "async": true, "timeout": 7}"#,
             );
             let t = ok("codex", None, &src);
             assert_eq!(
@@ -1379,7 +1380,30 @@ mod tests {
                     r#"{"type": "command", "command": "a.sh", "statusMessage": "Saving", "async": true, "timeout": 7}"#
                 ))
             );
-            assert!(omitted(&t, "once"));
+        }
+
+        #[test]
+        fn once_is_an_unverified_execution_control_unless_dropped() {
+            let handler = |targets: &str| {
+                one(
+                    "Stop",
+                    "",
+                    &format!(
+                        r#"{{"type": "command", "command": "./a.sh", "once": true{targets}}}"#
+                    ),
+                )
+            };
+            for host in ["codex", "antigravity"] {
+                let errs = errors(host, Some("p"), &handler(""));
+                assert!(names_key(error_within(&errs, H), "once"), "{host}");
+                let dropped = ok(
+                    host,
+                    Some("p"),
+                    &handler(&format!(r#", "targets": {{"{host}": {{"drop": true}}}}"#)),
+                );
+                assert!(!omitted(&dropped, "once"), "{host}");
+                assert!(dropped.output.is_none(), "{host}");
+            }
         }
 
         #[test]

@@ -318,13 +318,17 @@ impl Diagnostic {
     /// Attach a source file relative to the project root when possible.
     #[must_use]
     pub fn with_project_source(self, source: &Path, root: &Path) -> Self {
-        self.with_source_location(
-            source
-                .strip_prefix(root)
-                .unwrap_or(source)
-                .display()
-                .to_string(),
-        )
+        let source = source.strip_prefix(root).unwrap_or(source);
+        let location = if self.rule == &weaft_hosts::rules::WLC016 {
+            match source.to_str() {
+                Some(path) if !path.starts_with('"') => path.to_owned(),
+                // Reserve the quoted form so a literal UTF-8 path cannot match it.
+                _ => format!("{:?}", source.as_os_str()),
+            }
+        } else {
+            source.display().to_string()
+        };
+        self.with_source_location(location)
     }
 
     /// The parenthesized context appended to the diagnostic message.

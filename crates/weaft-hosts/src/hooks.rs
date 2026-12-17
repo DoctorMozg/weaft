@@ -103,12 +103,15 @@ pub enum TransitionAction {
     Replace,
 }
 
-/// One eligible route pair. ADR-0028 records the runtime evidence each pair needs.
+/// One eligible route pair with the runtime evidence it needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HookTransition {
     pub action: TransitionAction,
     pub from: &'static str,
     pub to: &'static str,
+    /// Required runtime evidence recorded with eligibility.
+    pub evidence: &'static str,
+    pub hint: Option<&'static str>,
 }
 
 const fn grouped(
@@ -285,11 +288,17 @@ pub const CODEX_HOOKS: HookDialect = HookDialect {
             action: TransitionAction::Replace,
             from: "PostToolUse",
             to: "UserPromptSubmit",
+            evidence: "the packaged replacement script runs on Codex UserPromptSubmit with the \
+                       pinned runtime and reads the prompt payload it needs",
+            hint: None,
         },
         HookTransition {
             action: TransitionAction::Replace,
             from: "PostToolUse",
             to: "PostToolUse",
+            evidence: "the packaged replacement script runs on Codex PostToolUse for the native \
+                       tool matcher with the pinned runtime",
+            hint: None,
         },
     ],
 };
@@ -313,6 +322,13 @@ const fn flat(name: &'static str, identity: bool) -> HookEventRule {
         timeout: ANTIGRAVITY_TIMEOUT,
     }
 }
+
+const ANTIGRAVITY_PROMPT_EVIDENCE: &str = "PreInvocation fires before every model call; the \
+    packaged script must gate on the first call of each prompt and no-op on later calls";
+const ANTIGRAVITY_STOP_EVIDENCE: &str =
+    "the packaged script's effects are observed once per Antigravity Stop in the pinned runtime";
+const ANTIGRAVITY_STOP_HINT: &str =
+    "Antigravity Stop cadence is unverified: it may fire on every agent stop, not once per session";
 
 /// Antigravity plugin-grouped hooks (command handlers, flat session events).
 pub const ANTIGRAVITY_HOOKS: HookDialect = HookDialect {
@@ -346,26 +362,36 @@ pub const ANTIGRAVITY_HOOKS: HookDialect = HookDialect {
             action: TransitionAction::Replace,
             from: "PostToolUse",
             to: "PreInvocation",
+            evidence: ANTIGRAVITY_PROMPT_EVIDENCE,
+            hint: None,
         },
         HookTransition {
             action: TransitionAction::Move,
             from: "UserPromptSubmit",
             to: "PreInvocation",
+            evidence: ANTIGRAVITY_PROMPT_EVIDENCE,
+            hint: None,
         },
         HookTransition {
             action: TransitionAction::Replace,
             from: "UserPromptSubmit",
             to: "PreInvocation",
+            evidence: ANTIGRAVITY_PROMPT_EVIDENCE,
+            hint: None,
         },
         HookTransition {
             action: TransitionAction::Move,
             from: "SessionEnd",
             to: "Stop",
+            evidence: ANTIGRAVITY_STOP_EVIDENCE,
+            hint: Some(ANTIGRAVITY_STOP_HINT),
         },
         HookTransition {
             action: TransitionAction::Replace,
             from: "SessionEnd",
             to: "Stop",
+            evidence: ANTIGRAVITY_STOP_EVIDENCE,
+            hint: Some(ANTIGRAVITY_STOP_HINT),
         },
     ],
 };
@@ -1019,7 +1045,7 @@ mod tests {
         }
 
         #[test]
-        fn antigravity_transitions_are_directional_action_pairs() {
+        fn antigravity_transitions_carry_evidence_and_stop_hint() {
             let d = &ANTIGRAVITY_HOOKS;
             assert_eq!(
                 transitions(d),
@@ -1033,8 +1059,21 @@ mod tests {
                 .into_iter()
                 .collect()
             );
+            for t in d.transitions {
+                assert!(
+                    !t.evidence.trim().is_empty(),
+                    "{:?} {}->{} needs evidence",
+                    t.action,
+                    t.from,
+                    t.to
+                );
+            }
             for action in [TransitionAction::Move, TransitionAction::Replace] {
-                assert!(d.transition(action, "SessionEnd", "Stop").is_some());
+                let stop = d
+                    .transition(action, "SessionEnd", "Stop")
+                    .expect("SessionEnd->Stop eligible");
+                let hint = stop.hint.expect("Stop transition carries a hint");
+                assert!(hint.contains("unverified"), "hint: {hint}");
             }
             assert!(
                 d.transition(TransitionAction::Move, "PostToolUse", "PreInvocation")

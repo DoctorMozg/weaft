@@ -7,8 +7,8 @@ use super::fence::join_sections;
 use super::gate::containment::{self, HookOutputs};
 use super::package::{logical_duplicates, withholds_host};
 use super::pipeline::{
-    CompileInput, TaggedSpec, compile_target, compile_zip_target, finish_target, parse_overrides,
-    unit_params,
+    CompileInput, CompileOutput, TaggedSpec, compile_target, compile_zip_target, finish_target,
+    parse_overrides, unit_params,
 };
 use super::plugin_filter::{PluginArgs, PluginFilter};
 use super::{report, write_file, write_member};
@@ -75,18 +75,17 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     let input = CompileInput::new(&project, &overrides, args.target.is_some(), &filter);
 
     let mut all_diags: Vec<Diagnostic> = project.warnings.clone();
+    let mut compile_failed = false;
     let mut total_files = 0usize;
 
     for target in &targets {
         if args.zip {
             return build_zip(&input, *target, &args.out);
         }
-        let mut compiled = match compile_target(&input, *target) {
-            Ok(compiled) => compiled,
-            Err(error) => {
-                report(&all_diags);
-                return Err(error);
-            },
+        let Some(mut compiled) =
+            compile_host(&input, *target, &mut all_diags, &mut compile_failed)?
+        else {
+            continue;
         };
         let omitted = std::mem::take(&mut compiled.omitted);
         let hooks = HookOutputs::capture(&compiled, &project, &filter);
@@ -110,11 +109,34 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
         args.out.display()
     );
 
-    Ok(if tally.has_errors() {
+    Ok(if tally.has_errors() || compile_failed {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
     })
+}
+
+/// Compile one host. When its retained findings already withhold it, print the compile error
+/// beside them and let later hosts build; otherwise the error stops the build (ADR-0031 D4).
+fn compile_host(
+    input: &CompileInput<'_>,
+    target: &dyn Target,
+    all_diags: &mut Vec<Diagnostic>,
+    failed: &mut bool,
+) -> miette::Result<Option<CompileOutput>> {
+    let failure = match compile_target(input, target) {
+        Ok(compiled) => return Ok(Some(compiled)),
+        Err(failure) => failure,
+    };
+    let withholds = failure.withholds();
+    all_diags.extend(failure.diags);
+    if withholds {
+        eprintln!("{:?}", failure.error);
+        *failed = true;
+        return Ok(None);
+    }
+    report(all_diags);
+    Err(failure.error)
 }
 
 fn build_zip(
@@ -124,10 +146,12 @@ fn build_zip(
 ) -> miette::Result<ExitCode> {
     let compiled = match compile_zip_target(input, target) {
         Ok(compiled) => compiled,
-        Err(error) => {
-            // Project-load warnings would otherwise be lost behind the compile error.
-            report(&input.project.warnings);
-            return Err(error);
+        Err(failure) => {
+            // Project-load warnings and retained findings would otherwise be lost behind it.
+            let mut diags = input.project.warnings.clone();
+            diags.extend(failure.diags);
+            report(&diags);
+            return Err(failure.error);
         },
     };
     // Check original path spellings before merge normalizes separators.

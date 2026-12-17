@@ -18,15 +18,18 @@ use std::path::Path;
 use std::process::ExitCode;
 use weaft_core::companions::SourceDiscovery;
 use weaft_core::compile::{self, RenderCtx};
+use weaft_core::diag::{Diagnostic, WeftError};
 use weaft_core::ir::{Artifact, Unit};
 use weaft_core::lint;
-use weaft_core::overrides::{self, OverrideView};
+use weaft_core::overrides;
 use weaft_core::params::ParamValues;
 use weaft_core::pipeline::resolve::{Scope, resolve};
 use weaft_hosts::budget::{Budget, BudgetUnit};
 use weaft_hosts::capability::HostCapabilities;
 use weaft_hosts::kind::ArtifactKind;
+use weaft_hosts::rules;
 use weaft_hosts::tokens;
+use weaft_targets::Target;
 
 /// Report token usage per target.
 ///
@@ -86,11 +89,10 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
                     Some(p) => p,
                     None => params.insert(unit_params(unit, &overrides)?),
                 };
-                let Some(view) = select_view(unit, artifact, host.id, resolved_params) else {
+                if !admit(unit, artifact, target, resolved_params)? {
                     rejected = true;
                     continue;
-                };
-                target.validate_artifact(artifact, &view)?;
+                }
                 let ctx = RenderCtx::with_sources(unit, host, resolved_params, &sources);
                 let body = compile::render(artifact, &ctx)?;
                 let label = match unit.plugin_name() {
@@ -113,27 +115,50 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     })
 }
 
-/// Select the artifact's `targets.<host>` view, reporting invalid overrides before the
-/// artifact's line would print so the remaining artifacts are still counted.
-fn select_view(
+/// Select the artifact's `targets.<host>` view and check it against the host, reporting a
+/// rejection before the artifact's line would print so the remaining artifacts are still counted.
+fn admit(
     unit: Unit<'_>,
     artifact: &Artifact,
-    host: &str,
+    target: &dyn Target,
     params: &ParamValues,
-) -> Option<OverrideView> {
-    match overrides::select(artifact, host, &unit.info().parameters, params) {
-        Ok(view) => Some(view),
+) -> Result<bool, WeftError> {
+    let plugin = unit.plugin_name();
+    let view = match overrides::select(artifact, target.id(), &unit.info().parameters, params) {
+        Ok(view) => view,
         Err(errors) => {
-            let plugin = unit.plugin_name();
             report(
                 &errors
                     .into_iter()
                     .map(|e| e.with_plugin(plugin))
                     .collect::<Vec<_>>(),
             );
-            None
+            return Ok(false);
+        },
+    };
+    match target.validate_artifact(artifact, &view) {
+        Ok(()) => Ok(true),
+        Err(error) => {
+            report(&[restriction(error, artifact, plugin)?]);
+            Ok(false)
         },
     }
+}
+
+/// A host restriction reported as WLC003 so later artifacts are still counted; any other
+/// validation error stays fatal.
+fn restriction(
+    error: WeftError,
+    artifact: &Artifact,
+    plugin: Option<&str>,
+) -> Result<Diagnostic, WeftError> {
+    let WeftError::SubagentRestriction { host, .. } = error else {
+        return Err(error);
+    };
+    Ok(Diagnostic::error(&rules::WLC003, error.to_string())
+        .with_artifact(artifact.kind, &artifact.frontmatter.name)
+        .with_host(host)
+        .with_plugin(plugin))
 }
 
 /// Display label for an artifact line: the bare name for skills, name plus kind tag otherwise, so

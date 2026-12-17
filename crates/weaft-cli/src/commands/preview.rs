@@ -49,7 +49,15 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
 
     // Same merge + hard-byte path as `build`, so preview shows exactly the files build writes.
     let input = CompileInput::new(&project, &overrides, args.target.is_some(), &filter);
-    let mut compiled = compile_target(&input, target)?;
+    let mut compiled = match compile_target(&input, target) {
+        Ok(compiled) => compiled,
+        Err(failure) => {
+            let mut diags = project.warnings.clone();
+            diags.extend(failure.diags);
+            report(&diags);
+            return Err(failure.error);
+        },
+    };
     let omitted = std::mem::take(&mut compiled.omitted);
     let (members, target_diags) = finish_target(compiled, &filter);
     let withhold = withholds_host(&target_diags) || has_invalid_override(&target_diags);

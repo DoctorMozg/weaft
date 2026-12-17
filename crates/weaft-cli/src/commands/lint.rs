@@ -107,8 +107,8 @@ fn dry_run(
                         && keep_render_error(d, existing, &mut rendered_paths)
                 }));
             },
-            Err(e) => out.push(
-                Diagnostic::error(&rules::WLT001, e.to_string())
+            Err(failure) => out.push(
+                Diagnostic::error(&rules::WLT001, failure.error.to_string())
                     .with_host(target.id())
                     .with_help("check `host.*` references and `{% include %}` paths"),
             ),

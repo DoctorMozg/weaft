@@ -174,8 +174,12 @@ pub fn mapped_value_findings(
             Diagnostic::warning(
                 &WLC017,
                 format!(
-                    "`{}` rejected value `{}`: `{}` omits the `{}` field",
-                    rejected.path, rejected.value, resolved.host_id, rejected.field
+                    "`{}` rejected value `{}`: `{}` omits the `{}` field{}",
+                    rejected.path,
+                    rejected.value,
+                    resolved.host_id,
+                    rejected.field,
+                    release_clause(resolved, &rejected)
                 ),
             )
             .with_artifact(artifact.kind, &artifact.frontmatter.name)
@@ -184,6 +188,23 @@ pub fn mapped_value_findings(
             .with_source_location(source.display().to_string())
         })
         .collect()
+}
+
+/// Name the pinned release when the Codex effort table alone judged the value (ADR-0039 D7); every
+/// other row keeps its message unchanged.
+fn release_clause(resolved: &Resolved<'_>, rejected: &RejectedField) -> String {
+    let mut matching = model_aliases::tables().iter().filter(|table| {
+        table.host == resolved.host_id
+            && table.kind == resolved.effective_kind
+            && table.field == rejected.field
+    });
+    match (matching.next(), matching.next()) {
+        (Some(table), None) if *table == model_aliases::CODEX_REASONING_EFFORTS => format!(
+            "; `{}` is outside weaft's accepted Codex effort vocabulary for {}",
+            rejected.value, table.source
+        ),
+        _ => String::new(),
+    }
 }
 
 /// Read one rule's value and pass it through the host's mapped-value policy, if any.
@@ -297,7 +318,7 @@ mod tests {
     use crate::ir::{Artifact, ArtifactMeta};
     use crate::overrides::{OverrideView, select};
     use crate::params::ParamValues;
-    use crate::pipeline::resolve::{Scope, resolve};
+    use crate::pipeline::resolve::{Resolved, Scope, resolve};
     use std::collections::BTreeMap;
     use std::path::PathBuf;
     use weaft_hosts::capability::{self, HostCapabilities};
@@ -312,6 +333,15 @@ mod tests {
     /// The artifact's selected override block for `host`, with no declared parameters.
     fn view(art: &Artifact, host: &str) -> OverrideView {
         select(art, host, &BTreeMap::new(), &ParamValues::new()).expect("valid override block")
+    }
+
+    /// Map `art` through its own override view with no parameters.
+    fn map(
+        resolved: &Resolved<'_>,
+        art: &Artifact,
+        transforms: &dyn FieldTransformSet,
+    ) -> MappedFields {
+        map_fields(resolved, art, &view(art, resolved.host_id), transforms)
     }
 
     /// Real Claude/Cursor skill frontmatter, copied verbatim from
@@ -401,12 +431,7 @@ is_background: false
         let art = artifact_from(ArtifactKind::Skill, SAFE_DELETER_FM, "# body\n");
         let resolved = resolve(&art, claude, Scope::Project);
 
-        let mapped = map_fields(
-            &resolved,
-            &art,
-            &view(&art, resolved.host_id),
-            &NoTransforms,
-        );
+        let mapped = map(&resolved, &art, &NoTransforms);
 
         // The emitted key is the hyphenated `allowed-tools` (v1 casing), present and non-empty.
         let allowed = value_for(&mapped, "allowed-tools").expect(
@@ -447,12 +472,7 @@ is_background: false
         let art = artifact_from(ArtifactKind::Skill, SAFE_DELETER_FM, "# body\n");
         let resolved = resolve(&art, cursor, Scope::Project);
 
-        let mapped = map_fields(
-            &resolved,
-            &art,
-            &view(&art, resolved.host_id),
-            &NoTransforms,
-        );
+        let mapped = map(&resolved, &art, &NoTransforms);
 
         assert!(
             value_for(&mapped, "name").is_none(),
@@ -495,12 +515,7 @@ is_background: false
         );
         let resolved = resolve(&art, claude, Scope::Project);
 
-        let mapped = map_fields(
-            &resolved,
-            &art,
-            &view(&art, resolved.host_id),
-            &NoTransforms,
-        );
+        let mapped = map(&resolved, &art, &NoTransforms);
 
         let tools = value_for(&mapped, "tools")
             .map(as_str_seq)
@@ -522,10 +537,9 @@ is_background: false
     /// Map a claude-code subagent built from `fm`, for the ADR-0015 flag-source tests.
     fn map_claude_subagent(fm: &str) -> MappedFields {
         let art = artifact_from(ArtifactKind::Subagent, fm, "You review code.\n");
-        map_fields(
+        map(
             &resolve(&art, host("claude-code"), Scope::Project),
             &art,
-            &view(&art, "claude-code"),
             &NoTransforms,
         )
     }
@@ -606,12 +620,7 @@ is_background: false
         let art = artifact_from(ArtifactKind::Skill, SAFE_DELETER_FM, "# body\n");
         let resolved = resolve(&art, claude, Scope::Project);
 
-        let mapped = map_fields(
-            &resolved,
-            &art,
-            &view(&art, resolved.host_id),
-            &NoTransforms,
-        );
+        let mapped = map(&resolved, &art, &NoTransforms);
 
         assert_eq!(
             keys_in_order(&mapped),
@@ -628,12 +637,7 @@ is_background: false
         let art = artifact_from(ArtifactKind::Skill, SAFE_DELETER_FM, "# body\n");
         let resolved = resolve(&art, claude, Scope::Project);
 
-        let mapped = map_fields(
-            &resolved,
-            &art,
-            &view(&art, resolved.host_id),
-            &NoTransforms,
-        );
+        let mapped = map(&resolved, &art, &NoTransforms);
 
         // Full, exact shape: keys in order + their generic values, all sourced from the override blocks.
         assert_eq!(
@@ -701,12 +705,7 @@ is_background: false
         );
         let resolved = resolve(&art, claude, Scope::Project);
 
-        let mapped = map_fields(
-            &resolved,
-            &art,
-            &view(&art, resolved.host_id),
-            &NoTransforms,
-        );
+        let mapped = map(&resolved, &art, &NoTransforms);
 
         assert!(
             !mapped.is_empty(),
@@ -743,12 +742,7 @@ is_background: false
         let art = Artifact::from_singleton(ArtifactKind::McpServer, "fs", value);
         let resolved = resolve(&art, claude, Scope::Project);
 
-        let mapped = map_fields(
-            &resolved,
-            &art,
-            &view(&art, resolved.host_id),
-            &NoTransforms,
-        );
+        let mapped = map(&resolved, &art, &NoTransforms);
 
         assert_eq!(
             value_for(&mapped, "command").and_then(Value::as_str),
@@ -780,12 +774,7 @@ is_background: false
         );
         let resolved = resolve(&art, codex, Scope::Project);
 
-        let mapped = map_fields(
-            &resolved,
-            &art,
-            &view(&art, resolved.host_id),
-            &OnlyDeveloperInstructions,
-        );
+        let mapped = map(&resolved, &art, &OnlyDeveloperInstructions);
 
         // The single transform-flagged field carries the synthesized value.
         assert_eq!(

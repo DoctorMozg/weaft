@@ -1,0 +1,354 @@
+{
+  "catalog_path": "codex-rs/models-manager/models.json",
+  "catalogs": {
+    "4a770ec93bc3850a64b7335cd47bcae47e129a5e": {
+      "models": {
+        "codex-auto-review": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "gpt-5.5": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ],
+        "gpt-5.6-luna": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "gpt-5.6-sol": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
+        "gpt-5.6-terra": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
+        "gpt-6-astra": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
+        "gpt-6-luna": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "gpt-6-sol": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
+        "gpt-6.1-sol": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
+        "gpt-6.1-terra": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
+        "gpt-6.2-astra": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
+        "gpt-6.2-sol": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
+        "gpt-6.3-astra": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra",
+          "persistent"
+        ],
+        "gpt-daybreak-blue-latest": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
+        "gpt-daybreak-red-latest": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ]
+      },
+      "sha256": "46a084eb29fd60c0c70794695f30cf0a427f02622e5c5888001bd010de64d8cb"
+    },
+    "56e0f43cb66259e3b8d5a59d8ff12f41e1c8be06": {
+      "models": {
+        "codex-auto-review": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "gpt-5.5": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ],
+        "gpt-5.6-luna": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "gpt-5.6-sol": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
+        "gpt-5.6-terra": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
+        "gpt-6-astra": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
+        "gpt-6-luna": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "gpt-6-sol": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
+        "gpt-6.1-sol": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
+        "gpt-6.1-terra": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
+        "gpt-6.2-astra": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
+        "gpt-6.2-sol": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
+        "gpt-daybreak-blue-latest": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
+        "gpt-daybreak-red-latest": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ]
+      },
+      "sha256": "d50b6749506d97e5f334dbabcb666eb1689f423cf3e88cfabdcf3c536b873068"
+    }
+  },
+  "floor": "rust-v0.173.0",
+  "pin": "rust-v0.177.4",
+  "repository": "https://github.com/openai/codex",
+  "schema_path": "codex-rs/core/config.schema.json",
+  "tags": [
+    {
+      "catalog_blob": "56e0f43cb66259e3b8d5a59d8ff12f41e1c8be06",
+      "commit": "fcff6f6317b59220fa4a928b10c8f75cc706960d",
+      "schema_reasoning_effort": {
+        "description": "A non-empty reasoning effort value advertised by the model.",
+        "minLength": 1,
+        "type": "string"
+      },
+      "tag": "rust-v0.173.0",
+      "tag_object": "1920a2494b8717bb64337a9b49a3fac4af586109"
+    },
+    {
+      "catalog_blob": "56e0f43cb66259e3b8d5a59d8ff12f41e1c8be06",
+      "commit": "2d42293d1d32079068f1e4ed8aa70fdbf146ec01",
+      "schema_reasoning_effort": {
+        "description": "A non-empty reasoning effort value advertised by the model.",
+        "minLength": 1,
+        "type": "string"
+      },
+      "tag": "rust-v0.174.0",
+      "tag_object": "1aa9d8b4d3737552402b954ea6cd8a83e8307605"
+    },
+    {
+      "catalog_blob": "56e0f43cb66259e3b8d5a59d8ff12f41e1c8be06",
+      "commit": "e238de1bcd1053af0d24da373a37391f5dd4df63",
+      "schema_reasoning_effort": {
+        "description": "A non-empty reasoning effort value advertised by the model.",
+        "minLength": 1,
+        "type": "string"
+      },
+      "tag": "rust-v0.175.0",
+      "tag_object": "740b6bc27193e42ba1a741443760ab77a1bae243"
+    },
+    {
+      "catalog_blob": "56e0f43cb66259e3b8d5a59d8ff12f41e1c8be06",
+      "commit": "131c5624e2f3e6f26b062c41594b1a53d8eb1981",
+      "schema_reasoning_effort": {
+        "description": "A non-empty reasoning effort value advertised by the model.",
+        "minLength": 1,
+        "type": "string"
+      },
+      "tag": "rust-v0.176.0",
+      "tag_object": "b3d6c46c8d4490dcbcdec74356ac255f86cb25fb"
+    },
+    {
+      "catalog_blob": "56e0f43cb66259e3b8d5a59d8ff12f41e1c8be06",
+      "commit": "75de2b373cf20b75481c3891b40188a36838e73b",
+      "schema_reasoning_effort": {
+        "description": "A non-empty reasoning effort value advertised by the model.",
+        "minLength": 1,
+        "type": "string"
+      },
+      "tag": "rust-v0.176.1",
+      "tag_object": "91f964476cbc61434f1c3b2aa9062d05143e53fe"
+    },
+    {
+      "catalog_blob": "56e0f43cb66259e3b8d5a59d8ff12f41e1c8be06",
+      "commit": "bc9a4ef2a0554de1e1f8f31733098cf4879efcab",
+      "schema_reasoning_effort": {
+        "description": "A non-empty reasoning effort value advertised by the model.",
+        "minLength": 1,
+        "type": "string"
+      },
+      "tag": "rust-v0.177.0",
+      "tag_object": "c0959dda254ce5233c45c90944f632e8fa5e219d"
+    },
+    {
+      "catalog_blob": "56e0f43cb66259e3b8d5a59d8ff12f41e1c8be06",
+      "commit": "68bee04c62461278e97c4b88a9b04770aaa8539b",
+      "schema_reasoning_effort": {
+        "description": "A non-empty reasoning effort value advertised by the model.",
+        "minLength": 1,
+        "type": "string"
+      },
+      "tag": "rust-v0.177.1",
+      "tag_object": "b27a9f2d7ae5bf3971eb5a2fcec2f567881f6ee1"
+    },
+    {
+      "catalog_blob": "4a770ec93bc3850a64b7335cd47bcae47e129a5e",
+      "commit": "50f488a05be806686c5a512dd32044d8ded0b3ac",
+      "schema_reasoning_effort": {
+        "description": "A non-empty reasoning effort value advertised by the model.",
+        "minLength": 1,
+        "type": "string"
+      },
+      "tag": "rust-v0.177.2",
+      "tag_object": "62fe9c820d0fdb7870e7a25a5f3be72cda610401"
+    },
+    {
+      "catalog_blob": "4a770ec93bc3850a64b7335cd47bcae47e129a5e",
+      "commit": "58a34cdec07973026e933ce8ee6d436df11d22b9",
+      "schema_reasoning_effort": {
+        "description": "A non-empty reasoning effort value advertised by the model.",
+        "minLength": 1,
+        "type": "string"
+      },
+      "tag": "rust-v0.177.3",
+      "tag_object": "2fa942ab837a7506bdaba759072956717f496a9d"
+    },
+    {
+      "catalog_blob": "4a770ec93bc3850a64b7335cd47bcae47e129a5e",
+      "commit": "50c90d2e9294930c2a5ee77eb106498f1e2a096e",
+      "schema_reasoning_effort": {
+        "description": "A non-empty reasoning effort value advertised by the model.",
+        "minLength": 1,
+        "type": "string"
+      },
+      "tag": "rust-v0.177.4",
+      "tag_object": "14cc20e95e9a22439fdd9a5ae1a52a6b3269263e"
+    }
+  ]
+}

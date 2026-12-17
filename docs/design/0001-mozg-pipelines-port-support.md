@@ -126,7 +126,7 @@ The linked records carry the option comparisons and their trade-offs.
 | [ADR-0034](../decisions/0034-manifest-and-marketplace-metadata.md) | Typed manifest and marketplace metadata and Codex Legacy layout | accepted | Antigravity package layout and hooks, Manifest and marketplace metadata, Cross-cutting concerns | e50396f85d16 |
 | [ADR-0035](../decisions/0035-antigravity-main-agent.md) | Explicit Antigravity main-agent field | accepted | Antigravity package layout and hooks, Typed frontmatter and agent fields, Cross-cutting concerns | 9d52cfb66bff |
 | [ADR-0036](../decisions/0036-minor-port-decisions.md) | Rendering, diagnostics, package scope and installer boundary | accepted | Context and scope, Goals and non-goals, Skill companions and plugin-root files, Antigravity package layout and hooks, Typed frontmatter and agent fields, Cross-cutting concerns | 267e912b8c38 |
-| [ADR-0039](../decisions/0039-codex-reasoning-effort-admission.md) | Codex reasoning effort admission from the pinned catalogs | accepted | Typed frontmatter and agent fields, Codex package roles | fe8e0c6cad87 |
+| [ADR-0039](../decisions/0039-codex-reasoning-effort-admission.md) | Codex reasoning effort admission from the pinned catalogs | accepted | Typed frontmatter and agent fields, Codex package roles | 8c094022ed8d |
 
 ## Revisions
 

@@ -263,3 +263,11 @@ Checks for the implementation (the D10D11 repair):
   - `…/codex-rs/core/src/agent/child_config.rs`
   - the [Codex config reference](https://learn.chatgpt.com/docs/config-file/config-reference)
 - Tracking: SGO-93.
+
+## Provenance / Links
+
+- **Commit**: 4bbc2c7
+- **Branch**: orchestrate/2026_12_15_orchestrate_port_adrs/SGO-93_S4_Fields
+- **PR**: none open at record time; the S4 shipment PR will carry it.
+- **Decision recorded**: 2026-12-17T14:34:23Z
+- **Human sign-off**: drmozg@2026-12-17T14:32:19Z

@@ -2952,7 +2952,7 @@ mod selected_scope {
     }
 
     #[test]
-    fn repair5_an_invalid_boolean_keeps_effort_from_a_known_selector() {
+    fn an_invalid_boolean_keeps_effort_from_a_known_selector() {
         let fixture = root_variant_fixture("known-effort-selector");
         fixture.write(
             "plugins/b/plugin.yaml",
@@ -2984,7 +2984,7 @@ mod selected_scope {
     }
 
     #[test]
-    fn repair5_an_unresolved_selector_blocks_only_fields_it_can_replace() {
+    fn an_unresolved_selector_blocks_only_fields_it_can_replace() {
         let fixture = root_variant_fixture("unresolved-effort-selector");
         fixture.write("plugins/b/plugin.yaml", format!("{PLUGIN}{FAST_PARAM}"));
         for (branch, warns) in [
@@ -3017,7 +3017,7 @@ mod selected_scope {
     }
 
     #[test]
-    fn repair5_an_invalid_boolean_keeps_shape_errors_and_the_later_clean_host() {
+    fn an_invalid_boolean_keeps_shape_errors_and_the_later_clean_host() {
         let fixture = Fixture::new("param-and-shape", COLLECTION);
         let bad_agent = "plugins/bad/agents/reviewer.md";
         let clean_agent = "plugins/clean/agents/reviewer.md";
@@ -3076,7 +3076,7 @@ mod selected_scope {
     }
 
     #[test]
-    fn repair5_directory_io_failure_keeps_rejected_effort() {
+    fn directory_io_failure_keeps_rejected_effort() {
         let flat = Fixture::new("output-file-flat", "targets: {supported: [codex]}\n");
         flat.agent("reviewer", HELD_EFFORT);
         let collection = root_variant_fixture("output-file-collection");
@@ -3099,7 +3099,7 @@ mod selected_scope {
 
     #[cfg(unix)]
     #[test]
-    fn repair5_zip_keeps_shape_and_portable_member_errors() {
+    fn zip_keeps_shape_and_portable_member_errors() {
         let fixture = Fixture::new(
             "zip-shape-inventory",
             "targets: {supported: [claude-code]}\n",
@@ -3140,7 +3140,7 @@ mod selected_scope {
     }
 
     #[test]
-    fn repair5_flat_invalid_params_keep_effort_without_publishing() {
+    fn flat_invalid_params_keep_effort_without_publishing() {
         let fixture = Fixture::new(
             "flat-param-effort",
             &format!("targets: {{supported: [codex]}}\n{FAST_PARAM}"),

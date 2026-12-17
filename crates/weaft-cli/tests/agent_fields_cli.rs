@@ -2604,6 +2604,11 @@ mod selected_scope {
 
     const VALID_VARIANT: &str = "plugins/a/scripts/run##codex.sh";
     const MALFORMED_VARIANT: &str = "plugins/a/scripts/run##cdoex.sh";
+    const FAST_PARAM: &str = "parameters:\n  fast: {type: bool, default: false}\n";
+    const WHEN_FAST: &str =
+        "targets:\n  codex:\n    when:\n      fast: {model_reasoning_effort: ultra}\n";
+    const HELD_EFFORT: &str = "targets:\n  codex: {model_reasoning_effort: ultra}\n";
+    const FAST_ERROR: &str = "parameter `fast` expects a bool value, got `maybe`";
 
     /// Plugin `a` carries a root variant file; plugin `b` a Codex role with a held effort.
     fn root_variant_fixture(tag: &str) -> Fixture {
@@ -2617,10 +2622,39 @@ mod selected_scope {
         fixture.source(
             "plugins/b/agents/reviewer.md",
             "Reviews files.",
-            "targets:\n  codex: {model_reasoning_effort: ultra}\n",
+            HELD_EFFORT,
             "REVIEW-BODY",
         );
         fixture
+    }
+
+    fn add_fast_checker(fixture: &Fixture, plugin: &str, name: &str) {
+        fixture.write(
+            &format!("plugins/{plugin}/plugin.yaml"),
+            format!("{PLUGIN}{FAST_PARAM}"),
+        );
+        fixture.source(
+            &format!("plugins/{plugin}/agents/{name}.md"),
+            "Checks.",
+            WHEN_FAST,
+            "CHECK-BODY",
+        );
+    }
+
+    fn codex_commands(fixture: &Fixture, build: Command) -> [(&'static str, Command); 3] {
+        [
+            ("build", build),
+            ("zip", fixture.codex_zip()),
+            ("preview", fixture.cmd("preview")),
+        ]
+    }
+
+    fn assert_fast_error(command: &str, stderr: &str) {
+        assert_eq!(
+            lines_with(stderr, FAST_ERROR).len(),
+            1,
+            "{command}: {stderr}"
+        );
     }
 
     /// One WLP019 for `a`'s malformed variant beside `b`'s unchanged `held` WLC017 line.
@@ -2642,21 +2676,7 @@ mod selected_scope {
         let fixture = root_variant_fixture("root-variant");
         let rename = |from: &str, to: &str| fs::rename(fixture.0.join(from), fixture.0.join(to));
 
-        let control = run(fixture.build("dist"));
-        assert!(control.success, "{}", control.stderr);
-        assert!(!control.stderr.contains("WLP019"), "{}", control.stderr);
-        let held = lines_with(&control.stderr, "WLC017");
-        assert_eq!(held.len(), 1, "{}", control.stderr);
-        assert!(
-            held[0].contains("[b]")
-                && held[0]
-                    .contains("`targets.codex.model_reasoning_effort` rejected value `ultra`")
-                && held[0].contains("reviewer → codex, plugins/b/agents/reviewer.md"),
-            "{}",
-            control.stderr
-        );
-        let held = held[0].to_owned();
-        assert!(run(fixture.codex_zip()).success);
+        let held = held_effort_control(&fixture, fixture.build("dist"));
         let agent_before = fixture.bytes(&format!("dist/{CODEX_AGENT}"));
         let zip_before = fixture.bytes("out/codex.zip");
 
@@ -2698,15 +2718,22 @@ mod selected_scope {
     fn held_effort_control(fixture: &Fixture, build: Command) -> String {
         let control = run(build);
         assert!(control.success, "{}", control.stderr);
-        let held = lines_with(&control.stderr, "WLC017");
-        assert_eq!(held.len(), 1, "{}", control.stderr);
-        assert!(
-            held[0].contains("[b]") && held[0].contains("plugins/b/agents/reviewer.md"),
-            "{}",
-            control.stderr
-        );
+        assert!(!control.stderr.contains("WLP019"), "{}", control.stderr);
         assert!(run(fixture.codex_zip()).success);
-        held[0].to_owned()
+        held_effort_line(&control.stderr).to_owned()
+    }
+
+    fn held_effort_line(stderr: &str) -> &str {
+        let held = lines_with(stderr, "WLC017");
+        assert_eq!(held.len(), 1, "{stderr}");
+        assert!(
+            held[0].contains("[b]")
+                && held[0]
+                    .contains("`targets.codex.model_reasoning_effort` rejected value `ultra`")
+                && held[0].contains("reviewer → codex, plugins/b/agents/reviewer.md"),
+            "{stderr}"
+        );
+        held[0]
     }
 
     /// ADR-0030 D6: `a`'s malformed root variant must not hide `c`'s parameter error. The lookup
@@ -2714,18 +2741,7 @@ mod selected_scope {
     #[test]
     fn a_malformed_root_variant_keeps_another_plugins_parameter_error() {
         let fixture = root_variant_fixture("root-variant-param");
-        fixture.write(
-            "plugins/c/plugin.yaml",
-            format!("{PLUGIN}parameters:\n  fast: {{type: bool, default: false}}\n"),
-        );
-        let when_fast =
-            "targets:\n  codex:\n    when:\n      fast: {model_reasoning_effort: ultra}\n";
-        fixture.source(
-            "plugins/c/agents/checker.md",
-            "Checks.",
-            when_fast,
-            "CHECK-BODY",
-        );
+        add_fast_checker(&fixture, "c", "checker");
         let mapped = |mut build: Command| {
             build.arg("--sourcemap");
             build
@@ -2740,24 +2756,12 @@ mod selected_scope {
             fixture.0.join(MALFORMED_VARIANT),
         )
         .unwrap();
-        for (command, mut invalid) in [
-            ("build", mapped(fixture.build("dist"))),
-            ("zip", fixture.codex_zip()),
-            ("preview", fixture.cmd("preview")),
-        ] {
-            let failed = run({
-                invalid.args(["--param", "fast=maybe"]);
-                invalid
-            });
+        for (command, mut invalid) in codex_commands(&fixture, mapped(fixture.build("dist"))) {
+            invalid.args(["--param", "fast=maybe"]);
+            let failed = run(invalid);
             assert_eq!(failed.code, Some(1), "{command}: {}", failed.stderr);
             assert_variant_and_effort(command, &failed.stderr, &held);
-            let param = "parameter `fast` expects a bool value, got `maybe`";
-            assert_eq!(
-                lines_with(&failed.stderr, param).len(),
-                1,
-                "{command}: {}",
-                failed.stderr
-            );
+            assert_fast_error(command, &failed.stderr);
             assert!(
                 !failed.stdout.contains("-BODY"),
                 "{command}: {}",
@@ -2777,29 +2781,101 @@ mod selected_scope {
     #[test]
     fn a_duplicate_in_one_plugin_keeps_another_plugins_rejected_effort() {
         let fixture = root_variant_fixture("duplicate-effort");
+        add_fast_checker(&fixture, "c", "checker");
         let held = held_effort_control(&fixture, fixture.build("dist"));
         let agent_before = fixture.bytes(&format!("dist/{CODEX_AGENT}"));
         let zip_before = fixture.bytes("out/codex.zip");
 
-        fixture.source("plugins/a/skills/duplicate.md", "Example.", "", "Example.");
-        fixture.source(
-            "plugins/a/skills/duplicate/SKILL.md",
-            "Example.",
-            "",
-            "Example.",
-        );
-        for (command, failed) in [
-            ("build", run(fixture.build("dist"))),
-            ("zip", run(fixture.codex_zip())),
-            ("preview", run(fixture.cmd("preview"))),
-            ("filtered build", filtered(&fixture, "build", "b")),
-            ("filtered preview", filtered(&fixture, "preview", "b")),
-        ] {
-            assert_eq!(failed.code, Some(1), "{command}: {}", failed.stderr);
-            let duplicate = lines_with(&failed.stderr, "WLP015");
-            assert_eq!(duplicate.len(), 1, "{command}: {}", failed.stderr);
+        let check_duplicate = |command: &str, run: &Run| {
+            assert_eq!(run.code, Some(1), "{command}: {}", run.stderr);
+            let duplicate = lines_with(&run.stderr, "WLP015");
+            assert_eq!(duplicate.len(), 1, "{command}: {}", run.stderr);
             assert!(
                 duplicate[0].contains("plugin `a` declares skill `duplicate` twice"),
+                "{command}: {}",
+                run.stderr
+            );
+            assert_eq!(
+                lines_with(&run.stderr, "WLC017"),
+                [held.as_str()],
+                "{command}"
+            );
+            assert!(run.stdout.is_empty(), "{command}: {}", run.stdout);
+        };
+        for (command, mut invalid) in codex_commands(&fixture, fixture.build("dist")) {
+            invalid.args(["--param", "fast=maybe"]);
+            let control = run(invalid);
+            assert_eq!(control.code, Some(1), "{command}: {}", control.stderr);
+            assert_fast_error(command, &control.stderr);
+            assert_eq!(lines_with(&control.stderr, "WLC017"), [held.as_str()]);
+        }
+        add_duplicate(&fixture);
+        for (command, mut invalid) in codex_commands(&fixture, fixture.build("dist")) {
+            invalid.args(["--param", "fast=maybe"]);
+            let failed = run(invalid);
+            check_duplicate(command, &failed);
+            assert_fast_error(command, &failed.stderr);
+        }
+        for command in ["build", "preview"] {
+            check_duplicate(command, &filtered(&fixture, command, "b"));
+        }
+        assert_eq!(fixture.bytes(&format!("dist/{CODEX_AGENT}")), agent_before);
+        assert_eq!(fixture.bytes("out/codex.zip"), zip_before);
+    }
+
+    fn add_duplicate(fixture: &Fixture) {
+        for path in ["skills/duplicate.md", "skills/duplicate/SKILL.md"] {
+            fixture.source(&format!("plugins/a/{path}"), "Example.", "", "Example.");
+        }
+    }
+
+    #[test]
+    fn a_duplicate_with_repeated_targets_reports_the_held_effort_once() {
+        let fixture = root_variant_fixture("duplicate-repeated-host");
+        let manifest = fixture
+            .read("weaft.yaml")
+            .replace("[codex]", "[codex, codex]");
+        fixture.write("weaft.yaml", manifest);
+        add_duplicate(&fixture);
+        let mut explicit = fixture.build("dist");
+        explicit.args(["--target", "codex"]);
+        let explicit = run(explicit);
+        let implicit = run(fixture.build("dist"));
+        for failed in [&explicit, &implicit] {
+            assert_eq!(failed.code, Some(1), "{}", failed.stderr);
+            assert_eq!(
+                lines_with(&failed.stderr, "WLP015").len(),
+                1,
+                "{}",
+                failed.stderr
+            );
+            assert_eq!(
+                lines_with(&failed.stderr, "WLC017").len(),
+                1,
+                "{}",
+                failed.stderr
+            );
+        }
+        assert_eq!(implicit.stderr, explicit.stderr);
+    }
+
+    #[test]
+    fn an_earlier_fatal_render_keeps_another_plugins_parameter_error() {
+        let fixture = root_variant_fixture("fatal-render-param");
+        add_fast_checker(&fixture, "c", "checker");
+        let held = held_effort_control(&fixture, fixture.build("dist"));
+        let agent_before = fixture.bytes(&format!("dist/{CODEX_AGENT}"));
+        let zip_before = fixture.bytes("out/codex.zip");
+
+        fixture.source("plugins/a/agents/first.md", "First.", "", "{{ missing }}");
+        for (command, mut invalid) in codex_commands(&fixture, fixture.build("dist")) {
+            invalid.args(["--param", "fast=maybe"]);
+            let failed = run(invalid);
+            assert_eq!(failed.code, Some(1), "{command}: {}", failed.stderr);
+            let render = "template render failed for codex: first";
+            assert_eq!(
+                lines_with(&failed.stderr, render).len(),
+                1,
                 "{command}: {}",
                 failed.stderr
             );
@@ -2808,10 +2884,38 @@ mod selected_scope {
                 [held.as_str()],
                 "{command}"
             );
+            assert_fast_error(command, &failed.stderr);
             assert!(failed.stdout.is_empty(), "{command}: {}", failed.stdout);
         }
         assert_eq!(fixture.bytes(&format!("dist/{CODEX_AGENT}")), agent_before);
         assert_eq!(fixture.bytes("out/codex.zip"), zip_before);
+    }
+
+    #[test]
+    fn an_invalid_boolean_keeps_only_condition_free_effort_in_the_same_plugin() {
+        for checker in ["a-checker", "z-checker"] {
+            let fixture = root_variant_fixture(checker);
+            add_fast_checker(&fixture, "b", checker);
+            let controls = codex_commands(&fixture, fixture.build("dist"));
+            let rejected = codex_commands(&fixture, fixture.build("dist"));
+            for ((command, mut valid), (_, mut invalid)) in controls.into_iter().zip(rejected) {
+                valid.args(["--param", "fast=false"]);
+                let control = run(valid);
+                assert!(control.success, "{command}: {}", control.stderr);
+                let held = held_effort_line(&control.stderr);
+                invalid.args(["--param", "fast=maybe"]);
+                let failed = run(invalid);
+                assert_eq!(failed.code, Some(1), "{command}: {}", failed.stderr);
+                assert_fast_error(command, &failed.stderr);
+                assert_eq!(
+                    lines_with(&failed.stderr, "WLC017"),
+                    [held],
+                    "{command}: {}",
+                    failed.stderr
+                );
+                assert!(failed.stdout.is_empty(), "{command}: {}", failed.stdout);
+            }
+        }
     }
 
     #[test]

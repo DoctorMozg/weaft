@@ -1,13 +1,10 @@
 //! `weaft preview` — render artifacts for one target and print to stdout (no files).
 
 use super::build::{
-    Member, MemberKind, filesystem_member_path, select_targets, validate_flat_params,
-    withholds_target,
+    Member, MemberKind, filesystem_member_path, report_logical_duplicates, report_param_errors,
+    select_targets, validate_flat_params, withholds_target,
 };
-use super::package::logical_duplicates;
-use super::pipeline::{
-    CompileInput, compile_target, finish_target, parse_overrides, selection_findings,
-};
+use super::pipeline::{CompileInput, compile_target, finish_target, parse_overrides};
 use super::plugin_filter::{PluginArgs, PluginFilter};
 use super::report;
 use std::collections::BTreeMap;
@@ -41,15 +38,8 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
 
     // Same merge + hard-byte path as `build`, so preview shows exactly the files build writes.
     let input = CompileInput::new(&project, &overrides, args.target.is_some(), &filter);
-    if project.is_collection() {
-        let dup_diags = logical_duplicates(&project);
-        if !dup_diags.is_empty() {
-            let mut diags = project.warnings.clone();
-            diags.extend(dup_diags);
-            diags.extend(selection_findings(&input, target));
-            report(&diags);
-            return Ok(ExitCode::FAILURE);
-        }
+    if report_logical_duplicates(&input, &[target]) {
+        return Ok(ExitCode::FAILURE);
     }
 
     let mut compiled = match compile_target(&input, target) {
@@ -58,6 +48,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
             let mut diags = project.warnings.clone();
             diags.extend(failure.diags);
             report(&diags);
+            report_param_errors(&failure.param_errors);
             return Err(failure.error);
         },
     };

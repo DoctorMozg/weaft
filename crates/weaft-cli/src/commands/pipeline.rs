@@ -56,6 +56,7 @@ pub(crate) const COMPILE_OWNED: &[&Rule] = &[
 pub(crate) struct CompileFailure {
     pub diags: Vec<Diagnostic>,
     pub error: miette::Report,
+    pub(super) param_errors: Vec<miette::Report>,
 }
 
 impl CompileFailure {
@@ -180,6 +181,8 @@ struct TargetAcc {
     path_meta: BTreeMap<String, (Option<Budget>, &'static str)>,
     // Valid override views by (unit, artifact) position, selected before any render.
     views: BTreeMap<(usize, usize), OverrideView>,
+    // Selected units whose parameters failed, kept until the compile loop reaches them.
+    param_errors: BTreeMap<usize, miette::Report>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -247,10 +250,10 @@ fn compile(
 
     let named = validate_root_names(input, target, &mut acc);
     // Selection is independent of plugin-root files, so their name errors keep its findings.
-    let param_error = acc.preselect(input, target);
+    acc.preselect(input, target);
     if !named {
         compile_units(input, target, &mut acc).map_err(|error| acc.failure(input.filter, error))?;
-    } else if let Some(error) = param_error {
+    } else if let Some((_, error)) = acc.param_errors.pop_first() {
         // Skipped units would have raised it lazily; report it beside the name errors (ADR-0030 D6).
         return Err(acc.failure(input.filter, error));
     }
@@ -328,12 +331,14 @@ fn validate_root_names(input: &CompileInput<'_>, target: &dyn Target, acc: &mut 
 
 /// The override findings `target` retains for its selected artifacts, without rendering, for a
 /// project-level failure that stops before compile (ADR-0030 D6, ADR-0039 D7).
-pub(crate) fn selection_findings(input: &CompileInput<'_>, target: &dyn Target) -> Vec<Diagnostic> {
+pub(super) fn selection_findings(
+    input: &CompileInput<'_>,
+    target: &dyn Target,
+) -> (Vec<Diagnostic>, Vec<miette::Report>) {
     let mut acc = TargetAcc::default();
-    // The project-level failure already stops the build, so a parameter error adds no outcome.
     acc.preselect(input, target);
     acc.diags.retain(|d| retains(input.filter, d));
-    acc.diags
+    (acc.diags, acc.param_errors.into_values().collect())
 }
 
 /// Compile the units in order with the overrides [`TargetAcc::preselect`] chose.
@@ -388,7 +393,7 @@ fn compile_unit(
             continue;
         }
         // Selection, rendering and a hook package's root files all use the unit's parameters.
-        let resolved_params = lazy_params(&mut params, unit, input.overrides)?;
+        let resolved_params = acc.lazy_params(&mut params, (index, unit), input.overrides)?;
         let Some(view) = acc.views.remove(&(index, position)) else {
             continue;
         };
@@ -421,18 +426,6 @@ fn compile_unit(
     Ok(())
 }
 
-/// Resolve the unit's parameters on first use, so a unit that renders nothing never resolves them.
-fn lazy_params<'p>(
-    params: &'p mut Option<ParamValues>,
-    unit: Unit<'_>,
-    overrides: &[(String, String)],
-) -> miette::Result<&'p ParamValues> {
-    Ok(match params {
-        Some(params) => params,
-        None => params.insert(unit_params(unit, overrides)?),
-    })
-}
-
 fn should_render(resolved: &Resolved<'_>, included: bool, in_plugin: bool) -> bool {
     match resolved.placement {
         Placement::Inline => included && in_plugin,
@@ -462,6 +455,23 @@ fn validate_zip_layout_name(
 }
 
 impl TargetAcc {
+    /// Surface the preselected error at the unit's first render, or resolve its values on demand.
+    fn lazy_params<'p>(
+        &mut self,
+        params: &'p mut Option<ParamValues>,
+        (index, unit): (usize, Unit<'_>),
+        overrides: &[(String, String)],
+    ) -> miette::Result<&'p ParamValues> {
+        Ok(if let Some(values) = params {
+            values
+        } else {
+            if let Some(error) = self.param_errors.remove(&index) {
+                return Err(error);
+            }
+            params.insert(unit_params(unit, overrides)?)
+        })
+    }
+
     fn record_artifact(
         &mut self,
         unit: Unit<'_>,
@@ -516,19 +526,20 @@ impl TargetAcc {
             .into_iter()
             .filter(|d| retains(filter, d))
             .collect();
-        CompileFailure { diags, error }
+        let param_errors = std::mem::take(&mut self.param_errors)
+            .into_values()
+            .collect();
+        CompileFailure {
+            diags,
+            error,
+            param_errors,
+        }
     }
 
     /// Select the overrides of every artifact this host renders before any render or host
-    /// validation, so an unrelated failure cannot hide a finding (ADR-0030 D6). A unit whose
-    /// parameters do not resolve is skipped; the first such error is returned.
-    fn preselect(
-        &mut self,
-        input: &CompileInput<'_>,
-        target: &dyn Target,
-    ) -> Option<miette::Report> {
+    /// validation, retaining parameter failures and independent mapped findings (ADR-0030 D6).
+    fn preselect(&mut self, input: &CompileInput<'_>, target: &dyn Target) {
         let host = target.capabilities();
-        let mut first_error = None;
         for (index, unit) in input.project.units().into_iter().enumerate() {
             let plugin = unit.plugin_name();
             let included = input.filter.includes(plugin);
@@ -543,21 +554,18 @@ impl TargetAcc {
                 {
                     continue;
                 }
-                let Ok(params) = params
+                let params = params
                     .get_or_insert_with(|| unit_params(unit, input.overrides))
                     .as_ref()
-                else {
-                    break;
-                };
+                    .ok();
                 if let Some(view) = self.select_overrides(unit, artifact, &resolved, params) {
                     self.views.insert((index, position), view);
                 }
             }
             if let Some(Err(error)) = params {
-                first_error.get_or_insert(error);
+                self.param_errors.insert(index, error);
             }
         }
-        first_error
     }
 
     /// Select the artifact's `targets.<host>` block with the unit's parameters (ADR-0031). An
@@ -568,9 +576,25 @@ impl TargetAcc {
         unit: Unit<'_>,
         artifact: &Artifact,
         resolved: &Resolved<'_>,
-        params: &ParamValues,
+        params: Option<&ParamValues>,
     ) -> Option<OverrideView> {
-        match overrides::select(artifact, resolved.host_id, &unit.info().parameters, params) {
+        if params.is_none()
+            && artifact
+                .frontmatter
+                .targets
+                .override_for(resolved.host_id)
+                .and_then(|block| block.get("when"))
+                .is_some()
+        {
+            return None;
+        }
+        let empty = ParamValues::new();
+        match overrides::select(
+            artifact,
+            resolved.host_id,
+            &unit.info().parameters,
+            params.unwrap_or(&empty),
+        ) {
             Ok(view) => {
                 self.diags.extend(mapped_value_findings(
                     resolved,
@@ -578,14 +602,16 @@ impl TargetAcc {
                     &view,
                     &unit.project.root,
                 ));
-                Some(view)
+                // A condition-free view can supply findings even when its unit cannot render.
+                params.map(|_| view)
             },
-            Err(errors) => {
+            Err(errors) if params.is_some() => {
                 let plugin = unit.plugin_name();
                 self.diags
                     .extend(errors.into_iter().map(|error| error.with_plugin(plugin)));
                 None
             },
+            Err(_) => None,
         }
     }
 

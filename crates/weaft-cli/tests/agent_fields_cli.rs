@@ -1787,6 +1787,42 @@ mod codex_model {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn held_effort_warning_identifies_a_non_utf8_source() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let fixture = Fixture::new("non-utf8-held-effort", MANIFEST);
+        fixture.agent(
+            "held-effort",
+            "targets:\n  codex: {model_reasoning_effort: ultra}\n",
+        );
+        let source = fixture.0.join("agents/held-effort.md");
+        let native_name = OsStr::from_bytes(b"reviewer\xfe.md");
+        fs::rename(&source, source.with_file_name(native_name)).unwrap();
+        let lookalike = "agents/reviewer\u{fffd}.md";
+        fixture.write(
+            lookalike,
+            "---\nname: clean\ndescription: Reviews.\n---\nReview.\n",
+        );
+
+        for command in [fixture.build("dist"), fixture.cmd("lint")] {
+            let result = run(command);
+            assert!(result.success, "{}", result.stderr);
+            let findings = lines_with(&result.stderr, "WLC017");
+            assert_eq!(findings.len(), 1, "{}", result.stderr);
+            assert!(
+                findings[0].contains(r#""agents/reviewer\xFE.md""#)
+                    && !findings[0].contains(lookalike),
+                "{}",
+                result.stderr
+            );
+        }
+        let role = emitted(&fixture, "dist", "held-effort");
+        assert!(!role.contains("model_reasoning_effort"), "{role}");
+    }
+
     #[test]
     fn catalog_shared_efforts_are_admitted_and_others_are_held() {
         for (effort, expected) in [

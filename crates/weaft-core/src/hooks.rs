@@ -473,11 +473,16 @@ impl Parser<'_> {
                 },
                 "handler" => {
                     let fields = self.object(member, &member_pointer, "`replace.handler`")?;
-                    if fields.iter().any(|(k, _)| k == "targets") {
-                        return Err(self.error(
-                            &pointer_push(&member_pointer, "targets"),
-                            "a replacement handler is native and cannot carry `targets`",
-                        ));
+                    for (field, field_value) in fields {
+                        let field_pointer = pointer_push(&member_pointer, field);
+                        if field == "targets" {
+                            return Err(self.error(
+                                &field_pointer,
+                                "a replacement handler is native and cannot carry `targets`",
+                            ));
+                        }
+                        check_control(field, field_value)
+                            .map_err(|message| self.error(&field_pointer, message))?;
                     }
                     handler = Some(fields);
                 },
@@ -938,6 +943,12 @@ mod tests {
         }
 
         #[test]
+        fn invalid_escape_before_non_ascii_names_the_file_and_pointer() {
+            let src = with_handler("\"type\": \"command\", \"command\": \"a\\\u{e9}.sh\"");
+            assert_error_within("escape", &parse_err(&src), "/hooks/Stop/0/hooks/0/command");
+        }
+
+        #[test]
         fn malformed_document_shapes_are_rejected() {
             assert_all_within(&[
                 ("top level array", "[]".into(), ""),
@@ -1192,6 +1203,25 @@ mod tests {
                     codex,
                 ),
             ]);
+        }
+
+        #[test]
+        fn ill_typed_replacement_controls_are_rejected() {
+            let handler = "/hooks/Stop/0/hooks/0/targets/codex/replace/handler";
+            let replace = |control: &str| {
+                with_targets(&format!(
+                    r#"{{"codex": {{"replace": {{"event": "Stop", "handler": {{"type": "command", "command": "n.sh", {control}}}}}}}}}"#
+                ))
+            };
+            for (control, key) in [
+                (r#""timeout": "30""#, "timeout"),
+                (r#""timeout": 0"#, "timeout"),
+                (r#""async": "yes""#, "async"),
+            ] {
+                let err = parse_err(&replace(control));
+                assert_eq!(err.pointer, format!("{handler}/{key}"), "{control}");
+                assert_error_within(control, &err, handler);
+            }
         }
 
         #[test]

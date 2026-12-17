@@ -14,9 +14,9 @@ pub struct HookDialect {
     pub events: &'static [HookEventRule],
     /// Source tool token -> host tool token (Codex `Edit`/`Write` -> `apply_patch`, ...).
     pub matcher_map: &'static [(&'static str, &'static str)],
-    /// Handler `type` values kept on this host.
+    /// Handler `type` values kept on this host. Empty on the native dialect, which never reads it.
     pub handler_types: &'static [&'static str],
-    /// Handler keys kept on this host (including `type`).
+    /// Handler keys kept on this host (including `type`). Empty on the native dialect.
     pub handler_fields: &'static [&'static str],
     /// `type` assumed when a native replacement handler omits it (Antigravity: `Some("command")`).
     pub default_handler_type: Option<&'static str>,
@@ -103,15 +103,12 @@ pub enum TransitionAction {
     Replace,
 }
 
-/// One eligible route pair with the runtime evidence it needs.
+/// One eligible route pair. ADR-0028 records the runtime evidence each pair needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HookTransition {
     pub action: TransitionAction,
     pub from: &'static str,
     pub to: &'static str,
-    /// Required runtime evidence recorded with eligibility.
-    pub evidence: &'static str,
-    pub hint: Option<&'static str>,
 }
 
 const fn grouped(
@@ -232,28 +229,8 @@ pub const CLAUDE_CODE_HOOKS: HookDialect = HookDialect {
     native_source: true,
     events: CLAUDE_EVENTS,
     matcher_map: &[],
-    handler_types: &["command", "http", "mcp_tool", "prompt", "agent"],
-    handler_fields: &[
-        "type",
-        "if",
-        "timeout",
-        "statusMessage",
-        "once",
-        "command",
-        "args",
-        "shell",
-        "async",
-        "asyncRewake",
-        "onFailure",
-        "url",
-        "headers",
-        "allowedEnvVars",
-        "server",
-        "tool",
-        "input",
-        "prompt",
-        "model",
-    ],
+    handler_types: &[],
+    handler_fields: &[],
     default_handler_type: None,
     command_root: &[],
     envelope: HookEnvelope::HooksWrapper,
@@ -308,17 +285,11 @@ pub const CODEX_HOOKS: HookDialect = HookDialect {
             action: TransitionAction::Replace,
             from: "PostToolUse",
             to: "UserPromptSubmit",
-            evidence: "the packaged replacement script runs on Codex UserPromptSubmit with the \
-                       pinned runtime and reads the prompt payload it needs",
-            hint: None,
         },
         HookTransition {
             action: TransitionAction::Replace,
             from: "PostToolUse",
             to: "PostToolUse",
-            evidence: "the packaged replacement script runs on Codex PostToolUse for the native \
-                       tool matcher with the pinned runtime",
-            hint: None,
         },
     ],
 };
@@ -342,13 +313,6 @@ const fn flat(name: &'static str, identity: bool) -> HookEventRule {
         timeout: ANTIGRAVITY_TIMEOUT,
     }
 }
-
-const ANTIGRAVITY_PROMPT_EVIDENCE: &str = "PreInvocation fires before every model call; the \
-    packaged script must gate on the first call of each prompt and no-op on later calls";
-const ANTIGRAVITY_STOP_EVIDENCE: &str =
-    "the packaged script's effects are observed once per Antigravity Stop in the pinned runtime";
-const ANTIGRAVITY_STOP_HINT: &str =
-    "Antigravity Stop cadence is unverified: it may fire on every agent stop, not once per session";
 
 /// Antigravity plugin-grouped hooks (command handlers, flat session events).
 pub const ANTIGRAVITY_HOOKS: HookDialect = HookDialect {
@@ -382,36 +346,26 @@ pub const ANTIGRAVITY_HOOKS: HookDialect = HookDialect {
             action: TransitionAction::Replace,
             from: "PostToolUse",
             to: "PreInvocation",
-            evidence: ANTIGRAVITY_PROMPT_EVIDENCE,
-            hint: None,
         },
         HookTransition {
             action: TransitionAction::Move,
             from: "UserPromptSubmit",
             to: "PreInvocation",
-            evidence: ANTIGRAVITY_PROMPT_EVIDENCE,
-            hint: None,
         },
         HookTransition {
             action: TransitionAction::Replace,
             from: "UserPromptSubmit",
             to: "PreInvocation",
-            evidence: ANTIGRAVITY_PROMPT_EVIDENCE,
-            hint: None,
         },
         HookTransition {
             action: TransitionAction::Move,
             from: "SessionEnd",
             to: "Stop",
-            evidence: ANTIGRAVITY_STOP_EVIDENCE,
-            hint: Some(ANTIGRAVITY_STOP_HINT),
         },
         HookTransition {
             action: TransitionAction::Replace,
             from: "SessionEnd",
             to: "Stop",
-            evidence: ANTIGRAVITY_STOP_EVIDENCE,
-            hint: Some(ANTIGRAVITY_STOP_HINT),
         },
     ],
 };
@@ -675,8 +629,9 @@ impl Decoder<'_> {
             match c {
                 '"' => return Ok(out),
                 '\\' => {
-                    let escaped = self.peek().map(char::from);
-                    self.pos += 1;
+                    // Advance by the whole char so error positions stay on a char boundary.
+                    let escaped = self.src[self.pos..].chars().next();
+                    self.pos += escaped.map_or(0, char::len_utf8);
                     match escaped {
                         Some('"') => out.push('"'),
                         Some('\\') => out.push('\\'),
@@ -877,36 +832,8 @@ mod tests {
         }
 
         #[test]
-        fn claude_keeps_every_handler_type_and_key_without_rewrites() {
+        fn claude_dialect_has_no_rewrites() {
             let d = &CLAUDE_CODE_HOOKS;
-            assert_eq!(
-                set(d.handler_types.iter().copied()),
-                set(["command", "http", "mcp_tool", "prompt", "agent"])
-            );
-            assert_eq!(
-                set(d.handler_fields.iter().copied()),
-                set([
-                    "type",
-                    "if",
-                    "timeout",
-                    "statusMessage",
-                    "once",
-                    "command",
-                    "args",
-                    "shell",
-                    "async",
-                    "asyncRewake",
-                    "onFailure",
-                    "url",
-                    "headers",
-                    "allowedEnvVars",
-                    "server",
-                    "tool",
-                    "input",
-                    "prompt",
-                    "model",
-                ])
-            );
             assert!(d.matcher_map.is_empty());
             assert!(d.command_root.is_empty());
             assert_eq!(d.default_handler_type, None);
@@ -1092,7 +1019,7 @@ mod tests {
         }
 
         #[test]
-        fn antigravity_transitions_carry_evidence_and_stop_hint() {
+        fn antigravity_transitions_are_directional_action_pairs() {
             let d = &ANTIGRAVITY_HOOKS;
             assert_eq!(
                 transitions(d),
@@ -1106,21 +1033,8 @@ mod tests {
                 .into_iter()
                 .collect()
             );
-            for t in d.transitions {
-                assert!(
-                    !t.evidence.trim().is_empty(),
-                    "{:?} {}->{} needs evidence",
-                    t.action,
-                    t.from,
-                    t.to
-                );
-            }
             for action in [TransitionAction::Move, TransitionAction::Replace] {
-                let stop = d
-                    .transition(action, "SessionEnd", "Stop")
-                    .expect("SessionEnd->Stop eligible");
-                let hint = stop.hint.expect("Stop transition carries a hint");
-                assert!(hint.contains("unverified"), "hint: {hint}");
+                assert!(d.transition(action, "SessionEnd", "Stop").is_some());
             }
             assert!(
                 d.transition(TransitionAction::Move, "PostToolUse", "PreInvocation")
@@ -1331,6 +1245,19 @@ mod tests {
                 "[1 2]",
             ] {
                 assert!(decode_json(src).is_err(), "{src:?} must fail");
+            }
+        }
+
+        #[test]
+        fn escape_before_a_multibyte_char_is_an_error_not_a_panic() {
+            for src in ["{\"s\": \"\\\u{e9}\"}", "{\"s\": \"a\\\u{1F600}b\"}"] {
+                let err = decode_json(src).expect_err(src);
+                assert_eq!(err.pointer, "/s", "{src}");
+                assert!(
+                    err.message.contains("invalid string escape"),
+                    "{src}: {}",
+                    err.message
+                );
             }
         }
 

@@ -585,9 +585,10 @@ impl TargetAcc {
     }
 
     /// Select the artifact's `targets.<host>` block with the unit's parameters (ADR-0031). An
-    /// invalid block is a WLC016 error that withholds the artifact; a selected value the host
-    /// rejects is a WLC017 warning and the field is omitted (ADR-0030). A host guard error
-    /// withholds the artifact too, so it is never rendered (ADR-0029, ADR-0035).
+    /// invalid block is a WLC016 error that withholds the artifact, beside the guards its authored
+    /// positions still decide; a selected value the host rejects is a WLC017 warning and the field
+    /// is omitted (ADR-0030). A host guard error withholds the artifact too, so it is never
+    /// rendered (ADR-0029, ADR-0035).
     fn select_overrides(
         &mut self,
         target: &dyn Target,
@@ -621,6 +622,8 @@ impl TargetAcc {
                         .with_plugin(plugin)
                         .with_project_source(&artifact.source_path, &unit.project.root)
                 }));
+                self.diags
+                    .extend(unselected_guard_findings(target, unit, artifact));
                 None
             },
         }
@@ -1254,6 +1257,17 @@ pub(super) fn guard_findings(
                 .with_project_source(&artifact.source_path, &unit.project.root)
         })
         .collect()
+}
+
+/// The guards `target` decides from the authored positions alone of an artifact whose override
+/// selection failed, so the failure cannot hide them (ADR-0035 D2).
+pub(super) fn unselected_guard_findings(
+    target: &dyn Target,
+    unit: Unit<'_>,
+    artifact: &Artifact,
+) -> Vec<Diagnostic> {
+    let view = overrides::authored_view(artifact, target.id());
+    guard_findings(target, unit, artifact, &view)
 }
 
 /// A configurable host restriction (Pi) reported as a WLC003 error naming its leaf, so later

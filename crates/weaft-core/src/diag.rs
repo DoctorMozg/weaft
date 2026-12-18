@@ -290,6 +290,8 @@ pub struct Diagnostic {
     pub host: Option<String>,
     /// File path for a finding whose displayed context is a location.
     pub location: Option<String>,
+    /// The project source the finding concerns, even when its displayed context omits it.
+    source: Option<String>,
     /// The plugin whose unit raised the finding; `None` for flat and project-level findings.
     pub plugin: Option<String>,
 }
@@ -328,6 +330,7 @@ impl Diagnostic {
             artifact: None,
             host: None,
             location: None,
+            source: None,
             plugin: None,
         }
     }
@@ -360,14 +363,15 @@ impl Diagnostic {
         else {
             return false;
         };
-        // Top-level core advisories carry no source and name their host only through the field.
+        // Top-level core advisories name their host only through the field.
         let advisory_host = advisory
             .host
             .as_deref()
             .or_else(|| advisory.field.as_ref().and_then(|(host, _)| *host));
         self.is_error()
             && guarded == leaf
-            && (advisory.location.is_none() || self.location == advisory.location)
+            && self.source.is_some()
+            && self.source == advisory.source
             && self
                 .host
                 .as_deref()
@@ -436,14 +440,17 @@ impl Diagnostic {
 
     /// Attach a source file relative to the project root when possible.
     #[must_use]
-    pub fn with_project_source(self, source: &Path, root: &Path) -> Self {
-        let source = source.strip_prefix(root).unwrap_or(source);
-        let location = match source.to_str() {
-            Some(path) if !path.starts_with('"') => path.to_owned(),
-            // Reserve the quoted form so a literal UTF-8 path cannot match it.
-            _ => format!("{:?}", source.as_os_str()),
-        };
-        self.with_source_location(location)
+    pub fn with_project_source(mut self, source: &Path, root: &Path) -> Self {
+        let source = project_relative(source, root);
+        self.source = Some(source.clone());
+        self.with_source_location(source)
+    }
+
+    /// Record the project source for guard matching without showing it in the context.
+    #[must_use]
+    pub fn with_source_identity(mut self, source: &Path, root: &Path) -> Self {
+        self.source = Some(project_relative(source, root));
+        self
     }
 
     /// The parenthesized context appended to the diagnostic message.
@@ -468,6 +475,16 @@ impl Diagnostic {
 
     pub fn is_error(&self) -> bool {
         self.severity == Severity::Error
+    }
+}
+
+/// `source` relative to `root` when possible, as diagnostics display it.
+fn project_relative(source: &Path, root: &Path) -> String {
+    let source = source.strip_prefix(root).unwrap_or(source);
+    match source.to_str() {
+        Some(path) if !path.starts_with('"') => path.to_owned(),
+        // Reserve the quoted form so a literal UTF-8 path cannot match it.
+        _ => format!("{:?}", source.as_os_str()),
     }
 }
 

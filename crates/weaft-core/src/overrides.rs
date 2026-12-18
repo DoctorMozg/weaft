@@ -142,6 +142,32 @@ pub fn select_known(
     })
 }
 
+/// The authored leaves of `artifact`'s `targets.<host_id>` block whose selection failed, so checks
+/// of authored positions alone still run (ADR-0035 D2). It has no effective block, no leaf is
+/// active and every key counts as unresolved.
+pub fn authored_view(artifact: &Artifact, host_id: &str) -> OverrideView {
+    let Some(Value::Mapping(block)) = artifact.frontmatter.targets.override_for(host_id) else {
+        return OverrideView::empty();
+    };
+    let mut selection = Selection::new(artifact, host_id);
+    for (key, value) in block {
+        match key.as_str() {
+            Some(WHEN) => selection.branches(value, &BTreeMap::new(), &ParamValues::new()),
+            Some(key) => selection.push(key, None, value, false),
+            None => {},
+        }
+    }
+    OverrideView {
+        effective: None,
+        unresolved_fields: selection
+            .leaves
+            .iter()
+            .map(|leaf| leaf.key.clone())
+            .collect(),
+        leaves: selection.leaves,
+    }
+}
+
 /// The `when.<param>` names of `artifact` that are valid selectors for the `declared` parameters,
 /// whether or not they are active (ADR-0031 §7). Branches under unregistered hosts, and branches
 /// with any grammar or shape error, do not count.
@@ -348,6 +374,7 @@ enum Shape {
     StringOrList,
     NonEmptyString,
     Boolean,
+    Integer,
     /// A value a mapped-value table checks next.
     String,
     /// A conditional position whose host wire shape is not yet verified.
@@ -382,7 +409,11 @@ impl Shape {
             "globs" => Some(Self::Deferred),
             "allowed_tools" => Some(Self::StringOrList),
             "model" => Some(Self::NonEmptyString),
-            "always_apply" => Some(Self::Boolean),
+            "always_apply" | "disable_model_invocation" | "user_invocable" | "omit_claude_md" => {
+                Some(Self::Boolean)
+            },
+            "max_turns" => Some(Self::Integer),
+            "argument_hint" | "color" | "memory" | "isolation" => Some(Self::String),
             _ => None,
         }
     }
@@ -405,6 +436,7 @@ impl Shape {
             },
             Self::NonEmptyString => value.as_str().is_some_and(|text| !text.is_empty()),
             Self::Boolean => value.is_bool(),
+            Self::Integer => value.is_i64() || value.is_u64(),
             Self::String => value.is_string(),
             Self::Deferred => false,
         };
@@ -416,6 +448,7 @@ impl Shape {
             Self::StringOrList => "must be a string or a list of strings",
             Self::NonEmptyString => "must be a nonempty string",
             Self::Boolean => "must be a Boolean",
+            Self::Integer => "must be an integer",
             Self::String => "must be a string",
             Self::Deferred => {
                 "is not supported yet; set the direct `targets.cursor.globs` value instead"

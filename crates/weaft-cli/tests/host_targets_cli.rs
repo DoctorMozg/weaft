@@ -836,6 +836,97 @@ fn malformed_main_agent_is_reported_beside_an_independent_restriction_in_either_
     }
 }
 
+/// An invalid override withholds the agent but cannot hide the guards that need no selected
+/// value: the flag type, the top-level restriction and an unadmitted key (ADR-0035 D2).
+#[test]
+fn independent_guards_survive_an_invalid_override_on_the_same_agent() {
+    let fixture = Fixture::new("guard-after-override", ANTIGRAVITY);
+    fixture.agent(
+        "alpha",
+        "A.",
+        "main_agent: null\ntools: [Read]\ntargets:\n  antigravity: {description: \"\", inherit_mcp: false}\n",
+        ALPHA_BODY,
+    );
+    for (command, args) in [
+        ("lint", &[][..]),
+        ("build", &[]),
+        ("preview", &["--target", "antigravity"]),
+        ("tokens", &[]),
+        (
+            "build",
+            &["--out", "zip", "--target", "antigravity", "--zip"],
+        ),
+    ] {
+        let run = fixture.run(command, args);
+        assert!(!run.ok, "{command} {args:?}: {}", run.all());
+        let context = &["alpha", "antigravity", "agents/alpha.md"];
+        let error = |rule: &str, leaf: &str| {
+            let mut fragments = context.to_vec();
+            fragments.push(leaf);
+            assert_error(&run.stderr, rule, &fragments);
+        };
+        error("WLC016", "targets.antigravity.description");
+        error("WLC018", "authored `tools` restriction");
+        error("WLC018", "targets.antigravity.inherit_mcp");
+        assert_main_agent_error(&run.stderr, "alpha");
+        assert!(
+            !error_lines(&run.stderr, "WLC018")
+                .iter()
+                .any(|line| line.contains("targets.antigravity.description")),
+            "{command}: {}",
+            run.stderr
+        );
+        assert!(
+            !run.stdout.contains(ALPHA_BODY),
+            "{command}: {}",
+            run.stdout
+        );
+        if command == "tokens" {
+            assert!(
+                !token_rows(&run.stdout, "antigravity").contains("alpha"),
+                "{}",
+                run.stdout
+            );
+        }
+    }
+    assert!(!fixture.built_path("dist", "antigravity").exists());
+    assert!(!fixture.built_path("zip", "antigravity.zip").exists());
+}
+
+/// After a malformed flag and an unrelated render failure, tokens still counts the later agent
+/// on the same host and every agent on the next host, then fails (ADR-0035 D2).
+#[test]
+fn tokens_keeps_later_rows_after_a_flag_error_and_a_render_error() {
+    let fixture = Fixture::new(
+        "tokens-render-continuation",
+        "targets: {supported: [antigravity, pi], pi: {subagents: pi-subagents-0.90.0}}\n",
+    );
+    fixture.agent("alpha", "A.", "main_agent: null\n", ALPHA_BODY);
+    fixture.agent(
+        "middle",
+        "M.",
+        "",
+        "{% if host.id == \"antigravity\" %}{{ host.nope }}{% endif %}Middle body.",
+    );
+    fixture.agent("omega", "O.", "", "Omega body.");
+    let run = fixture.run("tokens", &[]);
+    assert!(!run.ok, "{}", run.all());
+    assert_main_agent_error(&run.stderr, "alpha");
+    assert_render_failure("tokens", &run.stderr, "middle");
+    let antigravity = token_rows(&run.stdout, "antigravity");
+    assert!(
+        antigravity.contains("omega (subagent)")
+            && !antigravity.contains("alpha")
+            && !antigravity.contains("middle"),
+        "{}",
+        run.stdout
+    );
+    let pi = token_rows(&run.stdout, "pi");
+    for name in ["alpha", "middle", "omega"] {
+        assert!(pi.contains(&format!("{name} (subagent)")), "{}", run.stdout);
+    }
+}
+
 #[test]
 fn malformed_main_agent_cannot_be_configured_away() {
     let hosts = "targets: {supported: [antigravity, pi]}\n";
@@ -1023,11 +1114,15 @@ const RESTRICTIONS: &[(&str, &[&str])] = &[
     ("readonly: true\n", &["readonly"]),
     (
         "readonly: true\ntools: [Read, Bash]\n",
-        &["readonly", "Bash"],
+        &["readonly", "`Bash`", "`tools[1]`"],
     ),
     (
         "readonly: true\ntools: [\"Bash(git *)\"]\n",
-        &["readonly", "Bash"],
+        &["readonly", "`Bash(git *)`", "`tools[0]`"],
+    ),
+    (
+        "readonly: true\ntools: [Read, Grep, \"Bash(git *)\", Bash]\n",
+        &["readonly", "`Bash(git *)`", "`tools[2]`"],
     ),
     ("inheritMcp: false\n", &["inheritMcp"]),
     (

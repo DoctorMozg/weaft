@@ -99,6 +99,13 @@ impl Resolved<'_> {
     pub fn writes_file(&self) -> bool {
         matches!(self.placement, Placement::Project | Placement::Package)
     }
+
+    /// The package file has a rendered body and no native frontmatter.
+    #[must_use]
+    pub fn is_reference_file(&self) -> bool {
+        self.placement == Placement::Package
+            && self.cell.plugin.disposition == PluginDisposition::ReferenceFile
+    }
 }
 
 /// Resolve one `(artifact, host, scope)` triple into a [`Resolved`], assuming a well-formed matrix.
@@ -166,13 +173,16 @@ fn resolve_package<'a>(
     let cell = host.kinds.get(artifact.kind);
     let pcell = cell.plugin;
     match pcell.disposition {
-        PluginDisposition::Native | PluginDisposition::Fold { .. } | PluginDisposition::Inline
+        PluginDisposition::Native
+        | PluginDisposition::Fold { .. }
+        | PluginDisposition::ReferenceFile
+        | PluginDisposition::Inline
             if plugin.is_none() =>
         {
             resolve_project(artifact, host, None)
         },
         // A package-only kind (Hook) has a Drop project cell, so the plugin cell decides here.
-        PluginDisposition::Native => Resolved {
+        PluginDisposition::Native | PluginDisposition::ReferenceFile => Resolved {
             effective_kind: artifact.kind,
             disposition: Disposition::Native,
             cell,

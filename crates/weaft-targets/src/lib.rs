@@ -116,7 +116,12 @@ pub trait Target {
 
     /// Frame mapped fields and a rendered body for the host's reader.
     fn frame_artifact(&self, resolved: &Resolved<'_>, fields: MappedFields, body: &str) -> String {
-        serialize::frame(resolved.cell.format, &fields, body)
+        let format = if resolved.is_reference_file() {
+            weaft_hosts::serfmt::SerFormat::PlainMarkdown
+        } else {
+            resolved.cell.format
+        };
+        serialize::frame(format, &fields, body)
     }
 
     /// Emit one resolved artifact into an [`EmittedFile`] from its already-framed body.

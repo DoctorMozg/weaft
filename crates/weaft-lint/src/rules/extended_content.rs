@@ -424,14 +424,10 @@ impl Content<'_> {
     fn check_host_fields(&self, authoring: bool, out: &mut Vec<Finding>) {
         let file = self.file;
         let frontmatter = file.frontmatter.as_ref();
-        let alternates = (self.ctx.emitted.is_none() && self.ctx.virtual_assets.is_none())
-            .then(|| {
-                self.ctx
-                    .discovery
-                    .additional_target_layouts(&file.rel, file.kind)
-            })
-            .into_iter()
-            .flatten();
+        let alternates = self
+            .ctx
+            .discovery
+            .additional_target_layouts(&file.rel, file.kind);
         for host in [CLAUDE, CURSOR, OPENCODE, ANTIGRAVITY, PI] {
             let kind = alternates
                 .clone()

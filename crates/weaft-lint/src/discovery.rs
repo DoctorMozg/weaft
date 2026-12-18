@@ -634,23 +634,21 @@ static ANTIGRAVITY_NESTED_AGENT: Entry = layout(
     ANTIGRAVITY_PACKAGE,
     &[],
 );
-const AGENT_READERS: [[Reader; 3]; 7] =
-    reader_subsets([CLAUDE_PACKAGE, CURSOR_PACKAGE, ANTIGRAVITY_PACKAGE]);
+const PACKAGE_AGENT_READERS: [Reader; 3] = [CLAUDE_PACKAGE, CURSOR_PACKAGE, ANTIGRAVITY_PACKAGE];
+const PACKAGE_AGENT_KINDS: [FileKind; 3] = [
+    FileKind::ClaudeSubagent,
+    FileKind::CursorAgent,
+    FileKind::AntigravityAgent,
+];
+const AGENT_READERS: [[Reader; 3]; 7] = reader_subsets(PACKAGE_AGENT_READERS);
 const PACKAGE_READERS: [[Reader; 4]; 15] = reader_subsets([
     CLAUDE_PACKAGE,
     CURSOR_PACKAGE,
     CODEX_PACKAGE,
     ANTIGRAVITY_PACKAGE,
 ]);
-static PACKAGE_AGENTS: [Entry; 7] = shared_layout(
-    &AGENT_READERS,
-    "agents/*.md",
-    [
-        FileKind::ClaudeSubagent,
-        FileKind::CursorAgent,
-        FileKind::AntigravityAgent,
-    ],
-);
+static PACKAGE_AGENTS: [Entry; 7] =
+    shared_layout(&AGENT_READERS, "agents/*.md", PACKAGE_AGENT_KINDS);
 static CLAUDE_COMMAND: Entry = layout(
     "commands/*.md",
     FileKind::ClaudeCommand,
@@ -744,7 +742,7 @@ pub(crate) struct Discovery {
     indexes: BTreeMap<String, &'static Entry>,
     emitted_host: Option<&'static str>,
     native_links: BTreeSet<String>,
-    checkout_limits: BTreeMap<String, Option<String>>,
+    nested_checkouts: BTreeSet<String>,
 }
 
 #[derive(Default)]
@@ -799,10 +797,30 @@ impl Discovery {
         files: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
         emitted_host: Option<&str>,
     ) -> Self {
-        let mut inventory = Self {
+        Self {
             emitted_host: emitted_host.and_then(resolve_host),
             ..Self::default()
-        };
+        }
+        .with_evidence(files, |_, _, _| false)
+    }
+
+    pub(crate) fn native<'a>(
+        files: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
+        nested_checkouts: BTreeSet<String>,
+        skill_payload: impl Fn(&str, &str, &str) -> bool,
+    ) -> Self {
+        Self {
+            nested_checkouts,
+            ..Self::default()
+        }
+        .with_evidence(files, skill_payload)
+    }
+
+    fn with_evidence<'a>(
+        mut self,
+        files: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
+        skill_payload: impl Fn(&str, &str, &str) -> bool,
+    ) -> Self {
         let evidence: Vec<_> = files
             .into_iter()
             .filter(|(path, _)| is_evidence(path))
@@ -810,32 +828,31 @@ impl Discovery {
             .collect();
         let mut bare_antigravity_roots = BTreeSet::new();
         for &(path, contents) in &evidence {
-            let Some((root, entry)) = manifest(path) else {
+            let Some((root, entry)) = self.local_manifest(path) else {
                 continue;
             };
             let Some(host) = entry.primary else { continue };
-            if !inventory.accepts(entry)
+            if !self.accepts(entry)
                 || (host == ANTIGRAVITY_PACKAGE.host
-                    && inventory.emitted_host.is_some()
+                    && self.emitted_host.is_some()
                     && !emitted_package_root(root))
             {
                 continue;
             }
             match entry.pattern {
                 ANTIGRAVITY_ROOT_MANIFEST => {
-                    if inventory.emitted_host.is_some() || native_bare_antigravity(contents) {
+                    if self.emitted_host.is_some() || native_bare_antigravity(contents) {
                         bare_antigravity_roots.insert(root);
                     }
                 },
-                ANTIGRAVITY_VENDOR_MANIFEST => inventory
+                ANTIGRAVITY_VENDOR_MANIFEST => self
                     .plugins
                     .entry(root.to_owned())
                     .or_default()
                     .add_antigravity_manifest(entry),
                 _ => {
                     let document = contents.and_then(parse_json);
-                    inventory
-                        .plugins
+                    self.plugins
                         .entry(root.to_owned())
                         .or_default()
                         .add_host(host, document.as_ref());
@@ -844,24 +861,31 @@ impl Discovery {
         }
         // Vendor evidence wins at the same root. Visit bare parents before their skill payloads.
         for root in bare_antigravity_roots {
-            if inventory.emitted_host.is_some() || !inventory.in_antigravity_skill(root) {
-                inventory
-                    .plugins
+            if !self.in_antigravity_skill(root, &skill_payload) {
+                self.plugins
                     .entry(root.to_owned())
                     .or_default()
                     .add_antigravity_manifest(&ANTIGRAVITY_ROOT_PLUGIN);
             }
         }
         for (path, contents) in evidence {
-            inventory.add_marketplace(path, contents);
+            self.add_marketplace(path, contents);
         }
-        inventory
+        self
     }
 
-    fn in_antigravity_skill(&self, root: &str) -> bool {
-        self.plugin_root(ANTIGRAVITY_PACKAGE.host, root)
-            .and_then(|parent| strip_layout_root(root, parent))
-            .is_some_and(|component| component.starts_with("skills/"))
+    fn in_antigravity_skill(
+        &self,
+        root: &str,
+        skill_payload: &impl Fn(&str, &str, &str) -> bool,
+    ) -> bool {
+        let Some(parent) = self.plugin_root(ANTIGRAVITY_PACKAGE.host, root) else {
+            return false;
+        };
+        strip_layout_root(root, parent)
+            .and_then(|component| component.strip_prefix("skills/"))
+            .and_then(|skills| skills.split('/').next())
+            .is_some_and(|name| skill_payload(self.checkout_root(root), parent, name))
     }
 
     fn add_marketplace(&mut self, path: &str, contents: Option<&str>) {
@@ -878,7 +902,7 @@ impl Discovery {
             entry = &LEGACY_CODEX_MARKETPLACE;
         }
         let Some(host) = entry.primary else { return };
-        if !self.accepts(entry) {
+        if !self.accepts(entry) || self.checkout_root(path) != self.checkout_root(root) {
             return;
         }
         self.indexes.insert(path.to_owned(), entry);
@@ -899,6 +923,9 @@ impl Discovery {
             else {
                 continue;
             };
+            if self.checkout_root(root) != self.checkout_root(&plugin_root) {
+                continue;
+            }
             self.plugins
                 .entry(plugin_root)
                 .or_default()
@@ -910,15 +937,12 @@ impl Discovery {
         self.native_links = links;
     }
 
-    /// Limit native lookups to the same checkout used by the candidate walk.
-    pub(crate) fn record_checkout_limits(&mut self, limits: BTreeMap<String, Option<String>>) {
-        self.checkout_limits = limits;
-    }
-
-    fn checkout_root(&self, rel: &str) -> Option<&str> {
-        self.checkout_limits
-            .get(rel)
-            .map_or(Some(""), Option::as_deref)
+    fn checkout_root(&self, rel: &str) -> &str {
+        std::iter::successors(Some(rel), |path| {
+            path.rsplit_once('/').map(|(parent, _)| parent)
+        })
+        .find_map(|path| self.nested_checkouts.get(path))
+        .map_or("", String::as_str)
     }
 
     /// Selected native symlinks, including unresolved targets.
@@ -933,7 +957,10 @@ impl Discovery {
     }
 
     fn enclosing_plugin(&self, rel: &str) -> Option<(&str, &PluginScope)> {
-        let boundary = self.checkout_root(rel)?;
+        let boundary = self.checkout_root(rel);
+        if rel == boundary || !supported_path(rel) {
+            return None;
+        }
         let mut child = rel;
         loop {
             let directory = child
@@ -956,16 +983,18 @@ impl Discovery {
             else {
                 return false;
             };
-            self.plugins.get(&path).is_some_and(|scope| {
-                scope.hosts.contains("codex") && !scope.hosts.contains("claude-code")
-            })
+            self.checkout_root(root) == self.checkout_root(&path)
+                && self.plugins.get(&path).is_some_and(|scope| {
+                    scope.hosts.contains("codex") && !scope.hosts.contains("claude-code")
+                })
         })
     }
 
     /// Find the stable primary kind and all documented readers for a relative path.
     pub fn classify(&self, rel: &str) -> Option<Discovered> {
         if self.emitted_host.is_none() {
-            if let Some(found) = classify_installed(rel) {
+            let local = strip_layout_root(rel, self.checkout_root(rel)).unwrap_or(rel);
+            if let Some(found) = classify_installed(local) {
                 return Some(found);
             }
         }
@@ -995,7 +1024,7 @@ impl Discovery {
         rel: &str,
         kind: FileKind,
     ) -> impl Iterator<Item = (&'static str, FileKind)> + Clone {
-        let supported = supported_path(rel);
+        let supported = self.emitted_host.is_none() && supported_path(rel);
         let package = supported
             .then(|| self.package_entry(rel))
             .flatten()
@@ -1007,16 +1036,15 @@ impl Discovery {
             })
             .into_iter()
             .flat_map(|entry| {
-                [
-                    ("claude-code", FileKind::ClaudeSubagent),
-                    ("cursor", FileKind::CursorAgent),
-                    (ANTIGRAVITY_PACKAGE.host, FileKind::AntigravityAgent),
-                ]
-                .into_iter()
-                .filter(move |(host, _)| entry_reads(host, entry))
+                PACKAGE_AGENT_READERS
+                    .into_iter()
+                    .zip(PACKAGE_AGENT_KINDS)
+                    .filter_map(move |(reader, kind)| {
+                        entry_reads(reader.host, entry).then_some((reader.host, kind))
+                    })
             });
         let installed = supported
-            .then(|| strip_layout_root(rel, self.checkout_root(rel)?))
+            .then(|| strip_layout_root(rel, self.checkout_root(rel)))
             .flatten()
             .and_then(native_target_layout)
             .filter(|entry| entry.kind != kind)
@@ -1031,6 +1059,11 @@ impl Discovery {
                 .any(|(reader, _)| reader == host)
     }
 
+    pub(crate) fn native_alternate_kind(&self, host: &str, file: &CheckedFile) -> Option<FileKind> {
+        self.additional_target_layouts(&file.rel, file.kind)
+            .find_map(|(reader, kind)| (reader == host).then_some(kind))
+    }
+
     fn package_entry(&self, rel: &str) -> Option<&'static Entry> {
         let (root, scope) = self.enclosing_plugin(rel)?;
         plugin_component(strip_layout_root(rel, root)?, scope)
@@ -1040,7 +1073,7 @@ impl Discovery {
         if let Some(entry) = self.indexes.get(rel) {
             return Some(entry);
         }
-        if let Some((root, entry)) = manifest(rel) {
+        if let Some((root, entry)) = self.local_manifest(rel) {
             if entry.primary != Some(ANTIGRAVITY_PACKAGE.host) {
                 return self.accepts(entry).then_some(entry);
             }
@@ -1069,9 +1102,14 @@ impl Discovery {
             if self.emitted_host.is_some() {
                 return !entry.pattern.contains('*') && rel == entry.pattern;
             }
-            let path: Vec<_> = rel.split('/').collect();
+            let local = strip_layout_root(rel, self.checkout_root(rel)).unwrap_or(rel);
+            let path: Vec<_> = local.split('/').collect();
             matches_suffix(entry.pattern.rsplit('/'), &path)
         })
+    }
+
+    fn local_manifest<'a>(&self, path: &'a str) -> Option<(&'a str, &'static Entry)> {
+        manifest(path).filter(|(root, _)| self.checkout_root(path) == self.checkout_root(root))
     }
 
     fn accepts(&self, entry: &Entry) -> bool {

@@ -1,6 +1,6 @@
 //! Detect malformed YAML in discovered host files.
 
-use crate::context::Context;
+use crate::context::{CheckedFile, Context};
 use crate::discovery::FileKind;
 use crate::finding::{Finding, Severity};
 use crate::hosts::rules::WLS004;
@@ -47,57 +47,59 @@ pub const SPECS: &[RuleSpec] = &[SPEC];
 
 /// Emit one finding per malformed block, using the documented host behavior.
 pub fn check(ctx: &Context, out: &mut Vec<Finding>) {
-    for file in ctx
-        .files
-        .iter()
-        .filter(|file| file.reported_kind != FileKind::Prompt)
+    out.extend(
+        ctx.files
+            .iter()
+            .filter(|file| file.reported_kind != FileKind::Prompt)
+            .filter_map(|file| check_file(ctx, file)),
+    );
+}
+
+fn check_file(ctx: &Context, file: &CheckedFile) -> Option<Finding> {
+    let error = file.frontmatter.as_ref()?.error.as_ref()?;
+    let primary = file
+        .entry
+        .and_then(|entry| entry.primary)
+        .filter(|host| ctx.host_reads(host, file));
+    let host = if ctx.config.hosts.is_some()
+        && primary.is_none()
+        && !ctx.hosts.iter().any(|host| ctx.host_reads(host, file))
     {
-        let Some(error) = file
-            .frontmatter
-            .as_ref()
-            .and_then(|frontmatter| frontmatter.error.as_ref())
-        else {
-            continue;
-        };
-
-        if ctx.config.hosts.is_some() && !ctx.hosts.iter().any(|host| ctx.host_reads(host, file)) {
-            continue;
-        }
-
-        let claude_reads = ctx.host_reads("claude-code", file);
-        let (severity, help) = match file.kind {
-            FileKind::ClaudeSubagent if claude_reads => (
-                SPEC.default,
-                "Hard requirement. Fix the YAML frontmatter. Claude Code skips this subagent.",
-            ),
-            FileKind::ClaudeSkill | FileKind::ClaudeCommand | FileKind::ClaudeRule
-                if claude_reads =>
-            {
-                (
-                    Severity::Warning,
-                    "Recommendation. Fix the YAML frontmatter. Claude Code loads this file in a degraded state.",
-                )
-            },
-            _ => (
-                Severity::Warning,
-                "Recommendation. Fix the YAML frontmatter so its fields can be read.",
-            ),
-        };
-        let mut finding = Finding::new(
-            SPEC.rule,
-            severity,
-            &file.rel,
-            format!("Invalid YAML frontmatter: {}", error.message),
+        Some(
+            ctx.hosts
+                .iter()
+                .copied()
+                .find(|host| ctx.discovery.native_alternate_kind(host, file).is_some())?,
         )
-        .at(error.line, error.column)
-        .with_help(help);
-        if let Some(host) = file
-            .entry
-            .and_then(|entry| entry.primary)
-            .filter(|host| ctx.host_reads(host, file))
-        {
-            finding = finding.for_host(host);
-        }
-        out.push(finding);
+    } else {
+        primary
+    };
+
+    let claude_reads = ctx.host_reads("claude-code", file);
+    let (severity, help) = match file.kind {
+        FileKind::ClaudeSubagent if claude_reads => (
+            SPEC.default,
+            "Hard requirement. Fix the YAML frontmatter. Claude Code skips this subagent.",
+        ),
+        FileKind::ClaudeSkill | FileKind::ClaudeCommand | FileKind::ClaudeRule if claude_reads => (
+            Severity::Warning,
+            "Recommendation. Fix the YAML frontmatter. Claude Code loads this file in a degraded state.",
+        ),
+        _ => (
+            Severity::Warning,
+            "Recommendation. Fix the YAML frontmatter so its fields can be read.",
+        ),
+    };
+    let mut finding = Finding::new(
+        SPEC.rule,
+        severity,
+        &file.rel,
+        format!("Invalid YAML frontmatter: {}", error.message),
+    )
+    .at(error.line, error.column)
+    .with_help(help);
+    if let Some(host) = host {
+        finding = finding.for_host(host);
     }
+    Some(finding)
 }

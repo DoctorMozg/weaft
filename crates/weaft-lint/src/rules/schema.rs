@@ -130,14 +130,21 @@ pub const SPECS: &[RuleSpec] = &[REQUIRED, AGENT_NAME, ENUM_VALUE, LISTING];
 /// Check required subagent fields and parseable Claude Code frontmatter.
 pub fn check(ctx: &Context, out: &mut Vec<Finding>) {
     for file in &ctx.files {
-        if !ctx.host_reads(CLAUDE, file) {
+        if !ctx.hosts.contains(CLAUDE) {
             continue;
         }
+        let Some(kind) = ctx
+            .discovery
+            .native_alternate_kind(CLAUDE, file)
+            .or_else(|| ctx.host_reads(CLAUDE, file).then_some(file.kind))
+        else {
+            continue;
+        };
         let frontmatter = file.frontmatter.as_ref();
         if frontmatter.is_some_and(|block| block.error.is_some()) {
             continue;
         }
-        if file.kind == FileKind::ClaudeSubagent {
+        if kind == FileKind::ClaudeSubagent {
             check_subagent(file, frontmatter, out);
         }
         let Some((frontmatter, mapping)) =
@@ -147,13 +154,13 @@ pub fn check(ctx: &Context, out: &mut Vec<Finding>) {
         };
         for row in VALUES
             .iter()
-            .filter(|row| row.kinds.contains(&file.kind) && ctx.host_reads(row.host, file))
+            .filter(|row| row.kinds.contains(&kind) && row.host == CLAUDE)
         {
             if let Some(finding) = check_value(file, frontmatter, mapping, row) {
                 out.push(finding);
             }
         }
-        if file.kind == FileKind::ClaudeSkill {
+        if kind == FileKind::ClaudeSkill {
             check_listing(file, frontmatter, mapping, out);
         }
     }

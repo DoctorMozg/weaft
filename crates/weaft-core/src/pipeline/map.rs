@@ -264,7 +264,25 @@ fn read_source<'v>(
             return (Some(value.clone()), view.leaf(key));
         }
     }
-    (read_canonical(artifact, source), None)
+    let value = read_canonical(artifact, source).or_else(|| match source {
+        FieldSource::TopLevel(_) => {
+            capability::field_default(resolved.host_id, resolved.effective_kind, key)
+                .map(flag_value)
+        },
+        _ => None,
+    });
+    (value, None)
+}
+
+/// The YAML value of a fixed flag emission.
+fn flag_value(emit: FlagEmit) -> Value {
+    match emit {
+        FlagEmit::Bool(b) => Value::Bool(b),
+        FlagEmit::List(items) => items
+            .iter()
+            .map(|i| Value::String((*i).to_string()))
+            .collect(),
+    }
 }
 
 /// Expand a config singleton's packed value into ordered output fields.
@@ -300,13 +318,7 @@ fn read_canonical(artifact: &Artifact, source: FieldSource) -> Option<Value> {
         FieldSource::TopLevel(key) => artifact.frontmatter.fields.get(key).cloned(),
         FieldSource::Const { value, .. } => Some(Value::String(value.to_string())),
         FieldSource::TopLevelFlag { key, emit } => match artifact.frontmatter.fields.get(key) {
-            Some(Value::Bool(true)) => Some(match emit {
-                FlagEmit::Bool(b) => Value::Bool(b),
-                FlagEmit::List(items) => items
-                    .iter()
-                    .map(|i| Value::String((*i).to_string()))
-                    .collect(),
-            }),
+            Some(Value::Bool(true)) => Some(flag_value(emit)),
             _ => None,
         },
     }

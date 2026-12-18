@@ -11,23 +11,23 @@
 //! taken from the resolved cell, so byte budgets are labeled distinctly from token budgets.
 
 use super::build::{select_targets, validate_flat_params};
-use super::pipeline::{parse_overrides, unit_params};
+use super::pipeline::{guard_findings, parse_overrides, restriction_finding, unit_params};
 use super::plugin_filter::{PluginArgs, PluginFilter};
 use super::report;
 use std::path::Path;
 use std::process::ExitCode;
 use weaft_core::companions::SourceDiscovery;
 use weaft_core::compile::{self, RenderCtx};
-use weaft_core::diag::{Diagnostic, WeftError};
+use weaft_core::diag::WeftError;
 use weaft_core::ir::{Artifact, Unit};
 use weaft_core::lint;
 use weaft_core::overrides;
 use weaft_core::params::ParamValues;
-use weaft_core::pipeline::resolve::{Scope, resolve};
+use weaft_core::pipeline::map::mapped_value_findings;
+use weaft_core::pipeline::resolve::{Resolved, Scope, resolve};
 use weaft_hosts::budget::{Budget, BudgetUnit};
 use weaft_hosts::capability::HostCapabilities;
 use weaft_hosts::kind::ArtifactKind;
-use weaft_hosts::rules;
 use weaft_hosts::tokens;
 use weaft_targets::Target;
 
@@ -61,6 +61,9 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
         let host = target.capabilities();
         println!("{} ({}):", host.display_name, host.id);
 
+        // Admit every countable artifact before any render, so a later template error cannot hide
+        // an independent guard finding or advisory.
+        let mut admitted = Vec::new();
         for unit in project.units() {
             if !filter.includes(unit.plugin_name()) {
                 continue;
@@ -72,6 +75,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
             }
             let scope = Scope::for_unit(unit);
             let mut params: Option<ParamValues> = None;
+            let mut rows = Vec::new();
             for artifact in unit.artifacts() {
                 // Hooks are validated at load and translated per host, never counted.
                 if artifact.kind == ArtifactKind::Hook
@@ -89,19 +93,17 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
                     Some(p) => p,
                     None => params.insert(unit_params(unit, &overrides)?),
                 };
-                if !admit(unit, artifact, target, resolved_params)? {
+                if admit(unit, artifact, target, &resolved, resolved_params)? {
+                    rows.push((artifact, resolved));
+                } else {
                     rejected = true;
-                    continue;
                 }
-                let ctx = RenderCtx::with_sources(unit, host, resolved_params, &sources);
-                let body = compile::render(artifact, &ctx)?;
-                let label = match unit.plugin_name() {
-                    Some(plugin) => format!("[{plugin}] {}", artifact_label(artifact)),
-                    None => artifact_label(artifact),
-                };
-                print_line(&label, &body, resolved.cell.budget, host);
+            }
+            if let Some(params) = params {
+                admitted.push((unit, params, rows));
             }
         }
+        print_rows(&admitted, host, &sources)?;
         println!();
     }
 
@@ -115,12 +117,37 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     })
 }
 
-/// Select the artifact's `targets.<host>` view and check it against the host, reporting a
-/// rejection before the artifact's line would print so the remaining artifacts are still counted.
+/// One unit's resolved parameters and the artifacts it admitted on a host.
+type UnitRows<'a> = (Unit<'a>, ParamValues, Vec<(&'a Artifact, Resolved<'a>)>);
+
+/// Render and print the admitted rows of one host, grouped under their units' parameters.
+fn print_rows(
+    admitted: &[UnitRows<'_>],
+    host: &HostCapabilities,
+    sources: &SourceDiscovery,
+) -> miette::Result<()> {
+    for (unit, params, rows) in admitted {
+        let ctx = RenderCtx::with_sources(*unit, host, params, sources);
+        for (artifact, resolved) in rows {
+            let body = compile::render(artifact, &ctx)?;
+            let label = match unit.plugin_name() {
+                Some(plugin) => format!("[{plugin}] {}", artifact_label(artifact)),
+                None => artifact_label(artifact),
+            };
+            print_line(&label, &body, resolved.cell.budget, host);
+        }
+    }
+    Ok(())
+}
+
+/// Select the artifact's `targets.<host>` view and check it against the host, reporting its
+/// advisories and any rejection before the artifact's line would print, so the remaining
+/// artifacts are still counted.
 fn admit(
     unit: Unit<'_>,
     artifact: &Artifact,
     target: &dyn Target,
+    resolved: &Resolved<'_>,
     params: &ParamValues,
 ) -> Result<bool, WeftError> {
     let plugin = unit.plugin_name();
@@ -139,29 +166,29 @@ fn admit(
             return Ok(false);
         },
     };
+    report(&mapped_value_findings(
+        resolved,
+        artifact,
+        &view,
+        &unit.project.root,
+    ));
+    let guard = guard_findings(target, unit, artifact, &view);
+    if !guard.is_empty() {
+        report(&guard);
+        return Ok(false);
+    }
     match target.validate_artifact(artifact, &view) {
         Ok(()) => Ok(true),
         Err(error) => {
-            report(&[restriction(error, artifact, plugin)?]);
+            report(&[restriction_finding(
+                error,
+                artifact,
+                plugin,
+                &unit.project.root,
+            )?]);
             Ok(false)
         },
     }
-}
-
-/// A host restriction reported as WLC003 so later artifacts are still counted; any other
-/// validation error stays fatal.
-fn restriction(
-    error: WeftError,
-    artifact: &Artifact,
-    plugin: Option<&str>,
-) -> Result<Diagnostic, WeftError> {
-    let WeftError::SubagentRestriction { host, .. } = error else {
-        return Err(error);
-    };
-    Ok(Diagnostic::error(&rules::WLC003, error.to_string())
-        .with_artifact(artifact.kind, &artifact.frontmatter.name)
-        .with_host(host)
-        .with_plugin(plugin))
 }
 
 /// Display label for an artifact line: the bare name for skills, name plus kind tag otherwise, so

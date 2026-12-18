@@ -5,6 +5,7 @@
 //! struct with a [`Severity`].
 
 use miette::SourceSpan;
+use std::fmt;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 use weaft_hosts::kind::ArtifactKind;
@@ -78,6 +79,16 @@ pub enum WeftError {
     SubagentRestriction {
         host: &'static str,
         artifact: String,
+        reason: String,
+    },
+
+    /// A subagent restriction at one authored position, kept typed so lint can match its leaf.
+    #[error("{host} subagent `{artifact}`: {reason}")]
+    #[diagnostic(code(weaft::target::subagent))]
+    AgentOverride {
+        host: &'static str,
+        artifact: String,
+        path: FieldPath,
         reason: String,
     },
 
@@ -191,6 +202,74 @@ impl Severity {
     }
 }
 
+/// An authored frontmatter position as typed components, such as `targets.codex.when.fast.model`.
+///
+/// Two paths are equal only when their components are; a literal key that contains a dot displays
+/// quoted (`targets.codex."when.fast.model"`), so it never reads as the nested position.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FieldPath(Vec<String>);
+
+impl FieldPath {
+    /// A top-level frontmatter key.
+    #[must_use]
+    pub fn top_level(key: &str) -> Self {
+        Self(vec![key.to_owned()])
+    }
+
+    /// The whole `targets.<host>` block.
+    #[must_use]
+    pub fn block(host: &str) -> Self {
+        Self(vec!["targets".to_owned(), host.to_owned()])
+    }
+
+    /// A direct `targets.<host>.<key>` leaf, or `targets.<host>.when.<param>.<key>` under `param`.
+    #[must_use]
+    pub fn override_leaf(host: &str, param: Option<&str>, key: &str) -> Self {
+        let mut path = Self::block(host);
+        if let Some(param) = param {
+            path.0.extend(["when".to_owned(), param.to_owned()]);
+        }
+        path.0.push(key.to_owned());
+        path
+    }
+}
+
+impl fmt::Display for FieldPath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (index, segment) in self.0.iter().enumerate() {
+            if index > 0 {
+                f.write_str(".")?;
+            }
+            if segment.is_empty() || segment.contains(['.', '"', '`']) {
+                write!(f, "{segment:?}")?;
+            } else {
+                f.write_str(segment)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// How a finding relates to the authored leaf it names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LeafRole {
+    /// A per-key advisory that a guard error for the same leaf replaces.
+    Advisory,
+    /// An error that withholds the artifact because of this leaf.
+    Guard,
+}
+
+/// Compiler rules whose artifact findings name the project source they came from.
+const SOURCED_RULES: &[&Rule] = &[
+    &weaft_hosts::rules::WLC003,
+    &weaft_hosts::rules::WLC004,
+    &weaft_hosts::rules::WLC005,
+    &weaft_hosts::rules::WLC016,
+    &weaft_hosts::rules::WLC017,
+    &weaft_hosts::rules::WLC018,
+    &weaft_hosts::rules::WLS015,
+];
+
 /// The kind and canonical name of the artifact a finding concerns.
 #[derive(Debug, Clone)]
 pub struct ArtifactRef {
@@ -203,6 +282,7 @@ pub struct ArtifactRef {
 pub struct Diagnostic {
     rule: &'static Rule,
     field: Option<(Option<&'static str>, String)>,
+    leaf: Option<(FieldPath, LeafRole)>,
     pub severity: Severity,
     pub message: String,
     pub help: Option<String>,
@@ -241,6 +321,7 @@ impl Diagnostic {
         Self {
             rule,
             field: None,
+            leaf: None,
             severity,
             message,
             help: None,
@@ -255,6 +336,48 @@ impl Diagnostic {
     pub(crate) fn with_field(mut self, host: Option<&'static str>, key: &str) -> Self {
         self.field = Some((host, key.to_owned()));
         self
+    }
+
+    /// Mark a per-key advisory for an authored leaf.
+    #[must_use]
+    pub fn with_leaf(mut self, path: FieldPath) -> Self {
+        self.leaf = Some((path, LeafRole::Advisory));
+        self
+    }
+
+    /// Mark an error that withholds the artifact because of an authored leaf.
+    #[must_use]
+    pub fn guarding(mut self, path: FieldPath) -> Self {
+        self.leaf = Some((path, LeafRole::Guard));
+        self
+    }
+
+    /// Whether this is an error-level guard that names `advisory`'s leaf for the same source
+    /// file, artifact, host and plugin (ADR-0032 D6).
+    pub fn replaces(&self, advisory: &Diagnostic) -> bool {
+        let (Some((guarded, LeafRole::Guard)), Some((leaf, LeafRole::Advisory))) =
+            (&self.leaf, &advisory.leaf)
+        else {
+            return false;
+        };
+        // Top-level core advisories carry no source and name their host only through the field.
+        let advisory_host = advisory
+            .host
+            .as_deref()
+            .or_else(|| advisory.field.as_ref().and_then(|(host, _)| *host));
+        self.is_error()
+            && guarded == leaf
+            && (advisory.location.is_none() || self.location == advisory.location)
+            && self
+                .host
+                .as_deref()
+                .is_some_and(|host| Some(host) == advisory_host)
+            && self.plugin == advisory.plugin
+            && self
+                .artifact
+                .as_ref()
+                .zip(advisory.artifact.as_ref())
+                .is_some_and(|(a, b)| a.kind == b.kind && a.name == b.name)
     }
 
     pub fn field_covers(&self, host: Option<&str>, key: &str) -> bool {
@@ -306,11 +429,7 @@ impl Diagnostic {
     /// Preserve source attribution for display and artifact allowances.
     #[must_use]
     pub fn with_source_location(mut self, location: impl Into<String>) -> Self {
-        debug_assert!(
-            self.rule.owner() == Owner::WeaftLint
-                || self.rule == &weaft_hosts::rules::WLC016
-                || self.rule == &weaft_hosts::rules::WLC017
-        );
+        debug_assert!(self.rule.owner() == Owner::WeaftLint || SOURCED_RULES.contains(&self.rule));
         self.location = Some(location.into());
         self
     }

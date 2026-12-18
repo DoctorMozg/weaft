@@ -408,7 +408,7 @@ fn compile_unit(
         let Some(view) = acc.views.remove(&(index, position)) else {
             continue;
         };
-        if !acc.accept_artifact(target, artifact, &view, resolved.plugin)? {
+        if !acc.accept_artifact(target, (unit, artifact), &view, resolved.plugin)? {
             continue;
         }
         if artifact.kind == ArtifactKind::Hook {
@@ -568,7 +568,9 @@ impl TargetAcc {
                     },
                     None => params::resolve_for_selection(&unit.info().parameters, input.overrides),
                 });
-                if let Some(view) = self.select_overrides(unit, artifact, &resolved, params) {
+                if let Some(view) =
+                    self.select_overrides(target, (unit, artifact), &resolved, params)
+                {
                     self.views.insert((index, position), view);
                 }
             }
@@ -584,11 +586,12 @@ impl TargetAcc {
 
     /// Select the artifact's `targets.<host>` block with the unit's parameters (ADR-0031). An
     /// invalid block is a WLC016 error that withholds the artifact; a selected value the host
-    /// rejects is a WLC017 warning and the field is omitted (ADR-0030).
+    /// rejects is a WLC017 warning and the field is omitted (ADR-0030). A host guard error
+    /// withholds the artifact too, so it is never rendered (ADR-0029, ADR-0035).
     fn select_overrides(
         &mut self,
-        unit: Unit<'_>,
-        artifact: &Artifact,
+        target: &dyn Target,
+        (unit, artifact): (Unit<'_>, &Artifact),
         resolved: &Resolved<'_>,
         params: &SelectionParams,
     ) -> Option<OverrideView> {
@@ -606,7 +609,10 @@ impl TargetAcc {
                     &view,
                     &unit.project.root,
                 ));
-                params.error.is_none().then_some(view)
+                let guard = guard_findings(target, unit, artifact, &view);
+                let admitted = guard.is_empty();
+                self.diags.extend(guard);
+                (admitted && params.error.is_none()).then_some(view)
             },
             Err(errors) => {
                 let plugin = unit.plugin_name();
@@ -623,21 +629,19 @@ impl TargetAcc {
     fn accept_artifact(
         &mut self,
         target: &dyn Target,
-        artifact: &Artifact,
+        (unit, artifact): (Unit<'_>, &Artifact),
         view: &OverrideView,
         plugin: Option<&str>,
     ) -> Result<bool, WeftError> {
         match target.validate_artifact(artifact, view) {
             Ok(()) => Ok(true),
-            Err(error @ WeftError::SubagentRestriction { host, .. })
-                if self.mode == CompileMode::Lint =>
-            {
-                self.diags.push(
-                    Diagnostic::error(&rules::WLC003, error.to_string())
-                        .with_artifact(artifact.kind, &artifact.frontmatter.name)
-                        .with_host(host)
-                        .with_plugin(plugin),
-                );
+            Err(error) if self.mode == CompileMode::Lint => {
+                self.diags.push(restriction_finding(
+                    error,
+                    artifact,
+                    plugin,
+                    &unit.project.root,
+                )?);
                 Ok(false)
             },
             Err(error) => Err(error),
@@ -1231,6 +1235,49 @@ pub(super) fn finish_target(
         .filter(|d| retains(filter, d))
         .collect();
     (members, diags)
+}
+
+/// The host guard's compile-owned errors for one selected artifact, attributed to its plugin and
+/// source. Build, preview, lint, host ZIP and tokens all read this one outcome.
+pub(super) fn guard_findings(
+    target: &dyn Target,
+    unit: Unit<'_>,
+    artifact: &Artifact,
+    view: &OverrideView,
+) -> Vec<Diagnostic> {
+    target
+        .preflight(artifact, view)
+        .into_iter()
+        .map(|finding| {
+            finding
+                .with_plugin(unit.plugin_name())
+                .with_project_source(&artifact.source_path, &unit.project.root)
+        })
+        .collect()
+}
+
+/// A configurable host restriction (Pi) reported as a WLC003 error naming its leaf, so later
+/// artifacts still report; any other validation error stays fatal.
+pub(super) fn restriction_finding(
+    error: WeftError,
+    artifact: &Artifact,
+    plugin: Option<&str>,
+    root: &Path,
+) -> Result<Diagnostic, WeftError> {
+    let (host, path) = match &error {
+        WeftError::SubagentRestriction { host, .. } => (*host, None),
+        WeftError::AgentOverride { host, path, .. } => (*host, Some(path.clone())),
+        _ => return Err(error),
+    };
+    let finding = Diagnostic::error(&rules::WLC003, error.to_string())
+        .with_artifact(artifact.kind, &artifact.frontmatter.name)
+        .with_host(host)
+        .with_plugin(plugin)
+        .with_project_source(&artifact.source_path, root);
+    Ok(match path {
+        Some(path) => finding.guarding(path),
+        None => finding,
+    })
 }
 
 /// An invalid merged contributor keeps its plugin-attributed error despite the filter.

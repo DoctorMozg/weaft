@@ -27,7 +27,7 @@ pub mod serialize;
 
 pub use package::{InlineArtifact, PluginPackage};
 
-use weaft_core::diag::{Diagnostic, WeftError};
+use weaft_core::diag::{Diagnostic, FieldPath, WeftError};
 use weaft_core::ir::Artifact;
 use weaft_core::overrides::OverrideView;
 use weaft_core::pipeline::emit::emit;
@@ -101,6 +101,12 @@ pub trait Target {
         Ok(())
     }
 
+    /// Compile-owned errors that withhold `artifact` on this host, collected for every selected
+    /// artifact before any render (ADR-0029, ADR-0035). The caller adds the plugin and source.
+    fn preflight(&self, _artifact: &Artifact, _view: &OverrideView) -> Vec<Diagnostic> {
+        Vec::new()
+    }
+
     /// The host's field-value transform set (ADR-0002's first seam). The default is a shared
     /// no-op: a field flagged `transform: true` in the matrix flows through the generic map
     /// unchanged unless the backend adapts its value.
@@ -146,82 +152,125 @@ pub trait Target {
     }
 }
 
-/// Whether every leaf of a raw override block is an `admitted` key the view accounted for.
-fn only_admitted(block: &yaml_serde::Value, view: &OverrideView, admitted: &[&str]) -> bool {
-    let leaves = view.leaves();
-    // The view must account for every raw key, so a malformed or unselected block stays closed.
-    !admitted.is_empty()
-        && block.as_mapping().is_some_and(|mapping| {
-            mapping.keys().all(|key| {
-                key.as_str().is_some_and(|key| {
-                    key == "when"
-                        || leaves
-                            .iter()
-                            .any(|leaf| leaf.param.is_none() && leaf.key == key)
-                })
-            })
-        })
-        && leaves
-            .iter()
-            .all(|leaf| admitted.contains(&leaf.key.as_str()))
+/// Top-level keys that configure a subagent's callable tool boundary.
+const RESTRICTION_KEYS: &[&str] = &[
+    "allowedTools",
+    "allowed_tools",
+    "allowed-tools",
+    "disabledTools",
+    "disallowedTools",
+    "disallowed_tools",
+    "disallowed-tools",
+    "inheritMcp",
+    "inheritCustomizations",
+    "mcpServers",
+    "mcp_servers",
+    "mcpDirectTools",
+    "excludeTools",
+    "allowNestedSubagents",
+    "allowedAgents",
+    "maxSubagentDepth",
+    "permission",
+    "permissions",
+    "toolBudget",
+    "mutationTools",
+    "disabled",
+    "commandExecutionPolicy",
+    "extensions",
+    "subagentOnlyExtensions",
+];
+
+/// One authored subagent position a host cannot represent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Rejection {
+    pub(crate) path: FieldPath,
+    pub(crate) reason: String,
 }
 
-/// Reject unsupported configuration that can alter an agent's callable tool boundary. Authored
-/// override leaves whose key is in `admitted` (direct or under a valid condition) are allowed;
-/// any other leaf, including one in an inactive branch, keeps the block rejected.
+/// Every top-level restriction key and every `targets.<host>` leaf outside `admitted`, direct or
+/// conditional, active or not, in authored order. `view` must be the artifact's view for `host`;
+/// a raw key the view does not account for stays rejected, so an unselected block stays closed.
+pub(crate) fn agent_rejections(
+    host: &str,
+    artifact: &Artifact,
+    view: &OverrideView,
+    admitted: &[&str],
+) -> Vec<Rejection> {
+    let rejection = |path: FieldPath, what: &str| {
+        let reason = format!("cannot represent the authored `{path}` {what}");
+        Rejection { path, reason }
+    };
+    let mut out: Vec<Rejection> = RESTRICTION_KEYS
+        .iter()
+        .filter(|key| artifact.frontmatter.fields.contains_key(**key))
+        .map(|key| rejection(FieldPath::top_level(key), "restriction"))
+        .collect();
+    let Some(block) = artifact.frontmatter.targets.override_for(host) else {
+        return out;
+    };
+    let Some(mapping) = block.as_mapping() else {
+        out.push(rejection(FieldPath::block(host), "block"));
+        return out;
+    };
+    if mapping.is_empty() {
+        return out;
+    }
+    let leaves = view.leaves();
+    for key in mapping.keys() {
+        match key.as_str() {
+            Some("when") => {},
+            Some(key)
+                if leaves
+                    .iter()
+                    .any(|leaf| leaf.param.is_none() && leaf.key == key) => {},
+            Some(key) => out.push(rejection(
+                FieldPath::override_leaf(host, None, key),
+                "subagent override",
+            )),
+            None => out.push(rejection(FieldPath::block(host), "block key")),
+        }
+    }
+    out.extend(
+        leaves
+            .iter()
+            .filter(|leaf| !admitted.contains(&leaf.key.as_str()))
+            .map(|leaf| {
+                rejection(
+                    FieldPath::override_leaf(host, leaf.param.as_deref(), &leaf.key),
+                    "subagent override",
+                )
+            }),
+    );
+    // A host that admits nothing keeps even an empty `when` mapping closed.
+    if out.is_empty() && admitted.is_empty() && mapping.contains_key("when") {
+        out.push(rejection(
+            FieldPath::override_leaf(host, None, "when"),
+            "subagent override",
+        ));
+    }
+    out
+}
+
+/// Reject the first unsupported configuration that can alter an agent's callable tool boundary,
+/// keeping its authored position typed.
 fn reject_agent_overrides(
     host: &'static str,
     artifact: &Artifact,
     view: &OverrideView,
     admitted: &[&str],
 ) -> Result<(), WeftError> {
-    let overrides = artifact.frontmatter.targets.override_for(host);
-    let extra_key = [
-        "allowedTools",
-        "allowed_tools",
-        "allowed-tools",
-        "disabledTools",
-        "disallowedTools",
-        "disallowed_tools",
-        "disallowed-tools",
-        "inheritMcp",
-        "inheritCustomizations",
-        "mcpServers",
-        "mcp_servers",
-        "mcpDirectTools",
-        "excludeTools",
-        "allowNestedSubagents",
-        "allowedAgents",
-        "maxSubagentDepth",
-        "permission",
-        "permissions",
-        "toolBudget",
-        "mutationTools",
-        "disabled",
-        "commandExecutionPolicy",
-        "extensions",
-        "subagentOnlyExtensions",
-    ]
-    .into_iter()
-    .find(|key| artifact.frontmatter.fields.contains_key(*key));
-    let reason = match extra_key {
-        Some(key) => format!("cannot represent the authored `{key}` restriction"),
-        None if overrides.is_some_and(|value| {
-            !value
-                .as_mapping()
-                .is_some_and(yaml_serde::Mapping::is_empty)
-                && !only_admitted(value, view, admitted)
-        }) =>
-        {
-            format!("cannot represent authored `targets.{host}` subagent overrides")
-        },
-        None => return Ok(()),
-    };
-    Err(WeftError::SubagentRestriction {
-        host,
-        artifact: artifact.frontmatter.name.clone(),
-        reason,
-    })
+    match agent_rejections(host, artifact, view, admitted)
+        .into_iter()
+        .next()
+    {
+        Some(Rejection { path, reason }) => Err(WeftError::AgentOverride {
+            host,
+            artifact: artifact.frontmatter.name.clone(),
+            path,
+            reason,
+        }),
+        None => Ok(()),
+    }
 }
 
 static CLAUDE_CODE: claude_code::ClaudeCode = claude_code::ClaudeCode;

@@ -36,6 +36,7 @@ See [Lint configuration](lint-config.md) for source project settings.
 | [`WLC015`](rules/wlc015.md) | companion-skipped | `weaft` | `WLC` | true | true | false | live |
 | [`WLC016`](rules/wlc016.md) | conditional-override | `weaft` | `WLC` | true | false | false | live |
 | [`WLC017`](rules/wlc017.md) | model-value-unmapped | `weaft` | `WLC` | true | true | false | live |
+| [`WLC018`](rules/wlc018.md) | antigravity-restriction | `weaft` | `WLC` | true | false | false | live |
 | [`WLS001`](rules/wls001.md) | required-field | `weaft` | `WLS` | true | false | false | live |
 | [`WLS002`](rules/wls002.md) | invalid-name | `weaft` | `WLS` | true | false | false | live |
 | [`WLS003`](rules/wls003.md) | missing-skill-md | `weaft` | `WLS` | true | false | false | live |
@@ -49,6 +50,7 @@ See [Lint configuration](lint-config.md) for source project settings.
 | [`WLS011`](rules/wls011.md) | invalid-field-type | `weaft-lint` | `WLS` | true | true | false | live |
 | [`WLS012`](rules/wls012.md) | agent-name-filename-mismatch | `weaft-lint` | `WLS` | true | true | false | live |
 | [`WLS014`](rules/wls014.md) | unclosed-code-fence | `weaft-lint` | `WLS` | true | true | false | live |
+| [`WLS015`](rules/wls015.md) | main-agent-type | `weaft` | `WLS` | true | false | false | live |
 | [`WLX001`](rules/wlx001.md) | duplicate-name | `weaft` | `WLX` | true | false | false | live |
 | [`WLX002`](rules/wlx002.md) | duplicate-skill | `weaft` | `WLX` | true | false | true | live |
 | [`WLX003`](rules/wlx003.md) | same-name-subagent | `weaft-lint` | `WLX` | false | true | true | live |

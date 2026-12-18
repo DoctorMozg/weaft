@@ -816,3 +816,77 @@ fn flat_variant_collision_cannot_replace_an_existing_zip_or_directory() {
     assert_eq!(inventory(&directory), previous);
     assert_eq!(fs::read(sidecar).unwrap(), previous_map);
 }
+
+/// Non-Boolean `main_agent` values: null, a quoted Boolean, a number and a list.
+const MALFORMED_MAIN_AGENT: [&str; 4] = ["null", "\"true\"", "1", "[true]"];
+
+/// An Antigravity project whose unrestricted `alpha` agent carries only metadata.
+fn antigravity_source() -> Scratch {
+    let source = Scratch::new();
+    write(
+        &source.0.join("weaft.yaml"),
+        "name: antigravity-zip\nversion: 0.1.0\ntargets: {supported: [antigravity]}\n",
+    );
+    write(
+        &source.0.join("agents/alpha.md"),
+        antigravity_agent("model: sonnet\nmain_agent: true\n"),
+    );
+    source
+}
+
+fn antigravity_agent(fields: &str) -> String {
+    format!("---\nname: alpha\ndescription: Reviews files.\n{fields}---\nReview files.\n")
+}
+
+/// Stderr has one `error[<rule> ` line naming `alpha`, its source and `subject`.
+fn alpha_error(rule: &'static str, subject: &'static str) -> impl Predicate<str> {
+    let prefix = format!("error[{rule} ");
+    predicate::function(move |stderr: &str| {
+        stderr.lines().any(|line| {
+            line.starts_with(&prefix)
+                && line.contains("alpha")
+                && line.contains("agents/alpha.md")
+                && line.contains(subject)
+        })
+    })
+}
+
+#[test]
+fn malformed_main_agent_preserves_the_existing_antigravity_archive() {
+    let source = antigravity_source();
+    let fixture = BuildFixture::new("antigravity", &source.0);
+    assert!(read_stored_zip(&fixture.archive).contains_key(".agents/agents/alpha.md"));
+    for value in MALFORMED_MAIN_AGENT {
+        fixture.write(
+            "agents/alpha.md",
+            antigravity_agent(&format!("main_agent: {value}\n")),
+        );
+        fixture
+            .command()
+            .assert()
+            .code(1)
+            .stderr(alpha_error("WLS015", "main_agent"));
+        fixture.assert_preserved();
+    }
+}
+
+#[test]
+fn antigravity_restriction_preserves_the_existing_archive() {
+    let source = antigravity_source();
+    let fixture = BuildFixture::new("antigravity", &source.0);
+    for (fields, leaf) in [
+        ("tools: [Read]\n", "tools"),
+        (
+            "targets:\n  antigravity:\n    inherit_mcp: false\n",
+            "targets.antigravity.inherit_mcp",
+        ),
+    ] {
+        fixture.write("agents/alpha.md", antigravity_agent(fields));
+        fixture
+            .command()
+            .assert()
+            .code(1)
+            .stderr(alpha_error("WLC018", leaf));
+        fixture.assert_preserved();
+    }
+}

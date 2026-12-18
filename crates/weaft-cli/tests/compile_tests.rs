@@ -342,3 +342,28 @@ fn template_context_flat_project() {
     writeln!(out, "## project\n{ctx}").unwrap();
     insta::assert_snapshot!(out);
 }
+
+/// The Antigravity subagent's `mainAgent` row reads the top-level `main_agent` source field.
+#[test]
+fn antigravity_subagent_field_map_reads_main_agent_from_the_top_level() {
+    use weaft_core::ir::{ArtifactMeta, Targets};
+
+    let project = project();
+    let params = defaults(&project);
+    let host = weaft_hosts::capability::by_id("antigravity").unwrap();
+    let artifact = Artifact {
+        kind: ArtifactKind::Subagent,
+        frontmatter: ArtifactMeta {
+            name: "ctx".into(),
+            description: "context probe".into(),
+            targets: Targets::default(),
+            kind_override: None,
+            fields: Default::default(),
+        },
+        body: "{% for row in host.kind.field_map %}{% if row.emitted == \"mainAgent\" %}{{ row.canonical }};{% endif %}{% endfor %}".into(),
+        source_path: project.root.join("ctx.md"),
+    };
+    let ctx = RenderCtx::for_unit(project.units()[0], host, &params);
+    let rendered = compile::render(&artifact, &ctx).unwrap();
+    assert_eq!(rendered.trim(), r#"{"top_level": "main_agent"};"#);
+}

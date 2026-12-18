@@ -463,6 +463,7 @@ fn compile_unit(
         // Selection, rendering and a hook package's root files all use the unit's parameters.
         let resolved_params = acc.params_for_render(params.as_ref(), index)?;
         let Some(view) = acc.views.remove(&(index, position)) else {
+            acc.prepare_companions(unit, artifact, &resolved, (sources, Validate))?;
             continue;
         };
         if !acc.accept_artifact(target, (unit, artifact), &view, resolved.plugin)? {

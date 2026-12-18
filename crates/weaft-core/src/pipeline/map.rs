@@ -179,15 +179,14 @@ pub fn mapped_value_findings(
     rejected_fields(resolved, artifact, view)
         .into_iter()
         .map(|rejected| {
+            let path = escape_controls(&rejected.path);
+            let value = escape_controls(&rejected.value);
+            let release_clause = release_clause(resolved, rejected.field, &value);
             Diagnostic::warning(
                 &WLC017,
                 format!(
-                    "`{}` rejected value `{}`: `{}` omits the `{}` field{}",
-                    rejected.path,
-                    rejected.value,
-                    resolved.host_id,
-                    rejected.field,
-                    release_clause(resolved, &rejected)
+                    "`{path}` rejected value `{value}`: `{}` omits the `{}` field{release_clause}",
+                    resolved.host_id, rejected.field,
                 ),
             )
             .with_artifact(artifact.kind, &artifact.frontmatter.name)
@@ -198,18 +197,30 @@ pub fn mapped_value_findings(
         .collect()
 }
 
+fn escape_controls(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        if character.is_control() {
+            escaped.extend(character.escape_debug());
+        } else {
+            escaped.push(character);
+        }
+    }
+    escaped
+}
+
 /// Name the pinned release when the Codex effort table alone judged the value (ADR-0039 D7); every
 /// other row keeps its message unchanged.
-fn release_clause(resolved: &Resolved<'_>, rejected: &RejectedField) -> String {
+fn release_clause(resolved: &Resolved<'_>, field: &str, value: &str) -> String {
     let mut matching = model_aliases::tables().iter().filter(|table| {
         table.host == resolved.host_id
             && table.kind == resolved.effective_kind
-            && table.field == rejected.field
+            && table.field == field
     });
     match (matching.next(), matching.next()) {
         (Some(table), None) if *table == model_aliases::CODEX_REASONING_EFFORTS => format!(
-            "; `{}` is outside weaft's accepted Codex effort vocabulary for {}",
-            rejected.value, table.source
+            "; `{value}` is outside weaft's accepted Codex effort vocabulary for {}",
+            table.source
         ),
         _ => String::new(),
     }

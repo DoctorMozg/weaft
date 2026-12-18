@@ -46,6 +46,10 @@ All notable changes to this project are documented here. The format is based on
 - Place the plugin icon at `.claude-plugin/icon.<ext>` for Claude Code; Codex, Cursor and OpenCode get no icon (PR pending)
 - Add rules `WLC015` (companion-skipped), `WLT003` (empty-render, configurable as `empty_render`), `WLT004` (dynamic-include) and `WLT005` (conditional-include) (PR pending)
 - Add rules `WLP019` (malformed-variant-name), `WLP020` (missing-variant-fallback), `WLP021` (plugin-entry-skipped) and `WLP022` (plugin-files-skipped) (PR pending)
+- Add rules `WLC016` (conditional-override), `WLC017` (model-value-unmapped), `WLC018` (antigravity-restriction) and `WLS015` (main-agent-type) (PR pending)
+- Add artifact overrides under `targets.<host>.when.<param>` for declared Boolean parameters (PR pending)
+- Emit Antigravity `mainAgent` from the optional Boolean subagent field `main_agent`, defaulting to `false` (PR pending)
+- Emit native Claude Code skill fields `argument-hint`, `disable-model-invocation` and `user-invocable` and subagent fields `effort`, `maxTurns`, `color`, `omitClaudeMd`, `memory` and `isolation` from canonical source keys (PR pending)
 
 #### Changes
 
@@ -61,6 +65,13 @@ All notable changes to this project are documented here. The format is based on
 - Emit `disallowedTools: [Write, Edit, NotebookEdit]` for Claude Code subagents with `readonly: true`, restricting those tools at runtime ([#9](https://github.com/DoctorMozg/weaft/pull/9))
 - Emit `background: true` for Claude Code subagents with `is_background: true`, running those subagents in the background ([#9](https://github.com/DoctorMozg/weaft/pull/9))
 - Move the `capability`, `kind`, `budget`, `tokens`, and `serfmt` imports from `weaft_core` to `weaft_hosts` ([#7](https://github.com/DoctorMozg/weaft/pull/7))
+- Reserve `when` under every artifact `targets.<host>` block ([override migration](docs/decisions/0031-conditional-frontmatter.md#compatibility-and-migration)) (PR pending)
+- Reject subagent `model` values other than YAML strings or null at parse time ([subagent source](docs/src/subagents.md#one-source), [model migration](docs/decisions/0030-model-aliases-and-codex-pins.md#consequences)) (PR pending)
+- Withhold the host with `WLC016` for subagent `targets.claude-code.tools: []` or whitespace-only descriptions in supported override positions ([override validation](docs/src/rules/wlc016.md#what-it-checks)) (PR pending)
+- Reject Antigravity subagent override fields other than `description` and `model` with `WLC018`, including fields in inactive `when` branches ([restriction migration](docs/src/rules/wlc018.md#example)) (PR pending)
+- Emit previously ignored overrides for Codex and Antigravity descriptions and Claude Code subagent tools ([override migration](docs/decisions/0031-conditional-frontmatter.md#compatibility-and-migration)) (PR pending)
+- Exit with status 1 from `weaft tokens` when validation rejects an agent ([rejected agent behavior](docs/src/rules/wlc018.md#why-it-matters)) (PR pending)
+- Require a selected `&OverrideView` in `map_fields` and `Target::validate_artifact` ([Rust caller migration](crates/weaft-core/src/pipeline/map.rs#L86)) (PR pending)
 
 | Old diagnostic code | New rule ID | PR |
 | --- | --- | --- |

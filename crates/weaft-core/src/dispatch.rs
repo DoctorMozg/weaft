@@ -171,7 +171,6 @@ impl<'a> RoleLookup<'a> {
         }
         let catalog = self.catalog().clone();
         let run = DispatchRun {
-            owner: catalog.beneficiary,
             catalog,
             sources: ctx.sources().clone(),
             stack: Vec::new(),
@@ -417,7 +416,6 @@ type Pending = Vec<(RoleId, Option<RoleOutput>)>;
 pub(crate) struct DispatchRun {
     catalog: Arc<Catalog>,
     sources: SourceDiscovery,
-    owner: usize,
     stack: Vec<RoleId>,
     pending: Arc<Mutex<Pending>>,
     results: Arc<Mutex<DispatchResults>>,
@@ -426,8 +424,9 @@ pub(crate) struct DispatchRun {
 impl DispatchRun {
     pub(crate) fn launch(&self, role: &str, site: &DispatchSite) -> Result<Value, Error> {
         let catalog = &self.catalog;
+        let owner = self.stack.last().map_or(catalog.beneficiary, |id| id.owner);
         let id = catalog
-            .choose(self.owner, role)
+            .choose(owner, role)
             .map_err(|reason| site.error(reason))?;
         let artifact = catalog.artifact(id);
         let name = &artifact.frontmatter.name;
@@ -446,7 +445,7 @@ impl DispatchRun {
         let pins = if reference.is_some() {
             self.reach(id, site)?
         } else {
-            self.pins(id, &self.params(id, site)?, site)?
+            self.select_pins(id, site)?.1
         };
         if let Some(model) = &pins.model {
             append_json_field(&mut fields, "model", &model.value);
@@ -459,41 +458,53 @@ impl DispatchRun {
         )
     }
 
-    fn params(&self, id: RoleId, site: &DispatchSite) -> Result<ParamValues, Error> {
-        if id.owner == self.catalog.beneficiary {
-            return Ok(self.catalog.params.clone());
-        }
-        params::resolve(
-            &self.catalog.unit(id.owner).info().parameters,
-            &self.catalog.invocation_overrides,
-        )
-        .map_err(|error| {
-            site.error(format!(
-                "parameters for {}: {error}",
-                self.catalog.qualified(id)
-            ))
-        })
-    }
-
-    fn pins(
+    fn select_pins(
         &self,
         id: RoleId,
-        params: &ParamValues,
         site: &DispatchSite,
-    ) -> Result<RolePins, Error> {
+    ) -> Result<(ParamValues, RolePins), Error> {
         let catalog = &self.catalog;
         let unit = catalog.unit(id.owner);
         let artifact = catalog.artifact(id);
-        let view = overrides::select(artifact, catalog.host.id, &unit.info().parameters, params)
-            .map_err(|diagnostics| {
-                let errors = diagnostics
-                    .into_iter()
-                    .map(|diag| diag.message)
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                site.error(format!("overrides for {}: {errors}", catalog.qualified(id)))
-            })?;
+        let declared = &unit.info().parameters;
+        let params = if id.owner == catalog.beneficiary {
+            params::SelectionParams {
+                values: catalog.params.clone(),
+                unresolved: Default::default(),
+                error: None,
+            }
+        } else {
+            params::resolve_for_selection(declared, &catalog.invocation_overrides)
+        };
+        let selected = overrides::select_known(
+            artifact,
+            catalog.host.id,
+            declared,
+            &params.values,
+            &params.unresolved,
+        );
         let resolved = resolve(artifact, &catalog.host, Scope::for_unit(unit));
+        if let Ok(view) = &selected {
+            let findings = mapped_value_findings(&resolved, artifact, view, &catalog.project.root);
+            if !findings.is_empty() {
+                let mut results = self.results.lock().expect("role lookup poisoned");
+                // The host, beneficiary and invocation are fixed, so a role's findings repeat.
+                if !results.findings.iter().any(|(known, _)| *known == id) {
+                    results.findings.push((id, findings));
+                }
+            }
+        }
+        if let Some(error) = params.error {
+            return Err(site.error(format!("parameters for {}: {error}", catalog.qualified(id))));
+        }
+        let view = selected.map_err(|diagnostics| {
+            let errors = diagnostics
+                .into_iter()
+                .map(|diag| diag.message)
+                .collect::<Vec<_>>()
+                .join(", ");
+            site.error(format!("overrides for {}: {errors}", catalog.qualified(id)))
+        })?;
         let fields = map_fields(&resolved, artifact, &view, &NoTransforms);
         let pin = |key| {
             let authored = view.leaf(key)?.clone();
@@ -509,15 +520,7 @@ impl DispatchRun {
             model: pin("model"),
             effort: pin("model_reasoning_effort"),
         };
-        let findings = mapped_value_findings(&resolved, artifact, &view, &catalog.project.root);
-        if !findings.is_empty() {
-            let mut results = self.results.lock().expect("role lookup poisoned");
-            // The host, beneficiary and invocation are fixed, so a role's findings repeat.
-            if !results.findings.iter().any(|(known, _)| *known == id) {
-                results.findings.push((id, findings));
-            }
-        }
-        Ok(pins)
+        Ok((params.values, pins))
     }
 
     fn reach(&self, id: RoleId, site: &DispatchSite) -> Result<RolePins, Error> {
@@ -552,8 +555,7 @@ impl DispatchRun {
             position
         };
 
-        let params = self.params(id, site)?;
-        let pins = self.pins(id, &params, site)?;
+        let (params, pins) = self.select_pins(id, site)?;
         let ctx = RenderCtx::with_sources(
             catalog.unit(id.owner),
             &catalog.host,
@@ -561,7 +563,6 @@ impl DispatchRun {
             &self.sources,
         );
         let mut child = self.clone();
-        child.owner = id.owner;
         child.stack.push(id);
         let body = compile::render_with_dispatch(catalog.artifact(id), &ctx, Some(&child))
             .map_err(|error| {

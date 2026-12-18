@@ -8,7 +8,6 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::config::path_prefix_matches;
 use crate::context::CheckedFile;
-use crate::context::entry_reads_path;
 use crate::discovery::{
     Discovered, Discovery, EVIDENCE_PATHS, Entry, FileKind, TABLE, classify_installed, is_evidence,
 };
@@ -114,6 +113,7 @@ pub fn collect(
         files: BTreeMap::new(),
         evidence_roots: BTreeSet::new(),
         native_links: BTreeSet::new(),
+        checkout_limits: BTreeMap::new(),
     };
 
     if inputs.is_empty() {
@@ -239,7 +239,7 @@ impl Candidate {
             if hosts.is_some_and(|hosts| {
                 !hosts
                     .iter()
-                    .any(|host| entry_reads_path(host, found.entry, rel))
+                    .any(|host| discovery.reads_native_layout(host, found.entry, rel))
             }) {
                 return explicit.then_some(false);
             }
@@ -352,6 +352,7 @@ struct Scan<'a> {
     files: BTreeMap<String, Candidate>,
     evidence_roots: BTreeSet<PathBuf>,
     native_links: BTreeSet<String>,
+    checkout_limits: BTreeMap<String, Option<String>>,
 }
 
 /// Where a walk interprets installed paths and whether its start is inside a host layout.
@@ -420,6 +421,7 @@ impl Scan<'_> {
             None,
         );
         discovery.record_symlinks(std::mem::take(&mut self.native_links));
+        discovery.record_checkout_limits(std::mem::take(&mut self.checkout_limits));
         let mut collection = Collection {
             files: Vec::new(),
             failures: Vec::new(),
@@ -551,6 +553,12 @@ impl Scan<'_> {
                 .any(|suffix| rel.ends_with(suffix))
         {
             return Ok(());
+        }
+        if !in_checkout {
+            let local_root = boundary
+                .and_then(|checkout| relative_suffix(checkout, self.root))
+                .map(slash_path);
+            self.checkout_limits.insert(rel.clone(), local_root);
         }
         let candidate = Candidate {
             abs,

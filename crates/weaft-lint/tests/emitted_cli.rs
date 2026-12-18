@@ -168,10 +168,11 @@ fn emitted_antigravity_uses_manifest_paths_without_a_valid_schema() {
 }
 
 #[test]
-fn emitted_antigravity_ignores_nested_bare_manifests() {
+fn emitted_antigravity_ignores_nested_manifest_samples() {
     let tree = Tree::new();
     for manifest in [
         "plugins/review/plugin.json",
+        "plugins/review/skills/review/.antigravity-plugin/plugin.json",
         "plugins/review/skills/review/plugin.json",
         "plugins/unrelated/examples/plugin.json",
     ] {
@@ -193,6 +194,7 @@ fn emitted_antigravity_ignores_nested_bare_manifests() {
     assert_eq!(
         skipped_paths(&result),
         [
+            "plugins/review/skills/review/.antigravity-plugin/plugin.json",
             "plugins/review/skills/review/plugin.json",
             "plugins/unrelated/examples/agents/review.md",
             "plugins/unrelated/examples/hooks.json",

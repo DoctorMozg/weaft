@@ -770,10 +770,19 @@ fn malformed_main_agent_is_a_typed_lint_error() {
 #[test]
 fn every_malformed_main_agent_on_the_host_is_reported_around_a_render_error() {
     // Name order puts the render failure between the two malformed flags.
-    let fixture = Fixture::new("main-agent-every", ANTIGRAVITY);
+    let fixture = Fixture::new(
+        "main-agent-every",
+        "targets: {supported: [antigravity, pi], pi: {subagents: pi-subagents-0.90.0}}\n",
+    );
     fixture.agent("alpha", "A.", "main_agent: null\n", ALPHA_BODY);
-    fixture.agent("broken", "Broken.", "", "{{ host.nope }}");
+    fixture.agent(
+        "broken",
+        "Broken.",
+        "",
+        "{% if host.id == \"antigravity\" %}{{ host.nope }}{% endif %}Middle body.",
+    );
     fixture.agent("omega", "O.", "main_agent: [true]\n", "Omega body.");
+    fixture.agent("zeta", "Z.", "", "Zeta body.");
     for (command, args) in [
         ("lint", &[][..]),
         ("build", &[]),
@@ -782,20 +791,32 @@ fn every_malformed_main_agent_on_the_host_is_reported_around_a_render_error() {
     ] {
         let run = fixture.run(command, args);
         assert!(!run.ok, "{command}: {}", run.all());
-        let text = if command == "tokens" {
-            run.all()
-        } else {
-            run.stderr.clone()
-        };
-        assert_eq!(error_lines(&text, "WLS015").len(), 2, "{command}: {text}");
+        assert_eq!(
+            error_lines(&run.stderr, "WLS015").len(),
+            2,
+            "{command}: {}",
+            run.stderr
+        );
         for name in ["alpha", "omega"] {
-            assert_main_agent_error(&text, name);
+            assert_main_agent_error(&run.stderr, name);
         }
         assert!(
             !run.stdout.contains(ALPHA_BODY),
             "{command}: {}",
             run.stdout
         );
+        if command == "tokens" {
+            assert_render_failure(command, &run.stderr, "broken");
+            let antigravity = token_rows(&run.stdout, "antigravity");
+            assert!(antigravity.contains("zeta (subagent)"), "{}", run.stdout);
+            let pi = token_rows(&run.stdout, "pi");
+            for name in ["alpha", "broken", "omega"] {
+                assert!(!antigravity.contains(name), "{}", run.stdout);
+            }
+            for name in ["alpha", "broken", "omega", "zeta"] {
+                assert!(pi.contains(&format!("{name} (subagent)")), "{}", run.stdout);
+            }
+        }
     }
     assert!(!fixture.built_path("dist", "antigravity").exists());
 }
@@ -891,40 +912,6 @@ fn independent_guards_survive_an_invalid_override_on_the_same_agent() {
     }
     assert!(!fixture.built_path("dist", "antigravity").exists());
     assert!(!fixture.built_path("zip", "antigravity.zip").exists());
-}
-
-/// After a malformed flag and an unrelated render failure, tokens still counts the later agent
-/// on the same host and every agent on the next host, then fails (ADR-0035 D2).
-#[test]
-fn tokens_keeps_later_rows_after_a_flag_error_and_a_render_error() {
-    let fixture = Fixture::new(
-        "tokens-render-continuation",
-        "targets: {supported: [antigravity, pi], pi: {subagents: pi-subagents-0.90.0}}\n",
-    );
-    fixture.agent("alpha", "A.", "main_agent: null\n", ALPHA_BODY);
-    fixture.agent(
-        "middle",
-        "M.",
-        "",
-        "{% if host.id == \"antigravity\" %}{{ host.nope }}{% endif %}Middle body.",
-    );
-    fixture.agent("omega", "O.", "", "Omega body.");
-    let run = fixture.run("tokens", &[]);
-    assert!(!run.ok, "{}", run.all());
-    assert_main_agent_error(&run.stderr, "alpha");
-    assert_render_failure("tokens", &run.stderr, "middle");
-    let antigravity = token_rows(&run.stdout, "antigravity");
-    assert!(
-        antigravity.contains("omega (subagent)")
-            && !antigravity.contains("alpha")
-            && !antigravity.contains("middle"),
-        "{}",
-        run.stdout
-    );
-    let pi = token_rows(&run.stdout, "pi");
-    for name in ["alpha", "middle", "omega"] {
-        assert!(pi.contains(&format!("{name} (subagent)")), "{}", run.stdout);
-    }
 }
 
 #[test]

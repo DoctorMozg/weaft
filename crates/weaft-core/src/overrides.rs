@@ -98,27 +98,21 @@ pub fn select_known(
     params: &ParamValues,
     unresolved: &BTreeSet<String>,
 ) -> Result<OverrideView, Vec<Diagnostic>> {
-    let Some(Value::Mapping(block)) = artifact.frontmatter.targets.override_for(host_id) else {
+    let Some(mut selection) = Selection::read_block(artifact, host_id, declared, params) else {
         return Ok(OverrideView::empty());
     };
-    let mut selection = Selection::new(artifact, host_id);
-    let mut effective = Mapping::new();
-    for (key, value) in block {
-        match key.as_str() {
-            Some(WHEN) => selection.branches(value, declared, params),
-            Some(key) => {
-                effective.insert(Value::String(key.to_owned()), value.clone());
-                selection.push(key, None, value, true);
-            },
-            None => {},
-        }
-    }
     selection.check_shapes();
     selection.check_writers();
     if !selection.errors.is_empty() {
         return Err(selection.errors);
     }
-    // Only true branches overlay the direct block, so authored key order never changes the winner.
+    // Insert direct values first so authored key order never changes the winner.
+    let mut effective: Mapping = selection
+        .leaves
+        .iter()
+        .filter(|leaf| leaf.param.is_none())
+        .map(|leaf| (Value::String(leaf.key.clone()), leaf.value.clone()))
+        .collect();
     for leaf in selection
         .leaves
         .iter()
@@ -140,6 +134,17 @@ pub fn select_known(
             .collect(),
         leaves: selection.leaves,
     })
+}
+
+/// Authored positions in a structurally valid block, even when a receiving row rejects a value.
+pub(crate) fn structurally_valid_leaves(
+    artifact: &Artifact,
+    host_id: &str,
+    declared: &BTreeMap<String, Parameter>,
+) -> Vec<AuthoredLeaf> {
+    Selection::read_block(artifact, host_id, declared, &ParamValues::new())
+        .filter(|selection| selection.errors.is_empty())
+        .map_or_else(Vec::new, |selection| selection.leaves)
 }
 
 /// The authored leaves of `artifact`'s `targets.<host_id>` block whose selection failed, so checks
@@ -216,6 +221,28 @@ impl<'a> Selection<'a> {
             errors: Vec::new(),
             rejected: BTreeSet::new(),
         }
+    }
+
+    fn read_block(
+        artifact: &'a Artifact,
+        host: &'a str,
+        declared: &BTreeMap<String, Parameter>,
+        params: &ParamValues,
+    ) -> Option<Self> {
+        let block = artifact
+            .frontmatter
+            .targets
+            .override_for(host)?
+            .as_mapping()?;
+        let mut selection = Self::new(artifact, host);
+        for (key, value) in block {
+            match key.as_str() {
+                Some(WHEN) => selection.branches(value, declared, params),
+                Some(key) => selection.push(key, None, value, true),
+                None => {},
+            }
+        }
+        Some(selection)
     }
 
     fn branches(

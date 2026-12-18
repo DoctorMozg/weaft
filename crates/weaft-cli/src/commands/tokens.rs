@@ -11,9 +11,7 @@
 //! taken from the resolved cell, so byte budgets are labeled distinctly from token budgets.
 
 use super::build::{select_targets, validate_flat_params};
-use super::pipeline::{
-    guard_findings, parse_overrides, restriction_finding, unselected_guard_findings,
-};
+use super::pipeline::{admit_overrides, parse_overrides, restriction_finding};
 use super::plugin_filter::{PluginArgs, PluginFilter};
 use super::report;
 use std::path::Path;
@@ -23,9 +21,7 @@ use weaft_core::compile::{self, RenderCtx};
 use weaft_core::diag::WeftError;
 use weaft_core::ir::{Artifact, Unit};
 use weaft_core::lint;
-use weaft_core::overrides;
 use weaft_core::params::{self, ParamValues, SelectionParams};
-use weaft_core::pipeline::map::mapped_value_findings;
 use weaft_core::pipeline::resolve::{Resolved, Scope, resolve};
 use weaft_hosts::budget::{Budget, BudgetUnit};
 use weaft_hosts::capability::HostCapabilities;
@@ -197,50 +193,18 @@ fn admit(
     resolved: &Resolved<'_>,
     params: &SelectionParams,
 ) -> Result<bool, WeftError> {
-    let plugin = unit.plugin_name();
-    let view = match overrides::select_known(
-        artifact,
-        target.id(),
-        &unit.info().parameters,
-        &params.values,
-        &params.unresolved,
-    ) {
-        Ok(view) => view,
-        Err(errors) => {
-            report(
-                &errors
-                    .into_iter()
-                    .map(|e| {
-                        e.with_plugin(plugin)
-                            .with_project_source(&artifact.source_path, &unit.project.root)
-                    })
-                    .collect::<Vec<_>>(),
-            );
-            report(&unselected_guard_findings(target, unit, artifact));
-            return Ok(false);
-        },
+    let (view, findings) = admit_overrides(target, (unit, artifact), resolved, params);
+    report(&findings);
+    let Some(view) = view else {
+        return Ok(false);
     };
-    report(&mapped_value_findings(
-        resolved,
-        artifact,
-        &view,
-        &unit.project.root,
-    ));
-    let guard = guard_findings(target, unit, artifact, &view);
-    if !guard.is_empty() {
-        report(&guard);
-        return Ok(false);
-    }
-    if params.error.is_some() {
-        return Ok(false);
-    }
     match target.validate_artifact(artifact, &view) {
         Ok(()) => Ok(true),
         Err(error) => {
             report(&[restriction_finding(
                 error,
                 artifact,
-                plugin,
+                unit.plugin_name(),
                 &unit.project.root,
             )?]);
             Ok(false)

@@ -568,9 +568,9 @@ impl TargetAcc {
                     },
                     None => params::resolve_for_selection(&unit.info().parameters, input.overrides),
                 });
-                if let Some(view) =
-                    self.select_overrides(target, (unit, artifact), &resolved, params)
-                {
+                let (view, findings) = admit_overrides(target, (unit, artifact), &resolved, params);
+                self.diags.extend(findings);
+                if let Some(view) = view {
                     self.views.insert((index, position), view);
                 }
             }
@@ -581,51 +581,6 @@ impl TargetAcc {
                     self.params.insert(index, params.values);
                 }
             }
-        }
-    }
-
-    /// Select the artifact's `targets.<host>` block with the unit's parameters (ADR-0031). An
-    /// invalid block is a WLC016 error that withholds the artifact, beside the guards its authored
-    /// positions still decide; a selected value the host rejects is a WLC017 warning and the field
-    /// is omitted (ADR-0030). A host guard error withholds the artifact too, so it is never
-    /// rendered (ADR-0029, ADR-0035).
-    fn select_overrides(
-        &mut self,
-        target: &dyn Target,
-        (unit, artifact): (Unit<'_>, &Artifact),
-        resolved: &Resolved<'_>,
-        params: &SelectionParams,
-    ) -> Option<OverrideView> {
-        match overrides::select_known(
-            artifact,
-            resolved.host_id,
-            &unit.info().parameters,
-            &params.values,
-            &params.unresolved,
-        ) {
-            Ok(view) => {
-                self.diags.extend(mapped_value_findings(
-                    resolved,
-                    artifact,
-                    &view,
-                    &unit.project.root,
-                ));
-                let guard = guard_findings(target, unit, artifact, &view);
-                let admitted = guard.is_empty();
-                self.diags.extend(guard);
-                (admitted && params.error.is_none()).then_some(view)
-            },
-            Err(errors) => {
-                let plugin = unit.plugin_name();
-                self.diags.extend(errors.into_iter().map(|error| {
-                    error
-                        .with_plugin(plugin)
-                        .with_project_source(&artifact.source_path, &unit.project.root)
-                }));
-                self.diags
-                    .extend(unselected_guard_findings(target, unit, artifact));
-                None
-            },
         }
     }
 
@@ -1240,34 +1195,43 @@ pub(super) fn finish_target(
     (members, diags)
 }
 
-/// The host guard's compile-owned errors for one selected artifact, attributed to its plugin and
-/// source. Build, preview, lint, host ZIP and tokens all read this one outcome.
-pub(super) fn guard_findings(
+/// Select known overrides and retain independent findings before deciding whether to render
+/// (ADR-0030 D6, ADR-0035 D2).
+pub(super) fn admit_overrides(
     target: &dyn Target,
-    unit: Unit<'_>,
-    artifact: &Artifact,
-    view: &OverrideView,
-) -> Vec<Diagnostic> {
-    target
-        .preflight(artifact, view)
-        .into_iter()
-        .map(|finding| {
-            finding
-                .with_plugin(unit.plugin_name())
-                .with_project_source(&artifact.source_path, &unit.project.root)
-        })
-        .collect()
-}
-
-/// The guards `target` decides from the authored positions alone of an artifact whose override
-/// selection failed, so the failure cannot hide them (ADR-0035 D2).
-pub(super) fn unselected_guard_findings(
-    target: &dyn Target,
-    unit: Unit<'_>,
-    artifact: &Artifact,
-) -> Vec<Diagnostic> {
-    let view = overrides::authored_view(artifact, target.id());
-    guard_findings(target, unit, artifact, &view)
+    (unit, artifact): (Unit<'_>, &Artifact),
+    resolved: &Resolved<'_>,
+    params: &SelectionParams,
+) -> (Option<OverrideView>, Vec<Diagnostic>) {
+    let selected = overrides::select_known(
+        artifact,
+        resolved.host_id,
+        &unit.info().parameters,
+        &params.values,
+        &params.unresolved,
+    );
+    let attribute = |finding: Diagnostic| {
+        finding
+            .with_plugin(unit.plugin_name())
+            .with_project_source(&artifact.source_path, &unit.project.root)
+    };
+    match selected {
+        Ok(view) => {
+            let mut findings = mapped_value_findings(resolved, artifact, &view, &unit.project.root);
+            let guards = target.preflight(artifact, &view);
+            let admitted = guards.is_empty() && params.error.is_none();
+            findings.extend(guards.into_iter().map(attribute));
+            (admitted.then_some(view), findings)
+        },
+        Err(errors) => {
+            let authored = overrides::authored_view(artifact, target.id());
+            let guards = target.preflight(artifact, &authored);
+            (
+                None,
+                errors.into_iter().chain(guards).map(attribute).collect(),
+            )
+        },
+    }
 }
 
 /// A configurable host restriction (Pi) reported as a WLC003 error naming its leaf, so later

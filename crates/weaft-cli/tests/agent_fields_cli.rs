@@ -875,47 +875,48 @@ mod conditional_validation {
     /// inactive branch.
     #[test]
     fn claude_metadata_conditions_need_their_receiving_type_even_when_inactive() {
-        const SKILL_ROWS: [(&str, &str); 3] = [
-            ("argument_hint", "[path]"),
-            ("disable_model_invocation", "\"true\""),
-            ("user_invocable", "0"),
-        ];
-        const AGENT_ROWS: [(&str, &str); 6] = [
-            ("max_turns", "\"8\""),
-            ("max_turns", "1.5"),
-            ("color", "[yellow]"),
-            ("omit_claude_md", "\"true\""),
-            ("memory", "true"),
-            ("isolation", "null"),
-        ];
-        for (index, (key, value)) in AGENT_ROWS.into_iter().enumerate() {
-            rejected(
-                &format!("claude-agent-type-{index}"),
-                "claude-code",
-                &format!("  claude-code:\n    when:\n      fast: {{{key}: {value}}}\n"),
-                &format!("targets.claude-code.when.fast.{key}"),
-            );
+        let fixture = flat_fixture("claude-metadata-types", "claude-code");
+        fixture.agent(
+            "reviewer",
+            "targets:\n  claude-code:\n    when:\n      fast: {max_turns: \"8\", color: [yellow], omit_claude_md: \"true\", memory: true, isolation: null}\n      deep: {max_turns: 1.5}\n",
+        );
+        fixture.source(
+            SKILL,
+            "Reviews.",
+            "targets:\n  claude-code:\n    when:\n      fast: {argument_hint: [path], disable_model_invocation: \"true\", user_invocable: 0}\n",
+            "Review.",
+        );
+        let project = fixture.load();
+        let agent_errors = errors(select_flat(&project, "reviewer", "claude-code", &[]));
+        assert_eq!(agent_errors.len(), 6, "{agent_errors:?}");
+        for leaf in [
+            "fast.max_turns",
+            "deep.max_turns",
+            "fast.color",
+            "fast.omit_claude_md",
+            "fast.memory",
+            "fast.isolation",
+        ] {
+            let path = format!("targets.claude-code.when.{leaf}");
+            assert_conditional_error(&agent_errors, &path, "claude-code", "reviewer");
         }
-        for (index, (key, value)) in SKILL_ROWS.into_iter().enumerate() {
-            let fixture = flat_fixture(&format!("claude-skill-type-{index}"), "claude-code");
-            fixture.source(
-                SKILL,
-                "Reviews.",
-                &format!("targets:\n  claude-code:\n    when:\n      fast: {{{key}: {value}}}\n"),
-                "Review.",
-            );
-            let project = fixture.load();
-            let errors = errors(select_flat(&project, "review", "claude-code", &[]));
+
+        let skill_errors = errors(select_flat(&project, "review", "claude-code", &[]));
+        assert_eq!(skill_errors.len(), 3, "{skill_errors:?}");
+        let lint = run(fixture.cmd("lint"));
+        assert!(!lint.success, "{}", lint.stderr);
+        for key in [
+            "argument_hint",
+            "disable_model_invocation",
+            "user_invocable",
+        ] {
             let path = format!("targets.claude-code.when.fast.{key}");
-            assert_conditional_error(&errors, &path, "claude-code", "review");
-            let lint = run(fixture.cmd("lint"));
-            assert!(!lint.success, "{key}: {}", lint.stderr);
-            assert!(
-                lint.stderr
-                    .lines()
-                    .any(|line| line.starts_with("error[WLC016 ") && line.contains(&path)),
-                "{key}: {}",
-                lint.stderr
+            assert_conditional_error(&skill_errors, &path, "claude-code", "review");
+            field_lint_support::assert_one_finding(
+                &lint.stderr,
+                "error[WLC016 ",
+                &path,
+                Some(&field_lint_support::context("review", "claude-code", SKILL)),
             );
         }
     }
@@ -936,32 +937,21 @@ mod conditional_validation {
             "Review.",
         );
         let project = fixture.load();
-        for (name, overrides) in [
-            ("reviewer", &[][..]),
-            ("reviewer", &[("fast", "true")]),
-            ("review", &[]),
-            ("review", &[("fast", "true")]),
-        ] {
-            view(select_flat(&project, name, "claude-code", overrides));
-        }
-        let fast = view(select_flat(
-            &project,
-            "reviewer",
-            "claude-code",
-            &[("fast", "true")],
-        ));
-        assert_eq!(get(&fast, "omit_claude_md"), Some(json!(false)));
-        assert_eq!(get(&fast, "max_turns"), Some(json!(3)));
-        let base = view(select_flat(&project, "reviewer", "claude-code", &[]));
-        assert_eq!(get(&base, "max_turns"), Some(json!("8")));
-        let skill = view(select_flat(
-            &project,
-            "review",
-            "claude-code",
-            &[("fast", "true")],
-        ));
-        assert_eq!(get(&skill, "user_invocable"), Some(json!(false)));
-        assert_eq!(get(&skill, "disable_model_invocation"), Some(json!(false)));
+        let select = |name, params| view(select_flat(&project, name, "claude-code", params));
+        let base_agent = select("reviewer", &[]);
+        let base_skill = select("review", &[]);
+        let fast = [("fast", "true")];
+        let fast_agent = select("reviewer", &fast);
+        let fast_skill = select("review", &fast);
+        assert_eq!(get(&base_agent, "max_turns"), Some(json!("8")));
+        assert_eq!(get(&base_skill, "user_invocable"), Some(json!("no")));
+        assert_eq!(get(&fast_agent, "omit_claude_md"), Some(json!(false)));
+        assert_eq!(get(&fast_agent, "max_turns"), Some(json!(3)));
+        assert_eq!(get(&fast_skill, "user_invocable"), Some(json!(false)));
+        assert_eq!(
+            get(&fast_skill, "disable_model_invocation"),
+            Some(json!(false))
+        );
     }
 
     #[test]
@@ -3953,6 +3943,119 @@ mod unread_overrides {
     }
 
     #[test]
+    fn invalid_typed_value_keeps_independent_unread_override_findings() {
+        let fixture = Fixture::new("unread-invalid-value", MANIFEST);
+        let context = reviewer_context("claude-code");
+        let invalid_path = "targets.claude-code.when.fast.omit_claude_md";
+        let mut advisories = Vec::new();
+        for (value, exit) in [("false", 0), (r#""false""#, 1)] {
+            fixture.agent(
+                "reviewer",
+                &format!(
+                    "targets:\n  claude-code:\n    maxTurns: 8\n    main_agent: false\n    when:\n      fast: {{omit_claude_md: {value}, typo: null}}\n"
+                ),
+            );
+            let lint = run(fixture.cmd("lint"));
+            assert_eq!(lint.code, Some(exit), "{}", lint.stderr);
+            if exit == 1 {
+                assert_one_finding(&lint.stderr, "error[WLC016 ", invalid_path, Some(&context));
+            } else {
+                assert!(
+                    naming(&lint.stderr, invalid_path).is_empty(),
+                    "{}",
+                    lint.stderr
+                );
+            }
+            for (prefix, path) in [
+                ("warning[WLC005 ", "targets.claude-code.maxTurns"),
+                ("warning[WLC003 ", "targets.claude-code.main_agent"),
+                ("warning[WLC005 ", "targets.claude-code.when.fast.typo"),
+            ] {
+                assert_one_finding(&lint.stderr, prefix, path, Some(&context));
+            }
+            advisories.push(
+                ["WLC003", "WLC005"]
+                    .into_iter()
+                    .flat_map(|rule| findings(&lint.stderr, rule))
+                    .filter(|line| line.contains("targets.claude-code."))
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>(),
+            );
+        }
+        assert_eq!(advisories[0], advisories[1]);
+    }
+
+    #[test]
+    fn structurally_invalid_override_block_keeps_only_its_shape_error() {
+        let fixture = Fixture::new("unread-invalid-structure", MANIFEST);
+        fixture.agent(
+            "reviewer",
+            "targets:\n  claude-code: {typo: false, when: null}\n",
+        );
+        let lint = run(fixture.cmd("lint"));
+        assert_eq!(lint.code, Some(1), "{}", lint.stderr);
+        assert_one_finding(
+            &lint.stderr,
+            "error[WLC016 ",
+            "targets.claude-code.when",
+            Some(&reviewer_context("claude-code")),
+        );
+        assert!(
+            naming(&lint.stderr, "targets.claude-code.typo").is_empty(),
+            "{}",
+            lint.stderr
+        );
+    }
+
+    #[test]
+    fn kinds_without_known_fields_report_authored_overrides() {
+        let fixture = Fixture::new(
+            "unread-fieldless-kinds",
+            "targets: {supported: [antigravity, claude-code]}\nparameters:\n  fast: {type: bool, default: false}\n",
+        );
+        let sources = [
+            ("antigravity", "guidance", "instructions/guidance.md"),
+            ("claude-code", "action", "commands/action.md"),
+        ];
+        for (host, _, source) in sources {
+            fixture.source(
+                source,
+                "Fixture.",
+                &format!(
+                    "top_typo: true\ntargets:\n  supported: [{host}]\n  {host}:\n    direct_typo: false\n    when:\n      fast: {{inactive_typo: null}}\n"
+                ),
+                "Fixture.",
+            );
+        }
+        let lint = run(fixture.cmd("lint"));
+        assert!(lint.success, "{}", lint.stderr);
+        assert!(
+            findings(&lint.stderr, "WLC001")
+                .iter()
+                .any(|line| line.contains("action") && line.contains("claude-code")),
+            "{}",
+            lint.stderr
+        );
+        assert!(
+            naming(&lint.stderr, "top_typo").is_empty(),
+            "{}",
+            lint.stderr
+        );
+        assert_eq!(findings(&lint.stderr, "WLC005").len(), 4, "{}", lint.stderr);
+        for (host, name, source) in sources {
+            let attribution = context(name, host, source);
+            for leaf in ["direct_typo", "when.fast.inactive_typo"] {
+                assert_one_finding(
+                    &lint.stderr,
+                    "warning[WLC005 ",
+                    &format!("targets.{host}.{leaf}"),
+                    Some(&attribution),
+                );
+            }
+        }
+    }
+
+    #[test]
     fn false_null_and_empty_override_values_are_reported() {
         let fixture = Fixture::new("unread-inert", MANIFEST);
         fixture.agent(
@@ -4586,7 +4689,7 @@ mod antigravity_guard_lint {
 }
 
 mod claude_readonly_lists {
-    use super::field_lint_support::{findings, names_path, typed_frontmatter};
+    use super::field_lint_support::{context, findings, names_path, typed_frontmatter};
     use super::*;
 
     const MANIFEST: &str = "targets: {supported: [claude-code]}\nparameters:\n  fast: {type: bool, default: false}\n  deep: {type: bool, default: true}\n";
@@ -4687,7 +4790,9 @@ mod claude_readonly_lists {
         let lines = readonly_lines(&lint.stderr, "reviewer");
         assert_eq!(lines.len(), 1, "{}", lint.stderr);
         assert!(
-            names_path(lines[0], "targets.claude-code.tools") && lines[0].contains("FutureTool"),
+            names_path(lines[0], "targets.claude-code.tools")
+                && lines[0].contains("FutureTool")
+                && lines[0].contains(&context("reviewer", "claude-code", AGENT)),
             "{}",
             lint.stderr
         );
@@ -4710,7 +4815,7 @@ mod claude_readonly_lists {
         );
         fixture.agent(
             "covered",
-            "readonly: true\ntargets:\n  claude-code:\n    tools: [Read]\n",
+            "readonly: true\ntools: [Write]\ntargets:\n  claude-code:\n    tools: [Read]\n",
         );
         fixture.agent("empty", "readonly: true\ntools: []\n");
         fixture.agent("denied", "readonly: true\ntools: [Write]\n");
@@ -4720,7 +4825,7 @@ mod claude_readonly_lists {
         let open = readonly_lines(&lint.stderr, "open");
         assert_eq!(open.len(), 1, "{}", lint.stderr);
         assert!(
-            open[0].contains("default") && open[0].contains("tools"),
+            open[0].contains("default") && open[0].contains("tools") && open[0].ends_with("(open)"),
             "{}",
             lint.stderr
         );
@@ -4739,6 +4844,37 @@ mod claude_readonly_lists {
             "{}",
             lint.stderr
         );
+    }
+
+    #[test]
+    fn readonly_top_level_and_conditional_lists_keep_their_paths_and_source() {
+        let fixture = Fixture::new("readonly-authored-paths", MANIFEST);
+        fixture.agent(
+            "reviewer",
+            "readonly: true\ntools: [Write]\ntargets:\n  claude-code:\n    when:\n      fast: {tools: [Write]}\n",
+        );
+        let lint = run(fixture.cmd("lint"));
+        assert!(lint.success, "{}", lint.stderr);
+        let lines = readonly_lines(&lint.stderr, "reviewer");
+        assert_eq!(lines.len(), 2, "{}", lint.stderr);
+        let attribution = context("reviewer", "claude-code", AGENT);
+        for path in ["tools", "targets.claude-code.when.fast.tools"] {
+            let quoted = format!("`{path}`");
+            let [diagnostic] = lines
+                .iter()
+                .copied()
+                .filter(|line| line.contains(&quoted))
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("expected one WLC004 at {path}: {}", lint.stderr);
+            };
+            assert!(
+                diagnostic.contains(&attribution)
+                    && diagnostic.contains("removes Write")
+                    && diagnostic.contains("launch"),
+                "{diagnostic}"
+            );
+        }
     }
 }
 

@@ -871,6 +871,99 @@ mod conditional_validation {
         );
     }
 
+    /// ADR-0031 D3: the conditional Claude metadata rows take their receiving type even in an
+    /// inactive branch.
+    #[test]
+    fn claude_metadata_conditions_need_their_receiving_type_even_when_inactive() {
+        const SKILL_ROWS: [(&str, &str); 3] = [
+            ("argument_hint", "[path]"),
+            ("disable_model_invocation", "\"true\""),
+            ("user_invocable", "0"),
+        ];
+        const AGENT_ROWS: [(&str, &str); 6] = [
+            ("max_turns", "\"8\""),
+            ("max_turns", "1.5"),
+            ("color", "[yellow]"),
+            ("omit_claude_md", "\"true\""),
+            ("memory", "true"),
+            ("isolation", "null"),
+        ];
+        for (index, (key, value)) in AGENT_ROWS.into_iter().enumerate() {
+            rejected(
+                &format!("claude-agent-type-{index}"),
+                "claude-code",
+                &format!("  claude-code:\n    when:\n      fast: {{{key}: {value}}}\n"),
+                &format!("targets.claude-code.when.fast.{key}"),
+            );
+        }
+        for (index, (key, value)) in SKILL_ROWS.into_iter().enumerate() {
+            let fixture = flat_fixture(&format!("claude-skill-type-{index}"), "claude-code");
+            fixture.source(
+                SKILL,
+                "Reviews.",
+                &format!("targets:\n  claude-code:\n    when:\n      fast: {{{key}: {value}}}\n"),
+                "Review.",
+            );
+            let project = fixture.load();
+            let errors = errors(select_flat(&project, "review", "claude-code", &[]));
+            let path = format!("targets.claude-code.when.fast.{key}");
+            assert_conditional_error(&errors, &path, "claude-code", "review");
+            let lint = run(fixture.cmd("lint"));
+            assert!(!lint.success, "{key}: {}", lint.stderr);
+            assert!(
+                lint.stderr
+                    .lines()
+                    .any(|line| line.starts_with("error[WLC016 ") && line.contains(&path)),
+                "{key}: {}",
+                lint.stderr
+            );
+        }
+    }
+
+    /// Typed conditional Claude metadata, `false` included, selects in either branch state, and
+    /// direct values keep their unchecked compatibility.
+    #[test]
+    fn typed_claude_metadata_conditions_select_and_direct_values_stay_unchecked() {
+        let fixture = flat_fixture("claude-metadata-admitted", "claude-code");
+        fixture.agent(
+            "reviewer",
+            "targets:\n  claude-code:\n    max_turns: \"8\"\n    when:\n      fast: {max_turns: 3, color: red, omit_claude_md: false, memory: project, isolation: worktree}\n      deep: {omit_claude_md: true, max_turns: -1}\n",
+        );
+        fixture.source(
+            SKILL,
+            "Reviews.",
+            "targets:\n  claude-code:\n    user_invocable: \"no\"\n    when:\n      fast: {argument_hint: \"\", disable_model_invocation: false, user_invocable: false}\n",
+            "Review.",
+        );
+        let project = fixture.load();
+        for (name, overrides) in [
+            ("reviewer", &[][..]),
+            ("reviewer", &[("fast", "true")]),
+            ("review", &[]),
+            ("review", &[("fast", "true")]),
+        ] {
+            view(select_flat(&project, name, "claude-code", overrides));
+        }
+        let fast = view(select_flat(
+            &project,
+            "reviewer",
+            "claude-code",
+            &[("fast", "true")],
+        ));
+        assert_eq!(get(&fast, "omit_claude_md"), Some(json!(false)));
+        assert_eq!(get(&fast, "max_turns"), Some(json!(3)));
+        let base = view(select_flat(&project, "reviewer", "claude-code", &[]));
+        assert_eq!(get(&base, "max_turns"), Some(json!("8")));
+        let skill = view(select_flat(
+            &project,
+            "review",
+            "claude-code",
+            &[("fast", "true")],
+        ));
+        assert_eq!(get(&skill, "user_invocable"), Some(json!(false)));
+        assert_eq!(get(&skill, "disable_model_invocation"), Some(json!(false)));
+    }
+
     #[test]
     fn blank_override_descriptions_are_rejected() {
         rejected(
@@ -4741,6 +4834,86 @@ mod advisory_collection {
                 tokens.stdout
             );
         }
+    }
+
+    /// An invalid Boolean keeps its parameter error, the effort that no unresolved selector can
+    /// replace and the guards that need no value, and prints no row for the unit (ADR-0035 D2).
+    #[test]
+    fn tokens_with_an_invalid_boolean_keeps_independent_findings_without_rows() {
+        let fixture = Fixture::new(
+            "advisory-tokens-bad-param",
+            "targets: {supported: [codex, antigravity]}\nparameters:\n  fast: {type: bool, default: false}\n",
+        );
+        fixture.agent(
+            "reviewer",
+            "targets:\n  codex:\n    model_reasoning_effort: ultra\n    when:\n      fast: {model: \" gpt-6.2-sol \"}\n",
+        );
+        fixture.agent("restricted", "tools: [Read]\n");
+        let tokens = run({
+            let mut command = fixture.cmd("tokens");
+            command.args(["--param", "fast=bogus"]);
+            command
+        });
+        assert_eq!(tokens.code, Some(1), "{}", tokens.stderr);
+        assert_eq!(
+            lines_with(
+                &tokens.stderr,
+                "parameter `fast` expects a bool value, got `bogus`"
+            )
+            .len(),
+            1,
+            "{}",
+            tokens.stderr
+        );
+        assert_one_finding(
+            &tokens.stderr,
+            "warning[WLC017 ",
+            "targets.codex.model_reasoning_effort",
+            Some(&context("reviewer", "codex", AGENT)),
+        );
+        assert!(
+            !tokens.stderr.contains("when.fast.model"),
+            "{}",
+            tokens.stderr
+        );
+        assert!(
+            findings(&tokens.stderr, "WLC018")
+                .iter()
+                .any(|line| line.starts_with("error[")
+                    && line.contains(&context(
+                        "restricted",
+                        "antigravity",
+                        "agents/restricted.md"
+                    ))),
+            "{}",
+            tokens.stderr
+        );
+        assert!(!tokens.stdout.contains("(subagent)"), "{}", tokens.stdout);
+    }
+
+    /// A flat project fails on a bad parameter even when it has nothing to count.
+    #[test]
+    fn tokens_with_an_invalid_boolean_fails_without_countable_artifacts() {
+        let fixture = Fixture::new(
+            "advisory-tokens-bad-param-empty",
+            "targets: {supported: [claude-code]}\nparameters:\n  fast: {type: bool, default: false}\n",
+        );
+        let tokens = run({
+            let mut command = fixture.cmd("tokens");
+            command.args(["--param", "fast=bogus"]);
+            command
+        });
+        assert_eq!(tokens.code, Some(1), "{}", tokens.stderr);
+        assert_eq!(
+            lines_with(
+                &tokens.stderr,
+                "parameter `fast` expects a bool value, got `bogus`"
+            )
+            .len(),
+            1,
+            "{}",
+            tokens.stderr
+        );
     }
 
     #[test]

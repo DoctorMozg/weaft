@@ -105,15 +105,20 @@ fn tool_restrictions(artifact: &Artifact) -> Vec<Rejection> {
         });
     }
     if fields.get("readonly") == Some(&Value::Bool(true)) {
+        // ADR-0029 D4: name the authored list entry, bare or scoped, that grants the shell.
         let shell = tools
             .and_then(Value::as_sequence)
             .into_iter()
             .flatten()
-            .filter_map(Value::as_str)
-            .find(|tool| *tool == "Bash" || tool.starts_with("Bash("));
+            .enumerate()
+            .find_map(|(index, tool)| {
+                tool.as_str()
+                    .filter(|tool| *tool == "Bash" || tool.starts_with("Bash("))
+                    .map(|tool| (index, tool))
+            });
         let reason = match shell {
-            Some(grant) => format!(
-                "cannot keep the authored `readonly` restriction beside the shell grant `{grant}` in `tools`"
+            Some((index, grant)) => format!(
+                "cannot keep the authored `readonly` restriction beside the shell grant `{grant}` at `tools[{index}]`"
             ),
             None => "cannot represent the authored `readonly` restriction; read-only mode requires verified Antigravity workspace enforcement".to_owned(),
         };

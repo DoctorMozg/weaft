@@ -11,7 +11,9 @@
 //! taken from the resolved cell, so byte budgets are labeled distinctly from token budgets.
 
 use super::build::{select_targets, validate_flat_params};
-use super::pipeline::{guard_findings, parse_overrides, restriction_finding, unit_params};
+use super::pipeline::{
+    guard_findings, parse_overrides, restriction_finding, unselected_guard_findings,
+};
 use super::plugin_filter::{PluginArgs, PluginFilter};
 use super::report;
 use std::path::Path;
@@ -22,7 +24,7 @@ use weaft_core::diag::WeftError;
 use weaft_core::ir::{Artifact, Unit};
 use weaft_core::lint;
 use weaft_core::overrides;
-use weaft_core::params::ParamValues;
+use weaft_core::params::{self, ParamValues, SelectionParams};
 use weaft_core::pipeline::map::mapped_value_findings;
 use weaft_core::pipeline::resolve::{Resolved, Scope, resolve};
 use weaft_hosts::budget::{Budget, BudgetUnit};
@@ -51,20 +53,33 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     let project = super::load(manifest)?;
     let filter = PluginFilter::from_names(&project, args.plugins.names())?;
     let overrides = parse_overrides(&args.params)?;
-    validate_flat_params(&project, &overrides)?;
-    let targets = select_targets(&project, args.target.as_deref())?;
+    let targets = select_targets(&project, args.target.as_deref());
+    if targets.is_err() {
+        // A bad flat override still fails before an unknown target, as it always has.
+        validate_flat_params(&project, &overrides)?;
+    }
+    let targets = targets?;
     report(&project.warnings);
 
     let sources = SourceDiscovery::new(&project);
+    let units = project.units();
+    // Each unit's parameters, resolved on first use. A failed unit keeps its known values, so
+    // its independent findings still report while it prints no rows (ADR-0035 D2).
+    let mut selections: Vec<Option<SelectionParams>> = units.iter().map(|_| None).collect();
+    if !project.is_collection() {
+        // A flat project's parameters fail even when nothing on any host is counted.
+        selections[0] = Some(params::resolve_for_selection(
+            &units[0].info().parameters,
+            &overrides,
+        ));
+    }
     let mut rejected = false;
     for target in targets {
         let host = target.capabilities();
         println!("{} ({}):", host.display_name, host.id);
 
-        // Admit every countable artifact before any render, so a later template error cannot hide
-        // an independent guard finding or advisory.
         let mut admitted = Vec::new();
-        for unit in project.units() {
+        for (unit, selection) in units.iter().copied().zip(&mut selections) {
             if !filter.includes(unit.plugin_name()) {
                 continue;
             }
@@ -73,38 +88,16 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
             {
                 continue;
             }
-            let scope = Scope::for_unit(unit);
-            let mut params: Option<ParamValues> = None;
-            let mut rows = Vec::new();
-            for artifact in unit.artifacts() {
-                // Hooks are validated at load and translated per host, never counted.
-                if artifact.kind == ArtifactKind::Hook
-                    || !artifact.frontmatter.targets.supports(target.id())
-                {
-                    continue;
-                }
-                // Gate on placement: only report budgets for artifacts that write a file on this
-                // host and scope (Drop, Pending and Inline produce no standalone file).
-                let resolved = resolve(artifact, host, scope);
-                if !resolved.writes_file() {
-                    continue;
-                }
-                let resolved_params = match &params {
-                    Some(p) => p,
-                    None => params.insert(unit_params(unit, &overrides)?),
-                };
-                if admit(unit, artifact, target, &resolved, resolved_params)? {
-                    rows.push((artifact, resolved));
-                } else {
-                    rejected = true;
-                }
-            }
-            if let Some(params) = params {
-                admitted.push((unit, params, rows));
-            }
+            let (rows, unit_rejected) = admit_unit(unit, selection, target, &overrides)?;
+            rejected |= unit_rejected;
+            admitted.extend(rows);
         }
-        print_rows(&admitted, host, &sources)?;
+        rejected |= !print_rows(&admitted, host, &sources)?;
         println!();
+    }
+    for error in selections.into_iter().flatten().filter_map(|s| s.error) {
+        eprintln!("{:?}", miette::Report::from(error));
+        rejected = true;
     }
 
     println!(
@@ -120,16 +113,69 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
 /// One unit's resolved parameters and the artifacts it admitted on a host.
 type UnitRows<'a> = (Unit<'a>, ParamValues, Vec<(&'a Artifact, Resolved<'a>)>);
 
-/// Render and print the admitted rows of one host, grouped under their units' parameters.
+/// Admit `unit`'s countable artifacts on `target` before any render, so a later template error
+/// cannot hide an independent guard finding or advisory. Returns the unit's rows, if any, and
+/// whether it rejected an artifact.
+fn admit_unit<'a>(
+    unit: Unit<'a>,
+    selection: &mut Option<SelectionParams>,
+    target: &dyn Target,
+    overrides: &[(String, String)],
+) -> Result<(Option<UnitRows<'a>>, bool), WeftError> {
+    let host = target.capabilities();
+    let scope = Scope::for_unit(unit);
+    let mut rows = Vec::new();
+    let mut rejected = false;
+    for artifact in unit.artifacts() {
+        // Hooks are validated at load and translated per host, never counted.
+        if artifact.kind == ArtifactKind::Hook
+            || !artifact.frontmatter.targets.supports(target.id())
+        {
+            continue;
+        }
+        // Gate on placement: only report budgets for artifacts that write a file on this host and
+        // scope (Drop, Pending and Inline produce no standalone file).
+        let resolved = resolve(artifact, host, scope);
+        if !resolved.writes_file() {
+            continue;
+        }
+        let params = selection.get_or_insert_with(|| {
+            params::resolve_for_selection(&unit.info().parameters, overrides)
+        });
+        if admit(unit, artifact, target, &resolved, params)? {
+            rows.push((artifact, resolved));
+        } else {
+            rejected = true;
+        }
+    }
+    let admitted = match selection {
+        Some(params) if !rows.is_empty() => Some((unit, params.values.clone(), rows)),
+        _ => None,
+    };
+    Ok((admitted, rejected))
+}
+
+/// Render and print the admitted rows of one host, grouped under their units' parameters. A
+/// template error prints in place of its row, and the later rows still print; returns whether
+/// every row rendered.
 fn print_rows(
     admitted: &[UnitRows<'_>],
     host: &HostCapabilities,
     sources: &SourceDiscovery,
-) -> miette::Result<()> {
+) -> miette::Result<bool> {
+    let mut rendered = true;
     for (unit, params, rows) in admitted {
         let ctx = RenderCtx::with_sources(*unit, host, params, sources);
         for (artifact, resolved) in rows {
-            let body = compile::render(artifact, &ctx)?;
+            let body = match compile::render(artifact, &ctx) {
+                Ok(body) => body,
+                Err(error @ WeftError::Render { .. }) => {
+                    eprintln!("{:?}", miette::Report::from(error));
+                    rendered = false;
+                    continue;
+                },
+                Err(error) => return Err(error.into()),
+            };
             let label = match unit.plugin_name() {
                 Some(plugin) => format!("[{plugin}] {}", artifact_label(artifact)),
                 None => artifact_label(artifact),
@@ -137,21 +183,28 @@ fn print_rows(
             print_line(&label, &body, resolved.cell.budget, host);
         }
     }
-    Ok(())
+    Ok(rendered)
 }
 
 /// Select the artifact's `targets.<host>` view and check it against the host, reporting its
 /// advisories and any rejection before the artifact's line would print, so the remaining
-/// artifacts are still counted.
+/// artifacts are still counted. Values behind a failed parameter stay unchecked, and a unit
+/// whose parameters failed admits nothing.
 fn admit(
     unit: Unit<'_>,
     artifact: &Artifact,
     target: &dyn Target,
     resolved: &Resolved<'_>,
-    params: &ParamValues,
+    params: &SelectionParams,
 ) -> Result<bool, WeftError> {
     let plugin = unit.plugin_name();
-    let view = match overrides::select(artifact, target.id(), &unit.info().parameters, params) {
+    let view = match overrides::select_known(
+        artifact,
+        target.id(),
+        &unit.info().parameters,
+        &params.values,
+        &params.unresolved,
+    ) {
         Ok(view) => view,
         Err(errors) => {
             report(
@@ -163,6 +216,7 @@ fn admit(
                     })
                     .collect::<Vec<_>>(),
             );
+            report(&unselected_guard_findings(target, unit, artifact));
             return Ok(false);
         },
     };
@@ -175,6 +229,9 @@ fn admit(
     let guard = guard_findings(target, unit, artifact, &view);
     if !guard.is_empty() {
         report(&guard);
+        return Ok(false);
+    }
+    if params.error.is_some() {
         return Ok(false);
     }
     match target.validate_artifact(artifact, &view) {

@@ -10,6 +10,7 @@ use crate::overrides::{self, AuthoredLeaf};
 use crate::params::ParamValues;
 use crate::pipeline::resolve::{Placement, Scope, resolve};
 use std::collections::BTreeSet;
+use std::path::Path;
 use weaft_hosts::capability::{
     self, CLAUDE_CODE, CLAUDE_NON_WRITING_TOOLS, CLAUDE_WRITE_TOOLS, FieldSource, HostCapabilities,
     KindCapabilities,
@@ -47,7 +48,13 @@ fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
             {
                 continue;
             }
-            check_host_fields(artifact, host, resolved.cell, &top_level, &mut findings);
+            check_host_fields(
+                artifact,
+                (host, resolved.cell),
+                &top_level,
+                &unit.project.root,
+                &mut findings,
+            );
             if host.id == CLAUDE_CODE.id && artifact.kind == ArtifactKind::Subagent {
                 check_claude_readonly(unit, artifact, &mut findings);
             }
@@ -61,9 +68,9 @@ fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
 /// Check top-level fields against one host's cell.
 fn check_host_fields(
     artifact: &Artifact,
-    host: &HostCapabilities,
-    cell: &KindCapabilities,
+    (host, cell): (&HostCapabilities, &KindCapabilities),
     known: &BTreeSet<&str>,
+    root: &Path,
     findings: &mut Vec<Diagnostic>,
 ) {
     for (key, value) in &artifact.frontmatter.fields {
@@ -89,7 +96,8 @@ fn check_host_fields(
         )
         .with_artifact(artifact.kind, &artifact.frontmatter.name)
         .with_field(Some(host.id), key)
-        .with_leaf(FieldPath::top_level(key));
+        .with_leaf(FieldPath::top_level(key))
+        .with_source_identity(&artifact.source_path, root);
 
         if artifact.kind == ArtifactKind::Subagent && matches!(key, "readonly" | "tools") {
             finding = finding.with_help(restriction_help(artifact, cell, key));
@@ -402,10 +410,11 @@ fn denylist_gaps(path: Option<&FieldPath>, tools: &[Value]) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use crate::diag::Diagnostic;
+    use crate::diag::{Diagnostic, FieldPath};
+    use crate::lint::drop_guarded_advisories;
     use crate::lint::field_test_support::{findings, project};
     use weaft_hosts::kind::ArtifactKind::{Skill, Subagent};
-    use weaft_hosts::rules::{Rule, WLC003, WLC004};
+    use weaft_hosts::rules::{Rule, WLC003, WLC004, WLC018};
 
     const AGENT_HOSTS: &[&str] = &["claude-code", "cursor", "opencode", "codex"];
 
@@ -495,6 +504,39 @@ mod tests {
         );
         // ADR-0031 §3: Claude Code reads `targets.claude-code.tools` before the top-level list.
         assert!(actual.is_empty(), "{actual:?}");
+    }
+
+    /// ADR-0032 D6: a guard replaces only its own file's advisory, even when a same-named
+    /// subagent elsewhere reports the same top-level leaf with the same short context.
+    #[test]
+    fn a_guard_replaces_only_the_advisory_from_its_own_source() {
+        let mut project = project(Subagent, "readonly: true", &["antigravity"]);
+        let mut second = project.artifacts[0].clone();
+        second.source_path = project.root.join("second.md");
+        project.artifacts.push(second);
+        let advisories = findings(&project, false);
+        assert_eq!(advisories.len(), 2, "{advisories:?}");
+        let guard = |file: &str| {
+            Diagnostic::error(
+                &WLC018,
+                "cannot represent the authored `readonly` restriction",
+            )
+            .with_artifact(Subagent, "example")
+            .with_host("antigravity")
+            .guarding(FieldPath::top_level("readonly"))
+            .with_project_source(&project.root.join(file), &project.root)
+        };
+        for (guarded, kept) in [
+            (&["example.md"][..], 1),
+            (&["second.md"], 1),
+            (&["example.md", "second.md"], 0),
+        ] {
+            let mut all = advisories.clone();
+            all.extend(guarded.iter().map(|file| guard(file)));
+            drop_guarded_advisories(&mut all);
+            let left = all.iter().filter(|d| d.rule() == &WLC003).count();
+            assert_eq!(left, kept, "{guarded:?}: {all:?}");
+        }
     }
 
     #[test]

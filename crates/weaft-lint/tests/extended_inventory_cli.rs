@@ -388,6 +388,168 @@ fn cursor_package_evidence_applies_without_an_antigravity_manifest() {
     }
 }
 
+const CURSOR_AGENT_PATHS: [&str; 3] = [
+    "package/agents/review.md",
+    ".agents/agents/review.md",
+    "unproven/.agents/agents/review.md",
+];
+
+fn cursor_package_agents(fields: &str) -> Tree {
+    let tree = repo();
+    for root in ["package", ".agents"] {
+        tree.file(
+            &format!("{root}/.cursor-plugin/plugin.json"),
+            r#"{"name":"review"}"#,
+        );
+    }
+    for path in CURSOR_AGENT_PATHS {
+        tree.file(
+            path,
+            format!("---\nname: review\n{fields}---\nReview the files.\n"),
+        );
+    }
+    tree
+}
+
+fn assert_checked_kind(report: &Value, path: &str, kind: Option<&str>) {
+    assert_eq!(
+        checked_count(report, path),
+        usize::from(kind.is_some()),
+        "{report}"
+    );
+    if let Some(kind) = kind {
+        assert!(
+            report["files_checked"]
+                .as_array()
+                .unwrap()
+                .contains(&json!({"path": path, "kind": kind})),
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn cursor_package_agent_fields_use_the_effective_kind() {
+    let [ordinary, overlap, unproven] = CURSOR_AGENT_PATHS;
+    let tree = cursor_package_agents(
+        "description: Reviews files.\ntools: [Read]\nreadonly: invalid\nsubagent: invalid\n",
+    );
+
+    for (hosts, cursor, antigravity) in [
+        ("['cursor']", true, false),
+        ("['cursor', 'antigravity']", true, true),
+        ("['antigravity']", false, true),
+    ] {
+        tree.file("weaft-lint.toml", format!("version = 1\nhosts = {hosts}\n"));
+        let report = scan(&tree);
+        assert_checked_kind(&report, ordinary, cursor.then_some("cursor-agent"));
+        assert_checked_kind(&report, overlap, Some("antigravity-agent"));
+        assert_checked_kind(
+            &report,
+            unproven,
+            antigravity.then_some("antigravity-agent"),
+        );
+
+        let cursor_paths = if cursor {
+            &[overlap, ordinary][..]
+        } else {
+            &[]
+        };
+        for (rule, field) in [("WLC008", "tools"), ("WLS011", "readonly")] {
+            let paths: Vec<_> = findings(&report, rule)
+                .into_iter()
+                .filter(|item| item["host"] == "cursor")
+                .map(|item| {
+                    assert_eq!(item["severity"], "warning", "{report}");
+                    assert!(
+                        item["message"]
+                            .as_str()
+                            .unwrap()
+                            .contains(&format!("`{field}`"))
+                    );
+                    item["path"].as_str().unwrap()
+                })
+                .collect();
+            assert_eq!(paths, cursor_paths, "{rule}: {report}");
+        }
+
+        let antigravity_fields: Vec<_> = findings(&report, "WLS011")
+            .into_iter()
+            .filter(|item| item["host"] == "antigravity")
+            .map(|item| {
+                assert_eq!(item["severity"], "warning", "{report}");
+                assert!(item["message"].as_str().unwrap().contains("`subagent`"));
+                item["path"].as_str().unwrap()
+            })
+            .collect();
+        let expected = if antigravity {
+            &[overlap, unproven][..]
+        } else {
+            &[]
+        };
+        assert_eq!(antigravity_fields, expected, "{report}");
+    }
+}
+
+#[test]
+fn cursor_package_agent_yaml_uses_the_effective_kind() {
+    let [ordinary, overlap, unproven] = CURSOR_AGENT_PATHS;
+    let tree = cursor_package_agents("description: @invalid\n");
+
+    for (hosts, overlap_host, checked) in [
+        ("['cursor']", "cursor", false),
+        ("['cursor', 'antigravity']", "antigravity", true),
+        ("['antigravity']", "antigravity", true),
+    ] {
+        tree.file("weaft-lint.toml", format!("version = 1\nhosts = {hosts}\n"));
+        let report = scan(&tree);
+        assert_checked_kind(&report, overlap, Some("antigravity-agent"));
+        assert_checked_kind(&report, unproven, checked.then_some("antigravity-agent"));
+
+        let yaml = findings(&report, "WLS004");
+        let attributions: Vec<_> = yaml
+            .iter()
+            .map(|item| {
+                assert_eq!(item["severity"], "warning", "{report}");
+                (
+                    item["path"].as_str().unwrap(),
+                    item["host"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        let mut expected = vec![(overlap, overlap_host)];
+        if hosts.contains("cursor") {
+            expected.push((ordinary, "cursor"));
+        }
+        if checked {
+            expected.push((unproven, "antigravity"));
+        }
+        expected.sort_unstable();
+        assert_eq!(attributions, expected, "{report}");
+        assert!(findings(&report, "WLC008").is_empty(), "{report}");
+    }
+}
+
+#[test]
+fn cursor_package_agent_yaml_stays_a_prompt_when_named_directly() {
+    let [_, overlap, _] = CURSOR_AGENT_PATHS;
+    let tree = cursor_package_agents("description: @invalid\n");
+    tree.file("weaft-lint.toml", "version = 1\nhosts = ['cursor']\n");
+    let result = tree
+        .cmd()
+        .args(["--format", "json", overlap])
+        .assert()
+        .success();
+    let report: Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
+    assert_checked_kind(&report, overlap, Some("prompt"));
+    assert!(findings(&report, "WLS004").is_empty(), "{report}");
+    let prompts = findings(&report, "WLM001");
+    assert_eq!(prompts.len(), 1, "{report}");
+    assert_eq!(prompts[0]["path"], overlap, "{report}");
+    assert_eq!(prompts[0]["severity"], "warning", "{report}");
+    assert!(prompts[0]["host"].is_null(), "{report}");
+}
+
 #[cfg(unix)]
 #[test]
 fn marketplace_index_alias_must_stay_in_its_checkout() {

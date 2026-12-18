@@ -51,20 +51,9 @@ pub fn check(ctx: &Context, out: &mut Vec<Finding>) {
         let Some(mapping) = frontmatter.mapping.as_ref() else {
             continue;
         };
-        let cursor_package = ctx.discovery.is_native_cursor_package_agent(&file.rel);
-        if cursor_package && (ctx.hosts.contains("cursor") || ctx.config.hosts.is_none()) {
-            check_keys(
-                ("cursor", FileKind::CursorAgent),
-                file,
-                frontmatter,
-                mapping,
-                out,
-            );
-        }
         for &host in &ctx.hosts {
             let alternate = match host {
-                "claude-code" => ctx.discovery.native_alternate_kind(host, file),
-                "cursor" if cursor_package => continue,
+                "claude-code" | "cursor" => ctx.discovery.native_alternate_kind(host, file),
                 _ => None,
             };
             if let Some(kind) =

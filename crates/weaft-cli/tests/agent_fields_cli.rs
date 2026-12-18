@@ -2290,26 +2290,74 @@ mod codex_model {
         );
     }
 
+    fn assert_attributed_control_warnings(output: &str) {
+        let output = output.replace("plugins\\demo\\agents\\", "plugins/demo/agents/");
+        let findings = lines_with(&output, "WLC017");
+        assert_eq!(findings.len(), 3, "{output}");
+        for (name, path, value, occurrences) in [
+            ("tabbed", "targets.codex.model", r"`gpt-6.2-sol\t`", 1),
+            ("wrapped", "targets.codex.model", r"`gpt-6.2-sol\n`", 1),
+            (
+                "effort",
+                r"targets.codex.when.fast\n\u{2028}selector.model_reasoning_effort",
+                r"`low\nextra\r\u{2029}`",
+                2,
+            ),
+        ] {
+            let context = format!("({name} → codex, plugins/demo/agents/{name}.md)");
+            let attributed: Vec<_> = findings
+                .iter()
+                .filter(|line| line.ends_with(&context))
+                .collect();
+            assert_eq!(attributed.len(), 1, "{context}: {output}");
+            let line = attributed[0];
+            assert!(
+                line.starts_with("warning[WLC017 ")
+                    && line.contains("[demo]")
+                    && line.contains(path),
+                "{line}"
+            );
+            assert_eq!(line.matches(value).count(), occurrences, "{line}");
+            assert!(!line.chars().any(char::is_control), "{line:?}");
+        }
+        assert!(!output.contains("low\nextra"), "{output}");
+        assert!(!output.contains(['\u{2028}', '\u{2029}']), "{output}");
+    }
+
     #[test]
     fn codex_models_with_a_trailing_tab_or_newline_are_rejected() {
-        let fixture = Fixture::new("codex-trailing-whitespace", MANIFEST);
-        fixture.agent(
-            "tabbed",
-            "targets:\n  codex: {model: \"gpt-6.2-sol\\t\", model_reasoning_effort: low}\n",
+        let fixture = Fixture::new(
+            "codex-trailing-whitespace",
+            "plugins_dir: plugins\ntargets: {supported: [codex]}\nmarketplace: {name: fixture-market, owner: {name: Fixture}}\n",
         );
-        fixture.agent(
-            "wrapped",
+        fixture.write(
+            "plugins/demo/plugin.yaml",
+            "version: 1.0.0\ndescription: Reviews files.\nauthor: {name: Fixture}\nparameters:\n  \"fast\\n\\u2028selector\": {type: bool, default: true}\n",
+        );
+        fixture.source(
+            "plugins/demo/agents/tabbed.md",
+            "Reviews files.",
+            "targets:\n  codex: {model: \"gpt-6.2-sol\\t\", model_reasoning_effort: low}\n",
+            "Review files.",
+        );
+        fixture.source(
+            "plugins/demo/agents/wrapped.md",
+            "Reviews files.",
             "targets:\n  codex: {model: \"gpt-6.2-sol\\n\", model_reasoning_effort: low}\n",
+            "Review files.",
+        );
+        fixture.source(
+            "plugins/demo/agents/effort.md",
+            "Reviews files.",
+            "targets:\n  codex:\n    when:\n      \"fast\\n\\u2028selector\": {model_reasoning_effort: \"low\\nextra\\r\\u2029\"}\n",
+            "Review files.",
         );
         let build = run(fixture.build("dist"));
         assert!(build.success, "{}", build.stderr);
         let lint = run(fixture.cmd("lint"));
-        for output in [&build.stderr, &lint.stderr] {
-            assert_eq!(output.matches("WLC017").count(), 2, "{output}");
-            for value in ["`gpt-6.2-sol\t`", "`gpt-6.2-sol\n`"] {
-                assert!(output.contains(value), "{value:?}: {output}");
-            }
-        }
+        assert!(lint.success, "{}", lint.stderr);
+        assert_attributed_control_warnings(&build.stderr);
+        assert_attributed_control_warnings(&lint.stderr);
         for name in ["tabbed", "wrapped"] {
             let agent = emitted(&fixture, "dist", name);
             assert_eq!(toml_value(&agent, "model"), None, "{name}: {agent}");
@@ -2319,6 +2367,8 @@ mod codex_model {
                 "{name}: {agent}"
             );
         }
+        let effort = emitted(&fixture, "dist", "effort");
+        assert_eq!(toml_value(&effort, "model_reasoning_effort"), None);
     }
 }
 

@@ -18,7 +18,7 @@ use crate::ir::{Artifact, Project, ProjectInfo, Targets, Unit};
 use crate::pipeline::map::mapped_value_findings;
 use crate::pipeline::resolve::{Placement, Scope, resolve};
 use crate::{overrides, params};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use weaft_hosts::capability::{self, FieldRule, FieldSource, HostCapabilities};
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::{WLC003, WLC005};
@@ -296,12 +296,24 @@ fn top_level_known(kind: ArtifactKind) -> BTreeSet<&'static str> {
 /// Drop each per-key advisory whose leaf an error-level guard of the same source, artifact, host
 /// and plugin already names. Run it after rule configuration, which may relax a guard.
 pub fn drop_guarded_advisories(findings: &mut Vec<Diagnostic>) {
-    let guards: Vec<Diagnostic> = findings
+    let guards: HashSet<_> = findings
         .iter()
-        .filter(|finding| findings.iter().any(|other| finding.replaces(other)))
-        .cloned()
+        .filter_map(Diagnostic::guard_identity)
         .collect();
-    findings.retain(|finding| !guards.iter().any(|guard| guard.replaces(finding)));
+    if guards.is_empty() {
+        return;
+    }
+    // Compute the retained positions before mutating the findings borrowed by the index.
+    let keep: Vec<_> = findings
+        .iter()
+        .map(|finding| {
+            !finding
+                .advisory_identity()
+                .is_some_and(|identity| guards.contains(&identity))
+        })
+        .collect();
+    let mut keep = keep.into_iter();
+    findings.retain(|_| keep.next() == Some(true));
 }
 
 /// Empty values and false flags carry no intent for the field lint rules.

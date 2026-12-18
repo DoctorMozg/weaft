@@ -463,6 +463,7 @@ fn compile_unit(
         // Selection, rendering and a hook package's root files all use the unit's parameters.
         let resolved_params = acc.params_for_render(params.as_ref(), index)?;
         let Some(view) = acc.views.remove(&(index, position)) else {
+            acc.validate_rejected_artifact_companions(unit, artifact, &resolved, sources);
             continue;
         };
         if !acc.accept_artifact(target, (unit, artifact), &view, resolved.plugin)? {
@@ -755,6 +756,27 @@ impl TargetAcc {
             .or_insert((resolved.cell.budget, resolved.host_id));
         self.files.push(ArtifactEmission { file, source });
     }
+    fn validate_rejected_artifact_companions(
+        &mut self,
+        unit: Unit<'_>,
+        owner: &Artifact,
+        resolved: &Resolved<'_>,
+        sources: &SourceDiscovery,
+    ) {
+        // The host-wide scan owns discovery diagnostics after parameter failure.
+        if !self.param_errors.is_empty() {
+            return;
+        }
+        if let Err(error) = self.prepare_companions(unit, owner, resolved, (sources, Validate)) {
+            self.diags.push(companion_discovery_error(
+                &error,
+                owner,
+                &unit.project.root,
+                resolved,
+            ));
+        }
+    }
+
     fn prepare_companions(
         &mut self,
         unit: Unit<'_>,

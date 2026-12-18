@@ -112,6 +112,25 @@ Verify the effective profile before installing a judge.
 templates targeting Antigravity or Pi. The example above needs a revised tool
 list before building it for either host.
 
+## Codex
+
+Flat projects and collection-root roles emit `.codex/agents/<name>.toml`. Codex reads the rendered
+body from `developer_instructions`, the description from `description`, and authored model and effort
+pins from the effective Codex overrides.
+
+An eligible Codex package carries its own roles plus the local dependency roles reached by rendered
+`dispatch(role)` calls. Each prompt is plain Markdown at `roles/<name>.md` under the beneficiary
+package. The path uses the role name. The prompt contains the rendered body without frontmatter.
+Package dispatch passes the installed prompt in the child's opening `message`. Project dispatch
+selects the registered role by `agent_type`. Both routes carry applicable model and effort pins.
+Lint reports unread description positions on folded roles, including authored descriptions in
+inactive conditional blocks.
+
+Codex 0.173.0 is the package installation floor. C78 in ADR-0033 defines the separate installed
+runtime qualification. It checks `fork_context: false` on v1 or `fork_turns: "none"` and `task_name`
+on v2, along with pin controls, role prompt origin, child capacity and supported nesting for each
+claimed client and route. A missing required launch control stops dispatch.
+
 ## Unsupported hosts
 
 `agents-md` has no subagent concept. weaft **skips** the subagent and emits a warning.

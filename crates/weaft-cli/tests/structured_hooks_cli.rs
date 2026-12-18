@@ -2390,28 +2390,59 @@ fn direct_unlinked_republication_replaces_hook_bytes() {
     }
 }
 
-/// Hook paths are package-namespaced, so the collision comes from a shared Codex subagent path.
-#[test]
-fn collision_between_hook_bearing_packages_fails_the_host_filtered_and_unfiltered() {
+fn hook_packages_with_independent_reviewers() -> Collection {
     let project = Collection::new(BOTH, "");
     project.plugin("memo", MEMO, &["memory-inject.sh"]);
     project.plugin("handoff", HANDOFF, &["handoff-stop.sh"]);
     for plugin in ["memo", "handoff"] {
+        add_skill(&project, plugin);
         project.write(
             &format!("plugins/{plugin}/agents/reviewer.md"),
-            "---\nname: reviewer\ndescription: Reviews hooks.\n---\nReview hooks.\n",
+            format!(
+                "---\nname: reviewer\ndescription: Reviews hooks.\n---\nReview {plugin} hooks.\n"
+            ),
         );
     }
+    let clean = project.run(&["build", "--out", "out-clean"]);
+    succeeded(&clean, "build with roles in independent packages");
+    for plugin in ["memo", "handoff"] {
+        assert_eq!(
+            text(&project.read(&format!(
+                "out-clean/codex/plugins/{plugin}/roles/reviewer.md"
+            ))),
+            format!("Review {plugin} hooks.\n"),
+        );
+    }
+    project
+}
+
+/// Independent role paths coexist until both sources are dispatched into the same package.
+#[test]
+fn collision_between_hook_bearing_packages_fails_the_host_filtered_and_unfiltered() {
+    let project = hook_packages_with_independent_reviewers();
+    project.write(
+        "plugins/memo/plugin.yaml",
+        format!("{PLUGIN_INFO}dependencies: [handoff@fixture-market]\n"),
+    );
+    project.write(
+        "plugins/memo/skills/recall.md",
+        "---\nname: recall\ndescription: Recalls notes.\n---\n{% if host.id == 'codex' %}{{ dispatch('reviewer') }}\n{{ dispatch('handoff@fixture-market:reviewer') }}{% endif %}\n",
+    );
     let clash = |out: &Output, what: &str| {
         assert_eq!(out.status.code(), Some(1), "{what}\n{}", log(out));
-        assert!(
-            stderr(out)
-                .lines()
-                .any(|line| line.starts_with("error[WLP002 clash]:")
-                    && line.contains(".codex/agents/reviewer.toml")),
-            "{what}\n{}",
-            log(out)
-        );
+        let diagnostics = stderr(out);
+        let clashes: Vec<_> = diagnostics
+            .lines()
+            .filter(|line| line.starts_with("error[WLP015 "))
+            .collect();
+        assert_eq!(clashes.len(), 1, "{what}\n{}", log(out));
+        for path in [
+            "plugins/memo/roles/reviewer.md",
+            "plugins/memo/agents/reviewer.md",
+            "plugins/handoff/agents/reviewer.md",
+        ] {
+            assert!(clashes[0].contains(path), "{path}: {what}\n{}", log(out));
+        }
     };
     for (out, filter) in [
         ("out-unfiltered", &[][..]),

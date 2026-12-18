@@ -2330,36 +2330,46 @@ mod codex_model {
             "codex-trailing-whitespace",
             "plugins_dir: plugins\ntargets: {supported: [codex]}\nmarketplace: {name: fixture-market, owner: {name: Fixture}}\n",
         );
+        let parameters = "parameters:\n  \"fast\\n\\u2028selector\": {type: bool, default: true}\n";
         fixture.write(
             "plugins/demo/plugin.yaml",
-            "version: 1.0.0\ndescription: Reviews files.\nauthor: {name: Fixture}\nparameters:\n  \"fast\\n\\u2028selector\": {type: bool, default: true}\n",
+            format!("version: 1.0.0\ndescription: Reviews files.\nauthor: {{name: Fixture}}\n{parameters}"),
         );
-        fixture.source(
-            "plugins/demo/agents/tabbed.md",
-            "Reviews files.",
-            "targets:\n  codex: {model: \"gpt-6.2-sol\\t\", model_reasoning_effort: low}\n",
-            "Review files.",
+        let native = Fixture::new(
+            "codex-trailing-whitespace-native",
+            &format!("targets: {{supported: [codex]}}\n{parameters}"),
         );
-        fixture.source(
-            "plugins/demo/agents/wrapped.md",
-            "Reviews files.",
-            "targets:\n  codex: {model: \"gpt-6.2-sol\\n\", model_reasoning_effort: low}\n",
-            "Review files.",
-        );
-        fixture.source(
-            "plugins/demo/agents/effort.md",
-            "Reviews files.",
-            "targets:\n  codex:\n    when:\n      \"fast\\n\\u2028selector\": {model_reasoning_effort: \"low\\nextra\\r\\u2029\"}\n",
-            "Review files.",
-        );
+        for (name, fields) in [
+            (
+                "tabbed",
+                "targets:\n  codex: {model: \"gpt-6.2-sol\\t\", model_reasoning_effort: low}\n",
+            ),
+            (
+                "wrapped",
+                "targets:\n  codex: {model: \"gpt-6.2-sol\\n\", model_reasoning_effort: low}\n",
+            ),
+            (
+                "effort",
+                "targets:\n  codex:\n    when:\n      \"fast\\n\\u2028selector\": {model_reasoning_effort: \"low\\nextra\\r\\u2029\"}\n",
+            ),
+        ] {
+            fixture.source(
+                &format!("plugins/demo/agents/{name}.md"),
+                "Reviews files.",
+                fields,
+                "Review files.",
+            );
+            native.agent(name, fields);
+        }
         let build = run(fixture.build("dist"));
         assert!(build.success, "{}", build.stderr);
         let lint = run(fixture.cmd("lint"));
         assert!(lint.success, "{}", lint.stderr);
         assert_attributed_control_warnings(&build.stderr);
         assert_attributed_control_warnings(&lint.stderr);
+        native.build("dist").assert().success();
         for name in ["tabbed", "wrapped"] {
-            let agent = emitted(&fixture, "dist", name);
+            let agent = emitted(&native, "dist", name);
             assert_eq!(toml_value(&agent, "model"), None, "{name}: {agent}");
             assert_eq!(
                 toml_value(&agent, "model_reasoning_effort"),
@@ -2367,7 +2377,7 @@ mod codex_model {
                 "{name}: {agent}"
             );
         }
-        let effort = emitted(&fixture, "dist", "effort");
+        let effort = emitted(&native, "dist", "effort");
         assert_eq!(toml_value(&effort, "model_reasoning_effort"), None);
     }
 }
@@ -2455,20 +2465,39 @@ mod commands {
             "targets:\n  codex:\n    when:\n      inherited: {model: gpt-6.1-terra}\n",
             "Help.",
         );
+        for name in ["reviewer", "helper"] {
+            fixture.source(
+                &format!("plugins/demo/skills/call-{name}.md"),
+                "Dispatches the role.",
+                "",
+                &format!("{{{{ dispatch('{name}') }}}}"),
+            );
+        }
         fixture.build("dist").assert().success();
-        let codex_before = fixture.bytes(&format!("dist/{CODEX_AGENT}"));
+        let role = "dist/codex/plugins/demo/roles/reviewer.md";
+        let dispatch = "dist/codex/plugins/demo/skills/call-reviewer/SKILL.md";
+        let role_before = fixture.bytes(role);
+        let dispatch_before = fixture.bytes(dispatch);
+        assert_eq!(role_before, b"First body.\n");
         assert_eq!(
-            toml_value(&String::from_utf8_lossy(&codex_before), "model"),
-            Some("gpt-6.2-sol")
+            fixture.read("dist/codex/plugins/demo/roles/helper.md"),
+            "Help.\n"
         );
-        let helper = fixture.read("dist/codex/.codex/agents/helper.toml");
-        assert_eq!(toml_value(&helper, "model"), Some("gpt-6.1-terra"));
+        for (name, model) in [("reviewer", "gpt-6.2-sol"), ("helper", "gpt-6.1-terra")] {
+            let skill = fixture.read(&format!(
+                "dist/codex/plugins/demo/skills/call-{name}/SKILL.md"
+            ));
+            assert!(skill.contains(&format!("roles/{name}.md")), "{skill}");
+            let pin = format!("\"model\": \"{model}\"");
+            assert!(skill.contains(&pin), "{skill}");
+        }
 
         reviewer(&fixture, "plugins/demo/", INVALID, "Second body.");
         let build = run(fixture.build("dist"));
         assert!(!build.success, "{}", build.stderr);
         assert_reports_ghost(&build.stderr, Some("demo"));
-        assert_eq!(fixture.bytes(&format!("dist/{CODEX_AGENT}")), codex_before);
+        assert_eq!(fixture.bytes(role), role_before);
+        assert_eq!(fixture.bytes(dispatch), dispatch_before);
         assert!(
             fixture
                 .read("dist/claude-code/plugins/demo/agents/reviewer.md")
@@ -3039,6 +3068,7 @@ mod selected_scope {
         "targets:\n  codex:\n    when:\n      fast: {model_reasoning_effort: ultra}\n";
     const HELD_EFFORT: &str = "targets:\n  codex: {model_reasoning_effort: ultra}\n";
     const FAST_ERROR: &str = "parameter `fast` expects a bool value, got `maybe`";
+    const B_REVIEWER_ROLE: &str = "dist/codex/plugins/b/roles/reviewer.md";
 
     /// Plugin `a` carries a root variant file; plugin `b` a Codex role with a held effort.
     fn root_variant_fixture(tag: &str) -> Fixture {
@@ -3054,6 +3084,17 @@ mod selected_scope {
             "Reviews files.",
             HELD_EFFORT,
             "REVIEW-BODY",
+        );
+        fixture
+    }
+
+    fn published_root_variant_fixture(tag: &str) -> Fixture {
+        let fixture = root_variant_fixture(tag);
+        fixture.source(
+            "plugins/b/skills/review.md",
+            "Reviews files.",
+            "",
+            "Review.",
         );
         fixture
     }
@@ -3127,11 +3168,12 @@ mod selected_scope {
     /// A malformed root variant in plugin `a` must not hide plugin `b`'s held effort.
     #[test]
     fn a_malformed_root_variant_keeps_another_plugins_rejected_effort() {
-        let fixture = root_variant_fixture("root-variant");
+        let fixture = published_root_variant_fixture("root-variant");
         let rename = |from: &str, to: &str| fs::rename(fixture.0.join(from), fixture.0.join(to));
 
         let held = held_effort_control(&fixture, fixture.build("dist"));
-        let agent_before = fixture.bytes(&format!("dist/{CODEX_AGENT}"));
+        let agent_before = fixture.bytes(B_REVIEWER_ROLE);
+        assert_eq!(agent_before, b"REVIEW-BODY\n");
         let zip_before = fixture.bytes("out/codex.zip");
 
         rename(VALID_VARIANT, MALFORMED_VARIANT).unwrap();
@@ -3141,7 +3183,7 @@ mod selected_scope {
         let build = run(fixture.build("dist"));
         assert!(!build.success, "{}", build.stderr);
         assert_both("build", &build.stderr);
-        assert_eq!(fixture.bytes(&format!("dist/{CODEX_AGENT}")), agent_before);
+        assert_eq!(fixture.bytes(B_REVIEWER_ROLE), agent_before);
 
         let failed = run(fixture.codex_zip());
         assert_eq!(failed.code, Some(1), "{}", failed.stderr);
@@ -3213,10 +3255,10 @@ mod selected_scope {
     /// that needs the unresolved value is skipped; `b`'s independent held effort stays.
     #[test]
     fn a_malformed_root_variant_keeps_another_plugins_parameter_error() {
-        let fixture = root_variant_fixture("root-variant-param");
+        let fixture = published_root_variant_fixture("root-variant-param");
         add_fast_checker(&fixture, "c", "checker");
         let held = held_effort_control(&fixture, fixture.mapped_build("dist"));
-        let agent_before = fixture.bytes(&format!("dist/{CODEX_AGENT}"));
+        let agent_before = fixture.bytes(B_REVIEWER_ROLE);
         let map_before = fixture.bytes("dist/.weaft/codex.sourcemap.json");
         let zip_before = fixture.bytes("out/codex.zip");
 
@@ -3235,7 +3277,7 @@ mod selected_scope {
                 failed.stdout
             );
         }
-        assert_eq!(fixture.bytes(&format!("dist/{CODEX_AGENT}")), agent_before);
+        assert_eq!(fixture.bytes(B_REVIEWER_ROLE), agent_before);
         assert_eq!(
             fixture.bytes("dist/.weaft/codex.sourcemap.json"),
             map_before
@@ -3247,10 +3289,10 @@ mod selected_scope {
     /// ADR-0039 D7 still reports `b`'s held effort once beside it.
     #[test]
     fn a_duplicate_in_one_plugin_keeps_another_plugins_rejected_effort() {
-        let fixture = root_variant_fixture("duplicate-effort");
+        let fixture = published_root_variant_fixture("duplicate-effort");
         add_fast_checker(&fixture, "c", "checker");
         let held = held_effort_control(&fixture, fixture.build("dist"));
-        let agent_before = fixture.bytes(&format!("dist/{CODEX_AGENT}"));
+        let agent_before = fixture.bytes(B_REVIEWER_ROLE);
         let zip_before = fixture.bytes("out/codex.zip");
 
         let check_duplicate = |command: &str, run: &Run| {
@@ -3282,7 +3324,7 @@ mod selected_scope {
         for command in ["build", "preview"] {
             check_duplicate(command, &filtered(&fixture, command, "b"));
         }
-        assert_eq!(fixture.bytes(&format!("dist/{CODEX_AGENT}")), agent_before);
+        assert_eq!(fixture.bytes(B_REVIEWER_ROLE), agent_before);
         assert_eq!(fixture.bytes("out/codex.zip"), zip_before);
     }
 
@@ -3324,10 +3366,11 @@ mod selected_scope {
 
     #[test]
     fn an_earlier_fatal_render_keeps_another_plugins_parameter_error() {
-        let fixture = root_variant_fixture("fatal-render-param");
+        let fixture = published_root_variant_fixture("fatal-render-param");
+        fixture.source("plugins/a/skills/check.md", "Checks files.", "", "Check.");
         add_fast_checker(&fixture, "c", "checker");
         let held = held_effort_control(&fixture, fixture.build("dist"));
-        let agent_before = fixture.bytes(&format!("dist/{CODEX_AGENT}"));
+        let agent_before = fixture.bytes(B_REVIEWER_ROLE);
         let zip_before = fixture.bytes("out/codex.zip");
 
         fixture.source("plugins/a/agents/first.md", "First.", "", "{{ missing }}");
@@ -3348,7 +3391,7 @@ mod selected_scope {
             assert_fast_error(command, &failed.stderr);
             assert!(failed.stdout.is_empty(), "{command}: {}", failed.stdout);
         }
-        assert_eq!(fixture.bytes(&format!("dist/{CODEX_AGENT}")), agent_before);
+        assert_eq!(fixture.bytes(B_REVIEWER_ROLE), agent_before);
         assert_eq!(fixture.bytes("out/codex.zip"), zip_before);
     }
 
@@ -3454,11 +3497,14 @@ mod selected_scope {
             format!("{PLUGIN}targets: {{supported: [claude-code]}}\n"),
         );
         fixture.source(bad_agent, "Reviews files.", "", "BEFORE");
+        let skill = "plugins/bad/skills/review.md";
+        fixture.source(skill, "Reviews files.", "", "Review.");
         fixture.mapped_build("dist").assert().success();
         assert!(run(fixture.codex_zip()).success);
-        let agent_path = format!("dist/{CODEX_AGENT}");
+        let agent_path = "dist/codex/plugins/bad/roles/reviewer.md";
         let map_path = "dist/.weaft/codex.sourcemap.json";
-        let agent_before = fixture.bytes(&agent_path);
+        let agent_before = fixture.bytes(agent_path);
+        assert_eq!(agent_before, b"BEFORE\n");
         let map_before = fixture.bytes(map_path);
         let zip_before = fixture.bytes("out/codex.zip");
         for (block, leaf) in [
@@ -3488,7 +3534,7 @@ mod selected_scope {
                     failed.stderr
                 );
             }
-            assert_eq!(fixture.bytes(&agent_path), agent_before);
+            assert_eq!(fixture.bytes(agent_path), agent_before);
             assert_eq!(fixture.bytes(map_path), map_before);
             assert_eq!(fixture.bytes("out/codex.zip"), zip_before);
             assert!(
@@ -3630,15 +3676,25 @@ mod selected_scope {
             "Review.",
         );
         fixture.source("plugins/other/agents/helper.md", "Helps.", pinned, "Help.");
+        for (plugin, name) in [("demo", "reviewer"), ("other", "helper")] {
+            fixture.source(
+                &format!("plugins/{plugin}/skills/review.md"),
+                "Dispatches the role.",
+                "",
+                &format!("{{{{ dispatch('{name}') }}}}"),
+            );
+        }
         fixture.build("dist").assert().success();
-        let redeclared = fixture.read(&format!("dist/{CODEX_AGENT}"));
+        let redeclared = fixture.read("dist/codex/plugins/demo/skills/review/SKILL.md");
+        assert!(redeclared.contains("roles/reviewer.md"), "{redeclared}");
         assert_eq!(
-            toml_value(&redeclared, "model"),
-            Some("gpt-6.2-sol"),
+            redeclared.matches(r#""model": "gpt-6.2-sol""#).count(),
+            2,
             "{redeclared}"
         );
-        let inherited = fixture.read("dist/codex/.codex/agents/helper.toml");
-        assert_eq!(toml_value(&inherited, "model"), None, "{inherited}");
+        let inherited = fixture.read("dist/codex/plugins/other/skills/review/SKILL.md");
+        assert!(inherited.contains("roles/helper.md"), "{inherited}");
+        assert!(!inherited.contains(r#""model":"#), "{inherited}");
     }
 }
 
@@ -5302,18 +5358,49 @@ mod advisory_collection {
             "targets:\n  codex:\n    when:\n      fast:\n        model: \" gpt-6.2-sol \"\n",
             "{{ host.nope }}",
         );
+        let model_warning = |stderr: &str| {
+            let lines = findings(stderr, "WLC017");
+            assert_eq!(lines.len(), 1, "{stderr}");
+            assert!(
+                lines[0].starts_with(
+                    "warning[WLC017 model-value-unmapped]: [demo] `targets.codex.when.fast.model`"
+                ) && lines[0].contains(&context(
+                    "reviewer",
+                    "codex",
+                    "plugins/demo/agents/reviewer.md"
+                )),
+                "{stderr}"
+            );
+        };
+        let orphan = run(fixture.cmd("lint"));
+        assert!(orphan.success, "{}", orphan.stderr);
+        model_warning(&orphan.stderr);
+        assert_eq!(
+            findings(&orphan.stderr, "WLC001"),
+            [
+                "warning[WLC001 dropped]: [demo] subagent `reviewer` from `plugins/demo/agents/reviewer.md` has no eligible beneficiary on `codex` (reviewer → codex)"
+            ],
+            "{}",
+            orphan.stderr
+        );
+
+        fixture.source(
+            "plugins/demo/skills/review.md",
+            "Reviews files.",
+            "",
+            "Review.",
+        );
         let lint = run(fixture.cmd("lint"));
         assert!(!lint.success, "{}", lint.stderr);
-        let lines = findings(&lint.stderr, "WLC017");
-        assert_eq!(lines.len(), 1, "{}", lint.stderr);
+        model_warning(&lint.stderr);
+        assert_eq!(
+            lines_with(&lint.stderr, "template render failed for codex: reviewer").len(),
+            1,
+            "{}",
+            lint.stderr
+        );
         assert!(
-            lines[0].starts_with(
-                "warning[WLC017 model-value-unmapped]: [demo] `targets.codex.when.fast.model`"
-            ) && lines[0].contains(&context(
-                "reviewer",
-                "codex",
-                "plugins/demo/agents/reviewer.md"
-            )),
+            findings(&lint.stderr, "WLC001").is_empty(),
             "{}",
             lint.stderr
         );

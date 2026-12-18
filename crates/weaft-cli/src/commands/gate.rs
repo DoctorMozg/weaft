@@ -2,7 +2,7 @@
 
 use super::archive::portable_path_key;
 use super::build::{filesystem_member_path, normalize_separators};
-use super::pipeline::CompileOutput;
+use super::pipeline::{CompileOutput, has_reference_roles};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use weaft_core::diag::Diagnostic;
@@ -72,18 +72,38 @@ fn check_collisions(out: &CompileOutput, companions: bool, diags: &mut Vec<Diagn
 
 type KindKey<'a> = (usize, &'a str);
 type KindGroup<'a> = (ArtifactKind, BTreeSet<&'a str>);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClaimKind {
+    File,
+    Merged,
+    Asset,
+    ReferenceRole,
+}
+
+impl ClaimKind {
+    fn emitted(merge: bool, reference_role: bool) -> Self {
+        if merge {
+            Self::Merged
+        } else if reference_role {
+            Self::ReferenceRole
+        } else {
+            Self::File
+        }
+    }
+}
+
 pub(super) struct Claim<'a> {
     pub path: &'a Path,
     plugin: Option<&'a str>,
     pub(super) authored: Option<&'a str>,
-    merge: bool,
-    legacy_asset: bool,
+    kind: ClaimKind,
     pub(super) companion: bool,
 }
 
 impl Claim<'_> {
     fn destination_path(&self) -> String {
-        if self.legacy_asset || self.companion {
+        if self.kind == ClaimKind::Asset || self.companion {
             filesystem_member_path(self.path)
         } else {
             gate_path(self.path)
@@ -93,20 +113,29 @@ impl Claim<'_> {
 
 impl CompileOutput {
     pub(super) fn claims(&self) -> impl Iterator<Item = Claim<'_>> {
+        let references = has_reference_roles(self.host);
+        let is_role =
+            move |plugin: Option<&str>, source: Option<&weaft_hosts::sourcemap::SourceEntry>| {
+                references
+                    && plugin.is_some()
+                    && source.is_some_and(|s| s.kind == ArtifactKind::Subagent.serde_name())
+            };
         self.specs
             .iter()
-            .map(|item| Claim {
+            .map(move |item| Claim {
                 path: &item.spec.relative_path,
                 plugin: item.spec.plugin.as_deref(),
                 authored: item
                     .source
                     .as_ref()
                     .map(|source| source.source_path.as_str()),
-                merge: item.spec.merge,
-                legacy_asset: false,
+                kind: ClaimKind::emitted(
+                    item.spec.merge,
+                    is_role(item.spec.plugin.as_deref(), item.source.as_ref()),
+                ),
                 companion: false,
             })
-            .chain(self.unrendered.iter().map(|item| {
+            .chain(self.unrendered.iter().map(move |item| {
                 Claim {
                     path: &item.path,
                     plugin: item.plugin.as_deref(),
@@ -114,8 +143,10 @@ impl CompileOutput {
                         .source
                         .as_ref()
                         .map(|source| source.source_path.as_str()),
-                    merge: false,
-                    legacy_asset: false,
+                    kind: ClaimKind::emitted(
+                        false,
+                        is_role(item.plugin.as_deref(), item.source.as_ref()),
+                    ),
                     companion: false,
                 }
             }))
@@ -123,16 +154,14 @@ impl CompileOutput {
                 path: &item.dest,
                 plugin: item.plugin.as_deref(),
                 authored: Some(&item.source_path),
-                merge: false,
-                legacy_asset: true,
+                kind: ClaimKind::Asset,
                 companion: false,
             }))
             .chain(self.companions.iter().map(|item| Claim {
                 path: &item.path,
                 plugin: item.plugin.as_deref(),
                 authored: Some(&item.source.source_path),
-                merge: false,
-                legacy_asset: false,
+                kind: ClaimKind::File,
                 companion: true,
             }))
     }
@@ -198,7 +227,20 @@ fn check_path_collisions(
                         "both write",
                         &a.destination_path(),
                     ));
-                } else if !(a.merge && b.merge) {
+                } else if a.kind == ClaimKind::ReferenceRole || b.kind == ClaimKind::ReferenceRole {
+                    let beneficiary = if a.kind == ClaimKind::ReferenceRole {
+                        a.plugin
+                    } else {
+                        b.plugin
+                    };
+                    let beneficiary = beneficiary.expect("reference roles belong to a package");
+                    let source_a = a.authored.unwrap_or("generated output");
+                    let source_b = b.authored.unwrap_or("generated output");
+                    diags.push(Diagnostic::error(
+                        if a.plugin == b.plugin { &rules::WLP015 } else { &rules::WLP002 },
+                        format!("`{source_a}` and `{source_b}` both write `{path}` for beneficiary `{beneficiary}` on `{host}`"),
+                    ));
+                } else if !(a.kind == ClaimKind::Merged && b.kind == ClaimKind::Merged) {
                     owners.insert((a.plugin.min(b.plugin), a.plugin.max(b.plugin)));
                 }
             }
@@ -577,6 +619,7 @@ mod tests {
             host,
             specs: Vec::new(),
             diags: Vec::new(),
+            dependency_role_diags: Vec::new(),
             assets: Vec::new(),
             inline: BTreeMap::new(),
             package_paths: BTreeMap::new(),

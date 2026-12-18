@@ -1,0 +1,5 @@
+description: Beneficiary package.
+version: 1.0.0
+author: {name: Test}
+dependencies: [beta@local-market]
+parameters: {deep: {type: string, default: alpha-default}}

@@ -198,6 +198,7 @@ mod tests {
         );
     }
 
+    // BEGIN D13 EMIT TEST
     #[test]
     fn output_path_prefixes_package_root() {
         let pkg = Scope::Package {
@@ -223,10 +224,14 @@ mod tests {
         let r_agent = resolve(&agent, codex, pkg);
         assert_eq!(
             super::output_path(&r_agent, "x"),
-            Path::new(".codex/agents/x.toml")
+            Path::new("plugins/alpha/roles/x.md")
         );
         let spec_agent = emit(&r_agent, "x", "body".to_string());
-        assert_eq!(spec_agent.relative_path, Path::new(".codex/agents/x.toml"));
+        assert_eq!(
+            spec_agent.relative_path,
+            Path::new("plugins/alpha/roles/x.md")
+        );
         assert_eq!(spec_agent.plugin.as_deref(), Some("alpha"));
     }
+    // END D13 EMIT TEST
 }

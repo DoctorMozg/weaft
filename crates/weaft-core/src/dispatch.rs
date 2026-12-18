@@ -569,8 +569,13 @@ impl DispatchRun {
         child.stack.push(id);
         let body = compile::render_with_dispatch(catalog.artifact(id), &ctx, Some(&child))
             .map_err(|error| {
-                site.error(format!("cannot render role {}", catalog.qualified(id)))
-                    .with_source(error)
+                let role = catalog.identity(id);
+                let path = compile::relative_display(&catalog.project.root, role.source_path);
+                site.error(format!(
+                    "cannot render role {} ({path})",
+                    catalog.qualified(id)
+                ))
+                .with_source(error)
             })?;
         self.pending.lock().expect("dispatch graph poisoned")[position].1 = Some(RoleOutput {
             body,

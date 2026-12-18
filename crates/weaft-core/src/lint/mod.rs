@@ -7,6 +7,7 @@ mod config;
 pub mod layout;
 pub mod plugin;
 mod represented;
+pub use represented::folded_role_description_findings;
 pub mod required;
 pub mod targets;
 mod unknown_field;

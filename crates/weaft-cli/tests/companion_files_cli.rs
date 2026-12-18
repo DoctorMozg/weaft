@@ -1171,6 +1171,53 @@ fn with_bad_parameter(project: &Project, command: &str, flags: &[&str]) -> Outpu
 }
 
 #[test]
+fn flat_parameter_failure_keeps_companion_name_when_no_skill_renders() {
+    let project = Project::new(&format!(
+        "{TWO_HOSTS}parameters:\n  fast: {{type: bool, default: false}}\n"
+    ));
+    let build = ["--target", "codex", "--sourcemap"];
+    let zip = ["--target", "codex", "--zip"];
+    project.cmd("build").args(build).assert().success();
+    project.cmd("build").args(zip).assert().success();
+    let out = project.scratch.0.join("out");
+    let before = inventory(&out);
+
+    project.write(
+        SKILL,
+        "---\nname: review\ndescription: Reviews files.\ntargets: {supported: [claude-code]}\n---\nReview files.\n",
+    );
+    let malformed = "skills/review/scripts/demo##unknown.sh";
+    project.write(malformed, "Inert fixture.\n");
+
+    let mut missing = Vec::new();
+    for (command, flags) in [
+        ("build", &build[..]),
+        ("preview", &["--target", "codex"]),
+        ("build", &zip),
+    ] {
+        assert_companion_names_only(
+            project
+                .cmd(command)
+                .args(flags)
+                .args(["--param", "fast=false"]),
+            "`codex`",
+            &[malformed],
+        );
+        let combined = with_bad_parameter(&project, command, flags);
+        let log = stderr(&combined).replace('\\', "/");
+        assert_eq!(combined.status.code(), Some(1), "{log}");
+        assert!(combined.stdout.is_empty(), "{combined:?}");
+        assert!(log.contains(BAD_FAST_PARAM), "{log}");
+        let names = companion_name_lines(&log);
+        if names.len() != 1 || !names[0].contains("`codex`") || !names[0].contains(malformed) {
+            missing.push(format!("{command} {flags:?}: {log}"));
+        }
+        assert_eq!(inventory(&out), before, "{command} {flags:?}");
+    }
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
+}
+
+#[test]
 fn merged_sibling_companion_name_survives_a_parameter_error_under_plugin_filter() {
     let project = collection_with_merged_sibling();
     project.cmd("build").arg("--sourcemap").assert().success();

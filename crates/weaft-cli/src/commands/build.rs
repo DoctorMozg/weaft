@@ -131,7 +131,7 @@ pub(super) fn report_logical_duplicates(input: &CompileInput<'_>, targets: &[&dy
     let mut seen = BTreeSet::new();
     for &target in targets {
         if seen.insert(target.id()) {
-            let (findings, errors) = selection_findings(input, target);
+            let (findings, errors) = selection_findings(input, target, false);
             diags.extend(findings);
             param_errors.extend(errors);
         }
@@ -330,7 +330,7 @@ pub(super) fn validate_flat_compile_params(
             Err(error) => {
                 let mut seen = BTreeSet::new();
                 for target in targets.filter(|target| seen.insert(target.id())) {
-                    let (findings, _) = selection_findings(input, target);
+                    let (findings, _) = selection_findings(input, target, true);
                     report(&findings);
                 }
                 return Err(error);

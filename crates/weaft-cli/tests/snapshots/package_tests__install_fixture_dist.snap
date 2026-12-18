@@ -15,12 +15,12 @@ claude-code/plugins/reviewer-kit/.claude-plugin/plugin.json
 claude-code/plugins/reviewer-kit/agents/code-reviewer.md
 claude-code/plugins/reviewer-kit/skills/review-checklist/SKILL.md
 codex/.agents/plugins/marketplace.json
-codex/.codex/agents/code-reviewer.toml
 codex/AGENTS.md
 codex/plugins/greeter/.codex-plugin/plugin.json
 codex/plugins/greeter/skills/greet/SKILL.md
 codex/plugins/greeter/skills/greet/greeting.txt
 codex/plugins/reviewer-kit/.codex-plugin/plugin.json
+codex/plugins/reviewer-kit/roles/code-reviewer.md
 codex/plugins/reviewer-kit/skills/review-checklist/SKILL.md
 cursor/.cursor-plugin/marketplace.json
 cursor/plugins/greeter/.cursor-plugin/plugin.json
@@ -215,13 +215,6 @@ _Built by weaft for Claude Code._
 }
 <no trailing newline>
 
-=== codex/.codex/agents/code-reviewer.toml ===
-description = "Reviews a diff for correctness and style."
-developer_instructions = """
-Review the diff with high strictness. Report each finding with its file and line.
-"""
-name = "code-reviewer"
-
 === codex/AGENTS.md ===
 <!-- weaft:plugin reviewer-kit -->
 # Plugin: reviewer-kit
@@ -278,6 +271,9 @@ _Built by weaft for OpenAI Codex._
   "version": "0.2.0"
 }
 <no trailing newline>
+
+=== codex/plugins/reviewer-kit/roles/code-reviewer.md ===
+Review the diff with high strictness. Report each finding with its file and line.
 
 === codex/plugins/reviewer-kit/skills/review-checklist/SKILL.md ===
 ---

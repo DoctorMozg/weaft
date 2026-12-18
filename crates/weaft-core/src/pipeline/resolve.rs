@@ -494,6 +494,7 @@ mod tests {
         }
     }
 
+    // BEGIN D13 RESOLVE TEST
     #[test]
     fn resolve_package_scope_real_matrix() {
         let pkg = Scope::Package {
@@ -513,14 +514,19 @@ mod tests {
         assert_eq!(codex_skill.layout.path_template, "skills/{name}/SKILL.md");
         assert!(codex_skill.writes_file());
 
-        let codex_agent = resolve(&artifact(ArtifactKind::Subagent, "r"), codex, pkg);
-        assert_eq!(codex_agent.placement, Placement::Project);
-        assert_eq!(
-            codex_agent.layout.path_template,
-            ".codex/agents/{name}.toml"
-        );
+        let role = artifact(ArtifactKind::Subagent, "r");
+        let codex_agent = resolve(&role, codex, pkg);
+        assert!(codex_agent.is_reference_file());
+        assert_eq!(codex_agent.placement, Placement::Package);
+        assert_eq!(codex_agent.layout.path_template, "roles/{name}.md");
         assert_eq!(codex_agent.plugin, Some("alpha"));
         assert!(codex_agent.writes_file());
+
+        for scope in [Scope::Project, Scope::Package { plugin: None }] {
+            let native = resolve(&role, codex, scope);
+            assert_eq!(native.placement, Placement::Project);
+            assert_eq!(native.layout.path_template, ".codex/agents/{name}.toml");
+        }
 
         let opencode = capability::by_id("opencode").unwrap();
         let oc_skill = resolve(&artifact(ArtifactKind::Skill, "s"), opencode, pkg);
@@ -551,6 +557,8 @@ mod tests {
         assert_eq!(root_skill.placement, Placement::Project);
         assert_eq!(root_skill.plugin, None);
     }
+
+    // END D13 RESOLVE TEST
 
     #[test]
     fn resolve_package_fold_and_inline_synthetic() {

@@ -40,6 +40,7 @@ pub(super) fn check_artifact(unit: Unit<'_>, artifact: &Artifact) -> Vec<Diagnos
             {
                 continue;
             }
+            findings.extend(folded_role_description_findings(unit, artifact, host));
             check_host_fields(
                 artifact,
                 (host, resolved.cell),
@@ -118,6 +119,9 @@ fn check_override_leaves(
             Placement::Project | Placement::Package | Placement::Inline
         );
         for leaf in overrides::structurally_valid_leaves(artifact, host.id, declared) {
+            if resolved.is_reference_file() && leaf.key == "description" {
+                continue;
+            }
             if (field_mapped && reads_override(resolved.cell, host.id, &leaf.key))
                 || resolved
                     .cell
@@ -132,6 +136,48 @@ fn check_override_leaves(
             findings.push(finding);
         }
     }
+}
+
+/// Description positions unused by a body-only package role, including inactive overrides.
+pub fn folded_role_description_findings(
+    unit: Unit<'_>,
+    artifact: &Artifact,
+    host: &HostCapabilities,
+) -> Vec<Diagnostic> {
+    let resolved = resolve(artifact, host, Scope::for_unit(unit));
+    if !resolved.is_reference_file() {
+        return Vec::new();
+    }
+    let mut findings = Vec::new();
+    if !artifact.frontmatter.description.trim().is_empty() {
+        findings.push(
+            Diagnostic::warning(
+                &WLC003,
+                format!(
+                    "weaft does not emit the authored `description` field for `{}`",
+                    host.id
+                ),
+            )
+            .with_artifact(artifact.kind, &artifact.frontmatter.name)
+            .with_field(Some(host.id), "description")
+            .with_leaf(FieldPath::top_level("description"))
+            .with_source_identity(&artifact.source_path, &unit.project.root),
+        );
+    }
+    let known = known_fields(artifact.kind);
+    findings.extend(
+        overrides::structurally_valid_leaves(artifact, host.id, &unit.info().parameters)
+            .into_iter()
+            .filter(|leaf| leaf.key == "description")
+            .map(|leaf| {
+                unread_override(artifact, host.id, resolved.cell, &leaf, &known)
+                    .with_project_source(&artifact.source_path, &unit.project.root)
+            }),
+    );
+    for finding in &mut findings {
+        finding.plugin = unit.plugin_name().map(str::to_owned);
+    }
+    findings
 }
 
 /// A WLC003 for a key known elsewhere in the registry, else a WLC005 with migration help.
@@ -915,6 +961,7 @@ mod tests {
         assert_eq!(found[0].plugin.as_deref(), Some("alpha"));
     }
 
+    // BEGIN D13 REPRESENTED FIELD TEST
     #[test]
     fn tools_not_enforced_plugin_subagent() {
         use crate::plugin::test_support::{collection_project, prose};
@@ -932,19 +979,22 @@ mod tests {
                 .into_iter()
                 .filter(|d| d.rule() == &WLC003)
                 .collect();
-        assert_eq!(
-            found.len(),
-            2,
-            "both codex Project and opencode Inline warn: {found:?}"
-        );
         assert!(found.iter().all(|d| d.plugin.as_deref() == Some("alpha")));
-        assert!(
-            found.iter().any(|d| d.message.contains("codex")),
-            "{found:?}"
-        );
-        assert!(
-            found.iter().any(|d| d.message.contains("opencode")),
-            "{found:?}"
-        );
+        for (host, field) in [
+            ("codex", "tools"),
+            ("opencode", "tools"),
+            ("codex", "description"),
+        ] {
+            assert_eq!(
+                found
+                    .iter()
+                    .filter(|d| d.field_covers(Some(host), field))
+                    .count(),
+                1,
+                "{host} {field}: {found:?}"
+            );
+        }
+        assert_eq!(found.len(), 3, "{found:?}");
     }
+    // END D13 REPRESENTED FIELD TEST
 }

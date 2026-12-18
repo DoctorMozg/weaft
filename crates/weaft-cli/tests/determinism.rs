@@ -457,19 +457,21 @@ const REVIEW_AGENT_PHASE_FIXTURE: &str = concat!(
     "Captured: {{ phase | length }}",
 );
 
-#[test]
-fn encoded_agent_prompts_and_sourcemap_match_across_line_endings() {
+fn write_agent_newline_fixture(root: &Path) {
     use std::fs;
-    use weaft_hosts::sourcemap::{SourceMap, fnv1a64_hex, sidecar_path};
 
-    let scratch = tempfile::tempdir().unwrap();
-    let root = scratch.path();
     let plugin = root.join("plugins/reviewer");
     fs::create_dir_all(plugin.join("agents")).unwrap();
     fs::create_dir_all(plugin.join("phases")).unwrap();
+    fs::create_dir_all(plugin.join("skills")).unwrap();
+    fs::write(
+        plugin.join("skills/check.md"),
+        "---\nname: check\ndescription: Check changes.\n---\nCheck changes.\n",
+    )
+    .unwrap();
     fs::write(
         root.join("weaft.yaml"),
-        "name: newline-fixture\nversion: 0.1.0\nplugins_dir: plugins\ntargets:\n  supported: [codex, opencode]\n",
+        "name: newline-fixture\nversion: 0.1.0\nplugins_dir: plugins\ntargets:\n  supported: [codex, opencode]\nmarketplace: {name: newline-test, owner: {name: Tester}}\n",
     )
     .unwrap();
     fs::write(
@@ -477,7 +479,17 @@ fn encoded_agent_prompts_and_sourcemap_match_across_line_endings() {
         "description: Reviewer plugin.\nversion: 1.0.0\nauthor:\n  name: Reviewer\n",
     )
     .unwrap();
+}
 
+#[test]
+fn encoded_agent_prompts_and_sourcemap_match_across_line_endings() {
+    use std::fs;
+    use weaft_hosts::sourcemap::{SourceMap, fnv1a64_hex, sidecar_path};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path();
+    write_agent_newline_fixture(root);
+    let plugin = root.join("plugins/reviewer");
     let build = |ending: &str, output_name: &str| {
         fs::write(plugin.join("phases/check.md"), format!("Phase{ending}")).unwrap();
         fs::write(
@@ -498,12 +510,10 @@ fn encoded_agent_prompts_and_sourcemap_match_across_line_endings() {
     let lf = build("\n", "lf");
     let crlf = build("\r\n", "crlf");
 
-    let codex_path = "codex/.codex/agents/review.toml";
+    let codex_path = "codex/plugins/reviewer/roles/review.md";
     let codex_lf = fs::read_to_string(lf.join(codex_path)).unwrap();
     let codex_crlf = fs::read_to_string(crlf.join(codex_path)).unwrap();
-    assert!(
-        codex_lf.contains("developer_instructions = \"\"\"\nReview changes.\nCaptured: 6\n\"\"\"")
-    );
+    assert_eq!(codex_lf, "Review changes.\nCaptured: 6\n");
     assert_eq!(codex_crlf, codex_lf);
 
     let opencode_path = "opencode/plugins/reviewer/index.ts";
@@ -519,7 +529,7 @@ fn encoded_agent_prompts_and_sourcemap_match_across_line_endings() {
     let agent = map
         .files
         .iter()
-        .find(|file| file.path == ".codex/agents/review.toml")
+        .find(|file| file.path == "plugins/reviewer/roles/review.md")
         .unwrap();
     assert_eq!(agent.fnv1a64, fnv1a64_hex(codex_lf.as_bytes()));
     assert_eq!(read_map(&crlf), map);

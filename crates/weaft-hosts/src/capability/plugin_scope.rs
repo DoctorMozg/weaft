@@ -213,6 +213,7 @@ mod tests {
         }
     }
 
+    // BEGIN D13 MATRIX TEST
     #[test]
     fn plugin_scope_cells_match_adr_0013_and_0019() {
         let expected_cell = |host_id: &str, kind: ArtifactKind| -> PluginCell {
@@ -220,7 +221,8 @@ mod tests {
             match (host_id, kind) {
                 ("claude-code", K::Instruction | K::Settings)
                 | ("agents-md", K::Instruction | K::Skill)
-                | ("codex", K::Instruction | K::Subagent) => PluginCell::PROJECT,
+                | ("codex", K::Instruction) => PluginCell::PROJECT,
+                ("codex", K::Subagent) => PluginCell::reference_file("roles/{name}.md"),
                 ("claude-code" | "codex", K::Skill) => {
                     PluginCell::native("skills/{name}/SKILL.md", true)
                 },
@@ -284,6 +286,8 @@ mod tests {
                 | PluginDisposition::Inline
         )
     }
+
+    // END D13 MATRIX TEST
 
     #[test]
     fn reference_file_has_relative_non_merging_package_layout() {

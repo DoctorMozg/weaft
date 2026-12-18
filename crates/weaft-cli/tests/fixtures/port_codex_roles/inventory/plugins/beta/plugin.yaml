@@ -1,0 +1,2 @@
+dependencies: [gamma]
+parameters: {deep: {type: bool, default: false}, inactive: {type: bool, default: false}}

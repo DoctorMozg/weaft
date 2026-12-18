@@ -11,7 +11,9 @@
 //! taken from the resolved cell, so byte budgets are labeled distinctly from token budgets.
 
 use super::build::{select_targets, validate_flat_params};
-use super::pipeline::{admit_overrides, parse_overrides, restriction_finding};
+use super::pipeline::{
+    admit_overrides, dependency_role_findings, parse_overrides, restriction_finding,
+};
 use super::plugin_filter::{PluginArgs, PluginFilter};
 use super::report;
 use std::path::Path;
@@ -19,6 +21,7 @@ use std::process::ExitCode;
 use weaft_core::companions::SourceDiscovery;
 use weaft_core::compile::{self, RenderCtx};
 use weaft_core::diag::WeftError;
+use weaft_core::dispatch::RoleLookup;
 use weaft_core::ir::{Artifact, Unit};
 use weaft_core::lint;
 use weaft_core::params::{self, ParamValues, SelectionParams};
@@ -88,7 +91,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
             rejected |= unit_rejected;
             admitted.extend(rows);
         }
-        rejected |= !print_rows(&admitted, host, &sources)?;
+        rejected |= !print_rows(&admitted, host, &sources, &overrides)?;
         println!();
     }
     for error in selections.into_iter().flatten().filter_map(|s| s.error) {
@@ -158,12 +161,14 @@ fn print_rows(
     admitted: &[UnitRows<'_>],
     host: &HostCapabilities,
     sources: &SourceDiscovery,
+    overrides: &[(String, String)],
 ) -> miette::Result<bool> {
     let mut rendered = true;
     for (unit, params, rows) in admitted {
         let ctx = RenderCtx::with_sources(*unit, host, params, sources);
+        let lookup = RoleLookup::new(*unit, host, params, overrides);
         for (artifact, resolved) in rows {
-            let body = match compile::render(artifact, &ctx) {
+            let body = match compile::render_scoped(artifact, &ctx, &lookup) {
                 Ok(body) => body,
                 Err(error @ WeftError::Render { .. }) => {
                     eprintln!("{:?}", miette::Report::from(error));
@@ -178,6 +183,7 @@ fn print_rows(
             };
             print_line(&label, &body, resolved.cell.budget, host);
         }
+        report(&dependency_role_findings(&lookup).collect::<Vec<_>>());
     }
     Ok(rendered)
 }

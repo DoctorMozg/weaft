@@ -150,7 +150,6 @@ fn yn(b: bool) -> &'static str {
     if b { "yes" } else { "no" }
 }
 
-// BEGIN D13 TARGETS REFERENCE-FILE LABEL TEST
 #[cfg(test)]
 mod tests {
     use super::plugin_disposition_cell;
@@ -164,4 +163,3 @@ mod tests {
         assert_eq!(plugin_disposition_cell(&cell), "fold→reference-file");
     }
 }
-// END D13 TARGETS REFERENCE-FILE LABEL TEST

@@ -368,7 +368,6 @@ fn antigravity_subagent_field_map_reads_main_agent_from_the_top_level() {
     assert_eq!(rendered.trim(), r#"{"top_level": "main_agent"};"#);
 }
 
-// BEGIN D13 DIRECT DISPATCH ATTRIBUTION TEST
 fn describe_dispatch_error(error: &dyn std::error::Error) -> String {
     let mut text = error.to_string();
     let mut cause = error.source();
@@ -404,9 +403,7 @@ fn direct_codex_dispatch_reports_authored_file_caller_and_host() {
         "{message}"
     );
 }
-// END D13 DIRECT DISPATCH ATTRIBUTION TEST
 
-// BEGIN D13 DISPATCH CONTRACT TESTS
 mod dispatch_contract {
     use super::*;
     use std::path::Path;
@@ -414,7 +411,6 @@ mod dispatch_contract {
     use weaft_core::compile::CompanionRender;
     use weaft_core::dispatch::RoleLookup;
     use weaft_core::ir::{Project, Unit};
-    use weaft_core::pipeline::resolve::Placement;
     use weaft_hosts::capability::{self, CODEX, PluginCell};
     use weaft_hosts::rules::{WLC001, WLC017};
 
@@ -488,19 +484,17 @@ mod dispatch_contract {
 
     #[test]
     fn project_codex_dispatch_uses_native_role_and_signed_spawn_controls() {
-        let (scratch, _) = newline_fixture("{{ dispatch('reviewer') }}\n", &[]);
-        let file = scratch.path().join("agents/reviewer.md");
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(
-            &file,
-            "---\nname: reviewer\ndescription: Test role.\n---\nReview the change.\n",
-        )
-        .unwrap();
-        let project = parse::load_project(scratch.path()).unwrap();
+        let (_scratch, project) = newline_fixture(
+            "{{ dispatch('reviewer') }}\n",
+            &[(
+                "agents/reviewer.md",
+                "---\nname: reviewer\ndescription: Test role.\n---\nReview the change.\n",
+            )],
+        );
         let unit = project.units()[0];
         let params = defaults(&project);
         let ctx = RenderCtx::for_unit(unit, &CODEX, &params);
-        let lookup = RoleLookup::new(unit, &CODEX, &params);
+        let lookup = RoleLookup::new(unit, &CODEX, &params, &[]);
         let skill = find_artifact(&project, ArtifactKind::Skill, "newlines");
         let rendered = compile::render_scoped(skill, &ctx, &lookup).unwrap();
         assert_codex_dispatch(&rendered, LaunchRoute::Native("reviewer"), None, None);
@@ -508,25 +502,25 @@ mod dispatch_contract {
 
     #[test]
     fn project_codex_dispatch_preserves_both_effective_native_pins() {
-        let (scratch, _) = newline_fixture(
+        let (_scratch, project) = newline_fixture(
             "{{ dispatch('reviewer') }}\n",
-            &[(
-                "agents/reviewer.md",
-                "---\nname: reviewer\ndescription: Test role.\n\
-                 targets: {codex: {model: fixture-native-model, model_reasoning_effort: low, when: {deep: {model_reasoning_effort: high}}}}\n\
-                 ---\nReview the change.\n",
-            )],
+            &[
+                (
+                    "weaft.yaml",
+                    "name: native-fixture\nversion: 0.1.0\nparameters: {deep: {type: bool, default: true}}\n",
+                ),
+                (
+                    "agents/reviewer.md",
+                    "---\nname: reviewer\ndescription: Test role.\n\
+                     targets: {codex: {model: \"fixture`-native-\\\"model\\\\path\\u0001end\", model_reasoning_effort: low, when: {deep: {model_reasoning_effort: high}}}}\n\
+                     ---\nReview the change.\n",
+                ),
+            ],
         );
-        fs::write(
-            scratch.path().join("weaft.yaml"),
-            "name: native-fixture\nversion: 0.1.0\nparameters: {deep: {type: bool, default: true}}\n",
-        )
-        .unwrap();
-        let project = parse::load_project(scratch.path()).unwrap();
         let unit = project.units()[0];
         let params = defaults(&project);
         let ctx = RenderCtx::for_unit(unit, &CODEX, &params);
-        let lookup = RoleLookup::new(unit, &CODEX, &params);
+        let lookup = RoleLookup::new(unit, &CODEX, &params, &[]);
         let skill = find_artifact(&project, ArtifactKind::Skill, "newlines");
 
         let rendered = compile::render_scoped(skill, &ctx, &lookup).unwrap();
@@ -534,7 +528,7 @@ mod dispatch_contract {
         assert_codex_dispatch(
             &rendered,
             LaunchRoute::Native("reviewer"),
-            Some("fixture-native-model"),
+            Some("fixture`-native-\"model\\path\u{1}end"),
             Some("high"),
         );
     }
@@ -566,7 +560,7 @@ mod dispatch_contract {
         let unit = project.units()[0];
         let params = defaults(&project);
         let ctx = RenderCtx::for_unit(unit, &CODEX, &params);
-        let lookup = RoleLookup::new(unit, &CODEX, &params);
+        let lookup = RoleLookup::new(unit, &CODEX, &params, &[]);
         let mut caller =
             find_artifact(&project, ArtifactKind::Skill, "project-lookup-caller").clone();
 
@@ -601,6 +595,27 @@ mod dispatch_contract {
         Handoff(&'a str),
     }
 
+    fn expected_route_prompt(route: LaunchRoute<'_>) -> String {
+        let (root, role) = match route {
+            LaunchRoute::Native(_) => {
+                return "Put the task and its allowed inputs in `message`.\n\n".to_owned();
+            },
+            LaunchRoute::ContainingSkill(role) => (
+                "Find and verify the installed package root from the containing skill directory.",
+                role,
+            ),
+            LaunchRoute::Handoff(role) => (
+                "Use the verified installed package root supplied as an explicit allowed input.",
+                role,
+            ),
+        };
+        format!(
+            "{root} Read the complete role prompt from `roles/{role}.md` under that root. \
+             Include the complete installed role prompt in `message` and pass the verified \
+             installed package root as an explicit allowed input in the same message.\n\n"
+        )
+    }
+
     fn expected_codex_dispatch(
         route: LaunchRoute<'_>,
         model: Option<&str>,
@@ -608,49 +623,36 @@ mod dispatch_contract {
     ) -> String {
         use std::fmt::Write as _;
 
-        let (mut expected, mut fields) = match route {
-            LaunchRoute::Native(role) => (
-                "Put the task and its allowed inputs in `message`.\n\n".to_owned(),
-                format!(", \"agent_type\": \"{role}\""),
-            ),
-            LaunchRoute::ContainingSkill(role) => (
-                format!(
-                    "Find and verify the installed package root from the containing skill directory. \
-                     Read the complete role prompt from `roles/{role}.md` under that root. \
-                     Include the complete installed role prompt in `message` and pass the verified \
-                     installed package root as an explicit allowed input in the same message.\n\n"
-                ),
-                String::new(),
-            ),
-            LaunchRoute::Handoff(role) => (
-                format!(
-                    "Use the verified installed package root supplied as an explicit allowed input. \
-                     Read the complete role prompt from `roles/{role}.md` under that root. \
-                     Include the complete installed role prompt in `message` and pass the verified \
-                     installed package root as an explicit allowed input in the same message.\n\n"
-                ),
-                String::new(),
-            ),
+        let mut expected = expected_route_prompt(route);
+        let mut fields = match route {
+            LaunchRoute::Native(role) => format!(", \"agent_type\": \"{role}\""),
+            _ => String::new(),
         };
         for (key, value) in [("model", model), ("reasoning_effort", effort)] {
             if let Some(value) = value {
-                write!(fields, ", \"{key}\": \"{value}\"").unwrap();
+                let encoded = serde_json::to_string(value)
+                    .unwrap()
+                    .replace('`', "\\u0060");
+                write!(fields, ", \"{key}\": {encoded}").unwrap();
             }
         }
         expected.push_str(
-            "Before launching:\n\
-             - If the exposed schema cannot start with fresh history, stop and report `isolation: unavailable`.\n\
-             - If `message` is unavailable, stop and report the missing control.\n\
-             - If using v2 and `task_name` is unavailable, stop and report the missing control.\n",
+            "Before launching, stop if any of the following applies and report the specific reason. \
+             For mandatory isolation, also report `isolation: unavailable` and keep the review gate pending.\n\n\
+             - The exposed schema cannot start with fresh history.\n\
+             - `message` is unavailable.\n\
+             - The v2 schema lacks `task_name`.\n",
         );
         if matches!(route, LaunchRoute::Native(_)) {
-            expected.push_str("- If `agent_type` is unavailable, stop and report the missing native role selection.\n");
+            expected.push_str(
+                "- `agent_type` is unavailable or cannot select the named native role.\n",
+            );
         }
         for (key, value) in [("model", model), ("reasoning_effort", effort)] {
             if value.is_some() {
                 writeln!(
                     expected,
-                    "- If `{key}` is unavailable or the provider rejects the requested `{key}`, stop and report the pin failure."
+                    "- The requested `{key}` cannot be supplied or the provider rejects it."
                 )
                 .unwrap();
             }
@@ -672,17 +674,60 @@ mod dispatch_contract {
         model: Option<&str>,
         effort: Option<&str>,
     ) {
+        let native_role = match route {
+            LaunchRoute::Native(role) => Some(role),
+            _ => None,
+        };
+        assert_launch_json(rendered, native_role, model, effort);
         assert_eq!(
             rendered.trim_matches('\n'),
             expected_codex_dispatch(route, model, effort)
         );
     }
 
+    fn assert_launch_json(
+        rendered: &str,
+        native_role: Option<&str>,
+        model: Option<&str>,
+        effort: Option<&str>,
+    ) {
+        let mut v1 = serde_json::json!({"message": "<message>", "fork_context": false});
+        let mut v2 = serde_json::json!({
+            "message": "<message>",
+            "task_name": "<task-name>",
+            "fork_turns": "none",
+        });
+        for (expected, prefix) in [(&mut v1, "- v1: `"), (&mut v2, "- v2: `")] {
+            for (key, value) in [
+                ("agent_type", native_role),
+                ("model", model),
+                ("reasoning_effort", effort),
+            ] {
+                if let Some(value) = value {
+                    expected[key] = value.into();
+                }
+            }
+            let example = rendered
+                .lines()
+                .find_map(|line| line.strip_prefix(prefix))
+                .unwrap();
+            let (json, tail) = example.split_once('`').unwrap();
+            assert_eq!(
+                tail, "",
+                "one Markdown code span must hold the complete JSON"
+            );
+            assert_eq!(
+                &serde_json::from_str::<serde_json::Value>(json).unwrap(),
+                expected
+            );
+        }
+    }
+
     fn rendered_walk_fixture() -> CollectionFixture {
         let fixture = CollectionFixture::new();
         fixture.file(
             "plugins/alpha/plugin.yaml",
-            "dependencies: [beta@local-market]\nparameters: {mode: {type: string, default: caller-default}}\n",
+            "dependencies: [beta@local-market]\nparameters: {caller_mode: {type: string, default: caller-default}}\n",
         );
         fixture.file(
             "plugins/beta/plugin.yaml",
@@ -702,7 +747,7 @@ mod dispatch_contract {
             "alpha",
             "first",
             "",
-            "Own installed prompt.\nCaller mode: {{ params.mode }}.\n\
+            "Own installed prompt.\nCaller mode: {{ params.caller_mode }}.\n\
              {{ ask('Role clarification?') }}\n{{ dispatch('beta:second') }}\n",
         );
         fixture.role("alpha", "ahead", "", "Independent sibling prompt.\n");
@@ -728,11 +773,11 @@ mod dispatch_contract {
         let fixture = rendered_walk_fixture();
         let project = fixture.load();
         let unit = alpha(&project);
-        let caller_selection = params::parse_override("mode=caller-selected").unwrap();
-        let params = params::resolve(&unit.info().parameters, &[caller_selection]).unwrap();
+        let flags = [params::parse_override("caller_mode=caller-selected").unwrap()];
+        let params = params::resolve(&unit.info().parameters, &flags).unwrap();
         let host = package_codex();
         let ctx = RenderCtx::for_unit(unit, &host, &params);
-        let lookup = RoleLookup::new(unit, &host, &params);
+        let lookup = RoleLookup::new(unit, &host, &params, &flags);
 
         let claims = lookup.claims();
         assert!(claims.iter().any(|role| role.name == "unused"));
@@ -785,12 +830,13 @@ mod dispatch_contract {
         assert_eq!(reached[2].identity.owner, Some("gamma"));
         assert_eq!(reached[2].body, "End of walk.\n");
 
-        assert_transitive_role_is_not_directly_visible(&fixture, &ctx);
+        assert_transitive_role_is_not_directly_visible(&fixture, &ctx, &flags);
     }
 
     fn assert_transitive_role_is_not_directly_visible(
         fixture: &CollectionFixture,
         caller_ctx: &RenderCtx<'_>,
+        flags: &[(String, String)],
     ) {
         let host = caller_ctx.host;
         let params = caller_ctx.params;
@@ -800,7 +846,7 @@ mod dispatch_contract {
             let project = fixture.load();
             let unit = alpha(&project);
             let ctx = RenderCtx::for_unit(unit, host, params);
-            let lookup = RoleLookup::new(unit, host, params);
+            let lookup = RoleLookup::new(unit, host, params, flags);
             let error = compile::render_scoped(entry(unit), &ctx, &lookup)
                 .expect_err("Alpha cannot directly dispatch a dependency declared only by Beta");
             let message = describe_dispatch_error(&error).replace('\\', "/");
@@ -837,7 +883,7 @@ mod dispatch_contract {
             let params = defaults(&project);
             let host = package_codex();
             let ctx = RenderCtx::for_unit(unit, &host, &params);
-            let lookup = RoleLookup::new(unit, &host, &params);
+            let lookup = RoleLookup::new(unit, &host, &params, &[]);
             compile::render_scoped(entry(unit), &ctx, &lookup).unwrap();
             let reached = lookup.reached();
             assert_eq!(reached.len(), 1);
@@ -919,7 +965,7 @@ mod dispatch_contract {
         let host = package_codex();
         let params = defaults(&project);
         let ctx = RenderCtx::for_unit(unit, &host, &params);
-        let lookup = RoleLookup::new(unit, &host, &params);
+        let lookup = RoleLookup::new(unit, &host, &params, &[]);
         for role in lookup.claims() {
             assert!(
                 !matches!(
@@ -964,7 +1010,7 @@ mod dispatch_contract {
         let host = package_codex();
         let params = defaults(&project);
         let ctx = RenderCtx::for_unit(unit, &host, &params);
-        let lookup = RoleLookup::new(unit, &host, &params);
+        let lookup = RoleLookup::new(unit, &host, &params, &[]);
         let error = compile::render_scoped(entry(unit), &ctx, &lookup).unwrap_err();
         let message = describe_dispatch_error(&error).replace('\\', "/");
         for detail in ["codex", "cycle", "first", "second", "beta/agents/second.md"] {
@@ -1004,6 +1050,161 @@ mod dispatch_contract {
         fixture
     }
 
+    fn conditional_dependency_fixture() -> CollectionFixture {
+        let fixture = CollectionFixture::new();
+        fixture.file(
+            "plugins/alpha/plugin.yaml",
+            "dependencies: [beta, unused]\nparameters: {deep: {type: string, default: alpha-default}}\n",
+        );
+        fixture.file(
+            "plugins/beta/plugin.yaml",
+            "parameters: {deep: {type: bool, default: false}}\n",
+        );
+        fixture.file(
+            "plugins/unused/plugin.yaml",
+            "parameters: {deep: {type: int, default: 0}}\n",
+        );
+        fixture.role("unused", "unused", "", "{{ undefined_in_unused_role }}");
+        fixture.role(
+            "beta",
+            "reviewer",
+            "targets: {codex: {model: default-model, model_reasoning_effort: low, when: {deep: {model: 'flag`model', model_reasoning_effort: high}}}}\n",
+            "Source selection: {{ params.deep }}.\n",
+        );
+        fixture.skill("{{ dispatch('reviewer') }}\n");
+        fixture
+    }
+
+    #[test]
+    fn dependency_dispatch_resolves_explicit_pins_like_independent_source_selection() {
+        let fixture = conditional_dependency_fixture();
+        let project = fixture.load();
+        let beneficiary = alpha(&project);
+        let beta = project
+            .units()
+            .into_iter()
+            .find(|unit| unit.plugin_name() == Some("beta"))
+            .unwrap();
+        let role = &beta.artifacts()[0];
+        let host = package_codex();
+        let overrides = [params::parse_override("deep=yes").unwrap()];
+
+        for (flags, model, effort, deep) in [
+            (&[][..], "default-model", "low", false),
+            (&overrides[..], "flag`model", "high", true),
+        ] {
+            let caller_params = params::resolve(&beneficiary.info().parameters, flags).unwrap();
+            let lookup = RoleLookup::new(beneficiary, &host, &caller_params, flags);
+            assert!(
+                lookup
+                    .claims()
+                    .iter()
+                    .any(|claim| claim.owner == Some("unused"))
+            );
+            assert!(lookup.reached().is_empty());
+            assert!(lookup.findings().is_empty());
+
+            let rendered = compile::render_scoped(
+                entry(beneficiary),
+                &RenderCtx::for_unit(beneficiary, &host, &caller_params),
+                &lookup,
+            )
+            .unwrap();
+            let reached = lookup.reached();
+            let [copy] = reached.as_slice() else {
+                panic!("expected only the reached Beta role");
+            };
+
+            let source_params = params::resolve(&beta.info().parameters, flags).unwrap();
+            let source_ctx = RenderCtx::for_unit(beta, &host, &source_params);
+            let view = select(role, host.id, &beta.info().parameters, &source_params).unwrap();
+            assert_eq!(copy.body, compile::render(role, &source_ctx).unwrap());
+            assert_eq!(copy.body, format!("Source selection: {deep}.\n"));
+            for (key, pin, value) in [
+                ("model", &copy.pins.model, model),
+                ("model_reasoning_effort", &copy.pins.effort, effort),
+            ] {
+                let pin = pin.as_ref().unwrap();
+                assert_eq!(pin.value, value);
+                assert_eq!(pin.authored.path, view.leaf(key).unwrap().path);
+                assert_eq!(pin.authored.value, view.leaf(key).unwrap().value);
+            }
+            assert_codex_dispatch(
+                &rendered,
+                LaunchRoute::ContainingSkill("reviewer"),
+                Some(model),
+                Some(effort),
+            );
+            assert!(lookup.findings().is_empty());
+        }
+    }
+
+    #[test]
+    fn pin_findings_survive_missing_later_dispatch() {
+        assert_pin_finding_after_failed_render(
+            "{{ dispatch('completed') }}{{ dispatch('unknown-later') }}",
+            "completed",
+            "unknown role \"unknown-later\"",
+        );
+    }
+
+    #[test]
+    fn pin_findings_survive_reached_body_failure() {
+        assert_pin_finding_after_failed_render(
+            "{{ dispatch('broken') }}",
+            "broken",
+            "missing-role-fragment.j2",
+        );
+    }
+
+    fn assert_pin_finding_after_failed_render(calls: &str, role: &str, reason: &str) {
+        let fixture = CollectionFixture::new();
+        fixture.file("plugins/alpha/plugin.yaml", "dependencies: [beta]\n");
+        fixture.role(
+            "beta",
+            "completed",
+            "targets: {codex: {model: ' rejected-model '}}\n",
+            "Renderable prompt.\n",
+        );
+        fixture.role(
+            "beta",
+            "broken",
+            "targets: {codex: {model: ' rejected-model '}}\n",
+            "{% include 'missing-role-fragment.j2' %}\n",
+        );
+        fixture.skill(calls);
+        let project = fixture.load();
+        let unit = alpha(&project);
+        let host = package_codex();
+        let params = defaults(&project);
+        let lookup = RoleLookup::new(unit, &host, &params, &[]);
+        let ctx = RenderCtx::for_unit(unit, &host, &params);
+        assert!(lookup.findings().is_empty());
+        for _ in 0..2 {
+            let error = compile::render_scoped(entry(unit), &ctx, &lookup).unwrap_err();
+            let error = describe_dispatch_error(&error);
+            assert!(error.contains(reason), "{error}");
+            assert!(
+                lookup.reached().is_empty(),
+                "failed render must withhold role copies"
+            );
+            let findings = lookup.findings();
+            let [finding] = findings.as_slice() else {
+                panic!("expected one evaluated pin finding for {role}, got {findings:?}");
+            };
+            assert_eq!(finding.beneficiary, Some("alpha"));
+            let finding = &finding.diagnostic;
+            assert_eq!(finding.rule(), &WLC017);
+            assert_eq!(finding.plugin.as_deref(), Some("beta"));
+            assert_eq!(finding.host.as_deref(), Some("codex"));
+            assert_eq!(finding.artifact.as_ref().unwrap().name, role);
+            let source = finding.location.as_ref().unwrap().replace('\\', "/");
+            assert_eq!(source, format!("plugins/beta/agents/{role}.md"));
+            assert!(finding.message.contains("targets.codex.model"));
+            assert!(finding.message.contains(" rejected-model "));
+        }
+    }
+
     #[test]
     fn package_dispatch_propagates_independent_effective_pins_with_authored_paths() {
         let fixture = independent_pins_fixture();
@@ -1012,71 +1213,43 @@ mod dispatch_contract {
         let host = package_codex();
         let params = defaults(&project);
         let ctx = RenderCtx::for_unit(unit, &host, &params);
-        let lookup = RoleLookup::new(unit, &host, &params);
+        let lookup = RoleLookup::new(unit, &host, &params, &[]);
         let rendered = compile::render_scoped(entry(unit), &ctx, &lookup).unwrap();
         let reached = lookup.reached();
-        let [model_only, effort_only, both_pins] = reached.as_slice() else {
-            panic!("expected the model-only, effort-only and co-pinned roles")
-        };
-        let model = model_only.pins.model.as_ref().expect("direct model pin");
-        assert_eq!(model.value, "gpt-6.2-sol");
-        assert_eq!(model.authored.path, "targets.codex.model");
-        assert_eq!(model.authored.value.as_str(), Some("gpt-6.2-sol"));
-        assert!(model_only.pins.effort.is_none());
-        let effort = effort_only
-            .pins
-            .effort
-            .as_ref()
-            .expect("conditional effort pin");
-        assert_eq!(effort.value, "xhigh");
-        assert_eq!(
-            effort.authored.path,
-            "targets.codex.when.deep.model_reasoning_effort"
-        );
-        assert_eq!(effort.authored.value.as_str(), Some("xhigh"));
-        assert!(effort_only.pins.model.is_none());
-        assert_eq!(both_pins.identity.name, "both-pins");
-        for role in [model_only, effort_only, both_pins] {
-            assert_eq!(role.identity.owner, Some("beta"));
-        }
-        for (role, source) in [
-            (model_only, "plugins/beta/agents/model-only.md"),
-            (effort_only, "plugins/beta/agents/effort-only.md"),
-            (both_pins, "plugins/beta/agents/both-pins.md"),
-        ] {
-            assert_eq!(role.identity.source_path, fixture.0.path().join(source));
-        }
-        let model = both_pins.pins.model.as_ref().expect("co-pinned model");
-        assert_eq!(model.value, "fixture-review-model");
-        assert_eq!(model.authored.path, "targets.codex.model");
-        assert_eq!(model.authored.value.as_str(), Some("fixture-review-model"));
-        let effort = both_pins.pins.effort.as_ref().expect("co-pinned effort");
-        assert_eq!(effort.value, "medium");
-        assert_eq!(
-            effort.authored.path,
-            "targets.codex.when.deep.model_reasoning_effort"
-        );
-        assert_eq!(effort.authored.value.as_str(), Some("medium"));
-
-        assert_independent_pin_launches(&rendered);
-    }
-
-    fn assert_independent_pin_launches(rendered: &str) {
         let launches: Vec<_> = rendered.split("Split here.").collect();
-        let [model_instructions, effort_instructions, both_instructions] = launches.as_slice()
-        else {
-            panic!("expected three separate dispatch instructions: {rendered}");
-        };
-        for (instructions, role, model, effort) in [
-            (model_instructions, "model-only", Some("gpt-6.2-sol"), None),
-            (effort_instructions, "effort-only", None, Some("xhigh")),
-            (
-                both_instructions,
-                "both-pins",
-                Some("fixture-review-model"),
-                Some("medium"),
-            ),
-        ] {
+        let expected = [
+            ("model-only", Some("gpt-6.2-sol"), None),
+            ("effort-only", None, Some("xhigh")),
+            ("both-pins", Some("fixture-review-model"), Some("medium")),
+        ];
+        assert_eq!(reached.len(), expected.len());
+        assert_eq!(launches.len(), expected.len(), "{rendered}");
+        for ((copy, instructions), (role, model, effort)) in
+            reached.iter().zip(launches).zip(expected)
+        {
+            assert_eq!(copy.identity.name, role);
+            assert_eq!(copy.identity.owner, Some("beta"));
+            assert_eq!(
+                copy.identity.source_path,
+                fixture
+                    .0
+                    .path()
+                    .join(format!("plugins/beta/agents/{role}.md"))
+            );
+            for (pin, expected, path) in [
+                (&copy.pins.model, model, "targets.codex.model"),
+                (
+                    &copy.pins.effort,
+                    effort,
+                    "targets.codex.when.deep.model_reasoning_effort",
+                ),
+            ] {
+                assert_eq!(pin.as_ref().map(|pin| pin.value.as_str()), expected);
+                if let Some(pin) = pin {
+                    assert_eq!(pin.authored.path, path);
+                    assert_eq!(pin.authored.value.as_str(), expected);
+                }
+            }
             assert_codex_dispatch(
                 instructions,
                 LaunchRoute::ContainingSkill(role),
@@ -1104,7 +1277,7 @@ mod dispatch_contract {
         let host = package_codex();
         let params = defaults(&project);
         let ctx = RenderCtx::for_unit(unit, &host, &params);
-        let lookup = RoleLookup::new(unit, &host, &params);
+        let lookup = RoleLookup::new(unit, &host, &params, &[]);
 
         let rendered = compile::render_scoped(entry(unit), &ctx, &lookup).unwrap();
         let (first, second) = rendered.split_once("Second dispatch.").unwrap();
@@ -1130,6 +1303,8 @@ mod dispatch_contract {
         let [finding] = findings.as_slice() else {
             panic!("expected one rejection even after repeat dispatch, got {findings:?}");
         };
+        assert_eq!(finding.beneficiary, Some("alpha"));
+        let finding = &finding.diagnostic;
         assert_eq!(finding.rule(), &WLC017);
         assert_eq!(finding.host.as_deref(), Some("codex"));
         assert_eq!(finding.plugin.as_deref(), Some("beta"));
@@ -1183,7 +1358,7 @@ mod dispatch_contract {
                 .and_then(|(_, file)| file)
                 .unwrap()
         };
-        let plugin_lookup = RoleLookup::new(unit, &host, &params);
+        let plugin_lookup = RoleLookup::new(unit, &host, &params, &[]);
         let rendered = markdown(
             compile::render_plugin_markdown_scoped(
                 get_plugin_markdown("shared/procedure.md"),
@@ -1217,7 +1392,7 @@ mod dispatch_contract {
 
     fn assert_scoped_companion_dispatch(unit: Unit<'_>, ctx: &RenderCtx<'_>) {
         let owner = entry(unit);
-        let companion_lookup = RoleLookup::new(unit, ctx.host, ctx.params);
+        let companion_lookup = RoleLookup::new(unit, ctx.host, ctx.params, &[]);
 
         let discovery = companions::discover(owner, unit).unwrap();
         let (_, companion) = discovery
@@ -1243,15 +1418,13 @@ mod dispatch_contract {
 
     #[test]
     fn native_dispatch_keeps_host_tools_and_unsupported_dispatch_keeps_drop_diagnostic() {
-        let (scratch, _) = newline_fixture("{{ dispatch('reviewer') }}\n", &[]);
-        let file = scratch.path().join("agents/reviewer.md");
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(
-            file,
-            "---\nname: reviewer\ndescription: Test role.\n---\nReview prompt.\n",
-        )
-        .unwrap();
-        let project = parse::load_project(scratch.path()).unwrap();
+        let (_scratch, project) = newline_fixture(
+            "{{ dispatch('reviewer') }}\n",
+            &[(
+                "agents/reviewer.md",
+                "---\nname: reviewer\ndescription: Test role.\n---\nReview prompt.\n",
+            )],
+        );
         let unit = project.units()[0];
         let params = defaults(&project);
         let skill = find_artifact(&project, ArtifactKind::Skill, "newlines");
@@ -1267,13 +1440,13 @@ mod dispatch_contract {
             ),
         ] {
             let ctx = RenderCtx::for_unit(unit, host, &params);
-            let lookup = RoleLookup::new(unit, host, &params);
+            let lookup = RoleLookup::new(unit, host, &params, &[]);
             let rendered = compile::render_scoped(skill, &ctx, &lookup).unwrap();
             assert_eq!(rendered.trim_end_matches('\n'), expected);
         }
 
         let ctx = RenderCtx::for_unit(unit, &AGENTS_MD, &params);
-        let lookup = RoleLookup::new(unit, &AGENTS_MD, &params);
+        let lookup = RoleLookup::new(unit, &AGENTS_MD, &params, &[]);
         let rendered = compile::render_scoped(skill, &ctx, &lookup).unwrap();
         assert!(
             rendered.to_lowercase().contains("unavailable"),
@@ -1289,58 +1462,6 @@ mod dispatch_contract {
                         .as_ref()
                         .is_some_and(|artifact| artifact.name == "reviewer"))
         );
-    }
-
-    #[test]
-    fn reference_role_emits_package_markdown_and_keeps_project_toml() {
-        let project = project();
-        let agent = find_artifact(&project, ArtifactKind::Subagent, "code-reviewer");
-        let host = package_codex();
-        let target = target_by_id(CODEX.id).unwrap();
-        let params = defaults(&project);
-        let view = select(agent, host.id, &project.info.parameters, &params).unwrap();
-        let role_body = "A rendered role prompt.\n";
-        let emit = |host, scope| {
-            let resolved = resolve(agent, host, scope);
-            let mapped = map_fields(&resolved, agent, &view, target.field_transforms());
-            let framed = target.frame_artifact(&resolved, mapped, role_body);
-            (
-                resolved.placement,
-                target.emit_artifact(&resolved, "code-reviewer", framed),
-            )
-        };
-        let packaged = Scope::Package {
-            plugin: Some("alpha"),
-        };
-        let resolved = resolve(agent, &host, packaged);
-        assert_eq!(resolved.layout.path_template, "roles/{name}.md");
-        let (placement, file) = emit(&host, packaged);
-        assert_eq!(placement, Placement::Package);
-        assert_eq!(file.plugin.as_deref(), Some("alpha"));
-        assert_eq!(
-            file.relative_path,
-            Path::new("plugins/alpha/roles/code-reviewer.md")
-        );
-        assert!(!file.concatenate);
-        assert_eq!(file.contents, role_body.as_bytes());
-
-        for (host, scope) in [
-            (&host, Scope::Project),
-            (&host, Scope::Package { plugin: None }),
-            (&CODEX, packaged),
-        ] {
-            let (placement, file) = emit(host, scope);
-            assert_eq!(placement, Placement::Project);
-            assert_eq!(
-                file.relative_path,
-                Path::new(".codex/agents/code-reviewer.toml")
-            );
-            let toml = String::from_utf8(file.contents).unwrap();
-            assert_eq!(
-                parse_role_toml(&toml)["developer_instructions"].as_str(),
-                Some(role_body)
-            );
-        }
     }
 
     #[test]
@@ -1369,37 +1490,4 @@ mod dispatch_contract {
             "{legend}"
         );
     }
-
-    fn parse_role_toml(role: &str) -> serde_json::Value {
-        // Cargo metadata parses arbitrary TOML package metadata without a new test dependency.
-        let scratch = tempfile::tempdir().unwrap();
-        let manifest = "[package]\nname = \"role-fixture\"\nversion = \"0.0.0\"\n\
-                        [lib]\npath = \"lib.rs\"\n[workspace]\n[package.metadata.role]\n";
-        fs::write(
-            scratch.path().join("Cargo.toml"),
-            format!("{manifest}{role}"),
-        )
-        .unwrap();
-        fs::write(scratch.path().join("lib.rs"), "").unwrap();
-        let output = std::process::Command::new(env!("CARGO"))
-            .current_dir(scratch.path())
-            .args([
-                "metadata",
-                "--offline",
-                "--locked",
-                "--no-deps",
-                "--format-version",
-                "1",
-            ])
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "role TOML did not parse: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let metadata: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        metadata["packages"][0]["metadata"]["role"].clone()
-    }
 }
-// END D13 DISPATCH CONTRACT TESTS

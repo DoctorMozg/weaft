@@ -68,7 +68,7 @@ fn check_unit(
     let scope = Scope::for_unit(unit);
     let lookups: Vec<_> = hosts
         .iter()
-        .map(|&host| (host, RoleLookup::new(unit, host, &resolved)))
+        .map(|&host| (host, RoleLookup::new(unit, host, &resolved, &[])))
         .collect();
     for artifact in unit.artifacts() {
         for (host, lookup) in &lookups {
@@ -233,7 +233,6 @@ mod soft_token_tests {
             .collect()
     }
 
-    // BEGIN D13 DISPATCH BUDGET TEST
     #[test]
     fn codex_soft_budget_counts_rendered_dispatch_text() {
         use crate::compile::{self, RenderCtx};
@@ -261,7 +260,7 @@ mod soft_token_tests {
         let unit = project.units()[0];
         let params = crate::params::resolve(&unit.info().parameters, &[]).unwrap();
         let ctx = RenderCtx::for_unit(unit, &CODEX, &params);
-        let lookup = RoleLookup::new(unit, &CODEX, &params);
+        let lookup = RoleLookup::new(unit, &CODEX, &params, &[]);
         let artifact = &unit.artifacts()[0];
         let rendered = compile::render_scoped(artifact, &ctx, &lookup).unwrap();
         let count = tokens::count(&rendered, CODEX.tokenizer);
@@ -293,7 +292,6 @@ mod soft_token_tests {
             );
         }
     }
-    // END D13 DISPATCH BUDGET TEST
 
     #[test]
     fn soft_token_overflow_warns_without_strict() {

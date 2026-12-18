@@ -493,6 +493,67 @@ mod new_backend_tests {
     }
 
     #[test]
+    fn reference_role_emits_package_markdown_and_keeps_project_toml() {
+        use weaft_core::pipeline::resolve::Placement;
+        use weaft_hosts::capability::{CODEX, PluginCell};
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/quickstart");
+        let project = weaft_core::parse::load_project(&root).unwrap();
+        let agent = project
+            .artifacts
+            .iter()
+            .find(|a| a.kind == ArtifactKind::Subagent && a.frontmatter.name == "code-reviewer")
+            .unwrap();
+        let mut host = CODEX;
+        host.kinds.0[ArtifactKind::Subagent.index()].plugin =
+            PluginCell::reference_file("roles/{name}.md");
+        let target = target_by_id(CODEX.id).unwrap();
+        let declared = &project.info.parameters;
+        let params = weaft_core::params::resolve(declared, &[]).unwrap();
+        let view = weaft_core::overrides::select(agent, host.id, declared, &params).unwrap();
+        let role_body = "A rendered role prompt.\n";
+        let emit = |host, scope| {
+            let resolved = resolve(agent, host, scope);
+            let mapped = map_fields(&resolved, agent, &view, target.field_transforms());
+            let framed = target.frame_artifact(&resolved, mapped, role_body);
+            (
+                resolved.placement,
+                target.emit_artifact(&resolved, "code-reviewer", framed),
+            )
+        };
+        let packaged = Scope::Package {
+            plugin: Some("alpha"),
+        };
+        let resolved = resolve(agent, &host, packaged);
+        assert_eq!(resolved.layout.path_template, "roles/{name}.md");
+        let (placement, file) = emit(&host, packaged);
+        assert_eq!(placement, Placement::Package);
+        assert_eq!(file.plugin.as_deref(), Some("alpha"));
+        assert_eq!(
+            file.relative_path,
+            Path::new("plugins/alpha/roles/code-reviewer.md")
+        );
+        assert!(!file.concatenate);
+        assert_eq!(file.contents, role_body.as_bytes());
+
+        for (host, scope) in [
+            (&host, Scope::Project),
+            (&host, Scope::Package { plugin: None }),
+            (&CODEX, packaged),
+        ] {
+            let (placement, file) = emit(host, scope);
+            assert_eq!(placement, Placement::Project);
+            assert_eq!(
+                file.relative_path,
+                Path::new(".codex/agents/code-reviewer.toml")
+            );
+            let text = String::from_utf8(file.contents).unwrap();
+            let parsed: toml::Table = toml::from_str(&text).unwrap();
+            assert_eq!(parsed["developer_instructions"].as_str(), Some(role_body));
+        }
+    }
+
+    #[test]
     fn opencode_agent_emits_to_opencode_agent_path() {
         // opencode's Subagent cell layout is `.opencode/agent/<name>.md` (note the singular
         // `agent/` segment — distinct from the `agents/` used by claude/cursor). Drive a Subagent

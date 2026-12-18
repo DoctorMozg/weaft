@@ -13,18 +13,19 @@ Use the verified installed package root supplied as an explicit allowed input.
 {%- endif %} Read the complete role prompt from `{{ launch.reference }}` under that root. Include the complete installed role prompt in `message` and pass the verified installed package root as an explicit allowed input in the same message.
 {%- endif %}
 
-Before launching:
-- If the exposed schema cannot start with fresh history, stop and report `isolation: unavailable`.
-- If `message` is unavailable, stop and report the missing control.
-- If using v2 and `task_name` is unavailable, stop and report the missing control.
+Before launching, stop if any of the following applies and report the specific reason. For mandatory isolation, also report `isolation: unavailable` and keep the review gate pending.
+
+- The exposed schema cannot start with fresh history.
+- `message` is unavailable.
+- The v2 schema lacks `task_name`.
 {% if launch.reference is none -%}
-- If `agent_type` is unavailable, stop and report the missing native role selection.
+- `agent_type` is unavailable or cannot select the named native role.
 {% endif -%}
 {% if launch.model -%}
-- If `model` is unavailable or the provider rejects the requested `model`, stop and report the pin failure.
+- The requested `model` cannot be supplied or the provider rejects it.
 {% endif -%}
 {% if launch.effort -%}
-- If `reasoning_effort` is unavailable or the provider rejects the requested `reasoning_effort`, stop and report the pin failure.
+- The requested `reasoning_effort` cannot be supplied or the provider rejects it.
 {% endif %}
 Use the launch that matches the exposed `spawn_agent` schema. Replace `<message>` with the task message and `<task-name>` with a unique task name.
 

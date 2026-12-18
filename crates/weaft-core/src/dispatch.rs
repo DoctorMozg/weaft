@@ -43,24 +43,40 @@ pub struct ReachedRole<'a> {
     pub pins: RolePins,
 }
 
+/// A mapped-value finding with the beneficiary kept separate from the diagnostic's source.
+#[derive(Debug)]
+pub struct RoleFinding<'a> {
+    pub diagnostic: Diagnostic,
+    pub beneficiary: Option<&'a str>,
+}
+
 /// A host and beneficiary's lookup, reused across their rendered entry points.
 pub struct RoleLookup<'a> {
     unit: Unit<'a>,
     host: &'a HostCapabilities,
     params: &'a ParamValues,
+    invocation_overrides: &'a [(String, String)],
     catalog: OnceLock<Arc<Catalog>>,
-    reached: Arc<Mutex<Reached>>,
+    results: Arc<Mutex<DispatchResults>>,
 }
 
 impl<'a> RoleLookup<'a> {
+    /// Pass the beneficiary's resolved parameters and the invocation's original key/value pairs.
+    /// Dependencies resolve those pairs against their own declarations only when dispatched.
     #[must_use]
-    pub fn new(unit: Unit<'a>, host: &'a HostCapabilities, params: &'a ParamValues) -> Self {
+    pub fn new(
+        unit: Unit<'a>,
+        host: &'a HostCapabilities,
+        params: &'a ParamValues,
+        invocation_overrides: &'a [(String, String)],
+    ) -> Self {
         Self {
             unit,
             host,
             params,
+            invocation_overrides,
             catalog: OnceLock::new(),
-            reached: Arc::default(),
+            results: Arc::default(),
         }
     }
 
@@ -98,8 +114,9 @@ impl<'a> RoleLookup<'a> {
     #[must_use]
     pub fn reached(&self) -> Vec<ReachedRole<'_>> {
         let catalog = self.catalog();
-        let reached = self.reached.lock().expect("role lookup poisoned");
-        reached
+        let results = self.results.lock().expect("role lookup poisoned");
+        results
+            .reached
             .iter()
             .map(|(id, output)| ReachedRole {
                 identity: catalog.identity(*id),
@@ -110,20 +127,31 @@ impl<'a> RoleLookup<'a> {
             .collect()
     }
 
-    /// Mapped-value findings for reached roles, attributed to their source.
+    /// Findings retained at pin evaluation, including from renders that fail afterward.
     #[must_use]
-    pub fn findings(&self) -> Vec<Diagnostic> {
-        self.reached
+    pub fn findings(&self) -> Vec<RoleFinding<'_>> {
+        self.results
             .lock()
             .expect("role lookup poisoned")
+            .findings
             .iter()
-            .flat_map(|(_, output)| output.findings.iter().cloned())
+            .flat_map(|(_, findings)| findings.iter().cloned())
+            .map(|diagnostic| RoleFinding {
+                diagnostic,
+                beneficiary: self.unit.plugin_name(),
+            })
             .collect()
     }
 
     fn catalog(&self) -> &Arc<Catalog> {
-        self.catalog
-            .get_or_init(|| Arc::new(Catalog::new(self.unit, self.host, self.params)))
+        self.catalog.get_or_init(|| {
+            Arc::new(Catalog::new(
+                self.unit,
+                self.host,
+                self.params,
+                self.invocation_overrides,
+            ))
+        })
     }
 
     pub(crate) fn render<T>(
@@ -148,14 +176,16 @@ impl<'a> RoleLookup<'a> {
             sources: ctx.sources().clone(),
             stack: Vec::new(),
             pending: Arc::default(),
-            reached: Arc::clone(&self.reached),
+            results: Arc::clone(&self.results),
         };
         let output = render(Some(&run))?;
         let mut pending = run.pending.lock().expect("dispatch graph poisoned");
-        let mut reached = self.reached.lock().expect("role lookup poisoned");
+        let mut results = self.results.lock().expect("role lookup poisoned");
         for (id, output) in pending.drain(..) {
-            if !reached.iter().any(|(known, _)| *known == id) {
-                reached.push((id, output.expect("completed dispatch role")));
+            if !results.reached.iter().any(|(known, _)| *known == id) {
+                results
+                    .reached
+                    .push((id, output.expect("completed dispatch role")));
             }
         }
         Ok(output)
@@ -173,11 +203,17 @@ struct Catalog {
     host: HostCapabilities,
     beneficiary: usize,
     params: ParamValues,
+    invocation_overrides: Vec<(String, String)>,
     dependencies: Vec<Vec<usize>>,
 }
 
 impl Catalog {
-    fn new(unit: Unit<'_>, host: &HostCapabilities, params: &ParamValues) -> Self {
+    fn new(
+        unit: Unit<'_>,
+        host: &HostCapabilities,
+        params: &ParamValues,
+        invocation_overrides: &[(String, String)],
+    ) -> Self {
         let project = role_project(unit.project);
         let units = project.units();
         let beneficiary = units
@@ -211,6 +247,7 @@ impl Catalog {
             host: host.clone(),
             beneficiary,
             params: params.clone(),
+            invocation_overrides: invocation_overrides.to_vec(),
             dependencies,
         }
     }
@@ -366,11 +403,15 @@ fn local_name<'a>(declared: &'a str, market: Option<&str>) -> Option<&'a str> {
 struct RoleOutput {
     body: String,
     pins: RolePins,
-    findings: Vec<Diagnostic>,
 }
 
-type Reached = Vec<(RoleId, Arc<RoleOutput>)>;
-type Pending = Vec<(RoleId, Option<Arc<RoleOutput>>)>;
+#[derive(Default)]
+struct DispatchResults {
+    reached: Vec<(RoleId, RoleOutput)>,
+    findings: Vec<(RoleId, Vec<Diagnostic>)>,
+}
+
+type Pending = Vec<(RoleId, Option<RoleOutput>)>;
 
 #[derive(Clone)]
 pub(crate) struct DispatchRun {
@@ -379,7 +420,7 @@ pub(crate) struct DispatchRun {
     owner: usize,
     stack: Vec<RoleId>,
     pending: Arc<Mutex<Pending>>,
-    reached: Arc<Mutex<Reached>>,
+    results: Arc<Mutex<DispatchResults>>,
 }
 
 impl DispatchRun {
@@ -403,9 +444,9 @@ impl DispatchRun {
             append_json_field(&mut fields, "agent_type", name);
         }
         let pins = if reference.is_some() {
-            self.reach(id, site)?.pins.clone()
+            self.reach(id, site)?
         } else {
-            self.pins(id, &self.params(id, site)?, site)?.0
+            self.pins(id, &self.params(id, site)?, site)?
         };
         if let Some(model) = &pins.model {
             append_json_field(&mut fields, "model", &model.value);
@@ -422,7 +463,11 @@ impl DispatchRun {
         if id.owner == self.catalog.beneficiary {
             return Ok(self.catalog.params.clone());
         }
-        params::resolve(&self.catalog.unit(id.owner).info().parameters, &[]).map_err(|error| {
+        params::resolve(
+            &self.catalog.unit(id.owner).info().parameters,
+            &self.catalog.invocation_overrides,
+        )
+        .map_err(|error| {
             site.error(format!(
                 "parameters for {}: {error}",
                 self.catalog.qualified(id)
@@ -435,7 +480,7 @@ impl DispatchRun {
         id: RoleId,
         params: &ParamValues,
         site: &DispatchSite,
-    ) -> Result<(RolePins, Vec<Diagnostic>), Error> {
+    ) -> Result<RolePins, Error> {
         let catalog = &self.catalog;
         let unit = catalog.unit(id.owner);
         let artifact = catalog.artifact(id);
@@ -465,10 +510,17 @@ impl DispatchRun {
             effort: pin("model_reasoning_effort"),
         };
         let findings = mapped_value_findings(&resolved, artifact, &view, &catalog.project.root);
-        Ok((pins, findings))
+        if !findings.is_empty() {
+            let mut results = self.results.lock().expect("role lookup poisoned");
+            // The host, beneficiary and invocation are fixed, so a role's findings repeat.
+            if !results.findings.iter().any(|(known, _)| *known == id) {
+                results.findings.push((id, findings));
+            }
+        }
+        Ok(pins)
     }
 
-    fn reach(&self, id: RoleId, site: &DispatchSite) -> Result<Arc<RoleOutput>, Error> {
+    fn reach(&self, id: RoleId, site: &DispatchSite) -> Result<RolePins, Error> {
         let catalog = &self.catalog;
         if let Some(start) = self.stack.iter().position(|ancestor| *ancestor == id) {
             let cycle = self.stack[start..]
@@ -481,18 +533,19 @@ impl DispatchRun {
             return Err(site.error(format!("role dispatch cycle: {cycle}")));
         }
         if let Some((_, output)) = self
-            .reached
+            .results
             .lock()
             .expect("role lookup poisoned")
+            .reached
             .iter()
             .find(|(known, _)| *known == id)
         {
-            return Ok(Arc::clone(output));
+            return Ok(output.pins.clone());
         }
         let position = {
             let mut pending = self.pending.lock().expect("dispatch graph poisoned");
             if let Some((_, Some(output))) = pending.iter().find(|(known, _)| *known == id) {
-                return Ok(Arc::clone(output));
+                return Ok(output.pins.clone());
             }
             let position = pending.len();
             pending.push((id, None));
@@ -500,7 +553,7 @@ impl DispatchRun {
         };
 
         let params = self.params(id, site)?;
-        let (pins, findings) = self.pins(id, &params, site)?;
+        let pins = self.pins(id, &params, site)?;
         let ctx = RenderCtx::with_sources(
             catalog.unit(id.owner),
             &catalog.host,
@@ -515,14 +568,11 @@ impl DispatchRun {
                 site.error(format!("cannot render role {}", catalog.qualified(id)))
                     .with_source(error)
             })?;
-        let output = Arc::new(RoleOutput {
+        self.pending.lock().expect("dispatch graph poisoned")[position].1 = Some(RoleOutput {
             body,
-            pins,
-            findings,
+            pins: pins.clone(),
         });
-        self.pending.lock().expect("dispatch graph poisoned")[position].1 =
-            Some(Arc::clone(&output));
-        Ok(output)
+        Ok(pins)
     }
 }
 
@@ -552,7 +602,7 @@ fn append_json_field(output: &mut String, key: &str, value: &str) {
         match ch {
             '"' => output.push_str("\\\""),
             '\\' => output.push_str("\\\\"),
-            '\0'..='\u{1f}' => {
+            '\0'..='\u{1f}' | '`' => {
                 write!(output, "\\u{:04x}", u32::from(ch)).expect("writing to a string");
             },
             _ => output.push(ch),

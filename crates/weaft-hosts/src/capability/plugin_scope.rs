@@ -285,7 +285,6 @@ mod tests {
         )
     }
 
-    // BEGIN D13 REFERENCE-FILE PACKAGE LAYOUT TEST
     #[test]
     fn reference_file_has_relative_non_merging_package_layout() {
         let plugin = PluginCell::reference_file("roles/{name}.md");
@@ -320,8 +319,6 @@ mod tests {
             assert!(message.contains(expected), "{message}");
         }
     }
-
-    // END D13 REFERENCE-FILE PACKAGE LAYOUT TEST
 
     #[test]
     fn plugin_scope_invariants() {

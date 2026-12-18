@@ -5,7 +5,7 @@ mod common;
 
 use common::Tree;
 use serde_json::{Value, json};
-use weaft_hosts::rules::{WLH002, WLH003};
+use weaft_hosts::rules::{WLH002, WLH003, WLS011};
 use weaft_lint::{AssetEvidence, CompiledFile, CompilerInput, Finding, lint_compiled};
 
 const SCHEMA_MANIFEST: &str = include_str!("fixtures/antigravity_packages/manifest.json");
@@ -18,6 +18,7 @@ const VENDOR: &str = ".antigravity-plugin/plugin.json";
 const BARE: &str = "plugin.json";
 const ROOT_HOOK: &str = "plugins/review/hooks.json";
 const HOOKS: &str = include_str!("fixtures/antigravity_packages/hooks.json");
+const EMBEDDED_SKILL: &str = "plugins/review/skills/example/SKILL.md";
 const NONEXEC: &str = "plugins/review/scripts/nonexec.sh";
 const MISSING: &str = "plugins/review/scripts/missing.sh";
 const HOOK_SCRIPTS: [(&str, bool); 3] = [
@@ -53,6 +54,7 @@ fn native_antigravity_manifests_discover_package_components() {
         tree.file("hooks.json", "{}");
         tree.file("hooks/hooks.json", "{}");
         tree.file("agents/review/details.md", PROMPT);
+        tree.file("skills/review/plugin.json", SCHEMA_MANIFEST);
 
         let report = scan(&tree, &[]);
         let mut expected = [
@@ -73,6 +75,63 @@ fn native_antigravity_manifests_discover_package_components() {
             "{manifest}: {report}"
         );
     }
+}
+
+#[test]
+fn native_antigravity_agents_keep_their_overlapping_inventory_kinds() {
+    let tree = repo();
+    tree.file(VENDOR, PATH_MANIFEST);
+    tree.file(&format!(".pi/{VENDOR}"), PATH_MANIFEST);
+    let shared = ".pi/agents/AGENTS.override.md";
+    let paths = [
+        ("agents/AGENTS.md", "agents-md", "agents-md"),
+        (
+            "agents/AGENTS.override.md",
+            "agents-override",
+            "agents-override",
+        ),
+        ("agents/CLAUDE.md", "claude-memory", "claude-memory"),
+        ("agents/GEMINI.md", "antigravity-memory", "prompt"),
+        (FLAT_AGENT, "antigravity-agent", "prompt"),
+        (shared, "agents-override", "agents-override"),
+    ];
+    let invalid = "---\nname: review\nmodel: false\n---\nReview the files.\n";
+    for (path, _, _) in paths {
+        tree.file(path, invalid);
+    }
+    tree.file("GEMINI.md", invalid);
+
+    let report = scan(&tree, &[]);
+    let files = report["files_checked"].as_array().unwrap();
+    let check = |report: &Value, path, host, expected_fields: &[&str]| {
+        let fields: Vec<_> = report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["path"] == path && item["host"] == host && item["rule"] == "WLS011")
+            .map(|item| item["message"].as_str().unwrap().split('`').nth(1).unwrap())
+            .collect();
+        assert_eq!(fields, expected_fields, "{path}: {report}");
+    };
+    for (path, native_kind, direct_kind) in paths {
+        assert!(
+            files.contains(&json!({"path": path, "kind": native_kind})),
+            "{report}"
+        );
+        check(&report, path, "antigravity", &["description", "model"]);
+        let direct = scan(&tree, &[path]);
+        assert_eq!(
+            direct["files_checked"],
+            json!([{"path": path, "kind": direct_kind}]),
+            "{direct}"
+        );
+        check(&direct, path, "antigravity", &["description", "model"]);
+        if path == shared {
+            check(&report, path, "pi", &["description", "model"]);
+            check(&direct, path, "pi", &["description", "model"]);
+        }
+    }
+    check(&report, "GEMINI.md", "antigravity", &[]);
 }
 
 #[test]
@@ -197,6 +256,13 @@ fn embedded_hook_findings(manifest: (&str, &str), profiles: &[&'static str]) -> 
         (ROOT_HOOK, HOOKS),
         ("plugins/review/hooks/hooks.json", HOOKS),
         ("plugins/unrelated/hooks.json", HOOKS),
+        ("plugins/review/skills/example/plugin.json", PATH_MANIFEST),
+        (
+            EMBEDDED_SKILL,
+            "---\nname: example\n---\nReview the files.\n",
+        ),
+        ("plugins/unrelated/example/plugin.json", PATH_MANIFEST),
+        ("plugins/unrelated/example/hooks.json", HOOKS),
     ]
     .into_iter()
     .map(|(path, contents)| CompiledFile {
@@ -253,6 +319,7 @@ fn embedded_antigravity_package_hooks_use_planned_script_modes() {
                 .iter()
                 .filter(|item| item.rule() == &WLH003)
                 .collect();
+            assert_embedded_skill_checked(&findings);
 
             assert_eq!(scripts.len(), 2, "{manifest:?}, {profiles:?}: {details:?}");
             assert_eq!(
@@ -285,4 +352,13 @@ fn embedded_antigravity_package_hooks_use_planned_script_modes() {
             );
         }
     }
+}
+
+fn assert_embedded_skill_checked(findings: &[Finding]) {
+    let skill_checks: Vec<_> = findings
+        .iter()
+        .filter(|item| item.rule() == &WLS011 && item.message.contains("`description`"))
+        .map(|item| (item.path.as_str(), item.host))
+        .collect();
+    assert_eq!(skill_checks, [(EMBEDDED_SKILL, Some("antigravity"))]);
 }

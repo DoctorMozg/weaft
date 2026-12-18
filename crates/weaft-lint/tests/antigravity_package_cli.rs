@@ -79,15 +79,21 @@ fn native_antigravity_manifests_discover_package_components() {
 
 #[test]
 fn native_bare_child_package_survives_an_outer_package() {
+    for root in ["plugins/child", "skills/child"] {
+        assert_independent_child_package(root);
+    }
+}
+
+fn assert_independent_child_package(root: &str) {
     let tree = repo();
-    let manifest = "plugins/child/plugin.json";
-    let agent = "plugins/child/agents/review.md";
-    let hook = "plugins/child/hooks.json";
+    let manifest = format!("{root}/{BARE}");
+    let agent = format!("{root}/{FLAT_AGENT}");
+    let hook = format!("{root}/hooks.json");
     tree.file(VENDOR, PATH_MANIFEST);
-    tree.file(manifest, SCHEMA_MANIFEST);
-    tree.file(agent, "---\nname: review\n---\nReview the files.\n");
+    tree.file(&manifest, SCHEMA_MANIFEST);
+    tree.file(&agent, "---\nname: review\n---\nReview the files.\n");
     tree.file(
-        hook,
+        &hook,
         r#"{"review":{"SessionStart":[{"type":"command","command":"./scripts/missing.sh"}]}}"#,
     );
 
@@ -102,7 +108,7 @@ fn native_bare_child_package_survives_an_outer_package() {
         ]),
         "{report}"
     );
-    for (path, rule) in [(agent, "WLS011"), (hook, "WLH002")] {
+    for (path, rule) in [(agent.as_str(), "WLS011"), (hook.as_str(), "WLH002")] {
         for report in [&report, &scan(&tree, &[VENDOR, path])] {
             let matching = report["findings"]
                 .as_array()
@@ -114,6 +120,173 @@ fn native_bare_child_package_survives_an_outer_package() {
                 .count();
             assert_eq!(matching, 1, "{path}: {report}");
         }
+    }
+}
+
+#[test]
+fn nested_bare_package_uses_its_own_checkout_evidence() {
+    let tree = repo();
+    let checkout = "skills/review/checkout";
+    let manifest = "skills/review/checkout/plugin.json";
+    tree.file(VENDOR, PATH_MANIFEST);
+    tree.file(SKILL, PROMPT);
+    tree.git_file(checkout);
+    tree.file(manifest, SCHEMA_MANIFEST);
+
+    let selected = scan(&tree, &[VENDOR, checkout]);
+    assert_eq!(
+        selected["files_checked"],
+        json!([
+            {"path": VENDOR, "kind": "prompt"},
+            {"path": manifest, "kind": "plugin-manifest"}
+        ]),
+        "{selected}"
+    );
+    let outer = scan(&tree, &[]);
+    assert_eq!(
+        outer["files_checked"],
+        json!([
+            {"path": VENDOR, "kind": "plugin-manifest"},
+            {"path": SKILL, "kind": "agent-skill"}
+        ]),
+        "{outer}"
+    );
+}
+
+#[test]
+fn selected_nested_hook_uses_its_own_package() {
+    let tree = repo();
+    let checkout = "plugins/checkout";
+    let manifest = "plugins/checkout/.antigravity-plugin/plugin.json";
+    let hook = "plugins/checkout/hooks.json";
+    tree.git_dir(checkout);
+    tree.file(manifest, PATH_MANIFEST);
+    tree.file(
+        hook,
+        r#"{"review":{"SessionStart":[{"type":"command","command":"./scripts/missing.sh"}]}}"#,
+    );
+
+    for (input, kind) in [(checkout, "hook-config"), (hook, "prompt")] {
+        let report = scan(&tree, &[input]);
+        assert!(
+            report["files_checked"]
+                .as_array()
+                .unwrap()
+                .contains(&json!({"path": hook, "kind": kind})),
+            "{report}"
+        );
+        let matching: Vec<_> = report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["rule"] == "WLH002" && item["path"] == hook)
+            .collect();
+        assert_eq!(matching.len(), 1, "{report}");
+        assert_eq!(matching[0]["host"], "antigravity");
+        assert!(
+            matching[0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("plugins/checkout/scripts/missing.sh"),
+            "{report}"
+        );
+    }
+    assert_eq!(scan(&tree, &[])["files_checked"], json!([]));
+}
+
+#[test]
+fn outer_package_evidence_does_not_cross_into_a_selected_checkout() {
+    let tree = repo();
+    let checkout = "agents/checkout";
+    let index = ".claude-plugin/marketplace.json";
+    tree.file(VENDOR, PATH_MANIFEST);
+    tree.file(
+        index,
+        r#"{"name":"review","plugins":[{"name":"checkout","source":"./agents/checkout"}]}"#,
+    );
+    tree.git_dir(checkout);
+    tree.file("agents/checkout/agent.md", PROMPT);
+    tree.file("agents/checkout/hooks/hooks.json", "{}");
+
+    let report = scan(&tree, &[checkout, VENDOR, index]);
+    assert_eq!(
+        report["files_checked"],
+        json!([
+            {"path": VENDOR, "kind": "prompt"},
+            {"path": index, "kind": "prompt"}
+        ]),
+        "{report}"
+    );
+}
+
+#[test]
+fn native_shared_memory_uses_the_claude_subagent_schema() {
+    let tree = repo();
+    let agent = "agents/CLAUDE.md";
+    tree.file(VENDOR, PATH_MANIFEST);
+    tree.file(".claude-plugin/plugin.json", PATH_MANIFEST);
+    tree.file(
+        agent,
+        "---\nname: review\nreadonly: true\npermissionMode: unknown\n---\nReview the files.\n",
+    );
+
+    for args in [&[][..], &[agent][..]] {
+        let result = tree
+            .cmd()
+            .args(["--format", "json"])
+            .args(args)
+            .assert()
+            .code(1);
+        let report: Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
+        assert!(
+            report["files_checked"]
+                .as_array()
+                .unwrap()
+                .contains(&json!({"path": agent, "kind": "claude-memory"})),
+            "{report}"
+        );
+        let mut rules: Vec<_> = report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["path"] == agent && item["host"] == "claude-code")
+            .map(|item| item["rule"].as_str().unwrap())
+            .filter(|rule| ["WLC008", "WLS006", "WLS008"].contains(rule))
+            .collect();
+        rules.sort_unstable();
+        assert_eq!(rules, ["WLC008", "WLS006", "WLS008"], "{report}");
+    }
+}
+
+#[test]
+fn antigravity_only_walk_reports_malformed_shared_agent_yaml() {
+    let tree = repo();
+    let agent = ".pi/agents/review.md";
+    tree.file("weaft-lint.toml", "version = 1\nhosts = ['antigravity']\n");
+    tree.file(".pi/.antigravity-plugin/plugin.json", PATH_MANIFEST);
+    tree.file(
+        agent,
+        "---\nname: review\ndescription: @invalid\n---\nReview the files.\n",
+    );
+
+    for (args, kind, rule, host) in [
+        (&[][..], "pi-agent", "WLS004", json!("antigravity")),
+        (&[agent][..], "prompt", "WLM001", Value::Null),
+    ] {
+        let report = scan(&tree, args);
+        assert!(
+            report["files_checked"]
+                .as_array()
+                .unwrap()
+                .contains(&json!({"path": agent, "kind": kind})),
+            "{report}"
+        );
+        let findings = report["findings"].as_array().unwrap();
+        assert_eq!(findings.len(), 1, "{report}");
+        assert_eq!(findings[0]["path"], agent);
+        assert_eq!(findings[0]["rule"], rule);
+        assert_eq!(findings[0]["severity"], "warning");
+        assert_eq!(findings[0]["host"], host);
     }
 }
 

@@ -113,7 +113,7 @@ pub fn collect(
         files: BTreeMap::new(),
         evidence_roots: BTreeSet::new(),
         native_links: BTreeSet::new(),
-        checkout_limits: BTreeMap::new(),
+        nested_checkouts: BTreeSet::new(),
     };
 
     if inputs.is_empty() {
@@ -216,7 +216,7 @@ struct Candidate {
     layout: Option<Discovered>,
     input: InputFile,
     relative_utf8: bool,
-    in_checkout: bool,
+    local: bool,
     legacy_prompt: bool,
 }
 
@@ -234,7 +234,7 @@ impl Candidate {
         let found = self
             .layout
             .take()
-            .or_else(|| self.in_checkout.then(|| discovery.classify(rel)).flatten());
+            .or_else(|| self.local.then(|| discovery.classify(rel)).flatten());
         if let Some(found) = found.filter(|found| found.automatic) {
             if hosts.is_some_and(|hosts| {
                 !hosts
@@ -352,7 +352,7 @@ struct Scan<'a> {
     files: BTreeMap<String, Candidate>,
     evidence_roots: BTreeSet<PathBuf>,
     native_links: BTreeSet<String>,
-    checkout_limits: BTreeMap<String, Option<String>>,
+    nested_checkouts: BTreeSet<String>,
 }
 
 /// Where a walk interprets installed paths and whether its start is inside a host layout.
@@ -368,6 +368,11 @@ impl Scan<'_> {
             return Ok(());
         }
         let boundary = checkout_boundary(self.root, directory)?.unwrap_or(self.root);
+        if let Some(relative) = relative_suffix(boundary, self.root)
+            .filter(|path| !path.as_os_str().is_empty() && path.to_str().is_some())
+        {
+            self.nested_checkouts.insert(slash_path(relative));
+        }
         for directory in directory.ancestors() {
             self.evidence_roots.insert(directory.to_owned());
             if directory == boundary || directory == self.root {
@@ -380,8 +385,8 @@ impl Scan<'_> {
     fn collect_evidence(&self) -> BTreeMap<String, io::Result<String>> {
         let mut evidence = BTreeMap::new();
         for (rel, candidate) in &self.files {
-            if candidate.in_checkout && candidate.relative_utf8 && is_evidence(rel) {
-                if let Some(read) = read_evidence(self.root, &candidate.abs) {
+            if candidate.local && candidate.relative_utf8 && is_evidence(rel) {
+                if let Some(read) = self.read_native_evidence(&candidate.abs, &candidate.abs) {
                     evidence.insert(rel.to_owned(), read);
                 }
             }
@@ -404,7 +409,7 @@ impl Scan<'_> {
                 {
                     continue;
                 }
-                if let Some(read) = read_evidence(self.root, &path) {
+                if let Some(read) = self.read_native_evidence(&path, directory) {
                     evidence.insert(rel, read);
                 }
             }
@@ -412,16 +417,29 @@ impl Scan<'_> {
         evidence
     }
 
+    fn read_native_evidence(&self, path: &Path, local_to: &Path) -> Option<io::Result<String>> {
+        let checkout = checkout_boundary(self.root, path.parent()?).ok()??;
+        // A probed vendor directory can itself be a separate checkout.
+        relative_suffix(local_to, checkout)?;
+        read_evidence(checkout, path)
+    }
+
     fn read_files(mut self, hosts: Option<&[&str]>) -> Result<Collection, ToolError> {
         let mut evidence = self.collect_evidence();
-        let mut discovery = Discovery::new(
+        let mut discovery = Discovery::native(
             evidence
                 .iter()
                 .map(|(path, text)| (path.as_str(), text.as_deref().ok())),
-            None,
+            std::mem::take(&mut self.nested_checkouts),
+            |checkout, parent, name| {
+                let checkout = self.root.join(checkout);
+                let skill = self.root.join(parent).join("skills").join(name);
+                checkout_boundary(&checkout, &skill)
+                    .is_ok_and(|boundary| boundary == Some(checkout.as_path()))
+                    && contained_regular_file(&checkout, &skill.join("SKILL.md")).unwrap_or(false)
+            },
         );
         discovery.record_symlinks(std::mem::take(&mut self.native_links));
-        discovery.record_checkout_limits(std::mem::take(&mut self.checkout_limits));
         let mut collection = Collection {
             files: Vec::new(),
             failures: Vec::new(),
@@ -530,10 +548,10 @@ impl Scan<'_> {
         {
             return Ok(());
         }
-        let in_checkout = relative_suffix(&abs, self.root).is_some()
-            && boundary.is_none_or(|boundary| boundary == self.root);
+        let local = relative_suffix(&abs, self.root).is_some()
+            && boundary.is_none_or(|checkout| relative_suffix(checkout, self.root).is_some());
         let relative_utf8 = relative.to_str().is_some();
-        if in_checkout && relative_utf8 {
+        if local && relative_utf8 && boundary.is_none_or(|checkout| checkout == self.root) {
             let link = match input {
                 InputFile::WalkedLink => true,
                 InputFile::WalkedRegular => false,
@@ -554,18 +572,12 @@ impl Scan<'_> {
         {
             return Ok(());
         }
-        if !in_checkout {
-            let local_root = boundary
-                .and_then(|checkout| relative_suffix(checkout, self.root))
-                .map(slash_path);
-            self.checkout_limits.insert(rel.clone(), local_root);
-        }
         let candidate = Candidate {
             abs,
             layout,
             input,
             relative_utf8,
-            in_checkout,
+            local,
             legacy_prompt: false,
         };
         if matches!(input, InputFile::Explicit) {

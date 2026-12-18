@@ -65,12 +65,12 @@ fn check_file(ctx: &Context, file: &CheckedFile) -> Option<Finding> {
         && primary.is_none()
         && !ctx.hosts.iter().any(|host| ctx.host_reads(host, file))
     {
-        // Keep the existing YAML policy for Antigravity package co-readers.
+        // Prefer Antigravity when both selected alternate readers apply.
         Some(
             ["antigravity", "cursor"]
                 .into_iter()
-                .find(|host| ctx.discovery.native_alternate_kind(host, file).is_some())
-                .filter(|host| ctx.hosts.contains(host))?,
+                .filter(|host| ctx.hosts.contains(host))
+                .find(|host| ctx.discovery.native_alternate_kind(host, file).is_some())?,
         )
     } else {
         primary

@@ -407,7 +407,7 @@ fn other_alternate_readers_keep_their_malformed_yaml_selection() {
     assert_eq!(
         results,
         [
-            ("cursor", Some(0), vec![]),
+            ("cursor", Some(1), vec![json!("cursor")]),
             ("claude-code", Some(0), vec![])
         ]
     );

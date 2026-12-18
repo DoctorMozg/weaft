@@ -531,6 +531,57 @@ fn cursor_package_agent_yaml_uses_the_effective_kind() {
 }
 
 #[test]
+fn cursor_selected_reader_reports_overlapping_memory_yaml() {
+    let tree = repo();
+    let path = ".agents/agents/CLAUDE.md";
+    tree.file(".agents/.cursor-plugin/plugin.json", r#"{"name":"review"}"#);
+    tree.file(
+        path,
+        "---\nname: review\ndescription: @invalid\n---\nReview the files.\n",
+    );
+    tree.file("weaft-lint.toml", "version = 1\nhosts = ['cursor']\n");
+
+    let report = scan(&tree);
+    assert_checked_kind(&report, path, Some("claude-memory"));
+    assert_single_yaml_warning(&report, path, "cursor");
+}
+
+#[test]
+fn cursor_selected_reader_reports_dual_manifest_agent_yaml() {
+    let tree = repo();
+    let path = ".agents/agents/review.md";
+    for vendor in ["antigravity", "cursor"] {
+        tree.file(
+            &format!(".agents/.{vendor}-plugin/plugin.json"),
+            r#"{"name":"review"}"#,
+        );
+    }
+    tree.file(
+        path,
+        "---\nname: review\ndescription: @invalid\n---\nReview the files.\n",
+    );
+
+    for (hosts, expected_host) in [
+        ("['cursor']", "cursor"),
+        ("['cursor', 'antigravity']", "antigravity"),
+        ("['antigravity']", "antigravity"),
+    ] {
+        tree.file("weaft-lint.toml", format!("version = 1\nhosts = {hosts}\n"));
+        let report = scan(&tree);
+        assert_checked_kind(&report, path, Some("antigravity-agent"));
+        assert_single_yaml_warning(&report, path, expected_host);
+    }
+}
+
+fn assert_single_yaml_warning(report: &Value, path: &str, host: &str) {
+    let yaml = findings(report, "WLS004");
+    assert_eq!(yaml.len(), 1, "{report}");
+    assert_eq!(yaml[0]["path"], path, "{report}");
+    assert_eq!(yaml[0]["host"], host, "{report}");
+    assert_eq!(yaml[0]["severity"], "warning", "{report}");
+}
+
+#[test]
 fn cursor_package_agent_yaml_stays_a_prompt_when_named_directly() {
     let [_, overlap, _] = CURSOR_AGENT_PATHS;
     let tree = cursor_package_agents("description: @invalid\n");

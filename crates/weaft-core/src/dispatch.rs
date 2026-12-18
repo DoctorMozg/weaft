@@ -4,10 +4,10 @@ use crate::companions::SourceDiscovery;
 use crate::compile::{self, RenderCtx};
 use crate::diag::{Diagnostic, WeftError};
 use crate::ir::{Artifact, Project, Unit};
-use crate::overrides::{self, AuthoredLeaf};
+use crate::overrides::{self, AuthoredLeaf, OverrideView};
 use crate::params::{self, ParamValues};
 use crate::pipeline::map::{NoTransforms, map_fields, mapped_value_findings};
-use crate::pipeline::resolve::{Scope, resolve};
+use crate::pipeline::resolve::{Resolved, Scope, resolve};
 use crate::plugin::{Collection, Plugin};
 use minijinja::{Error, ErrorKind, Value, context};
 use std::fmt::Write as _;
@@ -484,17 +484,29 @@ impl DispatchRun {
             &params.unresolved,
         );
         let resolved = resolve(artifact, &catalog.host, Scope::for_unit(unit));
-        if let Some(view) = selected
-            .as_ref()
-            .filter(|_| diagnostics.is_empty() || params.error.is_some())
-        {
-            let findings = mapped_value_findings(&resolved, artifact, view, &catalog.project.root);
-            if !findings.is_empty() {
-                let mut results = self.results.lock().expect("role lookup poisoned");
-                // The host, beneficiary and invocation are fixed, so a role's findings repeat.
-                if !results.findings.iter().any(|(known, _)| *known == id) {
-                    results.findings.push((id, findings));
-                }
+        let mut findings = Vec::new();
+        if resolved.is_reference_file() && params.error.is_none() {
+            findings.extend(diagnostics.iter().cloned().map(|finding| {
+                finding
+                    .with_plugin(unit.plugin_name())
+                    .with_project_source(&artifact.source_path, &catalog.project.root)
+            }));
+        }
+        if let Some(view) = selected.as_ref().filter(|_| {
+            resolved.is_reference_file() || diagnostics.is_empty() || params.error.is_some()
+        }) {
+            findings.extend(mapped_value_findings(
+                &resolved,
+                artifact,
+                view,
+                &catalog.project.root,
+            ));
+        }
+        if !findings.is_empty() {
+            let mut results = self.results.lock().expect("role lookup poisoned");
+            // The host, beneficiary and invocation are fixed, so a role's findings repeat.
+            if !results.findings.iter().any(|(known, _)| *known == id) {
+                results.findings.push((id, findings));
             }
         }
         if let Some(error) = params.error {
@@ -508,22 +520,10 @@ impl DispatchRun {
                 .join(", ");
             return Err(site.error(format!("overrides for {}: {errors}", catalog.qualified(id))));
         };
-        let fields = map_fields(&resolved, artifact, &view, &NoTransforms);
-        let pin = |key| {
-            let authored = view.leaf(key)?.clone();
-            let value = fields
-                .iter()
-                .find(|(field, _)| field == key)?
-                .1
-                .as_str()?
-                .to_owned();
-            Some(RolePin { value, authored })
-        };
-        let pins = RolePins {
-            model: pin("model"),
-            effort: pin("model_reasoning_effort"),
-        };
-        Ok((params.values, pins))
+        Ok((
+            params.values,
+            selected_role_pins(&resolved, artifact, &view),
+        ))
     }
 
     fn reach(&self, id: RoleId, site: &DispatchSite) -> Result<RolePins, Error> {
@@ -582,6 +582,28 @@ impl DispatchRun {
             pins: pins.clone(),
         });
         Ok(pins)
+    }
+}
+
+fn selected_role_pins(
+    resolved: &Resolved<'_>,
+    artifact: &Artifact,
+    view: &OverrideView,
+) -> RolePins {
+    let fields = map_fields(resolved, artifact, view, &NoTransforms);
+    let pin = |key| {
+        let authored = view.leaf(key)?.clone();
+        let value = fields
+            .iter()
+            .find(|(field, _)| field == key)?
+            .1
+            .as_str()?
+            .to_owned();
+        Some(RolePin { value, authored })
+    };
+    RolePins {
+        model: pin("model"),
+        effort: pin("model_reasoning_effort"),
     }
 }
 

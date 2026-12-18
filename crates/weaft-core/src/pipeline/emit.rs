@@ -198,7 +198,6 @@ mod tests {
         );
     }
 
-    // BEGIN D13 EMIT TEST
     #[test]
     fn output_path_prefixes_package_root() {
         let pkg = Scope::Package {
@@ -233,5 +232,4 @@ mod tests {
         );
         assert_eq!(spec_agent.plugin.as_deref(), Some("alpha"));
     }
-    // END D13 EMIT TEST
 }

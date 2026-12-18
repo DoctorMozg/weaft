@@ -1,6 +1,7 @@
 //! Codex role inventory through the public CLI.
 
 use assert_cmd::Command;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -410,4 +411,233 @@ fn project_codex_subagent_keeps_native_description_and_pins() {
     let lint = run(project, &["lint"]);
     assert!(lint.status.success(), "{}", stderr(&lint));
     assert!(!stderr(&lint).contains("WLC003"), "{}", stderr(&lint));
+}
+
+#[test]
+fn filtered_tokens_counts_each_shipped_role_body() {
+    let project = fixture("inventory");
+    let out = tempfile::tempdir().unwrap();
+    let selected = ["--plugin", "alpha", "--param", "deep=yes"];
+    let built = run(
+        &project,
+        &[
+            &["build"][..],
+            &selected,
+            &["--out", out.path().to_str().unwrap()],
+        ]
+        .concat(),
+    );
+    assert!(built.status.success(), "{}", stderr(&built));
+    let output = run(&project, &[&["tokens"][..], &selected].concat());
+    assert!(output.status.success(), "{}", stderr(&output));
+    let report = String::from_utf8(output.stdout).unwrap();
+    let mut rows: Vec<_> = report
+        .lines()
+        .filter(|line| line.contains(" (subagent):"))
+        .collect();
+    rows.sort_unstable();
+    let mut expected: Vec<_> = [
+        ("alpha", "local"),
+        ("beta", "companion"),
+        ("beta", "procedure"),
+        ("beta", "reviewer"),
+        ("gamma", "leaf"),
+    ]
+    .into_iter()
+    .map(|(owner, name)| {
+        let body = fs::read_to_string(
+            out.path()
+                .join(format!("codex/plugins/alpha/roles/{name}.md")),
+        )
+        .unwrap();
+        let count = tokens::count(&body, CODEX.tokenizer);
+        format!("  [{owner}] {name} (subagent): {count} (no budget)")
+    })
+    .collect();
+    expected.sort_unstable();
+    assert_eq!(rows, expected);
+}
+
+#[test]
+fn unfiltered_tokens_omits_orphan_role() {
+    let output = run(&fixture("orphan"), &["tokens"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let report = String::from_utf8(output.stdout).unwrap();
+    assert!(!report.contains("lone (subagent):"), "{report}");
+}
+
+fn tree_bytes(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    fn collect(root: &Path, dir: &Path, files: &mut BTreeMap<PathBuf, Vec<u8>>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                collect(root, &path, files);
+            } else {
+                files.insert(
+                    path.strip_prefix(root).unwrap().to_path_buf(),
+                    fs::read(&path).unwrap(),
+                );
+            }
+        }
+    }
+
+    let mut files = BTreeMap::new();
+    collect(root, root, &mut files);
+    files
+}
+
+const INVALID_ROLE_SOURCE: &str = "plugins/beta/agents/reviewer.md";
+const UPDATED_BENEFICIARY_PROMPT: &str = "Updated beneficiary prompt.";
+
+fn invalidate_reached_override(project: &Path) {
+    let manifest = project.join("weaft.yaml");
+    let yaml = fs::read_to_string(&manifest)
+        .unwrap()
+        .replace("[codex]", "[codex, claude-code]");
+    fs::write(manifest, yaml).unwrap();
+    for skill in ["alpha/skills/entry", "delta/skills/other"] {
+        let path = project.join(format!("plugins/{skill}/SKILL.md"));
+        let body = fs::read_to_string(&path).unwrap();
+        fs::write(path, format!("{body}\n{UPDATED_BENEFICIARY_PROMPT}\n")).unwrap();
+    }
+    let local = project.join("plugins/alpha/agents/local.md");
+    let body = fs::read_to_string(&local).unwrap().replace(
+        "description: Test local prompt.\n",
+        "description: Test local prompt.\ntargets: {codex: {model: ' padded '}}\n",
+    );
+    fs::write(local, body).unwrap();
+    let role = project.join(INVALID_ROLE_SOURCE);
+    let body = fs::read_to_string(&role).unwrap().replace(
+        "    when:\n",
+        "    when:\n      ghost: {model: unreachable}\n",
+    );
+    fs::write(role, body).unwrap();
+}
+
+fn assert_reached_override_failure(project: &Path, args: &[&str]) {
+    let output = run(project, args);
+    let diagnostics = stderr(&output);
+    assert_eq!(output.status.code(), Some(1), "{args:?}: {diagnostics}");
+    assert!(
+        diagnostics.lines().any(|line| line.contains("error[WLC016")
+            && line.contains("[beta]")
+            && line.contains("targets.codex.when.ghost")
+            && line.contains("beneficiary `alpha`")
+            && line.contains(INVALID_ROLE_SOURCE)),
+        "{args:?}: {diagnostics}"
+    );
+    assert!(
+        diagnostics
+            .lines()
+            .any(|line| line.contains("WLC017") && line.contains("plugins/alpha/agents/local.md")),
+        "{args:?}: {diagnostics}"
+    );
+    assert!(output.stdout.is_empty(), "{args:?}: {output:?}");
+}
+
+#[test]
+fn invalid_reached_override_withholds_only_its_host() {
+    let scratch = tempfile::tempdir().unwrap();
+    let project = scratch.path().join("project");
+    copy_tree(&fixture("inventory"), &project);
+    let filtered = scratch.path().join("filtered");
+    let mapped = scratch.path().join("mapped");
+    let filtered_args = ["--plugin", "alpha", "--out", filtered.to_str().unwrap()];
+    let mapped_args = ["--sourcemap", "--out", mapped.to_str().unwrap()];
+    let archive = scratch.path().join("archive");
+    let zip_args = [
+        "--zip",
+        "--target",
+        "codex",
+        "--out",
+        archive.to_str().unwrap(),
+    ];
+    for args in [&filtered_args[..], &mapped_args, &zip_args] {
+        let seed = run(&project, &[&["build"][..], args].concat());
+        assert!(seed.status.success(), "{}", stderr(&seed));
+    }
+    let filtered_before = tree_bytes(&filtered.join("codex"));
+    let mapped_before = tree_bytes(&mapped.join("codex"));
+    let sidecar = mapped.join(".weaft/codex.sourcemap.json");
+    let sidecar_before = fs::read(&sidecar).unwrap();
+    let zip = archive.join("codex.zip");
+    let zip_before = fs::read(&zip).unwrap();
+
+    invalidate_reached_override(&project);
+    for args in [&filtered_args[..], &mapped_args, &zip_args] {
+        assert_reached_override_failure(&project, &[&["build"][..], args].concat());
+    }
+    for args in [
+        &["preview", "--target", "codex", "--plugin", "alpha"][..],
+        &["lint", "--plugin", "alpha"],
+    ] {
+        assert_reached_override_failure(&project, args);
+    }
+    assert_eq!(tree_bytes(&filtered.join("codex")), filtered_before);
+    assert_eq!(tree_bytes(&mapped.join("codex")), mapped_before);
+    assert_eq!(fs::read(sidecar).unwrap(), sidecar_before);
+    assert_eq!(fs::read(zip).unwrap(), zip_before);
+    for out in [filtered, mapped] {
+        let skill = fs::read_to_string(out.join("claude-code/plugins/alpha/skills/entry/SKILL.md"))
+            .unwrap();
+        assert!(skill.contains(UPDATED_BENEFICIARY_PROMPT), "{skill}");
+    }
+}
+
+#[test]
+fn filtered_lint_checks_authored_fields_of_reached_roles() {
+    let scratch = tempfile::tempdir().unwrap();
+    let project = scratch.path();
+    copy_tree(&fixture("inventory"), project);
+    let manifest = project.join("weaft.yaml");
+    let yaml = fs::read_to_string(&manifest).unwrap();
+    fs::write(
+        manifest,
+        format!("{yaml}lint:\n  rules: {{WLC003: error, WLC005: error}}\n"),
+    )
+    .unwrap();
+    for name in ["reviewer", "unused"] {
+        let path = project.join(format!("plugins/beta/agents/{name}.md"));
+        let body = fs::read_to_string(&path).unwrap().replacen(
+            "targets:",
+            "model: unread-model\nmodel_reasoning_effort: high\ntargets:",
+            1,
+        );
+        assert!(
+            body.contains("model: unread-model\nmodel_reasoning_effort: high"),
+            "{body}"
+        );
+        fs::write(path, body).unwrap();
+    }
+
+    let output = run(project, &["lint", "--plugin", "alpha"]);
+    let diagnostics = stderr(&output);
+    assert_eq!(output.status.code(), Some(1), "{diagnostics}");
+    for (rule, message) in [
+        ("WLC003", "authored `model` field"),
+        ("WLC005", "unknown field `model_reasoning_effort`"),
+    ] {
+        assert!(
+            diagnostics
+                .lines()
+                .any(|line| line.starts_with(&format!("error[{rule} "))
+                    && line.contains("[beta]")
+                    && line.contains(message)
+                    && line.contains("beneficiary `alpha`")
+                    && line.contains("plugins/beta/agents/reviewer.md")),
+            "{diagnostics}"
+        );
+    }
+    assert!(
+        !diagnostics.contains("plugins/beta/agents/unused.md"),
+        "{diagnostics}"
+    );
+    assert!(
+        !diagnostics.contains("targets.codex.model"),
+        "{diagnostics}"
+    );
+    assert!(
+        !diagnostics.contains("targets.codex.model_reasoning_effort"),
+        "{diagnostics}"
+    );
 }

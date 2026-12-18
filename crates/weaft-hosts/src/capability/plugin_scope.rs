@@ -213,7 +213,6 @@ mod tests {
         }
     }
 
-    // BEGIN D13 MATRIX TEST
     #[test]
     fn plugin_scope_cells_match_adr_0013_and_0019() {
         let expected_cell = |host_id: &str, kind: ArtifactKind| -> PluginCell {
@@ -286,8 +285,6 @@ mod tests {
                 | PluginDisposition::Inline
         )
     }
-
-    // END D13 MATRIX TEST
 
     #[test]
     fn reference_file_has_relative_non_merging_package_layout() {

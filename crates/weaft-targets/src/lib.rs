@@ -492,7 +492,6 @@ mod new_backend_tests {
         );
     }
 
-    // BEGIN D13 TARGET PLACEMENT TEST
     #[test]
     fn reference_role_emits_package_markdown_and_keeps_project_toml() {
         use weaft_core::pipeline::resolve::Placement;
@@ -546,7 +545,6 @@ mod new_backend_tests {
         assert!(!file.concatenate);
         assert_eq!(file.contents, role_body.as_bytes());
     }
-    // END D13 TARGET PLACEMENT TEST
 
     #[test]
     fn opencode_agent_emits_to_opencode_agent_path() {

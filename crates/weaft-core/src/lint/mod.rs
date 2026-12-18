@@ -7,7 +7,6 @@ mod config;
 pub mod layout;
 pub mod plugin;
 mod represented;
-pub use represented::folded_role_description_findings;
 pub mod required;
 pub mod targets;
 mod unknown_field;
@@ -115,6 +114,24 @@ fn field_findings(
             })
             .collect()
     })
+}
+
+/// Apply the authored-field passes to a dependency role on its beneficiary's host.
+pub fn reached_role_field_findings(
+    unit: Unit<'_>,
+    artifact: &Artifact,
+    host: &HostCapabilities,
+) -> Vec<Diagnostic> {
+    represented::check_artifact_for_hosts(unit, artifact, |candidate| candidate.id == host.id)
+        .into_iter()
+        .chain(unknown_field::check_artifact(unit, artifact))
+        .map(|finding| {
+            finding
+                .with_plugin(unit.plugin_name())
+                .with_host(host.id)
+                .with_project_source(&artifact.source_path, &unit.project.root)
+        })
+        .collect()
 }
 
 /// Select each included artifact's override block for every host that compiles it, with the

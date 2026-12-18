@@ -9,13 +9,18 @@
 //! actually emits. Reporting a budget for a file that is never produced would be dishonest, so a
 //! artifact targeting a dropped cell is omitted. The budget unit is
 //! taken from the resolved cell, so byte budgets are labeled distinctly from token budgets.
+//! Package roles use the final output inventory and are counted once per authored source.
 
-use super::build::{select_targets, validate_flat_params};
+use super::build::{
+    filesystem_member_path, select_targets, validate_flat_params, withholds_target,
+};
 use super::pipeline::{
-    admit_overrides, dependency_role_findings, parse_overrides, restriction_finding,
+    CompileInput, admit_overrides, compile_target, dependency_role_findings, finish_target,
+    has_reference_roles, parse_overrides, restriction_finding,
 };
 use super::plugin_filter::{PluginArgs, PluginFilter};
 use super::report;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::ExitCode;
 use weaft_core::companions::SourceDiscovery;
@@ -61,6 +66,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     report(&project.warnings);
 
     let sources = SourceDiscovery::new(&project);
+    let input = CompileInput::with_sources(&project, &overrides, false, &filter, sources.clone());
     let units = project.units();
     // Each unit's parameters, resolved on first use. A failed unit keeps its known values, so
     // its independent findings still report while it prints no rows (ADR-0035 D2).
@@ -92,6 +98,13 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
             admitted.extend(rows);
         }
         rejected |= !print_rows(&admitted, host, &sources, &overrides)?;
+        if has_reference_roles(host)
+            && units
+                .iter()
+                .any(|unit| unit.plugin.is_some() && unit.agents().next().is_some())
+        {
+            rejected |= !print_reference_roles(&input, target);
+        }
         println!();
     }
     for error in selections.into_iter().flatten().filter_map(|s| s.error) {
@@ -135,7 +148,7 @@ fn admit_unit<'a>(
         // Gate on placement: only report budgets for artifacts that write a file on this host and
         // scope (Drop, Pending and Inline produce no standalone file).
         let resolved = resolve(artifact, host, scope);
-        if !resolved.writes_file() {
+        if !resolved.writes_file() || resolved.is_reference_file() {
             continue;
         }
         let params = selection.get_or_insert_with(|| {
@@ -186,6 +199,53 @@ fn print_rows(
         report(&dependency_role_findings(&lookup).collect::<Vec<_>>());
     }
     Ok(rendered)
+}
+
+/// Reuse the publication inventory for reference files reached through any rendered Markdown.
+fn print_reference_roles(input: &CompileInput<'_>, target: &dyn Target) -> bool {
+    let compiled = match compile_target(input, target) {
+        Ok(compiled) => compiled,
+        Err(failure) => {
+            report(&failure.diags);
+            eprintln!("{:?}", failure.error);
+            return false;
+        },
+    };
+    let (members, findings) = finish_target(compiled, input.filter);
+    if withholds_target(&findings) {
+        report(&findings);
+        return false;
+    }
+
+    let mut bodies = BTreeMap::new();
+    for member in members.values() {
+        for source in &member.sources {
+            if source.kind == ArtifactKind::Subagent.serde_name() {
+                bodies
+                    .entry(source.source_path.as_str())
+                    .or_insert(&member.contents);
+            }
+        }
+    }
+    let host = target.capabilities();
+    for unit in input.project.units() {
+        let Some(owner) = unit.plugin_name() else {
+            continue;
+        };
+        for artifact in unit.agents() {
+            let resolved = resolve(artifact, host, Scope::for_unit(unit));
+            let path = artifact
+                .source_path
+                .strip_prefix(&input.project.root)
+                .expect("authored role belongs to the project");
+            if let Some(body) = bodies.get(filesystem_member_path(path).as_str()) {
+                let body = std::str::from_utf8(body).expect("emitted roles are UTF-8");
+                let label = format!("[{owner}] {}", artifact_label(artifact));
+                print_line(&label, body, resolved.cell.budget, host);
+            }
+        }
+    }
+    true
 }
 
 /// Select the artifact's `targets.<host>` view and check it against the host, reporting its

@@ -81,11 +81,14 @@ These findings stay warnings under `--strict`.
 
 ## Antigravity and Pi
 
-Antigravity emits subagent definitions with `subagent: true` and
-`mainAgent: false`. The compiled skill can reference `invoke_subagent`.
-Builds fail when an Antigravity subagent requests a tool restriction. The
-pinned runtime can add task-management and resource tools to a child, so the
-compiler withholds the restricted variant.
+Antigravity emits subagent definitions with `subagent: true` and `mainAgent`
+from the optional Boolean top-level `main_agent`, which defaults to `false`.
+Any other value is a `WLS015` error. The compiled skill can reference
+`invoke_subagent`. Antigravity reads `description` and `model` from
+`targets.antigravity`. A tool restriction or any other key there is a
+`WLC018` error that cannot be configured away: the pinned runtime can add
+task-management and resource tools to a child, so the compiler withholds the
+host and keeps building the others.
 
 With `targets.pi.subagents: pi-subagents-0.90.0`, Pi emits Markdown definitions
 for the unscoped `nicobailon/pi-subagents` extension. Use
@@ -100,7 +103,8 @@ For restricted Pi subagents, weaft maps `Read`, `Grep`, `Find`, and `Ls` to
 native tool names and clears the definition's extension fields. An explicit
 empty tool list stays empty. A nonempty list must include `Read` because the
 extension can add it when a launch selects lazy skills. An incompatible tool
-such as Bash fails the target. The runtime can add supervisor messaging,
+such as Bash fails the target. In `weaft lint` a Pi restriction is a
+configurable `WLC003` error that names the rejected leaf. The runtime can add supervisor messaging,
 and the deployment profile can apply agent overrides or required extensions.
 Verify the effective profile before installing a judge.
 

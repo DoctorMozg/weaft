@@ -272,6 +272,7 @@ declare_rules! {
     WLC015, "companion-skipped", Capability, Weaft, Status::Live, true, false;
     WLC016, "conditional-override", Capability, Weaft, Status::Live, false, false;
     WLC017, "model-value-unmapped", Capability, Weaft, Status::Live, true, false;
+    WLC018, "antigravity-restriction", Capability, Weaft, Status::Live, false, false;
     WLS001, "required-field", Schema, Weaft, Status::Live, false, false;
     WLS002, "invalid-name", Schema, Weaft, Status::Live, false, false;
     WLS003, "missing-skill-md", Schema, Weaft, Status::Live, false, false;
@@ -285,6 +286,7 @@ declare_rules! {
     WLS011, "invalid-field-type", Schema, WeaftLint, Status::Live, true, false, embedded;
     WLS012, "agent-name-filename-mismatch", Schema, WeaftLint, Status::Live, true, false, embedded;
     WLS014, "unclosed-code-fence", Schema, WeaftLint, Status::Live, true, false, embedded;
+    WLS015, "main-agent-type", Schema, Weaft, Status::Live, false, false;
     WLX001, "duplicate-name", Conflict, Weaft, Status::Live, false, false;
     WLX002, "duplicate-skill", Conflict, Weaft, Status::Live, false, true;
     WLX003, "same-name-subagent", Conflict, WeaftLint, Status::Live, true, true;
@@ -762,7 +764,7 @@ mod tests {
             assert_eq!(by_code(rule.code()), Some(*rule));
             assert!(rule.is_live());
         }
-        assert_eq!(all().len(), 97);
+        assert_eq!(all().len(), 99);
         assert_eq!(WLC003.to_string(), "WLC003 field-not-represented");
         assert!(!names.contains("asset-unsupported-by-target"));
         assert!(!names.contains("subagent-unsupported-by-target"));

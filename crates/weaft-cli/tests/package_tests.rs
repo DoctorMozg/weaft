@@ -1839,3 +1839,76 @@ fn readme_and_icon_placement_advisories_are_grouped_and_can_be_muted_only_in_lin
         assert!(!root.join("icon.jpg").exists(), "{host}");
     }
 }
+
+fn collection_agent(fields: &str) -> String {
+    format!("---\nname: alpha\ndescription: Agent alpha.\n{fields}---\nA.\n")
+}
+
+#[test]
+fn dropped_collection_agent_keeps_its_drop_and_one_scoped_main_agent_finding() {
+    for value in ["true", "false"] {
+        let fx = Fixture::new(
+            &format!("main-agent-drop-{value}"),
+            &["claude-code", "antigravity"],
+        )
+        .plugin("demo")
+        .file(
+            "plugins/demo/agents/alpha.md",
+            &collection_agent(&format!("main_agent: {value}\n")),
+        );
+        let output = fx.cmd("lint").output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{value}: {stderr}");
+        assert!(
+            stderr
+                .lines()
+                .any(|line| line.starts_with("warning[WLC001 ")
+                    && line.contains("[demo] ")
+                    && line.contains("alpha")
+                    && line.contains("antigravity")),
+            "{stderr}"
+        );
+        let findings: Vec<_> = stderr
+            .lines()
+            .filter(|line| {
+                (line.contains("[WLC003 ") || line.contains("[WLC005 "))
+                    && line.contains("main_agent")
+            })
+            .collect();
+        assert_eq!(findings.len(), 1, "{value}: {stderr}");
+        let finding = findings[0];
+        assert!(
+            finding.starts_with("warning[WLC003 ")
+                && finding.contains("[demo] ")
+                && finding.contains("alpha")
+                && finding.contains("antigravity")
+                && finding.contains("plugins/demo/agents/alpha.md"),
+            "{value}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn dropped_collection_agent_reports_no_antigravity_guard_errors() {
+    let fx = Fixture::new("antigravity-guard-drop", &["claude-code", "antigravity"])
+        .plugin("demo")
+        .file(
+            "plugins/demo/agents/alpha.md",
+            &collection_agent(
+                "main_agent: \"true\"\ntools: [Read]\ntargets:\n  antigravity:\n    inherit_mcp: false\n",
+            ),
+        );
+    let lint = fx.cmd("lint").output().unwrap();
+    let stderr = String::from_utf8_lossy(&lint.stderr);
+    assert!(
+        !stderr.contains("WLS015") && !stderr.contains("WLC018"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("WLC001"), "{stderr}");
+    fx.cmd("build")
+        .args(["--target", "antigravity"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("WLC001"))
+        .stderr(predicate::str::contains("built 0 file(s)"));
+}

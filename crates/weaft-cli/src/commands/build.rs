@@ -224,12 +224,13 @@ fn build_zip(
     Ok(ExitCode::SUCCESS)
 }
 
-/// A package or hook error, or an invalid `targets.<host>` block (WLC016), withholds the host.
+/// A package or hook error, an invalid `targets.<host>` block (WLC016) or a host guard error
+/// (WLC018, WLS015) withholds the host.
 pub(super) fn withholds_target(diags: &[Diagnostic]) -> bool {
     withholds_host(diags)
-        || diags
-            .iter()
-            .any(|d| d.is_error() && d.rule() == &rules::WLC016)
+        || diags.iter().any(|d| {
+            d.is_error() && [&rules::WLC016, &rules::WLC018, &rules::WLS015].contains(&d.rule())
+        })
 }
 
 /// Invalidate the old map before writing, and publish the new one after all member writes.

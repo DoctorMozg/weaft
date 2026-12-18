@@ -217,6 +217,37 @@ fn known_fields(kind: ArtifactKind) -> BTreeSet<&'static str> {
         .collect()
 }
 
+/// Override rows added after the top-level known-name policy was fixed (ADR-0032 D6). They make
+/// a key known at override positions only, so the same key at the top level stays unknown.
+const OVERRIDE_ONLY: &[&str] = &[
+    "argument_hint",
+    "disable_model_invocation",
+    "user_invocable",
+    "max_turns",
+    "color",
+    "omit_claude_md",
+    "memory",
+    "isolation",
+];
+
+/// The names a top-level key is checked against: [`known_fields`] without [`OVERRIDE_ONLY`].
+fn top_level_known(kind: ArtifactKind) -> BTreeSet<&'static str> {
+    let mut known = known_fields(kind);
+    known.retain(|key| !OVERRIDE_ONLY.contains(key));
+    known
+}
+
+/// Drop each per-key advisory whose leaf an error-level guard of the same source, artifact, host
+/// and plugin already names. Run it after rule configuration, which may relax a guard.
+pub fn drop_guarded_advisories(findings: &mut Vec<Diagnostic>) {
+    let guards: Vec<Diagnostic> = findings
+        .iter()
+        .filter(|finding| findings.iter().any(|other| finding.replaces(other)))
+        .cloned()
+        .collect();
+    findings.retain(|finding| !guards.iter().any(|guard| guard.replaces(finding)));
+}
+
 /// Empty values and false flags carry no intent for the field lint rules.
 fn is_set(value: &Value) -> bool {
     match value {

@@ -281,6 +281,45 @@ const CLAUDE_SKILL_FIELDS: &[FieldRule] = &[
     },
 ];
 
+/// ADR-0032: the Claude Code skill cell forks the shared map and appends its native fields.
+const CLAUDE_CODE_SKILL_FIELDS: &[FieldRule] = &[
+    FieldRule {
+        canonical: FieldSource::TopLevel("name"),
+        emitted: Some("name"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::TopLevel("description"),
+        emitted: Some("description"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::TargetOverride("allowed_tools"),
+        emitted: Some("allowed-tools"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::TargetOverride("model"),
+        emitted: Some("model"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::TargetOverride("argument_hint"),
+        emitted: Some("argument-hint"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::TargetOverride("disable_model_invocation"),
+        emitted: Some("disable-model-invocation"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::TargetOverride("user_invocable"),
+        emitted: Some("user-invocable"),
+        transform: false,
+    },
+];
+
 const CLAUDE_SUBAGENT_FIELDS: &[FieldRule] = &[
     FieldRule {
         canonical: FieldSource::TopLevel("name"),
@@ -317,6 +356,37 @@ const CLAUDE_SUBAGENT_FIELDS: &[FieldRule] = &[
             emit: FlagEmit::Bool(true),
         },
         emitted: Some("background"),
+        transform: false,
+    },
+    // ADR-0032 §3: the effective `targets.claude-code.effort` wins over the top-level `effort`.
+    FieldRule {
+        canonical: FieldSource::TopLevel("effort"),
+        emitted: Some("effort"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::TargetOverride("max_turns"),
+        emitted: Some("maxTurns"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::TargetOverride("color"),
+        emitted: Some("color"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::TargetOverride("omit_claude_md"),
+        emitted: Some("omitClaudeMd"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::TargetOverride("memory"),
+        emitted: Some("memory"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::TargetOverride("isolation"),
+        emitted: Some("isolation"),
         transform: false,
     },
 ];
@@ -381,7 +451,7 @@ const fn claude_code_kinds() -> KindCapabilitiesTable {
             },
             format: SerFormat::YamlFrontmatterMarkdown,
             frontmatter_dialect: Some(FrontmatterDialect::YamlDashes),
-            field_map: FieldMap(CLAUDE_SKILL_FIELDS),
+            field_map: FieldMap(CLAUDE_CODE_SKILL_FIELDS),
             budget: Some(skill_token_budget(8000)),
             omitted_on_purpose: &[],
             plugin: PluginCell::native("skills/{name}/SKILL.md", true),
@@ -736,13 +806,11 @@ const ANTIGRAVITY_AGENT_FIELDS: &[FieldRule] = &[
         emitted: Some("subagent"),
         transform: true,
     },
+    // ADR-0035: the optional Boolean `main_agent` flag; its registry default is `false`.
     FieldRule {
-        canonical: FieldSource::Const {
-            field: "mainAgent",
-            value: "false",
-        },
+        canonical: FieldSource::TopLevel("main_agent"),
         emitted: Some("mainAgent"),
-        transform: true,
+        transform: false,
     },
 ];
 
@@ -1307,6 +1375,11 @@ pub const OVERRIDE_FIRST: &[OverrideFirst] = &[
         kind: ArtifactKind::Subagent,
         field: "tools",
     },
+    OverrideFirst {
+        host: "claude-code",
+        kind: ArtifactKind::Subagent,
+        field: "effort",
+    },
 ];
 
 /// Whether `host` reads `field` of `kind` from its effective override before the base value.
@@ -1315,6 +1388,32 @@ pub fn reads_override_first(host: &str, kind: ArtifactKind, field: &str) -> bool
     OVERRIDE_FIRST
         .iter()
         .any(|row| row.host == host && row.kind == kind && row.field == field)
+}
+
+/// The value a top-level row emits when its source field is absent (ADR-0035).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FieldDefault {
+    pub host: &'static str,
+    pub kind: ArtifactKind,
+    pub field: &'static str,
+    pub value: FlagEmit,
+}
+
+/// Rows that emit a registry default for an absent source field; other rows omit the field.
+pub const FIELD_DEFAULTS: &[FieldDefault] = &[FieldDefault {
+    host: "antigravity",
+    kind: ArtifactKind::Subagent,
+    field: "main_agent",
+    value: FlagEmit::Bool(false),
+}];
+
+/// The default `host` emits for an absent top-level `field` of `kind`, if it has one.
+#[must_use]
+pub fn field_default(host: &str, kind: ArtifactKind, field: &str) -> Option<FlagEmit> {
+    FIELD_DEFAULTS
+        .iter()
+        .find(|row| row.host == host && row.kind == kind && row.field == field)
+        .map(|row| row.value)
 }
 
 /// One declarative field-mapping rule: where to read the canonical value, the key to emit it

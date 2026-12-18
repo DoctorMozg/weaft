@@ -586,8 +586,11 @@ fn lint_retains_companion_error_alongside_backend_validation_error() {
     );
     let result = project.cmd("lint").assert().code(1);
     let output = stderr(result.get_output());
-    assert!(output.lines().any(|line| line.contains("error[WLC003")
-        && line.ends_with("(reviewer → antigravity)")), "{output}");
+    assert!(
+        output.lines().any(|line| line.contains("error[WLC018")
+            && line.ends_with("(reviewer → antigravity, agents/reviewer.md)")),
+        "{output}"
+    );
     assert!(
         output.lines().any(|line| line.contains("error[WLT001")
             && line.ends_with("(skills/review/references/guide.md → antigravity)")),

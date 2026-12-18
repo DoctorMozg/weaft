@@ -52,6 +52,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     lint::apply_config(&project, &mut diags);
     lint::apply_config_rules(&project, &mut dry);
     diags.extend(dry);
+    lint::drop_guarded_advisories(&mut diags);
 
     let tally = report(&diags);
     if diags.is_empty() {

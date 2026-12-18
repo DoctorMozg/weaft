@@ -1,13 +1,14 @@
-//! Report unrecognized top-level source fields on kinds with authored field mappings.
+//! Report unrecognized top-level source fields on kinds with authored field mappings. Override
+//! positions are reported by the represented-field pass, which reuses [`edit_distance`].
 
-use super::known_fields;
+use super::top_level_known;
 use crate::diag::Diagnostic;
 use crate::ir::{Project, SINGLETON_KEY, Unit};
 use weaft_hosts::capability::{self, CODEX, FieldSource};
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::WLC005;
 
-/// Check top-level authored fields. Override blocks stay open to host-specific keys.
+/// Check top-level authored fields against the top-level known names.
 pub(super) fn check(project: &Project) -> Vec<Diagnostic> {
     super::per_unit(project, check_unit)
 }
@@ -16,7 +17,7 @@ pub(super) fn check(project: &Project) -> Vec<Diagnostic> {
 fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
     let mut findings = Vec::new();
     for artifact in unit.artifacts() {
-        let known = known_fields(artifact.kind);
+        let known = top_level_known(artifact.kind);
         if known.is_empty() {
             continue;
         }
@@ -75,7 +76,7 @@ fn host_supplies_field(kind: ArtifactKind, key: &str) -> Option<String> {
 }
 
 /// Levenshtein distance for close spellings, with one row sized to the canonical key.
-fn edit_distance(key: &str, candidate: &str) -> Option<usize> {
+pub(super) fn edit_distance(key: &str, candidate: &str) -> Option<usize> {
     const MAX_DISTANCE: usize = 2;
 
     let width = candidate.chars().count();
@@ -238,10 +239,18 @@ mod tests {
     }
 
     #[test]
-    fn unknown_target_override_keys_are_unchecked() {
+    fn unknown_target_override_keys_report_their_full_path() {
         let fields = "targets:\n  cursor:\n    read_only: true";
         let actual = findings(&project(Subagent, fields, &["cursor"]), false);
-        assert!(actual.is_empty(), "{actual:?}");
+        let [finding] = actual.as_slice() else {
+            panic!("expected one finding for targets.cursor.read_only: {actual:?}");
+        };
+        assert_eq!(finding.rule(), &WLC005, "{finding:?}");
+        assert!(
+            finding.message.contains("targets.cursor.read_only"),
+            "{finding:?}"
+        );
+        assert_eq!(finding.host.as_deref(), Some("cursor"), "{finding:?}");
     }
 
     #[test]

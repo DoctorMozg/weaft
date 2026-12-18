@@ -1,8 +1,13 @@
 //! Check whether each target preserves the project's authored frontmatter.
 
-use super::{FieldPosition, artifact_hosts, authored_position, is_set, known_fields};
-use crate::diag::Diagnostic;
+use super::unknown_field::edit_distance;
+use super::{
+    FieldPosition, artifact_hosts, authored_position, is_set, known_fields, top_level_known,
+};
+use crate::diag::{Diagnostic, FieldPath};
 use crate::ir::{Artifact, Project, Unit};
+use crate::overrides::{self, AuthoredLeaf};
+use crate::params::ParamValues;
 use crate::pipeline::resolve::{Placement, Scope, resolve};
 use std::collections::BTreeSet;
 use weaft_hosts::capability::{
@@ -10,9 +15,12 @@ use weaft_hosts::capability::{
     KindCapabilities,
 };
 use weaft_hosts::kind::ArtifactKind;
-use weaft_hosts::rules::{WLC003, WLC004};
+use weaft_hosts::rules::{WLC003, WLC004, WLC005};
 use weaft_hosts::serfmt::SerFormat;
 use yaml_serde::Value;
+
+/// Top-level fields that one host reads; other hosts never report them (ADR-0035).
+const SCOPED_FIELDS: &[(ArtifactKind, &str)] = &[(ArtifactKind::Subagent, "main_agent")];
 
 /// Check the fields read by each effective host and the limits of Claude Code's denylist.
 pub(super) fn check(project: &Project) -> Vec<Diagnostic> {
@@ -28,6 +36,7 @@ fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
         if known.is_empty() {
             continue;
         }
+        let top_level = top_level_known(artifact.kind);
         for host in artifact_hosts(unit, &artifact.frontmatter.targets) {
             let resolved = resolve(artifact, host, scope);
             if !matches!(
@@ -38,16 +47,18 @@ fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
             {
                 continue;
             }
-            check_host_fields(artifact, host, resolved.cell, &known, &mut findings);
+            check_host_fields(artifact, host, resolved.cell, &top_level, &mut findings);
             if host.id == CLAUDE_CODE.id && artifact.kind == ArtifactKind::Subagent {
-                check_claude_readonly(artifact, &mut findings);
+                check_claude_readonly(unit, artifact, &mut findings);
             }
         }
+        check_override_leaves(unit, artifact, &known, &mut findings);
+        check_scoped_fields(unit, artifact, &mut findings);
     }
     findings
 }
 
-/// Check top-level fields and the overrides for this host, preserving their distinct positions.
+/// Check top-level fields against one host's cell.
 fn check_host_fields(
     artifact: &Artifact,
     host: &HostCapabilities,
@@ -55,53 +66,193 @@ fn check_host_fields(
     known: &BTreeSet<&str>,
     findings: &mut Vec<Diagnostic>,
 ) {
-    let top_level = artifact
-        .frontmatter
-        .fields
-        .iter()
-        .map(|(key, value)| (FieldPosition::TopLevel, key.as_str(), value));
-    let overrides = artifact
-        .frontmatter
-        .targets
-        .override_for(host.id)
-        .and_then(Value::as_mapping)
-        .into_iter()
-        .flatten()
-        .filter_map(|(key, value)| Some((FieldPosition::Override, key.as_str()?, value)));
-
-    for (position, key, value) in top_level.chain(overrides) {
+    for (key, value) in &artifact.frontmatter.fields {
+        let key = key.as_str();
         if !known.contains(key)
             || !is_set(value)
-            || emits_at(cell, position, key)
-            || (position == FieldPosition::Override
-                && capability::reads_override_first(host.id, cell.kind, key))
+            || SCOPED_FIELDS.contains(&(artifact.kind, key))
+            || emits_at(cell, FieldPosition::TopLevel, key)
             || (host.id == "pi"
                 && host.agent_supports_tools
                 && artifact.kind == ArtifactKind::Subagent
-                && position == FieldPosition::TopLevel
                 && key == "readonly")
             || cell.omitted_on_purpose.iter().any(|field| field.key == key)
         {
             continue;
         }
-        let path = match position {
-            FieldPosition::TopLevel => key.to_owned(),
-            FieldPosition::Override => format!("targets.{}.{key}", host.id),
-        };
         let mut finding = Diagnostic::warning(
             &WLC003,
             format!(
-                "weaft does not emit the authored `{path}` field for `{}`",
+                "weaft does not emit the authored `{key}` field for `{}`",
                 host.id
             ),
         )
         .with_artifact(artifact.kind, &artifact.frontmatter.name)
-        .with_field(Some(host.id), key);
+        .with_field(Some(host.id), key)
+        .with_leaf(FieldPath::top_level(key));
 
         if artifact.kind == ArtifactKind::Subagent && matches!(key, "readonly" | "tools") {
             finding = finding.with_help(restriction_help(artifact, cell, key));
         }
         findings.push(finding);
+    }
+}
+
+/// Report every authored override leaf, active or not, that its host's scoped cell does not read
+/// at the override position (ADR-0032 D6). Unknown hosts and malformed blocks have their own rules.
+fn check_override_leaves(
+    unit: Unit<'_>,
+    artifact: &Artifact,
+    known: &BTreeSet<&str>,
+    findings: &mut Vec<Diagnostic>,
+) {
+    let scope = Scope::for_unit(unit);
+    let declared = &unit.info().parameters;
+    for id in artifact.frontmatter.targets.overrides.keys() {
+        let Some(host) = unit.info().targets.host(id) else {
+            continue;
+        };
+        let Ok(view) = overrides::select(artifact, host.id, declared, &ParamValues::new()) else {
+            continue;
+        };
+        let resolved = resolve(artifact, host, scope);
+        let field_mapped = matches!(
+            resolved.placement,
+            Placement::Project | Placement::Package | Placement::Inline
+        );
+        for leaf in view.leaves() {
+            if (field_mapped && reads_override(resolved.cell, host.id, &leaf.key))
+                || resolved
+                    .cell
+                    .omitted_on_purpose
+                    .iter()
+                    .any(|field| field.key == leaf.key)
+            {
+                continue;
+            }
+            let finding = unread_override(artifact, host.id, resolved.cell, leaf, known)
+                .with_project_source(&artifact.source_path, &unit.project.root);
+            findings.push(finding);
+        }
+    }
+}
+
+/// A WLC003 for a key known elsewhere in the registry, else a WLC005 with migration help.
+fn unread_override(
+    artifact: &Artifact,
+    host: &'static str,
+    cell: &KindCapabilities,
+    leaf: &AuthoredLeaf,
+    known: &BTreeSet<&str>,
+) -> Diagnostic {
+    let key = leaf.key.as_str();
+    let path = FieldPath::override_leaf(host, leaf.param.as_deref(), key);
+    let mut finding = if known.contains(key) {
+        let finding = Diagnostic::warning(
+            &WLC003,
+            format!("weaft does not emit the authored `{path}` field for `{host}`"),
+        );
+        if artifact.kind == ArtifactKind::Subagent && matches!(key, "readonly" | "tools") {
+            finding.with_help(restriction_help(artifact, cell, key))
+        } else {
+            finding
+        }
+    } else {
+        let finding = Diagnostic::warning(&WLC005, format!("unknown field `{path}`"));
+        match override_help(cell, host, key) {
+            Some(help) => finding.with_help(help),
+            None => finding,
+        }
+    };
+    finding = finding
+        .with_artifact(artifact.kind, &artifact.frontmatter.name)
+        .with_host(host)
+        .with_field(Some(host), key)
+        .with_leaf(path);
+    finding
+}
+
+/// Name the canonical key for a native-cased key, else the closest key the host reads there.
+fn override_help(cell: &KindCapabilities, host: &str, key: &str) -> Option<String> {
+    if let Some(rule) = cell.field_map.0.iter().find(|rule| {
+        rule.emitted == Some(key)
+            && rule.canonical.key() != key
+            && authored_position(rule).is_some()
+    }) {
+        return Some(format!(
+            "`{host}` reads `{}` and emits it as `{key}`.",
+            rule.canonical.key()
+        ));
+    }
+    override_keys(cell, host)
+        .filter_map(|candidate| edit_distance(key, candidate).map(|distance| (distance, candidate)))
+        .min()
+        .map(|(_, candidate)| format!("Did you mean `{candidate}`?"))
+}
+
+/// The keys a cell reads at the override position: override rows and override-first rows.
+fn override_keys<'a>(
+    cell: &'a KindCapabilities,
+    host: &'a str,
+) -> impl Iterator<Item = &'static str> + 'a {
+    cell.field_map
+        .0
+        .iter()
+        .filter(|rule| rule.emitted.is_some())
+        .filter_map(move |rule| match rule.canonical {
+            FieldSource::TargetOverride(key) => Some(key),
+            source if capability::reads_override_first(host, cell.kind, source.key()) => {
+                Some(source.key())
+            },
+            _ => None,
+        })
+}
+
+fn reads_override(cell: &KindCapabilities, host: &str, key: &str) -> bool {
+    override_keys(cell, host).any(|read| read == key)
+}
+
+/// A scoped field whose only readers are excluded everywhere the artifact could emit gets one
+/// WLC003 per reader; an eligible reader, even an unselected one, keeps it silent.
+fn check_scoped_fields(unit: Unit<'_>, artifact: &Artifact, findings: &mut Vec<Diagnostic>) {
+    let scope = Scope::for_unit(unit);
+    for &(kind, key) in SCOPED_FIELDS {
+        if artifact.kind != kind || !artifact.frontmatter.fields.contains_key(key) {
+            continue;
+        }
+        let readers: Vec<&'static str> = capability::all()
+            .iter()
+            .filter(|host| emits_at(host.kinds.get(kind), FieldPosition::TopLevel, key))
+            .map(|host| host.id)
+            .collect();
+        let eligible = artifact_hosts(unit, &artifact.frontmatter.targets)
+            .into_iter()
+            .any(|host| {
+                readers.contains(&host.id)
+                    && matches!(
+                        resolve(artifact, host, scope).placement,
+                        Placement::Project | Placement::Package | Placement::Inline
+                    )
+            });
+        if eligible {
+            continue;
+        }
+        for reader in readers {
+            findings.push(
+                Diagnostic::warning(
+                    &WLC003,
+                    format!(
+                        "weaft does not emit the authored `{key}` field: only `{reader}` reads it, and no `{reader}` placement compiles this {}",
+                        kind.serde_name()
+                    ),
+                )
+                .with_artifact(artifact.kind, &artifact.frontmatter.name)
+                .with_host(reader)
+                .with_field(Some(reader), key)
+                .with_leaf(FieldPath::top_level(key))
+                .with_project_source(&artifact.source_path, &unit.project.root),
+            );
+        }
     }
 }
 
@@ -157,27 +308,69 @@ fn restriction_help(artifact: &Artifact, cell: &KindCapabilities, key: &str) -> 
 }
 
 /// Claude Code's denylist removes known write tools while leaving unclassified tools available.
-fn check_claude_readonly(artifact: &Artifact, findings: &mut Vec<Diagnostic>) {
+/// Each tool list a parameter selection can reach is checked at its authored path.
+fn check_claude_readonly(unit: Unit<'_>, artifact: &Artifact, findings: &mut Vec<Diagnostic>) {
     let fields = &artifact.frontmatter.fields;
     if fields.get("readonly").and_then(Value::as_bool) != Some(true) {
         return;
     }
+    // An invalid block is a WLC016 error that withholds the host.
+    let Ok(view) = overrides::select(
+        artifact,
+        CLAUDE_CODE.id,
+        &unit.info().parameters,
+        &ParamValues::new(),
+    ) else {
+        return;
+    };
+    let host_lists: Vec<&AuthoredLeaf> = view
+        .leaves()
+        .iter()
+        .filter(|leaf| leaf.key == "tools")
+        .collect();
+    let direct = host_lists.iter().any(|leaf| leaf.param.is_none());
+    let top_level = fields.get("tools").filter(|value| !value.is_null());
 
-    let finding = |detail| {
-        Diagnostic::warning(&WLC004, detail)
+    let finding = |detail, path: Option<&FieldPath>| {
+        let finding = Diagnostic::warning(&WLC004, detail)
             .with_artifact(artifact.kind, &artifact.frontmatter.name)
-            .with_field(Some(CLAUDE_CODE.id), "readonly")
+            .with_field(Some(CLAUDE_CODE.id), "readonly");
+        match path {
+            Some(_) => finding
+                .with_host(CLAUDE_CODE.id)
+                .with_project_source(&artifact.source_path, &unit.project.root),
+            None => finding,
+        }
     };
-    let Some(tools) = fields.get("tools").filter(|value| !value.is_null()) else {
-        findings.push(finding(
-            "`claude-code` applies `readonly` to known write tools only. Without an explicit `tools` list, other default tools may still write.".to_owned(),
-        ));
-        return;
-    };
-    let Some(tools) = tools.as_sequence() else {
-        return;
-    };
+    // With every condition false, the direct list wins, then the top-level one, then host defaults.
+    let mut lists: Vec<(Option<FieldPath>, &Value)> = Vec::new();
+    if !direct {
+        match top_level {
+            Some(tools) => lists.push((None, tools)),
+            None => findings.push(finding(
+                "`claude-code` applies `readonly` to known write tools only. Without an explicit `tools` list, other default tools may still write.".to_owned(),
+                None,
+            )),
+        }
+    }
+    for leaf in host_lists {
+        let path = FieldPath::override_leaf(CLAUDE_CODE.id, leaf.param.as_deref(), &leaf.key);
+        lists.push((Some(path), &leaf.value));
+    }
 
+    for (path, tools) in lists {
+        if let Some(tools) = tools.as_sequence() {
+            for detail in denylist_gaps(path.as_ref(), tools) {
+                findings.push(finding(detail, path.as_ref()));
+            }
+        }
+    }
+}
+
+/// What the write-tool denylist does to one explicit list: removed tools, then unclassified ones.
+fn denylist_gaps(path: Option<&FieldPath>, tools: &[Value]) -> Vec<String> {
+    let mut gaps = Vec::new();
+    let from = path.map_or_else(String::new, |path| format!(" from `{path}`"));
     let (removed, remaining): (Vec<_>, Vec<_>) = tools
         .iter()
         .filter_map(Value::as_str)
@@ -188,10 +381,10 @@ fn check_claude_readonly(artifact: &Artifact, findings: &mut Vec<Diagnostic>) {
         } else {
             ""
         };
-        findings.push(finding(format!(
-            "`claude-code` removes {} because `readonly` is true.{launch}",
+        gaps.push(format!(
+            "`claude-code` removes {}{from} because `readonly` is true.{launch}",
             removed.join(", "),
-        )));
+        ));
     }
 
     let unclassified: Vec<_> = remaining
@@ -199,11 +392,12 @@ fn check_claude_readonly(artifact: &Artifact, findings: &mut Vec<Diagnostic>) {
         .filter(|tool| !CLAUDE_NON_WRITING_TOOLS.items.contains(tool))
         .collect();
     if !unclassified.is_empty() {
-        findings.push(finding(format!(
-            "`claude-code` leaves these tools available with `readonly`: {}. These tools may still write.",
+        gaps.push(format!(
+            "`claude-code` leaves these tools{from} available with `readonly`: {}. These tools may still write.",
             unclassified.join(", "),
-        )));
+        ));
     }
+    gaps
 }
 
 #[cfg(test)]

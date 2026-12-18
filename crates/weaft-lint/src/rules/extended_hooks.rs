@@ -20,9 +20,10 @@ const CURSOR: &str = "cursor";
 const CODEX: &str = "codex";
 const ANTIGRAVITY: &str = "antigravity";
 const HOSTS: &[&str] = &[CLAUDE, CURSOR];
-const DOCUMENTED_SCRIPT_HOSTS: &[&str] = &[CLAUDE, CURSOR, CODEX];
+const SCRIPT_HOSTS: &[&str] = &[CLAUDE, CURSOR, CODEX, ANTIGRAVITY];
 const SOURCE: &str = "https://code.claude.com/docs/en/hooks";
 const CHECKED: &str = "2026-12-13";
+const SCRIPT_EVIDENCE_CHECKED: &str = "2026-12-13 (Claude Code), 2026-12-18 (Antigravity)";
 const SETTINGS: &str = ".claude/settings.json";
 const SCRIPT: &str = ".claude/hooks/check.sh";
 const SAFE_SCRIPT: &str = "#!/usr/bin/env bash\nset -o pipefail\nyes | head -n 1 || true\n";
@@ -55,9 +56,9 @@ pub const SPECS: &[RuleSpec] = &[
         basis: Basis::Hard,
         default: Severity::Warning,
         trigger: "A hook invokes a missing static script in a known runtime root, or directly invokes a file with no Unix execute bit.",
-        hosts: DOCUMENTED_SCRIPT_HOSTS,
-        source: "https://code.claude.com/docs/en/hooks#reference-scripts-by-path",
-        checked_on: CHECKED,
+        hosts: SCRIPT_HOSTS,
+        source: "[Claude Code hook paths](https://code.claude.com/docs/en/hooks#reference-scripts-by-path), [Antigravity plugin lifecycle hooks](https://antigravity.google/docs/build-plugins/#lifecycle-hooks)",
+        checked_on: SCRIPT_EVIDENCE_CHECKED,
         counterparts: &[],
         pass: Example {
             files: &[(SETTINGS, LITERAL), (SCRIPT, SAFE_SCRIPT)],
@@ -73,9 +74,9 @@ pub const SPECS: &[RuleSpec] = &[
         basis: Basis::Recommendation,
         default: Severity::Warning,
         trigger: "A known shell expands an unquoted hook root, or uses a computed script path or inline interpreter code covered by the authoring profile.",
-        hosts: DOCUMENTED_SCRIPT_HOSTS,
-        source: "https://code.claude.com/docs/en/hooks#exec-form-and-shell-form",
-        checked_on: CHECKED,
+        hosts: SCRIPT_HOSTS,
+        source: "[Claude Code command forms](https://code.claude.com/docs/en/hooks#exec-form-and-shell-form), [Antigravity native hook schema](https://antigravity.google/docs/hooks/#schema-and-file-format)",
+        checked_on: SCRIPT_EVIDENCE_CHECKED,
         counterparts: &[],
         pass: Example {
             files: &[(SETTINGS, LITERAL), (SCRIPT, SAFE_SCRIPT)],
@@ -845,10 +846,9 @@ fn known_checkout(ctx: &Context, root: &str) -> bool {
 
 pub(crate) fn check(ctx: &Context, findings: &mut Vec<Finding>) {
     for file in &ctx.files {
-        for host in DOCUMENTED_SCRIPT_HOSTS
+        for host in SCRIPT_HOSTS
             .iter()
             .copied()
-            .chain([ANTIGRAVITY])
             .filter(|host| ctx.host_reads(host, file))
         {
             if matches!(host, CODEX | ANTIGRAVITY) {

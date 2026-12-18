@@ -168,6 +168,40 @@ fn emitted_antigravity_uses_manifest_paths_without_a_valid_schema() {
 }
 
 #[test]
+fn emitted_antigravity_ignores_nested_bare_manifests() {
+    let tree = Tree::new();
+    for manifest in [
+        "plugins/review/plugin.json",
+        "plugins/review/skills/review/plugin.json",
+        "plugins/unrelated/examples/plugin.json",
+    ] {
+        tree.file(&format!("out/{manifest}"), r#"{"name":"review"}"#);
+    }
+    tree.file("out/plugins/review/skills/review/SKILL.md", AGENT);
+    tree.file("out/plugins/unrelated/examples/agents/review.md", AGENT);
+    tree.file("out/plugins/unrelated/examples/hooks.json", "{}");
+
+    let result = scan(&tree, "antigravity", 0);
+    assert_eq!(
+        result["files_checked"],
+        json!([
+            {"path": "plugins/review/plugin.json", "kind": "plugin-manifest"},
+            {"path": "plugins/review/skills/review/SKILL.md", "kind": "agent-skill"},
+        ]),
+        "{result}"
+    );
+    assert_eq!(
+        skipped_paths(&result),
+        [
+            "plugins/review/skills/review/plugin.json",
+            "plugins/unrelated/examples/agents/review.md",
+            "plugins/unrelated/examples/hooks.json",
+            "plugins/unrelated/examples/plugin.json",
+        ]
+    );
+}
+
+#[test]
 fn emitted_antigravity_hooks_check_package_relative_scripts_on_disk() {
     let tree = Tree::new();
     let hook = "plugins/review/hooks.json";

@@ -396,24 +396,6 @@ fn native_target_layout(rel: &str) -> Option<&'static Entry> {
         .filter(|entry| entry.kind != FileKind::PiAgent || !rel.ends_with(".chain.md"))
 }
 
-/// A specific layout can have a host reader alongside its legacy inventory kind.
-pub(crate) fn additional_target_layout(file: &CheckedFile) -> Option<&'static Entry> {
-    if !supported_path(&file.rel) {
-        return None;
-    }
-    if file
-        .entry
-        .is_some_and(|entry| entry_reads("antigravity", entry))
-    {
-        match file.kind {
-            FileKind::ClaudeSubagent | FileKind::CursorAgent => return Some(&ANTIGRAVITY_AGENT),
-            FileKind::ClaudeSkill => return Some(&ANTIGRAVITY_SKILL),
-            _ => {},
-        }
-    }
-    native_target_layout(&file.rel).filter(|entry| entry.kind != file.kind)
-}
-
 /// Match from the end so only complete path components can satisfy a pattern.
 fn matches_suffix(mut pattern: RSplit<'_, char>, mut path: &[&str]) -> bool {
     while let Some(part) = pattern.next() {
@@ -646,37 +628,30 @@ static OPENCODE_AGENTS_PLURAL: Entry = layout(
     &[],
 );
 
-const ANTIGRAVITY_AGENT: Entry = layout(
-    "agents/*.md",
-    FileKind::AntigravityAgent,
-    ANTIGRAVITY_PACKAGE,
-    &[],
-);
 static ANTIGRAVITY_NESTED_AGENT: Entry = layout(
     "agents/*/agent.md",
     FileKind::AntigravityAgent,
     ANTIGRAVITY_PACKAGE,
     &[],
 );
-static PACKAGE_AGENTS: [Entry; 7] = {
-    let pattern = "agents/*.md";
-    let claude = FileKind::ClaudeSubagent;
-    let cursor = FileKind::CursorAgent;
+const AGENT_READERS: [[Reader; 3]; 7] =
+    reader_subsets([CLAUDE_PACKAGE, CURSOR_PACKAGE, ANTIGRAVITY_PACKAGE]);
+const PACKAGE_READERS: [[Reader; 4]; 15] = reader_subsets([
+    CLAUDE_PACKAGE,
+    CURSOR_PACKAGE,
+    CODEX_PACKAGE,
+    ANTIGRAVITY_PACKAGE,
+]);
+static PACKAGE_AGENTS: [Entry; 7] = shared_layout(
+    &AGENT_READERS,
+    "agents/*.md",
+    "agents/*.md",
     [
-        layout(pattern, claude, CLAUDE_PACKAGE, &[]),
-        layout(pattern, cursor, CURSOR_PACKAGE, &[]),
-        layout(pattern, claude, CLAUDE_PACKAGE, &[CURSOR_PACKAGE]),
-        ANTIGRAVITY_AGENT,
-        layout(pattern, claude, CLAUDE_PACKAGE, &[ANTIGRAVITY_PACKAGE]),
-        layout(pattern, cursor, CURSOR_PACKAGE, &[ANTIGRAVITY_PACKAGE]),
-        layout(
-            pattern,
-            claude,
-            CLAUDE_PACKAGE,
-            &[CURSOR_PACKAGE, ANTIGRAVITY_PACKAGE],
-        ),
-    ]
-};
+        FileKind::ClaudeSubagent,
+        FileKind::CursorAgent,
+        FileKind::AntigravityAgent,
+    ],
+);
 static CLAUDE_COMMAND: Entry = layout(
     "commands/*.md",
     FileKind::ClaudeCommand,
@@ -694,88 +669,70 @@ static CURSOR_COMMAND: Entry = layout("commands/*", FileKind::CursorCommand, CUR
 
 const PACKAGE_SKILL_PATH: &str = "skills/*/SKILL.md";
 const ANTIGRAVITY_HOOK_PATH: &str = "hooks.json";
-const ANTIGRAVITY_SKILL: Entry = layout(
-    PACKAGE_SKILL_PATH,
-    FileKind::AgentSkill,
-    ANTIGRAVITY_PACKAGE,
-    &[],
-);
 static PACKAGE_SKILLS: [Entry; 15] = shared_layout(
+    &PACKAGE_READERS,
     PACKAGE_SKILL_PATH,
     PACKAGE_SKILL_PATH,
-    FileKind::ClaudeSkill,
-    FileKind::AgentSkill,
+    [
+        FileKind::ClaudeSkill,
+        FileKind::AgentSkill,
+        FileKind::AgentSkill,
+        FileKind::AgentSkill,
+    ],
 );
 static PACKAGE_HOOKS: [Entry; 15] = shared_layout(
+    &PACKAGE_READERS,
     "hooks/hooks.json",
     ANTIGRAVITY_HOOK_PATH,
-    FileKind::HookConfig,
-    FileKind::HookConfig,
+    [FileKind::HookConfig; 4],
 );
 
-const fn shared_layout(
+const fn reader_subsets<const N: usize, const COUNT: usize>(
+    readers: [Reader; N],
+) -> [[Reader; N]; COUNT] {
+    let mut subsets = [[readers[0]; N]; COUNT];
+    let mut mask = 1;
+    while mask <= COUNT {
+        let mut bit = 0;
+        let mut next = 0;
+        while bit < N {
+            if mask & (1 << bit) != 0 {
+                subsets[mask - 1][next] = readers[bit];
+                next += 1;
+            }
+            bit += 1;
+        }
+        mask += 1;
+    }
+    subsets
+}
+
+const fn shared_layout<const N: usize, const COUNT: usize>(
+    subsets: &'static [[Reader; N]; COUNT],
     pattern: &'static str,
     antigravity_pattern: &'static str,
-    claude_kind: FileKind,
-    other: FileKind,
-) -> [Entry; 15] {
-    [
-        layout(pattern, claude_kind, CLAUDE_PACKAGE, &[]),
-        layout(pattern, other, CURSOR_PACKAGE, &[]),
-        layout(pattern, claude_kind, CLAUDE_PACKAGE, &[CURSOR_PACKAGE]),
-        layout(pattern, other, CODEX_PACKAGE, &[]),
-        layout(pattern, claude_kind, CLAUDE_PACKAGE, &[CODEX_PACKAGE]),
-        layout(pattern, other, CURSOR_PACKAGE, &[CODEX_PACKAGE]),
-        layout(
-            pattern,
-            claude_kind,
-            CLAUDE_PACKAGE,
-            &[CURSOR_PACKAGE, CODEX_PACKAGE],
-        ),
-        layout(antigravity_pattern, other, ANTIGRAVITY_PACKAGE, &[]),
-        layout(
-            antigravity_pattern,
-            claude_kind,
-            CLAUDE_PACKAGE,
-            &[ANTIGRAVITY_PACKAGE],
-        ),
-        layout(
-            antigravity_pattern,
-            other,
-            CURSOR_PACKAGE,
-            &[ANTIGRAVITY_PACKAGE],
-        ),
-        layout(
-            antigravity_pattern,
-            claude_kind,
-            CLAUDE_PACKAGE,
-            &[CURSOR_PACKAGE, ANTIGRAVITY_PACKAGE],
-        ),
-        layout(
-            antigravity_pattern,
-            other,
-            CODEX_PACKAGE,
-            &[ANTIGRAVITY_PACKAGE],
-        ),
-        layout(
-            antigravity_pattern,
-            claude_kind,
-            CLAUDE_PACKAGE,
-            &[CODEX_PACKAGE, ANTIGRAVITY_PACKAGE],
-        ),
-        layout(
-            antigravity_pattern,
-            other,
-            CURSOR_PACKAGE,
-            &[CODEX_PACKAGE, ANTIGRAVITY_PACKAGE],
-        ),
-        layout(
-            antigravity_pattern,
-            claude_kind,
-            CLAUDE_PACKAGE,
-            &[CURSOR_PACKAGE, CODEX_PACKAGE, ANTIGRAVITY_PACKAGE],
-        ),
-    ]
+    kinds: [FileKind; N],
+) -> [Entry; COUNT] {
+    let mut layouts = [const { layout("", FileKind::Prompt, CLAUDE_PACKAGE, &[]) }; COUNT];
+    let mut mask = 1_usize;
+    while mask <= COUNT {
+        let (readers, _) = subsets[mask - 1].split_at(mask.count_ones() as usize);
+        let (primary, additional) = readers.split_at(1);
+        // Antigravity is last in both package reader lists.
+        let path = if mask & (1 << (N - 1)) != 0 {
+            antigravity_pattern
+        } else {
+            pattern
+        };
+        layouts[mask - 1] = layout(
+            path,
+            kinds[mask.trailing_zeros() as usize],
+            primary[0],
+            additional,
+        );
+        mask += 1;
+    }
+    layouts
 }
 
 /// Registry order picks the primary host. The other set bits are additional readers.
@@ -865,6 +822,7 @@ impl Discovery {
             .filter(|(path, _)| is_evidence(path))
             .filter(|(path, _)| supported_path(path))
             .collect();
+        let mut bare_antigravity_roots = BTreeSet::new();
         for &(path, contents) in &evidence {
             let Some((root, entry)) = manifest(path) else {
                 continue;
@@ -873,35 +831,58 @@ impl Discovery {
             if !inventory.accepts(entry) {
                 continue;
             }
-            if host == ANTIGRAVITY_PACKAGE.host {
-                if entry.pattern == ANTIGRAVITY_VENDOR_MANIFEST
-                    || inventory.emitted_host.is_some()
-                    || contents
-                        .and_then(parse_json)
-                        .as_ref()
-                        .and_then(|doc| doc.get("$schema"))
-                        .and_then(Value::as_str)
-                        == Some(ANTIGRAVITY_MANIFEST_SCHEMA)
-                {
+            match entry.pattern {
+                ANTIGRAVITY_ROOT_MANIFEST => {
+                    if inventory.accepts_bare_antigravity(root, contents) {
+                        bare_antigravity_roots.insert(root);
+                    }
+                },
+                ANTIGRAVITY_VENDOR_MANIFEST => inventory
+                    .plugins
+                    .entry(root.to_owned())
+                    .or_default()
+                    .add_antigravity_manifest(entry),
+                _ => {
+                    let document = contents.and_then(parse_json);
                     inventory
                         .plugins
                         .entry(root.to_owned())
                         .or_default()
-                        .add_antigravity_manifest(entry);
-                }
-            } else {
-                let document = contents.and_then(parse_json);
+                        .add_host(host, document.as_ref());
+                },
+            }
+        }
+        // Check native bare manifests after vendor evidence and with parents before descendants.
+        for root in bare_antigravity_roots {
+            if inventory.emitted_host.is_some()
+                || inventory
+                    .plugin_root(ANTIGRAVITY_PACKAGE.host, root)
+                    .is_none()
+            {
                 inventory
                     .plugins
                     .entry(root.to_owned())
                     .or_default()
-                    .add_host(host, document.as_ref());
+                    .add_antigravity_manifest(&ANTIGRAVITY_ROOT_PLUGIN);
             }
         }
         for (path, contents) in evidence {
             inventory.add_marketplace(path, contents);
         }
         inventory
+    }
+
+    fn accepts_bare_antigravity(&self, root: &str, contents: Option<&str>) -> bool {
+        if self.emitted_host.is_some() {
+            return root.is_empty()
+                || matches!(root.split_once('/'), Some(("plugins", name)) if !name.contains('/'));
+        }
+        contents
+            .and_then(parse_json)
+            .as_ref()
+            .and_then(|doc| doc.get("$schema"))
+            .and_then(Value::as_str)
+            == Some(ANTIGRAVITY_MANIFEST_SCHEMA)
     }
 
     fn add_marketplace(&mut self, path: &str, contents: Option<&str>) {
@@ -1015,6 +996,30 @@ impl Discovery {
             entry,
             automatic: matches!(host, "antigravity" | "pi"),
         })
+    }
+
+    /// Specific layouts can have host readers alongside the legacy inventory kind.
+    pub(crate) fn additional_target_layouts(
+        &self,
+        file: &CheckedFile,
+    ) -> impl Iterator<Item = (&'static str, FileKind)> + Clone {
+        let antigravity = ANTIGRAVITY_PACKAGE.host;
+        let supported = supported_path(&file.rel);
+        let package = (supported
+            && file.kind != FileKind::AntigravityAgent
+            && self.new_layout(&file.rel).is_some_and(|entry| {
+                matches!(
+                    entry.kind,
+                    FileKind::AntigravityAgent | FileKind::ClaudeSubagent | FileKind::CursorAgent
+                ) && entry_reads(antigravity, entry)
+            }))
+        .then_some((antigravity, FileKind::AntigravityAgent));
+        let installed = supported
+            .then(|| native_target_layout(&file.rel))
+            .flatten()
+            .filter(|entry| entry.kind != file.kind)
+            .and_then(|entry| Some((entry.primary?, entry.kind)));
+        package.into_iter().chain(installed)
     }
 
     fn new_layout(&self, rel: &str) -> Option<&'static Entry> {

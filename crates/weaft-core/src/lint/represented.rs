@@ -34,29 +34,28 @@ fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
     let scope = Scope::for_unit(unit);
     for artifact in unit.artifacts() {
         let known = known_fields(artifact.kind);
-        if known.is_empty() {
-            continue;
-        }
-        let top_level = top_level_known(artifact.kind);
-        for host in artifact_hosts(unit, &artifact.frontmatter.targets) {
-            let resolved = resolve(artifact, host, scope);
-            if !matches!(
-                resolved.placement,
-                Placement::Project | Placement::Package | Placement::Inline
-            ) || resolved.layout.merge
-                || resolved.cell.format == SerFormat::Json
-            {
-                continue;
-            }
-            check_host_fields(
-                artifact,
-                (host, resolved.cell),
-                &top_level,
-                &unit.project.root,
-                &mut findings,
-            );
-            if host.id == CLAUDE_CODE.id && artifact.kind == ArtifactKind::Subagent {
-                check_claude_readonly(unit, artifact, &mut findings);
+        if !known.is_empty() {
+            let top_level = top_level_known(artifact.kind);
+            for host in artifact_hosts(unit, &artifact.frontmatter.targets) {
+                let resolved = resolve(artifact, host, scope);
+                if !matches!(
+                    resolved.placement,
+                    Placement::Project | Placement::Package | Placement::Inline
+                ) || resolved.layout.merge
+                    || resolved.cell.format == SerFormat::Json
+                {
+                    continue;
+                }
+                check_host_fields(
+                    artifact,
+                    (host, resolved.cell),
+                    &top_level,
+                    &unit.project.root,
+                    &mut findings,
+                );
+                if host.id == CLAUDE_CODE.id && artifact.kind == ArtifactKind::Subagent {
+                    check_claude_readonly(unit, artifact, &mut findings);
+                }
             }
         }
         check_override_leaves(unit, artifact, &known, &mut findings);
@@ -120,15 +119,12 @@ fn check_override_leaves(
         let Some(host) = unit.info().targets.host(id) else {
             continue;
         };
-        let Ok(view) = overrides::select(artifact, host.id, declared, &ParamValues::new()) else {
-            continue;
-        };
         let resolved = resolve(artifact, host, scope);
         let field_mapped = matches!(
             resolved.placement,
             Placement::Project | Placement::Package | Placement::Inline
         );
-        for leaf in view.leaves() {
+        for leaf in overrides::structurally_valid_leaves(artifact, host.id, declared) {
             if (field_mapped && reads_override(resolved.cell, host.id, &leaf.key))
                 || resolved
                     .cell
@@ -138,7 +134,7 @@ fn check_override_leaves(
             {
                 continue;
             }
-            let finding = unread_override(artifact, host.id, resolved.cell, leaf, known)
+            let finding = unread_override(artifact, host.id, resolved.cell, &leaf, known)
                 .with_project_source(&artifact.source_path, &unit.project.root);
             findings.push(finding);
         }
@@ -339,46 +335,41 @@ fn check_claude_readonly(unit: Unit<'_>, artifact: &Artifact, findings: &mut Vec
     let direct = host_lists.iter().any(|leaf| leaf.param.is_none());
     let top_level = fields.get("tools").filter(|value| !value.is_null());
 
-    let finding = |detail, path: Option<&FieldPath>| {
-        let finding = Diagnostic::warning(&WLC004, detail)
+    let finding = |detail| {
+        Diagnostic::warning(&WLC004, detail)
             .with_artifact(artifact.kind, &artifact.frontmatter.name)
-            .with_field(Some(CLAUDE_CODE.id), "readonly");
-        match path {
-            Some(_) => finding
-                .with_host(CLAUDE_CODE.id)
-                .with_project_source(&artifact.source_path, &unit.project.root),
-            None => finding,
-        }
+            .with_field(Some(CLAUDE_CODE.id), "readonly")
     };
     // With every condition false, the direct list wins, then the top-level one, then host defaults.
-    let mut lists: Vec<(Option<FieldPath>, &Value)> = Vec::new();
+    let mut lists = Vec::new();
     if !direct {
         match top_level {
-            Some(tools) => lists.push((None, tools)),
+            Some(tools) => lists.push((FieldPath::top_level("tools"), tools)),
             None => findings.push(finding(
                 "`claude-code` applies `readonly` to known write tools only. Without an explicit `tools` list, other default tools may still write.".to_owned(),
-                None,
             )),
         }
     }
     for leaf in host_lists {
         let path = FieldPath::override_leaf(CLAUDE_CODE.id, leaf.param.as_deref(), &leaf.key);
-        lists.push((Some(path), &leaf.value));
+        lists.push((path, &leaf.value));
     }
 
     for (path, tools) in lists {
         if let Some(tools) = tools.as_sequence() {
-            for detail in denylist_gaps(path.as_ref(), tools) {
-                findings.push(finding(detail, path.as_ref()));
-            }
+            findings.extend(denylist_gaps(&path, tools).into_iter().map(|detail| {
+                finding(detail)
+                    .with_host(CLAUDE_CODE.id)
+                    .with_project_source(&artifact.source_path, &unit.project.root)
+            }));
         }
     }
 }
 
 /// What the write-tool denylist does to one explicit list: removed tools, then unclassified ones.
-fn denylist_gaps(path: Option<&FieldPath>, tools: &[Value]) -> Vec<String> {
+fn denylist_gaps(path: &FieldPath, tools: &[Value]) -> Vec<String> {
     let mut gaps = Vec::new();
-    let from = path.map_or_else(String::new, |path| format!(" from `{path}`"));
+    let from = format!(" from `{path}`");
     let (removed, remaining): (Vec<_>, Vec<_>) = tools
         .iter()
         .filter_map(Value::as_str)

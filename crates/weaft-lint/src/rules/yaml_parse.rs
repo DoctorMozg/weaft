@@ -65,12 +65,16 @@ fn check_file(ctx: &Context, file: &CheckedFile) -> Option<Finding> {
         && primary.is_none()
         && !ctx.hosts.iter().any(|host| ctx.host_reads(host, file))
     {
-        Some(
-            ctx.hosts
-                .iter()
-                .copied()
-                .find(|host| ctx.discovery.native_alternate_kind(host, file).is_some())?,
-        )
+        let antigravity = "antigravity";
+        if !ctx.hosts.contains(antigravity)
+            || ctx
+                .discovery
+                .native_alternate_kind(antigravity, file)
+                .is_none()
+        {
+            return None;
+        }
+        Some(antigravity)
     } else {
         primary
     };

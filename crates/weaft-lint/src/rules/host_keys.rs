@@ -52,9 +52,14 @@ pub fn check(ctx: &Context, out: &mut Vec<Finding>) {
             continue;
         };
         for &host in &ctx.hosts {
-            let alternate = (host == "claude-code")
-                .then(|| ctx.discovery.native_alternate_kind(host, file))
-                .flatten();
+            let alternate = match host {
+                "claude-code" => ctx.discovery.native_alternate_kind(host, file),
+                "cursor" => ctx
+                    .discovery
+                    .native_alternate_kind(host, file)
+                    .filter(|kind| *kind == FileKind::CursorAgent),
+                _ => None,
+            };
             if let Some(kind) =
                 alternate.or_else(|| ctx.host_reads(host, file).then_some(file.kind))
             {

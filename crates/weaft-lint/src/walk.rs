@@ -421,7 +421,8 @@ impl Scan<'_> {
         let checkout = checkout_boundary(self.root, path.parent()?).ok()??;
         // A probed vendor directory can itself be a separate checkout.
         relative_suffix(local_to, checkout)?;
-        read_evidence(checkout, path)
+        let resolved = native_evidence_path(checkout, path)?;
+        Some(fs::read_to_string(resolved))
     }
 
     fn read_files(mut self, hosts: Option<&[&str]>) -> Result<Collection, ToolError> {
@@ -436,7 +437,7 @@ impl Scan<'_> {
                 let skill = self.root.join(parent).join("skills").join(name);
                 checkout_boundary(&checkout, &skill)
                     .is_ok_and(|boundary| boundary == Some(checkout.as_path()))
-                    && contained_regular_file(&checkout, &skill.join("SKILL.md")).unwrap_or(false)
+                    && native_evidence_path(&checkout, &skill.join("SKILL.md")).is_some()
             },
         );
         discovery.record_symlinks(std::mem::take(&mut self.native_links));
@@ -719,6 +720,16 @@ fn link_to_regular_file(path: &Path) -> io::Result<bool> {
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error),
     }
+}
+
+/// A linked manifest or skill marker must belong to its installed checkout.
+fn native_evidence_path(checkout: &Path, path: &Path) -> Option<PathBuf> {
+    let checkout = checkout.canonicalize().ok()?;
+    let resolved = path.canonicalize().ok()?;
+    let parent = resolved.parent()?;
+    relative_suffix(parent, &checkout)?;
+    let same_checkout = checkout_boundary(&checkout, parent).ok()? == Some(checkout.as_path());
+    (same_checkout && link_to_regular_file(&resolved).ok()?).then_some(resolved)
 }
 
 /// Verify a new layout source without accepting a target outside its scan root.

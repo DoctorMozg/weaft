@@ -126,9 +126,13 @@ pub fn reached_role_field_findings(
         .into_iter()
         .chain(unknown_field::check_artifact(unit, artifact))
         .map(|finding| {
+            let finding = if finding.host.is_none() {
+                finding.with_host(host.id)
+            } else {
+                finding
+            };
             finding
                 .with_plugin(unit.plugin_name())
-                .with_host(host.id)
                 .with_project_source(&artifact.source_path, &unit.project.root)
         })
         .collect()

@@ -178,6 +178,7 @@ struct TargetAcc {
     diags: Vec<Diagnostic>,
     dependency_role_diags: Vec<Diagnostic>,
     emitted_roles: BTreeSet<PathBuf>,
+    checked_role_fields: BTreeSet<(String, PathBuf)>,
     assets: Vec<AssetCopy>,
     inline: BTreeMap<String, Vec<InlineArtifact>>,
     package_paths: BTreeMap<String, Vec<PathBuf>>,
@@ -202,6 +203,13 @@ enum CompileMode {
     Build,
     Zip,
     Lint,
+    Tokens,
+}
+
+impl CompileMode {
+    fn collects_render_errors(self) -> bool {
+        matches!(self, Self::Lint | Self::Tokens)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -254,6 +262,13 @@ pub(super) fn compile_lint_target(
     target: &dyn Target,
 ) -> Result<CompileOutput, CompileFailure> {
     compile(input, target, CompileMode::Lint)
+}
+
+pub(super) fn compile_token_roles(
+    input: &CompileInput<'_>,
+    target: &dyn Target,
+) -> Result<CompileOutput, CompileFailure> {
+    compile(input, target, CompileMode::Tokens)
 }
 
 fn compile(
@@ -316,7 +331,11 @@ fn compile(
         incomplete_companion_roots: acc.incomplete_companion_roots,
         entries: acc.entries,
     };
-    if input.project.is_collection() && !named {
+    // The token query needs package validation only when it has role files to count.
+    if input.project.is_collection()
+        && !named
+        && (mode != CompileMode::Tokens || !acc.emitted_roles.is_empty())
+    {
         super::package::package_stage(input, target, &mut out);
     }
     Ok(out)
@@ -337,7 +356,7 @@ fn validate_root_names(input: &CompileInput<'_>, target: &dyn Target, acc: &mut 
             ));
         }
     }
-    acc.mode != CompileMode::Lint && acc.diags.iter().any(Diagnostic::is_error)
+    !acc.mode.collects_render_errors() && acc.diags.iter().any(Diagnostic::is_error)
 }
 
 /// Parameter failure can stop compilation before any later unit is reached.
@@ -443,6 +462,10 @@ fn compile_unit(
     target: &dyn Target,
     acc: &mut TargetAcc,
 ) -> miette::Result<()> {
+    // Tokens reports selection errors once across hosts and continues with the other units.
+    if acc.mode == CompileMode::Tokens && acc.param_errors.remove(&index).is_some() {
+        return Ok(());
+    }
     let host = target.capabilities();
     let params = acc.params.remove(&index);
     let render = params.as_ref().map(|params| UnitRender {
@@ -475,8 +498,7 @@ fn compile_unit(
             Ok(())
         });
     if let Some(render) = render {
-        acc.dependency_role_diags
-            .extend(dependency_role_findings(&render.roles));
+        acc.collect_role_findings(unit, host, &render.roles);
     }
     result
 }
@@ -622,7 +644,7 @@ impl TargetAcc {
             if own_outputs.contains(role.identity.source_path) {
                 continue;
             }
-            let (source, artifact) = role_source(unit.project, role.identity);
+            let (_, artifact) = role_source(unit.project, role.identity);
             let resolved = resolve(
                 artifact,
                 host,
@@ -635,15 +657,47 @@ impl TargetAcc {
             let file = target.emit_artifact(&resolved, role.identity.name, framed);
             self.push_emitted(&resolved, file, source_entry(artifact, &unit.project.root)?);
             self.emitted_roles.insert(artifact.source_path.clone());
-            if self.mode == CompileMode::Lint && source.plugin_name() != role.beneficiary {
-                self.dependency_role_diags.extend(
-                    weaft_core::lint::reached_role_field_findings(source, artifact, host)
-                        .into_iter()
-                        .map(|d| for_beneficiary(d, role.beneficiary)),
-                );
-            }
         }
         Ok(())
+    }
+
+    fn collect_role_findings(
+        &mut self,
+        beneficiary: Unit<'_>,
+        host: &HostCapabilities,
+        lookup: &RoleLookup<'_>,
+    ) {
+        for finding in dependency_role_findings(lookup) {
+            if !self
+                .dependency_role_diags
+                .iter()
+                .any(|known| same_role_finding(known, &finding))
+            {
+                self.dependency_role_diags.push(finding);
+            }
+        }
+        if self.mode == CompileMode::Lint {
+            let Some(name) = beneficiary.plugin_name() else {
+                return;
+            };
+            for role in lookup
+                .attempted()
+                .into_iter()
+                .filter(|role| role.owner != Some(name))
+            {
+                if self
+                    .checked_role_fields
+                    .insert((name.to_owned(), role.source_path.to_owned()))
+                {
+                    let (unit, artifact) = role_source(beneficiary.project, role);
+                    self.dependency_role_diags.extend(
+                        weaft_core::lint::reached_role_field_findings(unit, artifact, host)
+                            .into_iter()
+                            .map(|d| for_beneficiary(d, Some(name))),
+                    );
+                }
+            }
+        }
     }
 
     fn reserve_roles(
@@ -831,7 +885,7 @@ impl TargetAcc {
     ) -> Result<bool, WeftError> {
         match target.validate_artifact(artifact, view) {
             Ok(()) => Ok(true),
-            Err(error) if self.mode == CompileMode::Lint => {
+            Err(error) if self.mode.collects_render_errors() => {
                 self.diags.push(restriction_finding(
                     error,
                     artifact,
@@ -856,7 +910,7 @@ impl TargetAcc {
             Ok(body) => body,
             Err(error @ WeftError::Render { host, .. }) => {
                 let diagnose =
-                    self.mode == CompileMode::Lint || compile::is_raw_variant_include(&error);
+                    self.mode.collects_render_errors() || compile::is_raw_variant_include(&error);
                 if diagnose || nested_render_error(&error).is_some() {
                     self.diags.push(
                         Diagnostic::error(render_rule(&error), artifact_render_message(&error))
@@ -1216,8 +1270,11 @@ impl TargetAcc {
             });
             let lookup = diagnostic_lookup.as_ref().unwrap_or(&render.roles);
             let result = compile::render_companion_scoped(owner, candidate, &render.ctx, lookup);
-            if diagnose_only && result.is_ok() {
-                return Ok(());
+            if diagnose_only {
+                self.collect_role_findings(render.unit, render.ctx.host, lookup);
+                if result.is_ok() {
+                    return Ok(());
+                }
             }
             let Some(RenderedCompanion { bytes, findings }) =
                 self.handle_companion_render(result, (&path, &source_path), (host, plugin))?
@@ -1274,7 +1331,7 @@ impl TargetAcc {
             },
             Err(error) => {
                 let diagnose =
-                    self.mode == CompileMode::Lint || compile::is_raw_variant_include(&error);
+                    self.mode.collects_render_errors() || compile::is_raw_variant_include(&error);
                 if diagnose || nested_render_error(&error).is_some() {
                     self.diags
                         .push(companion_error(&error, host, source_path).with_plugin(plugin));
@@ -1381,6 +1438,10 @@ fn for_beneficiary(mut diagnostic: Diagnostic, beneficiary: Option<&str>) -> Dia
         diagnostic.message.push('`');
     }
     diagnostic
+}
+
+fn same_role_finding(a: &Diagnostic, b: &Diagnostic) -> bool {
+    a.rule() == b.rule() && a.host == b.host && a.location == b.location && a.message == b.message
 }
 
 pub(super) fn dependency_role_findings(

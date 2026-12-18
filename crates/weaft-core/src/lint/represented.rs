@@ -524,6 +524,66 @@ mod tests {
     }
 
     #[test]
+    fn guard_filter_preserves_unmatched_findings_in_order() {
+        let root = std::path::Path::new("project");
+        let source = root.join("example.md");
+        let leaf = FieldPath::override_leaf("antigravity", None, "readonly");
+        let advisory = |message| {
+            Diagnostic::warning(&WLC003, message)
+                .with_artifact(Subagent, "example")
+                .with_field(Some("antigravity"), "readonly")
+                .with_plugin(Some("checks"))
+                .with_source_identity(&source, root)
+                .with_leaf(leaf.clone())
+        };
+        let guard = Diagnostic::error(&WLC018, "guard")
+            .with_artifact(Subagent, "example")
+            .with_host("antigravity")
+            .with_plugin(Some("checks"))
+            .with_project_source(&source, root)
+            .guarding(leaf.clone());
+        let mut relaxed = guard.clone();
+        relaxed.severity = crate::diag::Severity::Warning;
+        relaxed.message = "relaxed guard".to_owned();
+        let messages = |all: &[Diagnostic]| -> Vec<String> {
+            all.iter().map(|finding| finding.message.clone()).collect()
+        };
+        let mut unguarded = vec![advisory("first"), relaxed, advisory("last")];
+        let before = messages(&unguarded);
+        drop_guarded_advisories(&mut unguarded);
+        assert_eq!(messages(&unguarded), before);
+
+        let mut interleaved = vec![
+            advisory("other host").with_host("claude-code"),
+            advisory("covered before guard"),
+            advisory("other plugin").with_plugin(Some("other")),
+            advisory("other source").with_source_identity(&root.join("other.md"), root),
+            guard,
+            advisory("other kind").with_artifact(Skill, "example"),
+            advisory("covered after guard"),
+            advisory("other artifact").with_artifact(Subagent, "other"),
+            advisory("other leaf").with_leaf(FieldPath::override_leaf(
+                "antigravity",
+                Some("fast"),
+                "readonly",
+            )),
+        ];
+        drop_guarded_advisories(&mut interleaved);
+        assert_eq!(
+            messages(&interleaved),
+            [
+                "other host",
+                "other plugin",
+                "other source",
+                "guard",
+                "other kind",
+                "other artifact",
+                "other leaf"
+            ]
+        );
+    }
+
+    #[test]
     fn uses_effective_artifact_targets_for_readonly() {
         let actual = subagent_findings(
             "readonly: true\ntargets:\n  supported: [cursor]",

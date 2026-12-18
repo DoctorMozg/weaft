@@ -2299,8 +2299,8 @@ mod codex_model {
             ("wrapped", "targets.codex.model", r"`gpt-6.2-sol\n`", 1),
             (
                 "effort",
-                r"targets.codex.when.fast\nselector.model_reasoning_effort",
-                r"`low\nextra\r`",
+                r"targets.codex.when.fast\n\u{2028}selector.model_reasoning_effort",
+                r"`low\nextra\r\u{2029}`",
                 2,
             ),
         ] {
@@ -2321,6 +2321,7 @@ mod codex_model {
             assert!(!line.chars().any(char::is_control), "{line:?}");
         }
         assert!(!output.contains("low\nextra"), "{output}");
+        assert!(!output.contains(['\u{2028}', '\u{2029}']), "{output}");
     }
 
     #[test]
@@ -2331,7 +2332,7 @@ mod codex_model {
         );
         fixture.write(
             "plugins/demo/plugin.yaml",
-            "version: 1.0.0\ndescription: Reviews files.\nauthor: {name: Fixture}\nparameters:\n  \"fast\\nselector\": {type: bool, default: true}\n",
+            "version: 1.0.0\ndescription: Reviews files.\nauthor: {name: Fixture}\nparameters:\n  \"fast\\n\\u2028selector\": {type: bool, default: true}\n",
         );
         fixture.source(
             "plugins/demo/agents/tabbed.md",
@@ -2348,7 +2349,7 @@ mod codex_model {
         fixture.source(
             "plugins/demo/agents/effort.md",
             "Reviews files.",
-            "targets:\n  codex:\n    when:\n      \"fast\\nselector\": {model_reasoning_effort: \"low\\nextra\\r\"}\n",
+            "targets:\n  codex:\n    when:\n      \"fast\\n\\u2028selector\": {model_reasoning_effort: \"low\\nextra\\r\\u2029\"}\n",
             "Review files.",
         );
         let build = run(fixture.build("dist"));

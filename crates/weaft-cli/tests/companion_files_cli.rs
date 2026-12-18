@@ -1052,6 +1052,56 @@ fn rejected_skill_override_keeps_its_companion_name_error() {
     assert_eq!(inventory(&host_dir), before);
 }
 
+#[test]
+fn rejected_skill_discovery_error_keeps_later_companion_name_error() {
+    let project = collection();
+    let later = "plugins/chosen/skills/later/SKILL.md";
+    project.skill(later, "later", "Review files.");
+    let build = || {
+        project
+            .cmd("build")
+            .args(["--plugin", "chosen"])
+            .output()
+            .unwrap()
+    };
+    let host_dir = project.scratch.0.join("out/claude-code");
+    let control = build();
+    assert!(control.status.success(), "{}", stderr(&control));
+    let before = inventory(&host_dir);
+
+    project.write(
+        "plugins/chosen/skills/chosen/SKILL.md",
+        "---\nname: chosen\ndescription: Reviews files.\ntargets:\n  claude-code: {when: {ghost: {allowed_tools: [Read]}}}\n---\nReview files.\n",
+    );
+    let nested = "plugins/chosen/skills/chosen/references/SKILL.md";
+    let malformed = "plugins/chosen/skills/later/scripts/demo##unknown.sh";
+    let excluded = "plugins/other/skills/authored-other/scripts/other##unknown.sh";
+    project.write(nested, "Nested fixture.\n");
+    project.write(malformed, "Inert fixture.\n");
+    project.write(excluded, "Inert fixture.\n");
+
+    let failed = build();
+    let log = stderr(&failed).replace('\\', "/");
+    assert_eq!(failed.status.code(), Some(1), "{log}");
+    let companion_names = companion_name_lines(&log);
+    assert_eq!(companion_names.len(), 1, "{log}");
+    assert!(
+        companion_names[0].contains("[chosen] `claude-code`")
+            && companion_names[0].contains(malformed),
+        "{log}"
+    );
+    assert!(
+        log.lines().any(|line| line.starts_with("error[WLT001 ")
+            && line.contains("[chosen]")
+            && line.contains("nested SKILL.md")
+            && line.ends_with(&format!("({nested} → claude-code)"))),
+        "{log}"
+    );
+    assert!(log.contains("error[WLC016 "), "{log}");
+    assert!(!log.contains(excluded), "{log}");
+    assert_eq!(inventory(&host_dir), before);
+}
+
 const BAD_FAST_PARAM: &str = "parameter `fast` expects a bool value, got `maybe`";
 
 fn collection_with_bool_parameter() -> Project {

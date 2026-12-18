@@ -200,7 +200,7 @@ pub fn mapped_value_findings(
 fn escape_controls(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
     for character in text.chars() {
-        if character.is_control() {
+        if character.is_control() || matches!(character, '\u{2028}' | '\u{2029}') {
             escaped.extend(character.escape_debug());
         } else {
             escaped.push(character);

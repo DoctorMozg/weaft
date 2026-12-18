@@ -81,8 +81,20 @@ impl FieldTransformSet for NoTransforms {
 ///
 /// Iterates the field-map in declaration order; for each non-dropped rule it reads the canonical
 /// value (per its [`FieldSource`]), optionally routes it through the `transforms` hook, and emits
-/// the result under the recased key. Absent values are omitted. See the module docs for the full
-/// contract.
+/// the result under the recased key. Absent values are omitted.
+///
+/// # Migrating Rust callers
+///
+/// Resolve the artifact and host with [`crate::pipeline::resolve::resolve`] and resolve the
+/// owning unit's parameters with [`crate::params::resolve`]. Pass those parameters and the unit's
+/// declarations to [`crate::overrides::select`] using the same artifact and host ID. Report
+/// selection errors with plugin and source attribution and withhold emission on error.
+///
+/// Pass the selected view to `Target::preflight` and `Target::validate_artifact` before rendering,
+/// then to this function with the target's transforms. Preflight collects compile-owned errors
+/// across selected artifacts. Add plugin and source attribution and withhold on errors from
+/// either validation step. Use [`mapped_value_findings`] with the matching view and project root
+/// to report attributed warnings for values the mapper omits.
 #[must_use]
 pub fn map_fields(
     resolved: &Resolved<'_>,

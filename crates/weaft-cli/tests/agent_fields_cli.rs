@@ -1805,6 +1805,193 @@ mod codex_model {
     }
 
     #[test]
+    fn a_bare_top_level_codex_effort_warns_by_default() {
+        let fixture = Fixture::new("codex-bare-effort", "targets: {supported: [codex]}\n");
+        fixture.agent("reviewer", "model_reasoning_effort: high\n");
+
+        let lint = run(fixture.cmd("lint"));
+        assert!(lint.success, "{}", lint.stderr);
+        let findings = lines_with(&lint.stderr, "warning[WLC005 ");
+        assert_eq!(findings.len(), 1, "{}", lint.stderr);
+        assert!(
+            findings[0].contains("unknown field `model_reasoning_effort`")
+                && findings[0].contains("reviewer"),
+            "{}",
+            lint.stderr
+        );
+    }
+
+    #[test]
+    fn top_level_codex_effort_keeps_wlc005_independent_of_override_values() {
+        let fixture = Fixture::new(
+            "codex-top-level-effort-rule",
+            "targets: {supported: [codex]}\nlint: {rules: {WLC003: off, WLC005: error}}\n",
+        );
+        fixture.agent(
+            "reviewer",
+            "targets: {codex: {model_reasoning_effort: low}}\n",
+        );
+        let clean = run(fixture.cmd("lint"));
+        assert!(
+            clean.success && !clean.stderr.contains("WLC017"),
+            "{}",
+            clean.stderr
+        );
+
+        for (native_value, emitted_effort) in [("low", Some("low")), ("ultra", None)] {
+            fixture.agent(
+                "reviewer",
+                &format!("model_reasoning_effort: high\ntargets: {{codex: {{model_reasoning_effort: {native_value}}}}}\n"),
+            );
+            let build = run(fixture.build("dist"));
+            assert!(build.success, "{}", build.stderr);
+            let agent = emitted(&fixture, "dist", "reviewer");
+            assert_eq!(
+                toml_value(&agent, "model_reasoning_effort"),
+                emitted_effort,
+                "{agent}"
+            );
+
+            let lint = run(fixture.cmd("lint"));
+            assert!(!lint.stderr.contains("WLC003"), "{}", lint.stderr);
+            let effort = lines_with(&lint.stderr, "warning[WLC017 ");
+            if emitted_effort.is_some() {
+                assert!(effort.is_empty(), "{}", lint.stderr);
+            } else {
+                assert_eq!(effort.len(), 1, "{}", lint.stderr);
+                assert!(
+                    effort[0]
+                        .contains("`targets.codex.model_reasoning_effort` rejected value `ultra`"),
+                    "{}",
+                    lint.stderr
+                );
+            }
+            assert_eq!(lint.code, Some(1), "{native_value}: {}", lint.stderr);
+            let unknown = lines_with(&lint.stderr, "error[WLC005 ");
+            assert_eq!(unknown.len(), 1, "{}", lint.stderr);
+            assert!(
+                unknown[0].contains("unknown field `model_reasoning_effort`")
+                    && unknown[0].contains("reviewer"),
+                "{}",
+                lint.stderr
+            );
+        }
+    }
+
+    #[test]
+    fn a_malformed_model_retains_the_independent_held_effort_warning() {
+        assert_malformed_model_retains_held_effort(
+            "targets.codex.model_reasoning_effort",
+            |model| {
+                format!(
+                    "targets:\n  codex:\n    model_reasoning_effort: held\n    when:\n      fast: {{model: {model}}}\n"
+                )
+            },
+        );
+    }
+
+    #[test]
+    fn a_malformed_model_retains_the_held_effort_in_the_same_active_branch() {
+        assert_malformed_model_retains_held_effort(
+            "targets.codex.when.fast.model_reasoning_effort",
+            |model| {
+                format!(
+                    "targets:\n  codex:\n    model_reasoning_effort: low\n    when:\n      fast: {{model: {model}, model_reasoning_effort: held}}\n"
+                )
+            },
+        );
+    }
+
+    fn assert_malformed_model_retains_held_effort(
+        effort_path: &str,
+        fields: impl Fn(&str) -> String,
+    ) {
+        let fixture = Fixture::new(
+            &format!("codex-independent-effort-{effort_path}"),
+            "targets: {supported: [codex]}\nparameters:\n  fast: {type: bool, default: true}\n",
+        );
+        fixture.agent("reviewer", &fields("gpt-6.2-sol"));
+        let initial = run(fixture.build("dist"));
+        assert!(initial.success, "{}", initial.stderr);
+        let agent = emitted(&fixture, "dist", "reviewer");
+        assert_eq!(
+            toml_value(&agent, "model_reasoning_effort"),
+            None,
+            "{agent}"
+        );
+        let effort = lines_with(&initial.stderr, "warning[WLC017 ");
+        assert_eq!(effort.len(), 1, "{}", initial.stderr);
+        assert!(
+            effort[0].contains(&format!("`{effort_path}` rejected value `held`"))
+                && effort[0].rsplit_once(" (").is_some_and(|(_, attribution)| {
+                    attribution.replace('\\', "/") == "reviewer → codex, agents/reviewer.md)"
+                }),
+            "{}",
+            initial.stderr
+        );
+        let agent_path = format!("dist/{CODEX_AGENT}");
+        let before = fixture.bytes(&agent_path);
+
+        fixture.agent("reviewer", &fields("true"));
+        for command in [fixture.build("dist"), fixture.cmd("lint")] {
+            let result = run(command);
+            let findings = lines_with(&result.stderr, "error[WLC016 ");
+            assert_eq!(result.code, Some(1), "{}", result.stderr);
+            assert_eq!(findings.len(), 1, "{}", result.stderr);
+            assert!(
+                findings[0].contains("`targets.codex.when.fast.model` must be a string")
+                    && findings[0]
+                        .rsplit_once(" (")
+                        .is_some_and(|(_, attribution)| {
+                            attribution.replace('\\', "/")
+                                == "reviewer → codex, agents/reviewer.md)"
+                        }),
+                "{}",
+                result.stderr
+            );
+            assert_eq!(
+                lines_with(&result.stderr, "warning[WLC017 "),
+                effort,
+                "{}",
+                result.stderr
+            );
+        }
+        assert_eq!(fixture.bytes(&agent_path), before);
+    }
+
+    #[test]
+    fn a_malformed_or_ambiguous_effort_winner_has_no_value_warning() {
+        let fixture = Fixture::new(
+            "codex-uncertain-effort-winner",
+            "targets: {supported: [codex]}\nparameters:\n  fast: {type: bool, default: true}\n  deep: {type: bool, default: true}\n",
+        );
+        for branches in [
+            "      fast: {model_reasoning_effort: 42}\n",
+            "      fast: {model_reasoning_effort: held}\n      deep: {model_reasoning_effort: ultra}\n",
+        ] {
+            fixture.agent(
+                "reviewer",
+                &format!(
+                    "targets:\n  codex:\n    model_reasoning_effort: held\n    when:\n{branches}"
+                ),
+            );
+            for command in [fixture.build("dist"), fixture.cmd("lint")] {
+                let result = run(command);
+                assert_eq!(result.code, Some(1), "{}", result.stderr);
+                let errors = lines_with(&result.stderr, "error[WLC016 ");
+                assert_eq!(errors.len(), 1, "{}", result.stderr);
+                assert!(
+                    errors[0].contains("model_reasoning_effort"),
+                    "{}",
+                    result.stderr
+                );
+                assert!(!result.stderr.contains("WLC017"), "{}", result.stderr);
+            }
+            assert!(!fixture.0.join("dist").join(CODEX_AGENT).exists());
+        }
+    }
+
+    #[test]
     fn invalid_native_values_are_reported_once_and_omitted() {
         let fixture = Fixture::new("codex-invalid", MANIFEST);
         fixture.agent(

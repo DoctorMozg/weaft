@@ -7,8 +7,8 @@ use super::fence::join_sections;
 use super::gate::containment::{self, HookOutputs};
 use super::package::{logical_duplicates, withholds_host};
 use super::pipeline::{
-    CompileInput, CompileOutput, TaggedSpec, compile_target, compile_zip_target, finish_target,
-    parse_overrides, selection_findings, unit_params,
+    CompileInput, CompileOutput, TaggedSpec, compile_target, compile_zip_target,
+    discard_hook_route_notices, finish_target, parse_overrides, selection_findings, unit_params,
 };
 use super::plugin_filter::{PluginArgs, PluginFilter};
 use super::{report, write_file, write_member};
@@ -131,7 +131,7 @@ pub(super) fn report_logical_duplicates(input: &CompileInput<'_>, targets: &[&dy
     let mut seen = BTreeSet::new();
     for &target in targets {
         if seen.insert(target.id()) {
-            let (findings, errors) = selection_findings(input, target);
+            let (findings, errors) = selection_findings(input, target, false);
             diags.extend(findings);
             param_errors.extend(errors);
         }
@@ -202,6 +202,9 @@ fn build_zip(
     let (members, target_diags) = finish_target(compiled, input.filter);
     let mut diags = input.project.warnings.clone();
     diags.extend(target_diags);
+    if archive_paths.is_err() || diags.iter().any(Diagnostic::is_error) {
+        discard_hook_route_notices(&mut diags);
+    }
     let tally = report(&diags);
     archive_paths?;
     if tally.has_errors() {
@@ -327,7 +330,7 @@ pub(super) fn validate_flat_compile_params(
             Err(error) => {
                 let mut seen = BTreeSet::new();
                 for target in targets.filter(|target| seen.insert(target.id())) {
-                    let (findings, _) = selection_findings(input, target);
+                    let (findings, _) = selection_findings(input, target, true);
                     report(&findings);
                 }
                 return Err(error);

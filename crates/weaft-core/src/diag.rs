@@ -479,7 +479,7 @@ impl Diagnostic {
 }
 
 /// `source` relative to `root` when possible, as diagnostics display it.
-fn project_relative(source: &Path, root: &Path) -> String {
+pub(crate) fn project_relative(source: &Path, root: &Path) -> String {
     let source = source.strip_prefix(root).unwrap_or(source);
     match source.to_str() {
         Some(path) if !path.starts_with('"') => path.to_owned(),

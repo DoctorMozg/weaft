@@ -19,7 +19,6 @@ use weaft_core::compile::{self, CompanionRender, RenderCtx};
 use weaft_core::diag::{Diagnostic, WeftError};
 use weaft_core::fs;
 use weaft_core::ir::{Artifact, Project, Unit};
-use weaft_core::lint;
 use weaft_core::overrides::{self, OverrideView};
 use weaft_core::params::{self, ParamValues, SelectionParams};
 use weaft_core::pipeline::emit::{EmittedSpec, output_path};
@@ -260,19 +259,8 @@ fn compile(
     };
 
     let named = validate_root_names(input, target, &mut acc);
-    // Selection is independent of plugin-root files, so their name errors keep its findings.
-    acc.preselect(input, target);
-    if !named {
-        compile_units(input, target, &mut acc).map_err(|error| acc.failure(input.filter, error))?;
-    } else if let Some((_, error)) = acc.param_errors.pop_first() {
-        // Skipped units would have raised it lazily; report it beside the name errors (ADR-0030 D6).
-        return Err(acc.failure(input.filter, error));
-    }
+    compile_units(input, target, &mut acc, named)?;
 
-    // A host with a failed hook route publishes no hooks, so it accounts for no admitted route.
-    if acc.diags.iter().any(|d| d.rule() == &rules::WLH006) {
-        acc.diags.retain(|d| d.rule() != &rules::WLH005);
-    }
     target.post_emit(&mut acc.files);
 
     let specs = acc
@@ -340,28 +328,97 @@ fn validate_root_names(input: &CompileInput<'_>, target: &dyn Target, acc: &mut 
     acc.mode != CompileMode::Lint && acc.diags.iter().any(Diagnostic::is_error)
 }
 
+/// Parameter failure can stop compilation before any later unit is reached.
+/// Only selected skills and contributors to this host's merged output are in scope.
+fn failed_host_companion_names(
+    input: &CompileInput<'_>,
+    host: &HostCapabilities,
+) -> Vec<Diagnostic> {
+    let mut names = Vec::new();
+    for unit in input.project.units() {
+        let included = input.filter.includes(unit.plugin_name());
+        for skill in unit.skills() {
+            let resolved = resolve(skill, host, Scope::for_unit(unit));
+            let merged = unit_supports_host(unit, host.id)
+                && skill.frontmatter.targets.supports(host.id)
+                && resolved.writes_file()
+                && resolved.layout.merge;
+            if !included && !merged {
+                continue;
+            }
+            let Some(root) = companions::directory_root(unit, skill) else {
+                continue;
+            };
+            match input.sources().companions(skill, unit, false) {
+                Ok(discovered) => {
+                    names.extend(discovered.variants.diagnostics(unit, root, Some(host.id)));
+                },
+                Err(error) => {
+                    if included {
+                        names.push(companion_discovery_error(
+                            &error,
+                            skill,
+                            &input.project.root,
+                            &resolved,
+                        ));
+                    }
+                },
+            }
+        }
+    }
+    names
+}
+
 /// The override findings `target` retains for its selected artifacts, without rendering, for a
 /// project-level failure that stops before compile (ADR-0030 D6, ADR-0039 D7).
 pub(super) fn selection_findings(
     input: &CompileInput<'_>,
     target: &dyn Target,
+    flat_params_failed: bool,
 ) -> (Vec<Diagnostic>, Vec<miette::Report>) {
     let mut acc = TargetAcc::default();
     acc.preselect(input, target);
     acc.diags.retain(|d| retains(input.filter, d));
+    // A flat failure is already known even if no artifact needed parameters during selection.
+    if flat_params_failed || !acc.param_errors.is_empty() {
+        acc.diags
+            .extend(failed_host_companion_names(input, target.capabilities()));
+    }
     (acc.diags, acc.param_errors.into_values().collect())
 }
 
-/// Compile the units in order with the overrides [`TargetAcc::preselect`] chose.
+/// Preselect the host, then compile its units in order if the root file names allow it.
 fn compile_units(
     input: &CompileInput<'_>,
     target: &dyn Target,
     acc: &mut TargetAcc,
-) -> miette::Result<()> {
-    for (index, unit) in input.project.units().into_iter().enumerate() {
-        compile_unit(input, (index, unit), target, acc)?;
-    }
-    Ok(())
+    named: bool,
+) -> Result<(), CompileFailure> {
+    // Selection is independent of plugin-root files, so their name errors keep its findings.
+    acc.preselect(input, target);
+    let params_failed = !acc.param_errors.is_empty();
+    let compiled = if named {
+        // Skipped units would have raised their parameter errors lazily (ADR-0030 D6).
+        acc.param_errors
+            .pop_first()
+            .map_or(Ok(()), |(_, error)| Err(error))
+    } else {
+        input
+            .project
+            .units()
+            .into_iter()
+            .enumerate()
+            .try_for_each(|unit| compile_unit(input, unit, target, acc))
+    };
+    compiled.map_err(|error| {
+        let mut failure = acc.failure(input.filter, error);
+        if params_failed {
+            failure
+                .diags
+                .extend(failed_host_companion_names(input, target.capabilities()));
+        }
+        failure
+    })
 }
 
 /// Compile one unit's artifacts for `target`: skip narrowed plugin hosts (warning `WLP012` on
@@ -378,7 +435,7 @@ fn compile_unit(
     let sources = input.sources();
     let plugin = unit.plugin_name();
     let included = input.filter.includes(plugin);
-    let host_enabled = plugin.is_none() || lint::unit_hosts(unit).iter().any(|h| h.id == host.id);
+    let host_enabled = unit_supports_host(unit, host.id);
     if let Some(plugin) = plugin.filter(|_| !host_enabled && input.explicit_target) {
         acc.diags.push(target_skipped(plugin, host.id));
     }
@@ -396,9 +453,9 @@ fn compile_unit(
             acc.record_artifact(unit, artifact, &resolved, (host, &mut unit_assets))?;
         }
         if !supported || !should_render(&resolved, included, plugin.is_some()) {
-            if included {
+            if included && acc.param_errors.is_empty() {
                 acc.prepare_companions(unit, artifact, &resolved, (sources, Validate))?;
-            } else if supported && resolved.writes_file() {
+            } else if !included && supported && resolved.writes_file() {
                 acc.reserve_artifact(unit, artifact, &resolved, sources)?;
             }
             continue;
@@ -417,7 +474,7 @@ fn compile_unit(
         }
         // Give a reached include's render error precedence over a companion walk error.
         let prepared = acc.prepare_companions(unit, artifact, &resolved, (sources, Render));
-        if matches!(&prepared, Ok(Some(p)) if !p.variants.errors.is_empty()) {
+        if included && matches!(&prepared, Ok(Some(p)) if !p.variants.errors.is_empty()) {
             continue;
         }
         let ctx = RenderCtx::with_sources(unit, host, resolved_params, sources);
@@ -435,6 +492,10 @@ fn compile_unit(
         acc.plan_plugin_files(unit, host, ctx.as_ref(), included)?;
     }
     Ok(())
+}
+
+fn unit_supports_host(unit: Unit<'_>, host: &str) -> bool {
+    unit.plugin.is_none() || unit.info().targets.supports(host)
 }
 
 fn should_render(resolved: &Resolved<'_>, included: bool, in_plugin: bool) -> bool {
@@ -528,6 +589,7 @@ impl TargetAcc {
 
     /// The failure for `error`, keeping the findings retained so far.
     fn failure(&mut self, filter: &PluginFilter, error: miette::Report) -> CompileFailure {
+        discard_hook_route_notices(&mut self.diags);
         let diags = std::mem::take(&mut self.diags)
             .into_iter()
             .filter(|d| retains(filter, d))
@@ -549,15 +611,18 @@ impl TargetAcc {
         for (index, unit) in input.project.units().into_iter().enumerate() {
             let plugin = unit.plugin_name();
             let included = input.filter.includes(plugin);
-            if plugin.is_some() && !lint::unit_hosts(unit).iter().any(|h| h.id == host.id) {
+            if !unit_supports_host(unit, host.id) {
                 continue;
             }
-            let mut params = None;
-            for (position, artifact) in unit.artifacts().iter().enumerate() {
+            let artifacts = unit.artifacts().iter().map(|artifact| {
                 let resolved = resolve(artifact, host, Scope::for_unit(unit));
-                if !artifact.frontmatter.targets.supports(target.id())
-                    || !should_render(&resolved, included, plugin.is_some())
-                {
+                let renders = artifact.frontmatter.targets.supports(target.id())
+                    && should_render(&resolved, included, plugin.is_some());
+                (artifact, resolved, renders)
+            });
+            let mut params = None;
+            for (position, (artifact, resolved, renders)) in artifacts.enumerate() {
+                if !renders {
                     continue;
                 }
                 let params = params.get_or_insert_with(|| match &input.flat_params {
@@ -696,7 +761,7 @@ impl TargetAcc {
         owner: &Artifact,
         resolved: &Resolved<'_>,
         (sources, preparation): (&SourceDiscovery, CompanionPreparation),
-    ) -> miette::Result<Option<PreparedCompanions>> {
+    ) -> Result<Option<PreparedCompanions>, WeftError> {
         let Some(root) = companions::directory_root(unit, owner) else {
             return Ok(None);
         };
@@ -722,10 +787,11 @@ impl TargetAcc {
                 }
                 return Ok(None);
             },
-            Err(error) => return Err(error.into()),
+            Err(error) => return Err(error),
         };
         let variants = discovered.variants;
-        if preparation != Reserve {
+        // The host-wide failure pass owns name diagnostics when any unit fails selection.
+        if preparation != Reserve && self.param_errors.is_empty() {
             self.diags
                 .extend(variants.diagnostics(unit, root, Some(resolved.host_id)));
         }
@@ -1157,6 +1223,11 @@ pub(super) fn finish_target(
     out: CompileOutput,
     filter: &PluginFilter,
 ) -> (BTreeMap<PathBuf, Member>, Vec<Diagnostic>) {
+    // Lint collects these failures and keeps evaluating the remaining artifacts.
+    let render_rejected = out
+        .diags
+        .iter()
+        .any(|d| d.is_error() && (d.rule() == &rules::WLT001 || d.rule() == &rules::WLC003));
     let gate_diags = super::gate::check(&out);
     let (mut members, merge_diags) = merge_and_check(out.specs);
     let mut byte_diags = Vec::new();
@@ -1185,14 +1256,22 @@ pub(super) fn finish_target(
             members.insert(asset.dest, Member::asset(asset.source, asset.mode));
         }
     }
-    let diags = gate_diags
+    let mut diags: Vec<_> = gate_diags
         .into_iter()
         .chain(out.diags)
         .chain(merge_diags)
         .chain(byte_diags)
         .filter(|d| retains(filter, d))
         .collect();
+    if render_rejected || withholds_target(&diags) {
+        discard_hook_route_notices(&mut diags);
+    }
     (members, diags)
+}
+
+/// A withheld host completes no hook-route changes.
+pub(super) fn discard_hook_route_notices(diags: &mut Vec<Diagnostic>) {
+    diags.retain(|d| d.rule() != &rules::WLH005);
 }
 
 /// Select known overrides and retain independent findings before deciding whether to render
@@ -1203,7 +1282,7 @@ pub(super) fn admit_overrides(
     resolved: &Resolved<'_>,
     params: &SelectionParams,
 ) -> (Option<OverrideView>, Vec<Diagnostic>) {
-    let selected = overrides::select_known(
+    let (view, errors) = overrides::select_for_diagnostics(
         artifact,
         resolved.host_id,
         &unit.info().parameters,
@@ -1215,23 +1294,23 @@ pub(super) fn admit_overrides(
             .with_plugin(unit.plugin_name())
             .with_project_source(&artifact.source_path, &unit.project.root)
     };
-    match selected {
-        Ok(view) => {
-            let mut findings = mapped_value_findings(resolved, artifact, &view, &unit.project.root);
-            let guards = target.preflight(artifact, &view);
-            let admitted = guards.is_empty() && params.error.is_none();
-            findings.extend(guards.into_iter().map(attribute));
-            (admitted.then_some(view), findings)
-        },
-        Err(errors) => {
-            let authored = overrides::authored_view(artifact, target.id());
-            let guards = target.preflight(artifact, &authored);
-            (
-                None,
-                errors.into_iter().chain(guards).map(attribute).collect(),
-            )
-        },
+    let mut findings: Vec<_> = errors.into_iter().map(attribute).collect();
+    let valid = findings.is_empty();
+    if let Some(view) = &view {
+        findings.extend(mapped_value_findings(
+            resolved,
+            artifact,
+            view,
+            &unit.project.root,
+        ));
     }
+    let guards = match &view {
+        Some(view) if valid => target.preflight(artifact, view),
+        _ => target.preflight(artifact, &overrides::authored_view(artifact, target.id())),
+    };
+    let admitted = valid && guards.is_empty() && params.error.is_none();
+    findings.extend(guards.into_iter().map(attribute));
+    (view.filter(|_| admitted), findings)
 }
 
 /// A configurable host restriction (Pi) reported as a WLC003 error naming its leaf, so later
@@ -1258,7 +1337,7 @@ pub(super) fn restriction_finding(
     })
 }
 
-/// An invalid merged contributor keeps its plugin-attributed error despite the filter.
+/// An invalid merged contributor keeps its override error despite the filter.
 fn retains(filter: &PluginFilter, diag: &Diagnostic) -> bool {
     filter.keeps(diag) || diag.rule() == &rules::WLC016
 }

@@ -25,9 +25,7 @@ const SCOPED_FIELDS: &[(ArtifactKind, &str)] = &[(ArtifactKind::Subagent, "main_
 
 /// Check the fields read by each effective host and the limits of Claude Code's denylist.
 pub(super) fn check_artifact(unit: Unit<'_>, artifact: &Artifact) -> Vec<Diagnostic> {
-    let mut findings = check_artifact_for_hosts(unit, artifact, |_| true);
-    check_scoped_fields(unit, artifact, &mut findings);
-    findings
+    check_artifact_for_hosts(unit, artifact, |_| true)
 }
 
 pub(super) fn check_artifact_for_hosts(
@@ -67,6 +65,7 @@ pub(super) fn check_artifact_for_hosts(
         }
     }
     check_override_leaves(unit, artifact, &known, &mut findings);
+    check_scoped_fields(unit, artifact, &mut findings);
     findings
 }
 

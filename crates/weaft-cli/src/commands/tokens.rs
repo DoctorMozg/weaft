@@ -15,8 +15,9 @@ use super::build::{
     filesystem_member_path, select_targets, validate_flat_params, withholds_target,
 };
 use super::pipeline::{
-    CompileInput, admit_overrides, compile_token_roles, dependency_role_findings, finish_target,
-    has_reference_roles, parse_overrides, restriction_finding,
+    CompileInput, CompileOutput, admit_overrides, compile_token_roles, dependency_role_findings,
+    finish_target, has_reference_roles, parse_overrides, restriction_finding, root_name_findings,
+    same_role_finding,
 };
 use super::plugin_filter::{PluginArgs, PluginFilter};
 use super::report;
@@ -98,10 +99,10 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
             rejected |= unit_rejected;
             admitted.extend(rows);
         }
-        let reference_roles = has_host_reference_roles(&units, host);
-        rejected |= !print_rows(&admitted, host, &sources, &overrides, reference_roles)?;
-        if reference_roles {
-            rejected |= !print_reference_roles(&input, target);
+        let rows = print_rows(&admitted, host, &sources, &overrides)?;
+        rejected |= rows.rejected;
+        if project.is_collection() && has_reference_roles(host) {
+            rejected |= !print_reference_roles(&input, target, rows);
         }
         println!();
     }
@@ -120,15 +121,16 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     })
 }
 
-fn has_host_reference_roles(units: &[Unit<'_>], host: &HostCapabilities) -> bool {
-    has_reference_roles(host)
-        && units.iter().any(|unit| {
-            unit.plugin.is_some()
-                && unit.info().targets.supports(host.id)
-                && unit
-                    .agents()
-                    .any(|role| role.frontmatter.targets.supports(host.id))
-        })
+fn has_selected_role_candidates(input: &CompileInput<'_>, host: &HostCapabilities) -> bool {
+    let params = ParamValues::new();
+    input.project.units().into_iter().any(|unit| {
+        unit.plugin.is_some()
+            && input.filter.includes(unit.plugin_name())
+            && unit.info().targets.supports(host.id)
+            && !RoleLookup::new(unit, host, &params, input.overrides)
+                .claims()
+                .is_empty()
+    })
 }
 
 /// One unit's resolved parameters and the artifacts it admitted on a host.
@@ -179,17 +181,21 @@ fn admit_unit<'a>(
     Ok((admitted, rejected))
 }
 
-/// Render and print the admitted rows of one host, grouped under their units' parameters. A
-/// template error prints in place of its row, and the later rows still print; returns whether
-/// every row rendered.
+#[derive(Default)]
+struct TokenRowReport {
+    rejected: bool,
+    attempted_role: bool,
+    role_findings: Vec<Diagnostic>,
+}
+
+/// Render the admitted rows and retain their role diagnostics for the inventory report.
 fn print_rows(
     admitted: &[UnitRows<'_>],
     host: &HostCapabilities,
     sources: &SourceDiscovery,
     overrides: &[(String, String)],
-    reference_roles: bool,
-) -> miette::Result<bool> {
-    let mut rendered = true;
+) -> miette::Result<TokenRowReport> {
+    let mut pending = TokenRowReport::default();
     for (unit, params, rows) in admitted {
         let ctx = RenderCtx::with_sources(*unit, host, params, sources);
         let lookup = RoleLookup::new(*unit, host, params, overrides);
@@ -198,7 +204,7 @@ fn print_rows(
                 Ok(body) => body,
                 Err(error @ WeftError::Render { .. }) => {
                     eprintln!("{:?}", miette::Report::from(error));
-                    rendered = false;
+                    pending.rejected = true;
                     continue;
                 },
                 Err(error) => return Err(error.into()),
@@ -209,32 +215,47 @@ fn print_rows(
             };
             print_line(&label, &body, resolved.cell.budget, host);
         }
-        if !reference_roles || unit.plugin.is_none() {
-            report(&dependency_role_findings(&lookup).collect::<Vec<_>>());
+        let findings = dependency_role_findings(&lookup);
+        if unit.plugin.is_some() && has_reference_roles(host) {
+            pending.attempted_role |= !lookup.attempted().is_empty();
+            pending.role_findings.extend(findings);
+        } else {
+            report(&findings.collect::<Vec<_>>());
         }
     }
-    Ok(rendered)
+    Ok(pending)
 }
 
 /// Reuse the publication inventory for reference files reached through any rendered Markdown.
-fn print_reference_roles(input: &CompileInput<'_>, target: &dyn Target) -> bool {
-    let compiled = match compile_token_roles(input, target) {
+fn print_reference_roles(
+    input: &CompileInput<'_>,
+    target: &dyn Target,
+    rows: TokenRowReport,
+) -> bool {
+    let root_names = root_name_findings(input, target);
+    if !has_selected_role_candidates(input, target.capabilities()) {
+        return !report(&root_names).has_errors();
+    }
+    let mut compiled = match compile_token_roles(input, target) {
         Ok(compiled) => compiled,
         Err(failure) => {
-            report(&failure.diags);
+            let mut findings = failure.diags;
+            findings.extend(root_names);
+            merge_row_role_findings(&mut findings, rows.role_findings);
+            report(&findings);
             eprintln!("{:?}", failure.error);
             return false;
         },
     };
-    let has_emitted_roles = compiled.specs.iter().any(|spec| {
-        spec.spec.plugin.is_some()
-            && spec
-                .source
-                .as_ref()
-                .is_some_and(|s| s.kind == ArtifactKind::Subagent.serde_name())
-    });
-    let (members, findings) = finish_target(compiled, input.filter);
-    let withheld = has_emitted_roles && withholds_target(&findings);
+    let has_emitted_roles = has_emitted_reference_roles(&compiled);
+    if !has_emitted_roles && !rows.attempted_role {
+        compiled.diags.retain(|d| d.rule() != &rules::WLP019);
+    }
+    compiled.diags.extend(root_names);
+    let (members, mut findings) = finish_target(compiled, input.filter);
+    // A role rejected by override selection is already absent from the inventory.
+    let withheld = has_emitted_roles && findings.iter().any(withholds_role_rows);
+    merge_row_role_findings(&mut findings, rows.role_findings);
     let rejected = report_reference_role_findings(findings, withheld);
     if withheld {
         return false;
@@ -270,20 +291,51 @@ fn print_reference_roles(input: &CompileInput<'_>, target: &dyn Target) -> bool 
     !rejected
 }
 
+fn has_emitted_reference_roles(compiled: &CompileOutput) -> bool {
+    compiled.specs.iter().any(|spec| {
+        spec.spec.plugin.is_some()
+            && spec
+                .source
+                .as_ref()
+                .is_some_and(|s| s.kind == ArtifactKind::Subagent.serde_name())
+    })
+}
+
+fn merge_row_role_findings(findings: &mut Vec<Diagnostic>, row_findings: Vec<Diagnostic>) {
+    for finding in row_findings {
+        if !findings
+            .iter()
+            .any(|known| same_role_finding(known, &finding))
+        {
+            findings.push(finding);
+        }
+    }
+}
+
 fn report_reference_role_findings(findings: Vec<Diagnostic>, withheld: bool) -> bool {
     let findings: Vec<_> = findings
         .into_iter()
         .filter(|d| {
-            (withheld && withholds_target(std::slice::from_ref(d)))
-                || d.rule() == &rules::WLT001
+            (withheld && withholds_role_rows(d))
+                || [&rules::WLT001, &rules::WLP019].contains(&d.rule())
                 || ([&rules::WLC016, &rules::WLC017].contains(&d.rule())
-                    && d.artifact
-                        .as_ref()
-                        .is_some_and(|a| a.kind == ArtifactKind::Subagent)
-                    && d.plugin.is_some())
+                    && is_package_role_finding(d))
         })
         .collect();
     report(&findings).has_errors()
+}
+
+fn withholds_role_rows(finding: &Diagnostic) -> bool {
+    withholds_target(std::slice::from_ref(finding))
+        && (finding.rule() != &rules::WLC016 || !is_package_role_finding(finding))
+}
+
+fn is_package_role_finding(finding: &Diagnostic) -> bool {
+    finding.plugin.is_some()
+        && finding
+            .artifact
+            .as_ref()
+            .is_some_and(|a| a.kind == ArtifactKind::Subagent)
 }
 
 /// Select the artifact's `targets.<host>` view and check it against the host, reporting its

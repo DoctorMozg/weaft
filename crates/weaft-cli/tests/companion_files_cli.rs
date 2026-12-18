@@ -1106,6 +1106,178 @@ fn malformed_companion_name_survives_an_independent_unit_parameter_error() {
     );
 }
 
+fn missing_companion_names(
+    result: &Output,
+    host: &str,
+    plugin: &str,
+    paths: &[&str],
+) -> Option<String> {
+    let log = stderr(result).replace('\\', "/");
+    assert_eq!(result.status.code(), Some(1), "{log}");
+    assert!(result.stdout.is_empty(), "{result:?}");
+    assert!(log.contains(BAD_FAST_PARAM), "{log}");
+    let names: Vec<_> = log
+        .lines()
+        .filter(|line| line.starts_with("error[WLP019 "))
+        .collect();
+    let context = format!("[{plugin}] `{host}`");
+    let matches = names.len() == paths.len()
+        && paths.iter().all(|path| {
+            names
+                .iter()
+                .any(|line| line.contains(&context) && line.contains(path))
+        });
+    (!matches).then_some(log)
+}
+
+fn collection_with_merged_sibling() -> Project {
+    let project = collection_with_bool_parameter();
+    project.write(
+        "weaft.yaml",
+        format!(
+            "{ROOT}{}",
+            COLLECTION.replace("[claude-code]", "[agents-md, claude-code]")
+        ),
+    );
+    let chosen = "plugins/chosen/plugin.yaml";
+    let other = "plugins/other/plugin.yaml";
+    let bool_meta = project.read(chosen);
+    project.write(chosen, project.read(other));
+    project.write(other, bool_meta);
+    project.write(
+        "plugins/other/skills/authored-other/SKILL.md",
+        "---\nname: other\ndescription: Reviews files.\ntargets: {supported: [agents-md]}\n---\nMERGED SIBLING\n",
+    );
+    project.write(
+        "plugins/other/skills/z-native/SKILL.md",
+        "---\nname: native\ndescription: Reviews files.\ntargets: {supported: [claude-code]}\n---\nReview files.\n",
+    );
+    let preview = project
+        .cmd("preview")
+        .args(["--plugin", "chosen", "--target", "agents-md"])
+        .assert()
+        .success();
+    assert!(String::from_utf8_lossy(&preview.get_output().stdout).contains("MERGED SIBLING"));
+    project
+}
+
+fn with_bad_parameter(project: &Project, command: &str, flags: &[&str]) -> Output {
+    project
+        .cmd(command)
+        .args(flags)
+        .args(["--param", "fast=maybe"])
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn merged_sibling_companion_name_survives_a_parameter_error_under_plugin_filter() {
+    let project = collection_with_merged_sibling();
+    project.cmd("build").arg("--sourcemap").assert().success();
+    let zip = ["--target", "agents-md", "--zip"];
+    project.cmd("build").args(zip).assert().success();
+    let out = project.scratch.0.join("out");
+    let before = inventory(&out);
+
+    let malformed = "plugins/other/skills/authored-other/scripts/merged##unknown.sh";
+    project.write(malformed, "Inert fixture.\n");
+    let zip_result = with_bad_parameter(&project, "build", &zip);
+    assert_eq!(inventory(&out), before);
+
+    let unrelated = "plugins/other/skills/z-native/scripts/excluded##unknown.sh";
+    project.write(unrelated, "Inert fixture.\n");
+    project.skill(
+        "plugins/chosen/skills/chosen/SKILL.md",
+        "chosen",
+        "Updated review.",
+    );
+    let preview_result = with_bad_parameter(
+        &project,
+        "preview",
+        &["--plugin", "chosen", "--target", "agents-md"],
+    );
+    assert_eq!(inventory(&out), before);
+    let build_result = with_bad_parameter(&project, "build", &["--plugin", "chosen"]);
+
+    let mut after = inventory(&out);
+    after.retain(|path, _| path.contains("agents-md"));
+    assert_eq!(
+        after,
+        before
+            .into_iter()
+            .filter(|(path, _)| path.contains("agents-md"))
+            .collect()
+    );
+    let mut failures: Vec<_> = [
+        ("preview", &preview_result),
+        ("build", &build_result),
+        ("ZIP", &zip_result),
+    ]
+    .into_iter()
+    .filter_map(|(command, result)| {
+        missing_companion_names(result, "agents-md", "other", &[malformed])
+            .map(|log| format!("{command}: {log}"))
+    })
+    .collect();
+    assert!(!stderr(&build_result).contains(unrelated));
+    let skill = project.read("out/claude-code/plugins/chosen/skills/chosen/SKILL.md");
+    if !String::from_utf8_lossy(&skill).contains("Updated review.") {
+        failures.push("later Claude Code host did not publish the updated skill".into());
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn selected_plugins_host_excluded_companion_names_survive_a_parameter_error_once() {
+    let project = collection_with_bool_parameter();
+    for skill in ["a-earlier", "z-later"] {
+        project.write(
+            &format!("plugins/chosen/skills/{skill}/SKILL.md"),
+            format!("---\nname: {skill}\ndescription: Reviews files.\ntargets: {{supported: [claude-code]}}\n---\nReview files.\n"),
+        );
+    }
+    project.cmd("build").arg("--sourcemap").assert().success();
+    let codex = ["--target", "codex"];
+    project
+        .cmd("build")
+        .args(codex)
+        .arg("--zip")
+        .assert()
+        .success();
+    let out = project.scratch.0.join("out");
+    let before = inventory(&out);
+    let malformed = [
+        "plugins/chosen/skills/a-earlier/scripts/earlier##unknown.sh",
+        "plugins/chosen/skills/z-later/scripts/later##unknown.sh",
+    ];
+    for path in malformed {
+        project.write(path, "Inert fixture.\n");
+    }
+    let zip_result = with_bad_parameter(&project, "build", &["--target", "codex", "--zip"]);
+    assert_eq!(inventory(&out), before);
+
+    project.write(
+        "plugins/other/skills/authored-other/scripts/excluded##unknown.sh",
+        "Inert fixture.\n",
+    );
+    let mut failures = Vec::new();
+    for command in ["build", "preview"] {
+        let result = with_bad_parameter(
+            &project,
+            command,
+            &["--target", "codex", "--plugin", "chosen"],
+        );
+        if let Some(log) = missing_companion_names(&result, "codex", "chosen", &malformed) {
+            failures.push(format!("{command}: {log}"));
+        }
+        assert_eq!(inventory(&out), before, "{command}");
+    }
+    if let Some(log) = missing_companion_names(&zip_result, "codex", "chosen", &malformed) {
+        failures.push(format!("ZIP: {log}"));
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 #[test]
 fn excluded_plugin_reserves_companion_claims_without_evaluating_them() {
     assert_excluded_companion_collision("params.unknown");

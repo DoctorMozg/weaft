@@ -382,6 +382,7 @@ fn compile_unit(
         .then(|| fs::list_assets(unit.source_dir()))
         .transpose()?;
     let params = acc.params.remove(&index);
+    let names_prechecked = acc.param_errors.contains_key(&index);
     let mut reserves_package = false;
     for (position, artifact) in unit.artifacts().iter().enumerate() {
         let resolved = resolve(artifact, host, Scope::for_unit(unit));
@@ -392,9 +393,9 @@ fn compile_unit(
             acc.record_artifact(unit, artifact, &resolved, (host, &mut unit_assets))?;
         }
         if !supported || !should_render(&resolved, included, plugin.is_some()) {
-            if included {
+            if included && !names_prechecked {
                 acc.prepare_companions(unit, artifact, &resolved, (sources, Validate))?;
-            } else if supported && resolved.writes_file() {
+            } else if !included && supported && resolved.writes_file() {
                 acc.reserve_artifact(unit, artifact, &resolved, sources)?;
             }
             continue;
@@ -549,12 +550,15 @@ impl TargetAcc {
             if plugin.is_some() && !lint::unit_hosts(unit).iter().any(|h| h.id == host.id) {
                 continue;
             }
-            let mut params = None;
-            for (position, artifact) in unit.artifacts().iter().enumerate() {
+            let artifacts = unit.artifacts().iter().map(|artifact| {
                 let resolved = resolve(artifact, host, Scope::for_unit(unit));
-                if !artifact.frontmatter.targets.supports(target.id())
-                    || !should_render(&resolved, included, plugin.is_some())
-                {
+                let renders = artifact.frontmatter.targets.supports(target.id())
+                    && should_render(&resolved, included, plugin.is_some());
+                (artifact, resolved, renders)
+            });
+            let mut params = None;
+            for (position, (artifact, resolved, renders)) in artifacts.clone().enumerate() {
+                if !renders {
                     continue;
                 }
                 let params = params.get_or_insert_with(|| match &input.flat_params {
@@ -570,25 +574,27 @@ impl TargetAcc {
                 if let Some(view) = view {
                     self.views.insert((index, position), view);
                 }
-                if params.error.is_some() {
-                    // Companion names can be checked without parameters or rendering.
-                    if let Err(error) = self.prepare_companions(
-                        unit,
-                        artifact,
-                        &resolved,
-                        (input.sources(), Validate),
-                    ) {
-                        self.diags.push(companion_discovery_error(
-                            &error,
-                            artifact,
-                            &unit.project.root,
-                            &resolved,
-                        ));
-                    }
-                }
             }
             if let Some(params) = params {
                 if let Some(error) = params.error {
+                    // Selected skills keep their name checks even when they target another host.
+                    for (artifact, resolved, _) in
+                        artifacts.filter(|(_, _, renders)| included || *renders)
+                    {
+                        if let Err(error) = self.prepare_companions(
+                            unit,
+                            artifact,
+                            &resolved,
+                            (input.sources(), Validate),
+                        ) {
+                            self.diags.push(companion_discovery_error(
+                                &error,
+                                artifact,
+                                &unit.project.root,
+                                &resolved,
+                            ));
+                        }
+                    }
                     self.param_errors.insert(index, error.into());
                 } else {
                     self.params.insert(index, params.values);
@@ -1284,9 +1290,12 @@ pub(super) fn restriction_finding(
     })
 }
 
-/// An invalid merged contributor keeps its plugin-attributed error despite the filter.
+/// An invalid merged contributor keeps override and companion name errors despite the filter.
 fn retains(filter: &PluginFilter, diag: &Diagnostic) -> bool {
-    filter.keeps(diag) || diag.rule() == &rules::WLC016
+    filter.keeps(diag)
+        || diag.rule() == &rules::WLC016
+        // Raw-variant include errors also use WLP019, with an artifact or location.
+        || (diag.rule() == &rules::WLP019 && diag.artifact.is_none() && diag.location.is_none())
 }
 
 /// Parse raw `--param key=value` flags; values are coerced per unit by [`unit_params`].

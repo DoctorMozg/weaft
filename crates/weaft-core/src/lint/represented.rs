@@ -5,7 +5,7 @@ use super::{
     FieldPosition, artifact_hosts, authored_position, is_set, known_fields, top_level_known,
 };
 use crate::diag::{Diagnostic, FieldPath};
-use crate::ir::{Artifact, Project, Unit};
+use crate::ir::{Artifact, Unit};
 use crate::overrides::{self, AuthoredLeaf};
 use crate::params::ParamValues;
 use crate::pipeline::resolve::{Placement, Scope, resolve};
@@ -24,43 +24,36 @@ use yaml_serde::Value;
 const SCOPED_FIELDS: &[(ArtifactKind, &str)] = &[(ArtifactKind::Subagent, "main_agent")];
 
 /// Check the fields read by each effective host and the limits of Claude Code's denylist.
-pub(super) fn check(project: &Project) -> Vec<Diagnostic> {
-    super::per_unit(project, check_unit)
-}
-
-/// The pass for one unit; [`super::per_unit`] tags each finding with the unit's plugin.
-fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
+pub(super) fn check_artifact(unit: Unit<'_>, artifact: &Artifact) -> Vec<Diagnostic> {
     let mut findings = Vec::new();
     let scope = Scope::for_unit(unit);
-    for artifact in unit.artifacts() {
-        let known = known_fields(artifact.kind);
-        if !known.is_empty() {
-            let top_level = top_level_known(artifact.kind);
-            for host in artifact_hosts(unit, &artifact.frontmatter.targets) {
-                let resolved = resolve(artifact, host, scope);
-                if !matches!(
-                    resolved.placement,
-                    Placement::Project | Placement::Package | Placement::Inline
-                ) || resolved.layout.merge
-                    || resolved.cell.format == SerFormat::Json
-                {
-                    continue;
-                }
-                check_host_fields(
-                    artifact,
-                    (host, resolved.cell),
-                    &top_level,
-                    &unit.project.root,
-                    &mut findings,
-                );
-                if host.id == CLAUDE_CODE.id && artifact.kind == ArtifactKind::Subagent {
-                    check_claude_readonly(unit, artifact, &mut findings);
-                }
+    let known = known_fields(artifact.kind);
+    if !known.is_empty() {
+        let top_level = top_level_known(artifact.kind);
+        for host in artifact_hosts(unit, &artifact.frontmatter.targets) {
+            let resolved = resolve(artifact, host, scope);
+            if !matches!(
+                resolved.placement,
+                Placement::Project | Placement::Package | Placement::Inline
+            ) || resolved.layout.merge
+                || resolved.cell.format == SerFormat::Json
+            {
+                continue;
+            }
+            check_host_fields(
+                artifact,
+                (host, resolved.cell),
+                &top_level,
+                &unit.project.root,
+                &mut findings,
+            );
+            if host.id == CLAUDE_CODE.id && artifact.kind == ArtifactKind::Subagent {
+                check_claude_readonly(unit, artifact, &mut findings);
             }
         }
-        check_override_leaves(unit, artifact, &known, &mut findings);
-        check_scoped_fields(unit, artifact, &mut findings);
     }
+    check_override_leaves(unit, artifact, &known, &mut findings);
+    check_scoped_fields(unit, artifact, &mut findings);
     findings
 }
 
@@ -853,10 +846,11 @@ mod tests {
         for plugin in &mut project.collection.as_mut().unwrap().plugins {
             plugin.info.targets.supported = vec!["cursor".into()];
         }
-        let found: Vec<Diagnostic> = super::check(&project)
-            .into_iter()
-            .filter(|d| d.rule() == &WLC003)
-            .collect();
+        let found: Vec<Diagnostic> =
+            super::super::field_findings(&project, &|_| true, super::check_artifact)
+                .into_iter()
+                .filter(|d| d.rule() == &WLC003)
+                .collect();
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].plugin.as_deref(), Some("alpha"));
     }
@@ -873,10 +867,11 @@ mod tests {
         for plugin in &mut project.collection.as_mut().unwrap().plugins {
             plugin.info.targets.supported = vec!["codex".into(), "opencode".into()];
         }
-        let found: Vec<Diagnostic> = super::check(&project)
-            .into_iter()
-            .filter(|d| d.rule() == &WLC003)
-            .collect();
+        let found: Vec<Diagnostic> =
+            super::super::field_findings(&project, &|_| true, super::check_artifact)
+                .into_iter()
+                .filter(|d| d.rule() == &WLC003)
+                .collect();
         assert_eq!(
             found.len(),
             2,

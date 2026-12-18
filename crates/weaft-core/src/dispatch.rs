@@ -476,7 +476,7 @@ impl DispatchRun {
         } else {
             params::resolve_for_selection(declared, &catalog.invocation_overrides)
         };
-        let selected = overrides::select_known(
+        let (selected, diagnostics) = overrides::select_for_diagnostics(
             artifact,
             catalog.host.id,
             declared,
@@ -484,7 +484,10 @@ impl DispatchRun {
             &params.unresolved,
         );
         let resolved = resolve(artifact, &catalog.host, Scope::for_unit(unit));
-        if let Ok(view) = &selected {
+        if let Some(view) = selected
+            .as_ref()
+            .filter(|_| diagnostics.is_empty() || params.error.is_some())
+        {
             let findings = mapped_value_findings(&resolved, artifact, view, &catalog.project.root);
             if !findings.is_empty() {
                 let mut results = self.results.lock().expect("role lookup poisoned");
@@ -497,14 +500,14 @@ impl DispatchRun {
         if let Some(error) = params.error {
             return Err(site.error(format!("parameters for {}: {error}", catalog.qualified(id))));
         }
-        let view = selected.map_err(|diagnostics| {
+        let Some(view) = selected.filter(|_| diagnostics.is_empty()) else {
             let errors = diagnostics
                 .into_iter()
                 .map(|diag| diag.message)
                 .collect::<Vec<_>>()
                 .join(", ");
-            site.error(format!("overrides for {}: {errors}", catalog.qualified(id)))
-        })?;
+            return Err(site.error(format!("overrides for {}: {errors}", catalog.qualified(id))));
+        };
         let fields = map_fields(&resolved, artifact, &view, &NoTransforms);
         let pin = |key| {
             let authored = view.leaf(key)?.clone();

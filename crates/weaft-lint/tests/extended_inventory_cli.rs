@@ -327,6 +327,135 @@ fn cursor_checks_tools_on_primary_and_evidenced_alternate_package_agents() {
 }
 
 #[test]
+fn cursor_package_evidence_applies_without_an_antigravity_manifest() {
+    let tree = repo();
+    let agent = ".agents/agents/review.md";
+    let unproven = "nested/.agents/agents/review.md";
+    tree.git_dir("nested");
+    tree.file(".agents/.cursor-plugin/plugin.json", r#"{"name":"review"}"#);
+    for path in [agent, unproven] {
+        tree.file(
+            path,
+            "---\nname: review\ndescription: Reviews files.\ntools: Read\n---\nReview the files.\n",
+        );
+    }
+
+    for hosts in [
+        None,
+        Some("['cursor']"),
+        Some("['cursor', 'antigravity', 'pi']"),
+    ] {
+        if let Some(hosts) = hosts {
+            tree.file("weaft-lint.toml", format!("version = 1\nhosts = {hosts}\n"));
+        }
+        for (inputs, path, kind) in [
+            (&[][..], agent, "antigravity-agent"),
+            (&[".agents/agents"][..], agent, "antigravity-agent"),
+            (&[agent][..], agent, "prompt"),
+            (&[unproven][..], unproven, "prompt"),
+        ] {
+            let result = tree
+                .cmd()
+                .args(["--format", "json"])
+                .args(inputs)
+                .assert()
+                .success();
+            let report: Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
+            assert_eq!(checked_count(&report, path), 1, "{report}");
+            assert!(
+                report["files_checked"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!({"path": path, "kind": kind})),
+                "{report}"
+            );
+            assert!(
+                findings(&report, "WLS011")
+                    .iter()
+                    .all(|item| item["host"] != "cursor"),
+                "{report}"
+            );
+            let warnings = findings(&report, "WLC008");
+            if path == agent {
+                assert_eq!(warnings.len(), 1, "{report}");
+                assert_eq!(warnings[0]["path"], agent, "{report}");
+                assert_eq!(warnings[0]["host"], "cursor", "{report}");
+                assert!(warnings[0]["message"].as_str().unwrap().contains("`tools`"));
+            } else {
+                assert!(warnings.is_empty(), "{report}");
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn marketplace_index_alias_must_stay_in_its_checkout() {
+    let hooks = "plugins/review/hooks/hooks.json";
+    let metadata = json!({
+        "name": "fixture",
+        "owner": {"name": "Fixture"},
+        "plugins": [
+            {"name": "review", "source": "./plugins/review", "dependencies": ["missing"]},
+            {"name": "missing", "source": "./plugins/missing"}
+        ]
+    })
+    .to_string();
+
+    for vendor in ["cursor", "claude"] {
+        let index = format!(".{vendor}-plugin/marketplace.json");
+        for (directory, accepted) in [("nested", false), ("local", true)] {
+            let tree = repo();
+            tree.git_dir("nested");
+            let target = format!("{directory}/catalog.json");
+            tree.file(&target, &metadata);
+            tree.file(hooks, "{\"hooks\":");
+            tree.symlink(&index, target);
+
+            let report = scan(&tree);
+            let skipped = report["skipped"].as_array().unwrap();
+            assert_eq!(
+                checked_count(&report, &index),
+                usize::from(accepted),
+                "{report}"
+            );
+            assert_eq!(
+                checked_count(&report, hooks),
+                usize::from(accepted),
+                "{report}"
+            );
+            assert_eq!(
+                findings(&report, "WLH001").len(),
+                usize::from(accepted),
+                "{report}"
+            );
+            assert_eq!(
+                findings(&report, "WLP016").len(),
+                usize::from(accepted && vendor == "claude"),
+                "{report}"
+            );
+            if accepted {
+                assert!(skipped.is_empty(), "{report}");
+                assert!(
+                    report["files_checked"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!({"path": index, "kind": "marketplace-manifest"})),
+                    "{report}"
+                );
+            } else {
+                assert_eq!(skipped.len(), 1, "{report}");
+                assert_eq!(skipped[0]["path"], index, "{report}");
+                assert!(
+                    !skipped[0]["reason"].as_str().unwrap().is_empty(),
+                    "{report}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn antigravity_and_claude_co_read_one_package_skill() {
     let tree = repo();
     let skill = "plugins/shared/skills/review/SKILL.md";

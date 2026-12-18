@@ -281,6 +281,36 @@ impl Candidate {
 }
 
 impl Collection {
+    fn skip_foreign_marketplace(
+        &mut self,
+        root: &Path,
+        candidate: &Candidate,
+        rel: &str,
+        hosts: Option<&[&str]>,
+    ) -> bool {
+        if !candidate.local || !candidate.relative_utf8 {
+            return false;
+        }
+        let Some((_, entry)) = self.discovery.local_marketplace(rel) else {
+            return false;
+        };
+        let target = candidate
+            .abs
+            .parent()
+            .and_then(|parent| checkout_boundary(root, parent).ok().flatten())
+            .and_then(|checkout| native_evidence_target(checkout, &candidate.abs));
+        if target.is_none_or(|(_, same_checkout)| same_checkout) {
+            return false;
+        }
+        if hosts.is_none_or(|hosts| entry.primary.is_some_and(|host| hosts.contains(&host))) {
+            self.skipped.push((
+                rel.to_owned(),
+                "marketplace index points outside its checkout",
+            ));
+        }
+        true
+    }
+
     fn inspect_link(
         &mut self,
         root: &Path,
@@ -448,6 +478,11 @@ impl Scan<'_> {
             discovery,
         };
         for (rel, mut candidate) in std::mem::take(&mut self.files) {
+            if !evidence.contains_key(&rel)
+                && collection.skip_foreign_marketplace(self.root, &candidate, &rel, hosts)
+            {
+                continue;
+            }
             let Some(automatic) = candidate.select_layout(&rel, &collection.discovery, hosts)
             else {
                 continue;
@@ -724,12 +759,19 @@ fn link_to_regular_file(path: &Path) -> io::Result<bool> {
 
 /// A linked manifest or skill marker must belong to its installed checkout.
 fn native_evidence_path(checkout: &Path, path: &Path) -> Option<PathBuf> {
+    let (resolved, same_checkout) = native_evidence_target(checkout, path)?;
+    same_checkout.then_some(resolved)
+}
+
+fn native_evidence_target(checkout: &Path, path: &Path) -> Option<(PathBuf, bool)> {
     let checkout = checkout.canonicalize().ok()?;
     let resolved = path.canonicalize().ok()?;
     let parent = resolved.parent()?;
-    relative_suffix(parent, &checkout)?;
-    let same_checkout = checkout_boundary(&checkout, parent).ok()? == Some(checkout.as_path());
-    (same_checkout && link_to_regular_file(&resolved).ok()?).then_some(resolved)
+    let same_checkout = relative_suffix(parent, &checkout).is_some()
+        && checkout_boundary(&checkout, parent).ok()? == Some(checkout.as_path());
+    link_to_regular_file(&resolved)
+        .ok()?
+        .then_some((resolved, same_checkout))
 }
 
 /// Verify a new layout source without accepting a target outside its scan root.

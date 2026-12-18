@@ -889,7 +889,7 @@ impl Discovery {
     }
 
     fn add_marketplace(&mut self, path: &str, contents: Option<&str>) {
-        let Some((root, mut entry)) = marketplace(path) else {
+        let Some((root, mut entry)) = self.local_marketplace(path) else {
             return;
         };
         let document = contents.and_then(parse_json);
@@ -902,7 +902,7 @@ impl Discovery {
             entry = &LEGACY_CODEX_MARKETPLACE;
         }
         let Some(host) = entry.primary else { return };
-        if !self.accepts(entry) || self.checkout_root(path) != self.checkout_root(root) {
+        if !self.accepts(entry) {
             return;
         }
         self.indexes.insert(path.to_owned(), entry);
@@ -1054,6 +1054,7 @@ impl Discovery {
 
     pub(crate) fn reads_native_layout(&self, host: &str, entry: &Entry, rel: &str) -> bool {
         entry_reads_path(host, entry, rel)
+            || (host == "cursor" && self.is_native_cursor_package_agent(rel))
             || self
                 .additional_target_layouts(rel, entry.kind)
                 .any(|(reader, _)| reader == host)
@@ -1062,6 +1063,15 @@ impl Discovery {
     pub(crate) fn native_alternate_kind(&self, host: &str, file: &CheckedFile) -> Option<FileKind> {
         self.additional_target_layouts(&file.rel, file.kind)
             .find_map(|(reader, kind)| (reader == host).then_some(kind))
+    }
+
+    /// Cursor package agents can have a separate installed inventory layout.
+    pub(crate) fn is_native_cursor_package_agent(&self, rel: &str) -> bool {
+        self.emitted_host.is_none()
+            && self.package_entry(rel).is_some_and(|entry| {
+                matches!(entry.kind, FileKind::CursorAgent | FileKind::ClaudeSubagent)
+                    && entry_reads("cursor", entry)
+            })
     }
 
     fn package_entry(&self, rel: &str) -> Option<&'static Entry> {
@@ -1110,6 +1120,12 @@ impl Discovery {
 
     fn local_manifest<'a>(&self, path: &'a str) -> Option<(&'a str, &'static Entry)> {
         manifest(path).filter(|(root, _)| self.checkout_root(path) == self.checkout_root(root))
+    }
+
+    pub(crate) fn local_marketplace<'a>(&self, path: &'a str) -> Option<(&'a str, &'static Entry)> {
+        marketplace(path).filter(|(root, _)| {
+            supported_path(path) && self.checkout_root(path) == self.checkout_root(root)
+        })
     }
 
     fn accepts(&self, entry: &Entry) -> bool {

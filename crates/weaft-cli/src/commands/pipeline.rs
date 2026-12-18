@@ -269,10 +269,6 @@ fn compile(
         return Err(acc.failure(input.filter, error));
     }
 
-    // A host with a failed hook route publishes no hooks, so it accounts for no admitted route.
-    if acc.diags.iter().any(|d| d.rule() == &rules::WLH006) {
-        acc.diags.retain(|d| d.rule() != &rules::WLH005);
-    }
     target.post_emit(&mut acc.files);
 
     let specs = acc
@@ -528,6 +524,7 @@ impl TargetAcc {
 
     /// The failure for `error`, keeping the findings retained so far.
     fn failure(&mut self, filter: &PluginFilter, error: miette::Report) -> CompileFailure {
+        discard_hook_route_notices(&mut self.diags);
         let diags = std::mem::take(&mut self.diags)
             .into_iter()
             .filter(|d| retains(filter, d))
@@ -572,6 +569,22 @@ impl TargetAcc {
                 self.diags.extend(findings);
                 if let Some(view) = view {
                     self.views.insert((index, position), view);
+                }
+                if params.error.is_some() {
+                    // Companion names can be checked without parameters or rendering.
+                    if let Err(error) = self.prepare_companions(
+                        unit,
+                        artifact,
+                        &resolved,
+                        (input.sources(), Validate),
+                    ) {
+                        self.diags.push(companion_discovery_error(
+                            &error,
+                            artifact,
+                            &unit.project.root,
+                            &resolved,
+                        ));
+                    }
                 }
             }
             if let Some(params) = params {
@@ -696,7 +709,7 @@ impl TargetAcc {
         owner: &Artifact,
         resolved: &Resolved<'_>,
         (sources, preparation): (&SourceDiscovery, CompanionPreparation),
-    ) -> miette::Result<Option<PreparedCompanions>> {
+    ) -> Result<Option<PreparedCompanions>, WeftError> {
         let Some(root) = companions::directory_root(unit, owner) else {
             return Ok(None);
         };
@@ -722,7 +735,7 @@ impl TargetAcc {
                 }
                 return Ok(None);
             },
-            Err(error) => return Err(error.into()),
+            Err(error) => return Err(error),
         };
         let variants = discovered.variants;
         if preparation != Reserve {
@@ -1157,6 +1170,11 @@ pub(super) fn finish_target(
     out: CompileOutput,
     filter: &PluginFilter,
 ) -> (BTreeMap<PathBuf, Member>, Vec<Diagnostic>) {
+    // Lint collects these failures and keeps evaluating the remaining artifacts.
+    let render_rejected = out
+        .diags
+        .iter()
+        .any(|d| d.is_error() && (d.rule() == &rules::WLT001 || d.rule() == &rules::WLC003));
     let gate_diags = super::gate::check(&out);
     let (mut members, merge_diags) = merge_and_check(out.specs);
     let mut byte_diags = Vec::new();
@@ -1185,14 +1203,22 @@ pub(super) fn finish_target(
             members.insert(asset.dest, Member::asset(asset.source, asset.mode));
         }
     }
-    let diags = gate_diags
+    let mut diags: Vec<_> = gate_diags
         .into_iter()
         .chain(out.diags)
         .chain(merge_diags)
         .chain(byte_diags)
         .filter(|d| retains(filter, d))
         .collect();
+    if render_rejected || withholds_target(&diags) {
+        discard_hook_route_notices(&mut diags);
+    }
     (members, diags)
+}
+
+/// A withheld host completes no hook-route changes.
+pub(super) fn discard_hook_route_notices(diags: &mut Vec<Diagnostic>) {
+    diags.retain(|d| d.rule() != &rules::WLH005);
 }
 
 /// Select known overrides and retain independent findings before deciding whether to render
@@ -1203,7 +1229,7 @@ pub(super) fn admit_overrides(
     resolved: &Resolved<'_>,
     params: &SelectionParams,
 ) -> (Option<OverrideView>, Vec<Diagnostic>) {
-    let selected = overrides::select_known(
+    let (view, errors) = overrides::select_for_diagnostics(
         artifact,
         resolved.host_id,
         &unit.info().parameters,
@@ -1215,23 +1241,23 @@ pub(super) fn admit_overrides(
             .with_plugin(unit.plugin_name())
             .with_project_source(&artifact.source_path, &unit.project.root)
     };
-    match selected {
-        Ok(view) => {
-            let mut findings = mapped_value_findings(resolved, artifact, &view, &unit.project.root);
-            let guards = target.preflight(artifact, &view);
-            let admitted = guards.is_empty() && params.error.is_none();
-            findings.extend(guards.into_iter().map(attribute));
-            (admitted.then_some(view), findings)
-        },
-        Err(errors) => {
-            let authored = overrides::authored_view(artifact, target.id());
-            let guards = target.preflight(artifact, &authored);
-            (
-                None,
-                errors.into_iter().chain(guards).map(attribute).collect(),
-            )
-        },
+    let mut findings: Vec<_> = errors.into_iter().map(attribute).collect();
+    let valid = findings.is_empty();
+    if let Some(view) = &view {
+        findings.extend(mapped_value_findings(
+            resolved,
+            artifact,
+            view,
+            &unit.project.root,
+        ));
     }
+    let guards = match &view {
+        Some(view) if valid => target.preflight(artifact, view),
+        _ => target.preflight(artifact, &overrides::authored_view(artifact, target.id())),
+    };
+    let admitted = valid && guards.is_empty() && params.error.is_none();
+    findings.extend(guards.into_iter().map(attribute));
+    (view.filter(|_| admitted), findings)
 }
 
 /// A configurable host restriction (Pi) reported as a WLC003 error naming its leaf, so later

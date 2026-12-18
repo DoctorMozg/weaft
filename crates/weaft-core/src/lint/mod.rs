@@ -13,14 +13,16 @@ mod unknown_field;
 pub mod unused;
 
 use crate::companions::SourceDiscovery;
-use crate::diag::{Diagnostic, Severity};
+use crate::diag::{Diagnostic, Severity, project_relative};
 use crate::ir::{Project, ProjectInfo, Targets, Unit};
 use crate::pipeline::map::mapped_value_findings;
 use crate::pipeline::resolve::{Placement, Scope, resolve};
 use crate::{overrides, params};
-use std::collections::BTreeSet;
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet};
 use weaft_hosts::capability::{self, FieldRule, FieldSource, HostCapabilities};
 use weaft_hosts::kind::ArtifactKind;
+use weaft_hosts::rules::{WLC003, WLC005};
 use yaml_serde::Value;
 
 /// Run the lint passes, apply strict escalation, apply the manifest lint configuration, and keep
@@ -33,7 +35,6 @@ pub fn run(
 ) -> Vec<Diagnostic> {
     let mut out = collect(project, strict, include, &SourceDiscovery::new(project));
     apply_config(project, &mut out);
-    out.retain(|d| include(d.plugin.as_deref()));
     out
 }
 
@@ -64,12 +65,67 @@ pub fn collect(
             }
         }
     }
-    out.retain(|d| include(d.plugin.as_deref()));
+    let merged = OnceCell::new();
+    out.retain(|d| {
+        if include(d.plugin.as_deref()) {
+            return true;
+        }
+        if d.rule() != &WLC003 && d.rule() != &WLC005 {
+            return false;
+        }
+        d.plugin
+            .as_deref()
+            .zip(d.source_path())
+            .and_then(|(plugin, source)| {
+                merged
+                    .get_or_init(|| merged_field_sources(project, include))
+                    .get(plugin)?
+                    .get(source)
+            })
+            .is_some_and(|hosts| d.host.as_deref().is_none_or(|host| hosts.contains(host)))
+    });
     out
 }
 
+type MergedFieldSources<'a> = BTreeMap<&'a str, BTreeMap<String, BTreeSet<&'static str>>>;
+
+/// Excluded plugins still contribute files through merge layouts on their enabled hosts.
+fn merged_field_sources<'a>(
+    project: &'a Project,
+    include: &dyn Fn(Option<&str>) -> bool,
+) -> MergedFieldSources<'a> {
+    let project_hosts = project_hosts(project);
+    let mut sources = BTreeMap::new();
+    for unit in project.units() {
+        let Some(plugin) = unit.plugin_name().filter(|name| !include(Some(name))) else {
+            continue;
+        };
+        let scope = Scope::for_unit(unit);
+        let hosts = unit_hosts(unit);
+        for artifact in unit.artifacts() {
+            let merging: BTreeSet<_> = project_hosts
+                .iter()
+                .filter(|host| hosts.iter().any(|enabled| enabled.id == host.id))
+                .filter(|host| artifact.frontmatter.targets.supports(host.id))
+                .filter(|host| {
+                    let resolved = resolve(artifact, host, scope);
+                    resolved.writes_file() && resolved.layout.merge
+                })
+                .map(|host| host.id)
+                .collect();
+            if !merging.is_empty() {
+                sources.entry(plugin).or_insert_with(BTreeMap::new).insert(
+                    project_relative(&artifact.source_path, &project.root),
+                    merging,
+                );
+            }
+        }
+    }
+    sources
+}
+
 /// Select each included artifact's override block for every host that compiles it, with the
-/// unit's declared defaults: WLC016 for invalid blocks, else WLC017 for rejected mapped values.
+/// unit's declared defaults, retaining WLC016 and independently known WLC017 findings.
 fn effective_overrides(
     project: &Project,
     include: &dyn Fn(Option<&str>) -> bool,
@@ -95,17 +151,24 @@ fn effective_overrides(
                 ) {
                     continue;
                 }
-                match overrides::select(artifact, host.id, declared, &params) {
-                    Ok(view) => out.extend(mapped_value_findings(
+                let (view, errors) = overrides::select_for_diagnostics(
+                    artifact,
+                    host.id,
+                    declared,
+                    &params,
+                    &BTreeSet::new(),
+                );
+                out.extend(errors.into_iter().map(|d| {
+                    d.with_plugin(plugin)
+                        .with_project_source(&artifact.source_path, &project.root)
+                }));
+                if let Some(view) = view {
+                    out.extend(mapped_value_findings(
                         &resolved,
                         artifact,
                         &view,
                         &project.root,
-                    )),
-                    Err(errors) => out.extend(errors.into_iter().map(|d| {
-                        d.with_plugin(plugin)
-                            .with_project_source(&artifact.source_path, &project.root)
-                    })),
+                    ));
                 }
             }
         }
@@ -228,6 +291,7 @@ const OVERRIDE_ONLY: &[&str] = &[
     "omit_claude_md",
     "memory",
     "isolation",
+    "model_reasoning_effort",
 ];
 
 /// The names a top-level key is checked against: [`known_fields`] without [`OVERRIDE_ONLY`].

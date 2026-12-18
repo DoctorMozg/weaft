@@ -453,6 +453,10 @@ impl Diagnostic {
         self
     }
 
+    pub(crate) fn source_path(&self) -> Option<&str> {
+        self.source.as_deref()
+    }
+
     /// The parenthesized context appended to the diagnostic message.
     pub fn display_context(&self) -> String {
         match (&self.artifact, &self.host, &self.location) {
@@ -479,7 +483,7 @@ impl Diagnostic {
 }
 
 /// `source` relative to `root` when possible, as diagnostics display it.
-fn project_relative(source: &Path, root: &Path) -> String {
+pub(crate) fn project_relative(source: &Path, root: &Path) -> String {
     let source = source.strip_prefix(root).unwrap_or(source);
     match source.to_str() {
         Some(path) if !path.starts_with('"') => path.to_owned(),

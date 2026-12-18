@@ -110,7 +110,9 @@ fn disposition_cell(cell: &KindCapabilities) -> String {
 }
 
 fn print_plugin_dispositions() {
-    println!("plugin-scope disposition (package / project / inline / pending / drop):");
+    println!(
+        "plugin-scope disposition (package / fold→reference-file / project / inline / pending / drop):"
+    );
     print!("{:<12}", "KIND");
     for host in capability::all() {
         print!(" {:<13}", host.id);
@@ -132,6 +134,7 @@ fn plugin_disposition_cell(cell: &KindCapabilities) -> String {
     match cell.plugin.disposition {
         PluginDisposition::Native => "package".to_string(),
         PluginDisposition::Fold { into } => format!("fold→{}", into.serde_name()),
+        PluginDisposition::ReferenceFile => "fold→reference-file".to_string(),
         PluginDisposition::Inline => "inline".to_string(),
         PluginDisposition::Project => "project".to_string(),
         PluginDisposition::Drop => "drop".to_string(),
@@ -146,3 +149,19 @@ fn feature_row(cols: [&str; 7]) -> String {
 fn yn(b: bool) -> &'static str {
     if b { "yes" } else { "no" }
 }
+
+// BEGIN D13 TARGETS REFERENCE-FILE LABEL TEST
+#[cfg(test)]
+mod tests {
+    use super::plugin_disposition_cell;
+    use weaft_hosts::capability::{CODEX, PluginCell};
+    use weaft_hosts::kind::ArtifactKind;
+
+    #[test]
+    fn reference_file_disposition_uses_fold_label() {
+        let mut cell = *CODEX.kinds.get(ArtifactKind::Subagent);
+        cell.plugin = PluginCell::reference_file("roles/{name}.md");
+        assert_eq!(plugin_disposition_cell(&cell), "fold→reference-file");
+    }
+}
+// END D13 TARGETS REFERENCE-FILE LABEL TEST

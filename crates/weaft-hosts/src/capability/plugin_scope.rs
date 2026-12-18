@@ -10,6 +10,8 @@ pub enum PluginDisposition {
     Native,
     /// Emitted inside the plugin package using another kind's plugin layout and cell.
     Fold { into: ArtifactKind },
+    /// Folded into a standalone reference document in the package.
+    ReferenceFile,
     /// Consumed by a host's code-plugin generator rather than written as a standalone file.
     Inline,
     /// Written at the host's project-scope layout outside any plugin package.
@@ -89,6 +91,15 @@ impl PluginCell {
             pending: false,
         }
     }
+
+    /// Folded into a non-merging reference file at a package-relative path.
+    #[must_use]
+    pub const fn reference_file(path_template: &'static str) -> Self {
+        Self {
+            disposition: PluginDisposition::ReferenceFile,
+            ..Self::native(path_template, false)
+        }
+    }
 }
 
 /// Host-wide package manifest and marketplace index paths (relative to the host/package roots).
@@ -127,7 +138,6 @@ impl PackageSpec {
 mod tests {
     use super::*;
     use crate::capability::{self, Disposition};
-    use std::path::{Component, Path};
 
     #[test]
     fn package_specs_match_adr_0013() {
@@ -241,76 +251,122 @@ mod tests {
         }
     }
 
-    fn assert_native_layout(host_id: &str, kind: ArtifactKind, plugin: PluginCell) {
+    fn assert_package_layout(host_id: &str, kind: ArtifactKind, plugin: PluginCell) {
         let tpl = plugin.layout.path_template;
         assert!(
             !tpl.is_empty(),
-            "{host_id} {kind:?}: Native plugin cell needs non-empty path_template"
+            "{host_id} {kind:?}: package cell needs non-empty path_template"
         );
         assert!(
-            !tpl.starts_with('/') && !tpl.starts_with('\\'),
-            "{host_id} {kind:?}: Native path_template `{tpl}` must be relative"
+            !tpl.starts_with('/') && !tpl.starts_with('\\') && !tpl.contains(':'),
+            "{host_id} {kind:?}: package path_template `{tpl}` must be relative"
         );
         assert!(
-            !Path::new(tpl)
-                .components()
-                .any(|c| matches!(c, Component::ParentDir)),
-            "{host_id} {kind:?}: Native path_template `{tpl}` must not contain `..`"
+            !tpl.split(['/', '\\']).any(|component| component == ".."),
+            "{host_id} {kind:?}: package path_template `{tpl}` must not contain `..`"
         );
         assert!(
             !tpl.starts_with("plugins/"),
-            "{host_id} {kind:?}: Native path_template `{tpl}` must not start with `plugins/`"
+            "{host_id} {kind:?}: package path_template `{tpl}` must not start with `plugins/`"
         );
         assert!(
             !plugin.layout.merge,
-            "{host_id} {kind:?}: Native plugin cell must not merge"
+            "{host_id} {kind:?}: package cell must not merge"
         );
     }
 
     fn is_packaged_disposition(disp: PluginDisposition) -> bool {
         matches!(
             disp,
-            PluginDisposition::Native | PluginDisposition::Fold { .. } | PluginDisposition::Inline
+            PluginDisposition::Native
+                | PluginDisposition::Fold { .. }
+                | PluginDisposition::ReferenceFile
+                | PluginDisposition::Inline
         )
     }
+
+    // BEGIN D13 REFERENCE-FILE PACKAGE LAYOUT TEST
+    #[test]
+    fn reference_file_has_relative_non_merging_package_layout() {
+        let plugin = PluginCell::reference_file("roles/{name}.md");
+        assert_eq!(plugin.disposition, PluginDisposition::ReferenceFile);
+        assert_eq!(plugin.layout.path_template, "roles/{name}.md");
+        assert!(!plugin.pending);
+        let mut host = capability::CODEX;
+        host.kinds.0[ArtifactKind::Subagent.index()].plugin = plugin;
+        assert_plugin_scope_invariants(&host);
+        assert!(is_packaged_disposition(plugin.disposition));
+    }
+
+    #[test]
+    fn reference_file_layout_invariant_rejects_merge_traversal_and_absolute_paths() {
+        let valid = PluginCell::reference_file("roles/{name}.md");
+        let mut merging = valid;
+        merging.layout.merge = true;
+        let mut escaping = valid;
+        escaping.layout.path_template = "../roles/{name}.md";
+        let mut absolute = valid;
+        absolute.layout.path_template = "/roles/{name}.md";
+        for (plugin, expected) in [
+            (merging, "must not merge"),
+            (escaping, "must not contain `..`"),
+            (absolute, "must be relative"),
+        ] {
+            let mut host = capability::CODEX;
+            host.kinds.0[ArtifactKind::Subagent.index()].plugin = plugin;
+            let error = std::panic::catch_unwind(|| assert_plugin_scope_invariants(&host))
+                .expect_err("the registry must reject an invalid reference-file layout");
+            let message = error.downcast_ref::<String>().expect("layout diagnostic");
+            assert!(message.contains(expected), "{message}");
+        }
+    }
+
+    // END D13 REFERENCE-FILE PACKAGE LAYOUT TEST
 
     #[test]
     fn plugin_scope_invariants() {
         for host in capability::all() {
-            for kind in ArtifactKind::all() {
-                let cell = host.kinds.get(*kind);
-                let plugin = cell.plugin;
+            assert_plugin_scope_invariants(host);
+        }
+    }
 
-                if plugin.disposition == PluginDisposition::Project {
-                    assert_eq!(
-                        cell.disposition,
-                        Disposition::Native,
-                        "{} {kind:?}: Project plugin cell requires Native project cell",
-                        host.id
-                    );
-                }
-                if plugin.disposition == PluginDisposition::Native {
-                    assert_native_layout(host.id, *kind, plugin);
-                }
-                if host.package.is_none() {
-                    assert!(
-                        !is_packaged_disposition(plugin.disposition),
-                        "{} {kind:?}: host with package: None cannot have {:?}",
-                        host.id,
-                        plugin.disposition
-                    );
-                }
-                if *kind == ArtifactKind::Plugin {
-                    assert_eq!(plugin.disposition, PluginDisposition::Drop);
-                    assert!(!plugin.pending);
-                }
-                if matches!(kind, ArtifactKind::Settings | ArtifactKind::Ignore) {
-                    assert!(
-                        !is_packaged_disposition(plugin.disposition),
-                        "{} {kind:?}: Settings/Ignore cannot be Native/Fold/Inline",
-                        host.id
-                    );
-                }
+    fn assert_plugin_scope_invariants(host: &capability::HostCapabilities) {
+        for kind in ArtifactKind::all() {
+            let cell = host.kinds.get(*kind);
+            let plugin = cell.plugin;
+
+            if plugin.disposition == PluginDisposition::Project {
+                assert_eq!(
+                    cell.disposition,
+                    Disposition::Native,
+                    "{} {kind:?}: Project plugin cell requires Native project cell",
+                    host.id
+                );
+            }
+            if matches!(
+                plugin.disposition,
+                PluginDisposition::Native | PluginDisposition::ReferenceFile
+            ) {
+                assert_package_layout(host.id, *kind, plugin);
+            }
+            if host.package.is_none() {
+                assert!(
+                    !is_packaged_disposition(plugin.disposition),
+                    "{} {kind:?}: host with package: None cannot have {:?}",
+                    host.id,
+                    plugin.disposition
+                );
+            }
+            if *kind == ArtifactKind::Plugin {
+                assert_eq!(plugin.disposition, PluginDisposition::Drop);
+                assert!(!plugin.pending);
+            }
+            if matches!(kind, ArtifactKind::Settings | ArtifactKind::Ignore) {
+                assert!(
+                    !is_packaged_disposition(plugin.disposition),
+                    "{} {kind:?}: Settings/Ignore cannot be Native/Fold/Inline",
+                    host.id
+                );
             }
         }
     }

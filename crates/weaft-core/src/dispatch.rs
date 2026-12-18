@@ -1,0 +1,562 @@
+//! Codex role resolution and the rendered dispatch graph for one beneficiary.
+
+use crate::companions::SourceDiscovery;
+use crate::compile::{self, RenderCtx};
+use crate::diag::{Diagnostic, WeftError};
+use crate::ir::{Artifact, Project, Unit};
+use crate::overrides::{self, AuthoredLeaf};
+use crate::params::{self, ParamValues};
+use crate::pipeline::map::{NoTransforms, map_fields, mapped_value_findings};
+use crate::pipeline::resolve::{Scope, resolve};
+use crate::plugin::{Collection, Plugin};
+use minijinja::{Error, ErrorKind, Value, context};
+use std::fmt::Write as _;
+use std::path::Path;
+use std::sync::{Arc, Mutex, OnceLock};
+use weaft_hosts::capability::HostCapabilities;
+use weaft_hosts::kind::ArtifactKind;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RoleIdentity<'a> {
+    pub owner: Option<&'a str>,
+    pub name: &'a str,
+    pub source_path: &'a Path,
+}
+
+#[derive(Debug, Clone)]
+pub struct RolePin {
+    pub value: String,
+    pub authored: AuthoredLeaf,
+}
+
+#[derive(Debug, Clone)]
+pub struct RolePins {
+    pub model: Option<RolePin>,
+    pub effort: Option<RolePin>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ReachedRole<'a> {
+    pub identity: RoleIdentity<'a>,
+    pub beneficiary: Option<&'a str>,
+    pub body: String,
+    pub pins: RolePins,
+}
+
+/// A host and beneficiary's lookup, reused across their rendered entry points.
+pub struct RoleLookup<'a> {
+    unit: Unit<'a>,
+    host: &'a HostCapabilities,
+    params: &'a ParamValues,
+    catalog: OnceLock<Arc<Catalog>>,
+    reached: Arc<Mutex<Reached>>,
+}
+
+impl<'a> RoleLookup<'a> {
+    #[must_use]
+    pub fn new(unit: Unit<'a>, host: &'a HostCapabilities, params: &'a ParamValues) -> Self {
+        Self {
+            unit,
+            host,
+            params,
+            catalog: OnceLock::new(),
+            reached: Arc::default(),
+        }
+    }
+
+    /// Conservative inventory through eligible local dependency edges. This never resolves pins.
+    #[must_use]
+    pub fn claims(&self) -> Vec<RoleIdentity<'_>> {
+        let catalog = self.catalog();
+        let mut owners = vec![catalog.beneficiary];
+        let mut claims = Vec::new();
+        let mut index = 0;
+        while let Some(&owner) = owners.get(index) {
+            claims.extend(
+                catalog
+                    .roles(owner)
+                    .filter(|id| catalog.eligible(*id))
+                    .map(|id| catalog.identity(id)),
+            );
+            for &dependency in &catalog.dependencies[owner] {
+                if catalog
+                    .unit(dependency)
+                    .info()
+                    .targets
+                    .supports(catalog.host.id)
+                    && !owners.contains(&dependency)
+                {
+                    owners.push(dependency);
+                }
+            }
+            index += 1;
+        }
+        claims
+    }
+
+    /// Successfully rendered reference roles in the order first reached.
+    #[must_use]
+    pub fn reached(&self) -> Vec<ReachedRole<'_>> {
+        let catalog = self.catalog();
+        let reached = self.reached.lock().expect("role lookup poisoned");
+        reached
+            .iter()
+            .map(|(id, output)| ReachedRole {
+                identity: catalog.identity(*id),
+                beneficiary: catalog.unit(catalog.beneficiary).plugin_name(),
+                body: output.body.clone(),
+                pins: output.pins.clone(),
+            })
+            .collect()
+    }
+
+    /// Mapped-value findings for reached roles, attributed to their source.
+    #[must_use]
+    pub fn findings(&self) -> Vec<Diagnostic> {
+        self.reached
+            .lock()
+            .expect("role lookup poisoned")
+            .iter()
+            .flat_map(|(_, output)| output.findings.iter().cloned())
+            .collect()
+    }
+
+    fn catalog(&self) -> &Arc<Catalog> {
+        self.catalog
+            .get_or_init(|| Arc::new(Catalog::new(self.unit, self.host, self.params)))
+    }
+
+    pub(crate) fn render<T>(
+        &self,
+        ctx: &RenderCtx<'_>,
+        render: impl FnOnce(Option<&DispatchRun>) -> Result<T, WeftError>,
+    ) -> Result<T, WeftError> {
+        if ctx.host.id != "codex"
+            || ctx.host.id != self.host.id
+            || ctx.project_root != self.unit.project.root
+            || ctx.source_dir != self.unit.source_dir()
+            || ctx.params != self.params
+            || ctx.host.kinds.get(ArtifactKind::Subagent).plugin
+                != self.host.kinds.get(ArtifactKind::Subagent).plugin
+        {
+            return render(None);
+        }
+        let catalog = self.catalog().clone();
+        let run = DispatchRun {
+            owner: catalog.beneficiary,
+            catalog,
+            sources: ctx.sources().clone(),
+            stack: Vec::new(),
+            pending: Arc::default(),
+            reached: Arc::clone(&self.reached),
+        };
+        let output = render(Some(&run))?;
+        let mut pending = run.pending.lock().expect("dispatch graph poisoned");
+        let mut reached = self.reached.lock().expect("role lookup poisoned");
+        for (id, output) in pending.drain(..) {
+            if !reached.iter().any(|(known, _)| *known == id) {
+                reached.push((id, output.expect("completed dispatch role")));
+            }
+        }
+        Ok(output)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RoleId {
+    owner: usize,
+    index: usize,
+}
+
+struct Catalog {
+    project: Project,
+    host: HostCapabilities,
+    beneficiary: usize,
+    params: ParamValues,
+    dependencies: Vec<Vec<usize>>,
+}
+
+impl Catalog {
+    fn new(unit: Unit<'_>, host: &HostCapabilities, params: &ParamValues) -> Self {
+        let project = role_project(unit.project);
+        let units = project.units();
+        let beneficiary = units
+            .iter()
+            .position(|candidate| candidate.plugin_name() == unit.plugin_name())
+            .expect("beneficiary is a project unit");
+        let market = marketplace_name(&project);
+        let dependencies = units
+            .iter()
+            .map(|unit| {
+                let mut owners = Vec::new();
+                for declared in unit
+                    .plugin
+                    .into_iter()
+                    .flat_map(|p| &p.manifest.dependencies)
+                {
+                    let Some(name) = local_name(declared, market) else {
+                        continue;
+                    };
+                    if let Some(owner) = units.iter().position(|u| u.plugin_name() == Some(name)) {
+                        if !owners.contains(&owner) {
+                            owners.push(owner);
+                        }
+                    }
+                }
+                owners
+            })
+            .collect();
+        Self {
+            project,
+            host: host.clone(),
+            beneficiary,
+            params: params.clone(),
+            dependencies,
+        }
+    }
+
+    fn unit(&self, owner: usize) -> Unit<'_> {
+        let plugin = owner.checked_sub(1).map(|index| {
+            &self
+                .project
+                .collection
+                .as_ref()
+                .expect("plugin collection")
+                .plugins[index]
+        });
+        Unit {
+            project: &self.project,
+            plugin,
+        }
+    }
+
+    fn roles(&self, owner: usize) -> impl Iterator<Item = RoleId> {
+        (0..self.unit(owner).artifacts().len()).map(move |index| RoleId { owner, index })
+    }
+
+    fn artifact(&self, id: RoleId) -> &Artifact {
+        &self.unit(id.owner).artifacts()[id.index]
+    }
+
+    fn identity(&self, id: RoleId) -> RoleIdentity<'_> {
+        let role = self.artifact(id);
+        RoleIdentity {
+            owner: self.unit(id.owner).plugin_name(),
+            name: &role.frontmatter.name,
+            source_path: &role.source_path,
+        }
+    }
+
+    fn eligible(&self, id: RoleId) -> bool {
+        let role = self.artifact(id);
+        let unit = self.unit(id.owner);
+        unit.info().targets.supports(self.host.id)
+            && role.frontmatter.targets.supports(self.host.id)
+            && resolve(role, &self.host, Scope::for_unit(unit)).writes_file()
+    }
+
+    fn choose(&self, owner: usize, requested: &str) -> Result<RoleId, String> {
+        let market = marketplace_name(&self.project);
+        let (qualifier, name) =
+            match requested.split_once(':') {
+                Some((plugin, name)) => (
+                    Some(local_name(plugin, market).ok_or_else(|| {
+                        format!("role {requested:?} names a nonlocal marketplace")
+                    })?),
+                    name,
+                ),
+                None => (None, requested),
+            };
+        let matches = |candidate| {
+            self.roles(candidate)
+                .filter(|id| self.identity(*id).name == name)
+        };
+        let mut candidates = Vec::new();
+        if qualifier.is_none() || qualifier == self.unit(owner).plugin_name() {
+            candidates.extend(matches(owner));
+            if candidates.iter().any(|id| self.eligible(*id)) {
+                return self.unique(requested, &candidates);
+            }
+        }
+        for &dependency in &self.dependencies[owner] {
+            if qualifier.is_none() || qualifier == self.unit(dependency).plugin_name() {
+                candidates.extend(matches(dependency));
+            }
+        }
+        self.unique(requested, &candidates)
+    }
+
+    fn unique(&self, requested: &str, candidates: &[RoleId]) -> Result<RoleId, String> {
+        let mut eligible = candidates.iter().copied().filter(|id| self.eligible(*id));
+        match (eligible.next(), eligible.next()) {
+            (Some(role), None) => Ok(role),
+            (Some(first), Some(second)) => Err(format!(
+                "ambiguous role {requested:?}: {}",
+                std::iter::once(first)
+                    .chain(std::iter::once(second))
+                    .chain(eligible)
+                    .map(|id| self.qualified(id))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+            _ if candidates.is_empty() => Err(format!(
+                "unknown role {requested:?} in this unit or its declared local dependencies"
+            )),
+            _ => Err(format!(
+                "role {requested:?} is excluded for {}",
+                self.host.id
+            )),
+        }
+    }
+
+    fn qualified(&self, id: RoleId) -> String {
+        let role = self.identity(id);
+        role.owner.map_or_else(
+            || role.name.to_owned(),
+            |owner| format!("{owner}:{}", role.name),
+        )
+    }
+}
+
+fn role_project(project: &Project) -> Project {
+    // MiniJinja owns its callbacks, so snapshot only the artifacts they can dispatch.
+    let agents = |plugin| Unit { project, plugin }.agents().cloned().collect();
+    let collection = project.collection.as_ref().map(|collection| Collection {
+        plugins_dir: collection.plugins_dir.clone(),
+        marketplace: collection.marketplace.clone(),
+        plugins: collection
+            .plugins
+            .iter()
+            .map(|plugin| Plugin {
+                name: plugin.name.clone(),
+                dir: plugin.dir.clone(),
+                manifest: plugin.manifest.clone(),
+                info: plugin.info.clone(),
+                artifacts: agents(Some(plugin)),
+                shadowed_skills: Vec::new(),
+                root_files: Default::default(),
+            })
+            .collect(),
+    });
+    Project {
+        root: project.root.clone(),
+        info: project.info.clone(),
+        artifacts: agents(None),
+        collection,
+        warnings: Vec::new(),
+    }
+}
+
+fn marketplace_name(project: &Project) -> Option<&str> {
+    project
+        .collection
+        .as_ref()?
+        .marketplace
+        .as_ref()
+        .map(|m| m.name.as_str())
+}
+
+fn local_name<'a>(declared: &'a str, market: Option<&str>) -> Option<&'a str> {
+    match declared.split_once('@') {
+        Some((owner, named_market)) => (market == Some(named_market)).then_some(owner),
+        None => Some(declared),
+    }
+}
+
+struct RoleOutput {
+    body: String,
+    pins: RolePins,
+    findings: Vec<Diagnostic>,
+}
+
+type Reached = Vec<(RoleId, Arc<RoleOutput>)>;
+type Pending = Vec<(RoleId, Option<Arc<RoleOutput>>)>;
+
+#[derive(Clone)]
+pub(crate) struct DispatchRun {
+    catalog: Arc<Catalog>,
+    sources: SourceDiscovery,
+    owner: usize,
+    stack: Vec<RoleId>,
+    pending: Arc<Mutex<Pending>>,
+    reached: Arc<Mutex<Reached>>,
+}
+
+impl DispatchRun {
+    pub(crate) fn launch(&self, role: &str, site: &DispatchSite) -> Result<Value, Error> {
+        let catalog = &self.catalog;
+        let id = catalog
+            .choose(self.owner, role)
+            .map_err(|reason| site.error(reason))?;
+        let artifact = catalog.artifact(id);
+        let name = &artifact.frontmatter.name;
+        let resolved = resolve(
+            artifact,
+            &catalog.host,
+            Scope::for_unit(catalog.unit(catalog.beneficiary)),
+        );
+        let reference = resolved
+            .is_reference_file()
+            .then(|| resolved.layout.path_template.replace("{name}", name));
+        let mut fields = String::new();
+        if reference.is_none() {
+            append_json_field(&mut fields, "agent_type", name);
+        }
+        let pins = if reference.is_some() {
+            self.reach(id, site)?.pins.clone()
+        } else {
+            self.pins(id, &self.params(id, site)?, site)?.0
+        };
+        if let Some(model) = &pins.model {
+            append_json_field(&mut fields, "model", &model.value);
+        }
+        if let Some(effort) = &pins.effort {
+            append_json_field(&mut fields, "reasoning_effort", &effort.value);
+        }
+        Ok(
+            context! { reference, fields, model => pins.model.is_some(), effort => pins.effort.is_some(), in_skill => site.in_skill },
+        )
+    }
+
+    fn params(&self, id: RoleId, site: &DispatchSite) -> Result<ParamValues, Error> {
+        if id.owner == self.catalog.beneficiary {
+            return Ok(self.catalog.params.clone());
+        }
+        params::resolve(&self.catalog.unit(id.owner).info().parameters, &[]).map_err(|error| {
+            site.error(format!(
+                "parameters for {}: {error}",
+                self.catalog.qualified(id)
+            ))
+        })
+    }
+
+    fn pins(
+        &self,
+        id: RoleId,
+        params: &ParamValues,
+        site: &DispatchSite,
+    ) -> Result<(RolePins, Vec<Diagnostic>), Error> {
+        let catalog = &self.catalog;
+        let unit = catalog.unit(id.owner);
+        let artifact = catalog.artifact(id);
+        let view = overrides::select(artifact, catalog.host.id, &unit.info().parameters, params)
+            .map_err(|diagnostics| {
+                let errors = diagnostics
+                    .into_iter()
+                    .map(|diag| diag.message)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                site.error(format!("overrides for {}: {errors}", catalog.qualified(id)))
+            })?;
+        let resolved = resolve(artifact, &catalog.host, Scope::for_unit(unit));
+        let fields = map_fields(&resolved, artifact, &view, &NoTransforms);
+        let pin = |key| {
+            let authored = view.leaf(key)?.clone();
+            let value = fields
+                .iter()
+                .find(|(field, _)| field == key)?
+                .1
+                .as_str()?
+                .to_owned();
+            Some(RolePin { value, authored })
+        };
+        let pins = RolePins {
+            model: pin("model"),
+            effort: pin("model_reasoning_effort"),
+        };
+        let findings = mapped_value_findings(&resolved, artifact, &view, &catalog.project.root);
+        Ok((pins, findings))
+    }
+
+    fn reach(&self, id: RoleId, site: &DispatchSite) -> Result<Arc<RoleOutput>, Error> {
+        let catalog = &self.catalog;
+        if let Some(start) = self.stack.iter().position(|ancestor| *ancestor == id) {
+            let cycle = self.stack[start..]
+                .iter()
+                .copied()
+                .chain([id])
+                .map(|role| catalog.qualified(role))
+                .collect::<Vec<_>>()
+                .join(" → ");
+            return Err(site.error(format!("role dispatch cycle: {cycle}")));
+        }
+        if let Some((_, output)) = self
+            .reached
+            .lock()
+            .expect("role lookup poisoned")
+            .iter()
+            .find(|(known, _)| *known == id)
+        {
+            return Ok(Arc::clone(output));
+        }
+        let position = {
+            let mut pending = self.pending.lock().expect("dispatch graph poisoned");
+            if let Some((_, Some(output))) = pending.iter().find(|(known, _)| *known == id) {
+                return Ok(Arc::clone(output));
+            }
+            let position = pending.len();
+            pending.push((id, None));
+            position
+        };
+
+        let params = self.params(id, site)?;
+        let (pins, findings) = self.pins(id, &params, site)?;
+        let ctx = RenderCtx::with_sources(
+            catalog.unit(id.owner),
+            &catalog.host,
+            &params,
+            &self.sources,
+        );
+        let mut child = self.clone();
+        child.owner = id.owner;
+        child.stack.push(id);
+        let body = compile::render_with_dispatch(catalog.artifact(id), &ctx, Some(&child))
+            .map_err(|error| {
+                site.error(format!("cannot render role {}", catalog.qualified(id)))
+                    .with_source(error)
+            })?;
+        let output = Arc::new(RoleOutput {
+            body,
+            pins,
+            findings,
+        });
+        self.pending.lock().expect("dispatch graph poisoned")[position].1 =
+            Some(Arc::clone(&output));
+        Ok(output)
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct DispatchSite {
+    pub host: &'static str,
+    pub caller: String,
+    pub source: String,
+    pub in_skill: bool,
+}
+
+impl DispatchSite {
+    pub(crate) fn error(&self, reason: impl std::fmt::Display) -> Error {
+        Error::new(
+            ErrorKind::InvalidOperation,
+            format!(
+                "{} dispatch from {} ({}): {reason}",
+                self.host, self.caller, self.source
+            ),
+        )
+    }
+}
+
+fn append_json_field(output: &mut String, key: &str, value: &str) {
+    write!(output, ", \"{key}\": \"").expect("writing to a string");
+    for ch in value.chars() {
+        match ch {
+            '"' => output.push_str("\\\""),
+            '\\' => output.push_str("\\\\"),
+            '\0'..='\u{1f}' => {
+                write!(output, "\\u{:04x}", u32::from(ch)).expect("writing to a string");
+            },
+            _ => output.push(ch),
+        }
+    }
+    output.push('"');
+}

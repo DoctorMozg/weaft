@@ -374,11 +374,13 @@ fn failed_host_companion_names(
 pub(super) fn selection_findings(
     input: &CompileInput<'_>,
     target: &dyn Target,
+    flat_params_failed: bool,
 ) -> (Vec<Diagnostic>, Vec<miette::Report>) {
     let mut acc = TargetAcc::default();
     acc.preselect(input, target);
     acc.diags.retain(|d| retains(input.filter, d));
-    if !acc.param_errors.is_empty() {
+    // A flat failure is already known even if no artifact needed parameters during selection.
+    if flat_params_failed || !acc.param_errors.is_empty() {
         acc.diags
             .extend(failed_host_companion_names(input, target.capabilities()));
     }

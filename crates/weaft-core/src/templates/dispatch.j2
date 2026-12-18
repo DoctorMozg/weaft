@@ -20,6 +20,9 @@ Before launching, stop if any of the following applies and report the specific r
 - The v2 schema lacks `task_name`.
 {% if launch.reference is none -%}
 - `agent_type` is unavailable or cannot select the named native role.
+{% else -%}
+- The installed package root cannot be verified.
+- The complete installed role prompt cannot be obtained.
 {% endif -%}
 {% if launch.model -%}
 - The requested `model` cannot be supplied or the provider rejects it.

@@ -862,12 +862,12 @@ fn render_file_markdown(
             (env, format!("{DISPATCH_IMPORT}{{# #}}{body}"), context)
         },
     };
-    install_dispatch(&mut env, (source_path, label), ctx, !plugin_file, dispatch);
     if let Some(when) = when {
         if !eval_when(&env, label, &when, ctx)? {
             return Ok(CompanionRender::Omitted { when });
         }
     }
+    install_dispatch(&mut env, (source_path, label), ctx, !plugin_file, dispatch);
     let rendered =
         render_body(&env, (ctx.host.id, label), &body_template, context).map_err(|error| {
             match error {

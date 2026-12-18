@@ -647,6 +647,11 @@ mod dispatch_contract {
             expected.push_str(
                 "- `agent_type` is unavailable or cannot select the named native role.\n",
             );
+        } else {
+            expected.push_str(
+                "- The installed package root cannot be verified.\n\
+                 - The complete installed role prompt cannot be obtained.\n",
+            );
         }
         for (key, value) in [("model", model), ("reasoning_effort", effort)] {
             if value.is_some() {
@@ -674,53 +679,27 @@ mod dispatch_contract {
         model: Option<&str>,
         effort: Option<&str>,
     ) {
-        let native_role = match route {
-            LaunchRoute::Native(role) => Some(role),
-            _ => None,
-        };
-        assert_launch_json(rendered, native_role, model, effort);
-        assert_eq!(
-            rendered.trim_matches('\n'),
-            expected_codex_dispatch(route, model, effort)
-        );
-    }
-
-    fn assert_launch_json(
-        rendered: &str,
-        native_role: Option<&str>,
-        model: Option<&str>,
-        effort: Option<&str>,
-    ) {
-        let mut v1 = serde_json::json!({"message": "<message>", "fork_context": false});
-        let mut v2 = serde_json::json!({
-            "message": "<message>",
-            "task_name": "<task-name>",
-            "fork_turns": "none",
-        });
-        for (expected, prefix) in [(&mut v1, "- v1: `"), (&mut v2, "- v2: `")] {
-            for (key, value) in [
-                ("agent_type", native_role),
-                ("model", model),
-                ("reasoning_effort", effort),
-            ] {
-                if let Some(value) = value {
-                    expected[key] = value.into();
-                }
-            }
-            let example = rendered
-                .lines()
-                .find_map(|line| line.strip_prefix(prefix))
-                .unwrap();
-            let (json, tail) = example.split_once('`').unwrap();
+        let expected = expected_codex_dispatch(route, model, effort);
+        for prefix in ["- v1: `", "- v2: `"] {
             assert_eq!(
-                tail, "",
-                "one Markdown code span must hold the complete JSON"
-            );
-            assert_eq!(
-                &serde_json::from_str::<serde_json::Value>(json).unwrap(),
-                expected
+                launch_json(rendered, prefix),
+                launch_json(&expected, prefix)
             );
         }
+        assert_eq!(rendered.trim_matches('\n'), expected);
+    }
+
+    fn launch_json(rendered: &str, prefix: &str) -> serde_json::Value {
+        let example = rendered
+            .lines()
+            .find_map(|line| line.strip_prefix(prefix))
+            .unwrap();
+        let (json, tail) = example.split_once('`').unwrap();
+        assert_eq!(
+            tail, "",
+            "one Markdown code span must hold the complete JSON"
+        );
+        serde_json::from_str(json).unwrap()
     }
 
     fn rendered_walk_fixture() -> CollectionFixture {
@@ -915,50 +894,40 @@ mod dispatch_contract {
         fixture.role("undeclared", "hidden", "", "Undeclared prompt.\n");
         fixture.role("shadow", "remote-lookalike", "", "Local namesake prompt.\n");
 
-        for (requested, reasons) in [
-            ("does-not-exist", &["missing", "unknown", "not found"][..]),
-            ("local-only", &["excluded", "ineligible"][..]),
-            ("held:host-only", &["excluded", "ineligible"][..]),
-            (
-                "undeclared:hidden",
-                &["dependency", "not found", "missing", "unknown"][..],
-            ),
+        let unknown = " in this unit or its declared local dependencies";
+        let excluded = " is excluded for codex";
+        for (requested, reason, suffix) in [
+            ("does-not-exist", "unknown role", unknown),
+            ("local-only", "role", excluded),
+            ("held:host-only", "role", excluded),
+            ("undeclared:hidden", "unknown role", unknown),
             (
                 "beta@remote-market:shared-role",
-                &["marketplace", "not found", "missing", "unknown"][..],
+                "role",
+                " names a nonlocal marketplace",
             ),
-            ("remote-lookalike", &["missing", "unknown", "not found"][..]),
-            (
-                "shadow:remote-lookalike",
-                &[
-                    "dependency",
-                    "marketplace",
-                    "not found",
-                    "missing",
-                    "unknown",
-                ][..],
-            ),
+            ("remote-lookalike", "unknown role", unknown),
+            ("shadow:remote-lookalike", "unknown role", unknown),
             (
                 "shadow@local-market:remote-lookalike",
-                &[
-                    "dependency",
-                    "marketplace",
-                    "not found",
-                    "missing",
-                    "unknown",
-                ][..],
+                "unknown role",
+                unknown,
             ),
-            ("shared-role", &["ambiguous"][..]),
+            (
+                "shared-role",
+                "ambiguous role",
+                ": beta:shared-role, gamma:shared-role",
+            ),
         ] {
-            assert_rejected_package_role(&fixture, requested, reasons);
+            assert_rejected_package_role(
+                &fixture,
+                requested,
+                &format!("{reason} {requested:?}{suffix}"),
+            );
         }
     }
 
-    fn assert_rejected_package_role(
-        fixture: &CollectionFixture,
-        requested: &str,
-        reasons: &[&str],
-    ) {
+    fn assert_rejected_package_role(fixture: &CollectionFixture, requested: &str, reason: &str) {
         fixture.skill(&format!("{{{{ dispatch('{requested}') }}}}\n"));
         let project = fixture.load();
         let unit = alpha(&project);
@@ -984,16 +953,7 @@ mod dispatch_contract {
         for detail in ["codex", "skills/entry/SKILL.md", "lookup-caller", requested] {
             assert!(message.contains(detail), "{requested}: {message}");
         }
-        assert!(
-            reasons.iter().any(|reason| message.contains(reason)),
-            "{message}"
-        );
-        if requested == "shared-role" {
-            assert!(
-                message.contains("beta") && message.contains("gamma"),
-                "{message}"
-            );
-        }
+        assert!(message.contains(reason), "{message}");
         assert!(lookup.reached().is_empty(), "{requested}: {message}");
     }
 
@@ -1157,6 +1117,45 @@ mod dispatch_contract {
         );
     }
 
+    #[test]
+    fn rejected_source_parameter_retains_only_independent_pin_finding() {
+        let fixture = conditional_dependency_fixture();
+        fixture.role(
+            "beta",
+            "reviewer",
+            "targets: {codex: {model: ' rejected-model ', model_reasoning_effort: rejected-effort, when: {deep: {model_reasoning_effort: high}}}}\n",
+            "{{ unevaluated_prompt }}",
+        );
+        let project = fixture.load();
+        let unit = alpha(&project);
+        let host = package_codex();
+        let flags = [params::parse_override("deep=alpha-selected").unwrap()];
+        let params = params::resolve(&unit.info().parameters, &flags).unwrap();
+        let ctx = RenderCtx::for_unit(unit, &host, &params);
+        let lookup = RoleLookup::new(unit, &host, &params, &flags);
+        let claims = lookup.claims();
+        assert!(claims.iter().any(|role| role.name == "reviewer"));
+        assert!(lookup.reached().is_empty());
+        assert!(lookup.findings().is_empty());
+
+        for _ in 0..2 {
+            let error = compile::render_scoped(entry(unit), &ctx, &lookup).unwrap_err();
+            let message = describe_dispatch_error(&error);
+            for detail in [
+                "parameters for beta:reviewer",
+                "deep",
+                "bool",
+                "alpha-selected",
+            ] {
+                assert!(message.contains(detail), "{message}");
+            }
+            assert!(!message.contains("unevaluated_prompt"), "{message}");
+            assert!(lookup.reached().is_empty());
+            assert_eq!(lookup.claims(), claims);
+            assert_beta_model_finding(&lookup, "reviewer");
+        }
+    }
+
     fn assert_pin_finding_after_failed_render(calls: &str, role: &str, reason: &str) {
         let fixture = CollectionFixture::new();
         fixture.file("plugins/alpha/plugin.yaml", "dependencies: [beta]\n");
@@ -1188,20 +1187,7 @@ mod dispatch_contract {
                 lookup.reached().is_empty(),
                 "failed render must withhold role copies"
             );
-            let findings = lookup.findings();
-            let [finding] = findings.as_slice() else {
-                panic!("expected one evaluated pin finding for {role}, got {findings:?}");
-            };
-            assert_eq!(finding.beneficiary, Some("alpha"));
-            let finding = &finding.diagnostic;
-            assert_eq!(finding.rule(), &WLC017);
-            assert_eq!(finding.plugin.as_deref(), Some("beta"));
-            assert_eq!(finding.host.as_deref(), Some("codex"));
-            assert_eq!(finding.artifact.as_ref().unwrap().name, role);
-            let source = finding.location.as_ref().unwrap().replace('\\', "/");
-            assert_eq!(source, format!("plugins/beta/agents/{role}.md"));
-            assert!(finding.message.contains("targets.codex.model"));
-            assert!(finding.message.contains(" rejected-model "));
+            assert_beta_model_finding(&lookup, role);
         }
     }
 
@@ -1299,16 +1285,22 @@ mod dispatch_contract {
         assert!(role.pins.model.is_none());
         assert_eq!(role.pins.effort.as_ref().unwrap().value, "low");
 
+        assert_beta_model_finding(&lookup, "reviewer");
+    }
+
+    fn assert_beta_model_finding(lookup: &RoleLookup<'_>, role: &str) {
         let findings = lookup.findings();
         let [finding] = findings.as_slice() else {
-            panic!("expected one rejection even after repeat dispatch, got {findings:?}");
+            panic!("expected one evaluated pin finding for {role}, got {findings:?}");
         };
         assert_eq!(finding.beneficiary, Some("alpha"));
         let finding = &finding.diagnostic;
         assert_eq!(finding.rule(), &WLC017);
         assert_eq!(finding.host.as_deref(), Some("codex"));
         assert_eq!(finding.plugin.as_deref(), Some("beta"));
-        assert_eq!(finding.artifact.as_ref().unwrap().name, "reviewer");
+        assert_eq!(finding.artifact.as_ref().unwrap().name, role);
+        let source = finding.location.as_ref().unwrap().replace('\\', "/");
+        assert_eq!(source, format!("plugins/beta/agents/{role}.md"));
         assert!(finding.message.contains("targets.codex.model"));
         assert!(finding.message.contains(" rejected-model "));
     }
@@ -1316,7 +1308,12 @@ mod dispatch_contract {
     fn scoped_markdown_fixture() -> CollectionFixture {
         let fixture = CollectionFixture::new();
         fixture.skill("Primary skill.\n");
-        fixture.role("alpha", "reviewer", "", "Review prompt.\n");
+        fixture.role(
+            "alpha",
+            "reviewer",
+            "targets: {codex: {model: fixture-review-model, model_reasoning_effort: high}}\n",
+            "Review prompt.\n",
+        );
         fixture.file(
             "plugins/alpha/skills/entry/local.j2",
             "Companion loader root.\n",
@@ -1341,6 +1338,65 @@ mod dispatch_contract {
     }
 
     #[test]
+    fn markdown_guards_cannot_dispatch_roles_or_evaluate_prompts() {
+        let fixture = CollectionFixture::new();
+        fixture.skill("Primary skill.\n");
+        fixture.role(
+            "alpha",
+            "guard-role",
+            "targets: {codex: {model: ' rejected-model '}}\n",
+            "Guard prompt.\n",
+        );
+        fixture.role("alpha", "broken-role", "", "{{ unevaluated_prompt }}");
+        fixture.file(
+            "plugins/alpha/plugin.yaml",
+            "parameters: {show: {type: bool, default: false}}\n",
+        );
+        let host = package_codex();
+        for (guard, omitted) in [
+            ("host.id == 'codex' and params.show", true),
+            (
+                "weaft_codex_dispatch is defined and weaft_codex_dispatch('guard-role') is none",
+                true,
+            ),
+            ("weaft_codex_dispatch('broken-role') is none", false),
+        ] {
+            let source = format!("---\nwhen: {guard}\n---\n{{{{ dispatch('broken-role') }}}}\n");
+            fixture.file("plugins/alpha/skills/entry/references/guard.md", &source);
+            fixture.file("plugins/alpha/shared/guard.md", &source);
+            let project = fixture.load();
+            let unit = alpha(&project);
+            let params = params::resolve(&unit.info().parameters, &[]).unwrap();
+            let ctx = RenderCtx::for_unit(unit, &host, &params);
+            let lookup = RoleLookup::new(unit, &host, &params, &[]);
+            let owner = entry(unit);
+            let companions = companions::discover(owner, unit).unwrap();
+            let (_, companion) = companions.variants.select(host.id).next().unwrap();
+            let plugin_files = &unit.plugin.unwrap().root_files.files;
+            let (_, plugin_file) = plugin_files.select(host.id).next().unwrap();
+            for result in [
+                compile::render_companion_scoped(owner, companion.unwrap(), &ctx, &lookup),
+                compile::render_plugin_markdown_scoped(plugin_file.unwrap(), &ctx, &lookup),
+            ] {
+                if omitted {
+                    assert!(
+                        matches!(result.unwrap(), CompanionRender::Omitted { when } if when == guard)
+                    );
+                } else {
+                    let message = describe_dispatch_error(&result.unwrap_err());
+                    assert!(
+                        message.contains("weaft_codex_dispatch is unknown"),
+                        "{message}"
+                    );
+                    assert!(!message.contains("unevaluated_prompt"), "{message}");
+                }
+            }
+            assert!(lookup.reached().is_empty(), "{guard}");
+            assert!(lookup.findings().is_empty(), "{guard}");
+        }
+    }
+
+    #[test]
     fn companion_and_plugin_markdown_share_dispatch_without_losing_local_context() {
         let fixture = scoped_markdown_fixture();
         let project = fixture.load();
@@ -1348,8 +1404,6 @@ mod dispatch_contract {
         let host = package_codex();
         let params = defaults(&project);
         let ctx = RenderCtx::for_unit(unit, &host, &params);
-        assert_scoped_companion_dispatch(unit, &ctx);
-
         let plugin_files = &unit.plugin.unwrap().root_files.files;
         let get_plugin_markdown = |name| {
             plugin_files
@@ -1374,7 +1428,12 @@ mod dispatch_contract {
                  Ask the user: \"Plugin question?\".\n",
             )
             .unwrap_or_else(|| panic!("wrong plugin Markdown content: {rendered}"));
-        assert_codex_dispatch(launch, LaunchRoute::Handoff("reviewer"), None, None);
+        assert_codex_dispatch(
+            launch,
+            LaunchRoute::Handoff("reviewer"),
+            Some("fixture-review-model"),
+            Some("high"),
+        );
         assert_eq!(plugin_lookup.reached().len(), 1);
         assert_eq!(plugin_lookup.reached()[0].identity.name, "reviewer");
 
@@ -1388,6 +1447,7 @@ mod dispatch_contract {
         for detail in ["shared/no-import.md", "ask", "explicit import"] {
             assert!(message.contains(detail), "{message}");
         }
+        assert_scoped_companion_dispatch(unit, &ctx);
     }
 
     fn assert_scoped_companion_dispatch(unit: Unit<'_>, ctx: &RenderCtx<'_>) {
@@ -1411,7 +1471,12 @@ mod dispatch_contract {
                  Ask the user: \"Companion question?\".\n",
             )
             .unwrap_or_else(|| panic!("wrong companion content: {rendered}"));
-        assert_codex_dispatch(launch, LaunchRoute::ContainingSkill("reviewer"), None, None);
+        assert_codex_dispatch(
+            launch,
+            LaunchRoute::ContainingSkill("reviewer"),
+            Some("fixture-review-model"),
+            Some("high"),
+        );
         assert_eq!(companion_lookup.reached().len(), 1);
         assert_eq!(companion_lookup.reached()[0].identity.name, "reviewer");
     }

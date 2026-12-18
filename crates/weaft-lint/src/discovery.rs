@@ -398,10 +398,20 @@ fn native_target_layout(rel: &str) -> Option<&'static Entry> {
 
 /// A specific layout can have a host reader alongside its legacy inventory kind.
 pub(crate) fn additional_target_layout(file: &CheckedFile) -> Option<&'static Entry> {
-    supported_path(&file.rel)
-        .then(|| native_target_layout(&file.rel))
-        .flatten()
-        .filter(|entry| entry.kind != file.kind)
+    if !supported_path(&file.rel) {
+        return None;
+    }
+    if file
+        .entry
+        .is_some_and(|entry| entry_reads("antigravity", entry))
+    {
+        match file.kind {
+            FileKind::ClaudeSubagent | FileKind::CursorAgent => return Some(&ANTIGRAVITY_AGENT),
+            FileKind::ClaudeSkill => return Some(&ANTIGRAVITY_SKILL),
+            _ => {},
+        }
+    }
+    native_target_layout(&file.rel).filter(|entry| entry.kind != file.kind)
 }
 
 /// Match from the end so only complete path components can satisfy a pattern.
@@ -444,6 +454,11 @@ const CODEX_PACKAGE: Reader = Reader {
     host: "codex",
     source: "https://developers.openai.com/plugins/build/plugins",
     checked_on: PACKAGE_DISCOVERY_CHECKED_ON,
+};
+const ANTIGRAVITY_PACKAGE: Reader = Reader {
+    host: "antigravity",
+    source: "https://antigravity.google/docs/build-plugins/",
+    checked_on: "2026-12-14",
 };
 
 const fn layout(
@@ -528,6 +543,9 @@ pub(crate) static HOST_TARGET_LAYOUTS: &[Entry] = &[
 const CLAUDE_MANIFEST: &str = ".claude-plugin/plugin.json";
 const CURSOR_MANIFEST: &str = ".cursor-plugin/plugin.json";
 const CODEX_MANIFEST: &str = ".codex-plugin/plugin.json";
+const ANTIGRAVITY_VENDOR_MANIFEST: &str = ".antigravity-plugin/plugin.json";
+const ANTIGRAVITY_ROOT_MANIFEST: &str = "plugin.json";
+const ANTIGRAVITY_MANIFEST_SCHEMA: &str = "https://antigravity.google/schemas/v1/plugin.json";
 const CLAUDE_MARKET: &str = ".claude-plugin/marketplace.json";
 const CURSOR_MARKET: &str = ".cursor-plugin/marketplace.json";
 const CODEX_MARKET: &str = ".agents/plugins/marketplace.json";
@@ -537,6 +555,8 @@ pub(crate) const EVIDENCE_PATHS: &[&str] = &[
     CLAUDE_MANIFEST,
     CURSOR_MANIFEST,
     CODEX_MANIFEST,
+    ANTIGRAVITY_VENDOR_MANIFEST,
+    ANTIGRAVITY_ROOT_MANIFEST,
     CLAUDE_MARKET,
     CURSOR_MARKET,
     CODEX_MARKET,
@@ -555,6 +575,18 @@ static CURSOR_PLUGIN: Entry = layout(
     &[],
 );
 static CODEX_PLUGIN: Entry = layout(CODEX_MANIFEST, FileKind::PluginManifest, CODEX_PACKAGE, &[]);
+static ANTIGRAVITY_VENDOR_PLUGIN: Entry = layout(
+    ANTIGRAVITY_VENDOR_MANIFEST,
+    FileKind::PluginManifest,
+    ANTIGRAVITY_PACKAGE,
+    &[],
+);
+static ANTIGRAVITY_ROOT_PLUGIN: Entry = layout(
+    ANTIGRAVITY_ROOT_MANIFEST,
+    FileKind::PluginManifest,
+    ANTIGRAVITY_PACKAGE,
+    &[],
+);
 static CLAUDE_MARKETPLACE: Entry = layout(
     CLAUDE_MARKET,
     FileKind::MarketplaceManifest,
@@ -614,14 +646,37 @@ static OPENCODE_AGENTS_PLURAL: Entry = layout(
     &[],
 );
 
-static CLAUDE_AGENT: Entry = layout("agents/*.md", FileKind::ClaudeSubagent, CLAUDE_PACKAGE, &[]);
-static CURSOR_AGENT: Entry = layout("agents/*.md", FileKind::CursorAgent, CURSOR_PACKAGE, &[]);
-static SHARED_AGENTS: Entry = layout(
+const ANTIGRAVITY_AGENT: Entry = layout(
     "agents/*.md",
-    FileKind::ClaudeSubagent,
-    CLAUDE_PACKAGE,
-    &[CURSOR_PACKAGE],
+    FileKind::AntigravityAgent,
+    ANTIGRAVITY_PACKAGE,
+    &[],
 );
+static ANTIGRAVITY_NESTED_AGENT: Entry = layout(
+    "agents/*/agent.md",
+    FileKind::AntigravityAgent,
+    ANTIGRAVITY_PACKAGE,
+    &[],
+);
+static PACKAGE_AGENTS: [Entry; 7] = {
+    let pattern = "agents/*.md";
+    let claude = FileKind::ClaudeSubagent;
+    let cursor = FileKind::CursorAgent;
+    [
+        layout(pattern, claude, CLAUDE_PACKAGE, &[]),
+        layout(pattern, cursor, CURSOR_PACKAGE, &[]),
+        layout(pattern, claude, CLAUDE_PACKAGE, &[CURSOR_PACKAGE]),
+        ANTIGRAVITY_AGENT,
+        layout(pattern, claude, CLAUDE_PACKAGE, &[ANTIGRAVITY_PACKAGE]),
+        layout(pattern, cursor, CURSOR_PACKAGE, &[ANTIGRAVITY_PACKAGE]),
+        layout(
+            pattern,
+            claude,
+            CLAUDE_PACKAGE,
+            &[CURSOR_PACKAGE, ANTIGRAVITY_PACKAGE],
+        ),
+    ]
+};
 static CLAUDE_COMMAND: Entry = layout(
     "commands/*.md",
     FileKind::ClaudeCommand,
@@ -637,41 +692,98 @@ static SHARED_COMMANDS: Entry = layout(
 static CURSOR_RULE: Entry = layout("rules/**/*.mdc", FileKind::CursorRule, CURSOR_PACKAGE, &[]);
 static CURSOR_COMMAND: Entry = layout("commands/*", FileKind::CursorCommand, CURSOR_PACKAGE, &[]);
 
-static PACKAGE_SKILLS: [Entry; 7] = shared_layout(
-    "skills/*/SKILL.md",
+const PACKAGE_SKILL_PATH: &str = "skills/*/SKILL.md";
+const ANTIGRAVITY_HOOK_PATH: &str = "hooks.json";
+const ANTIGRAVITY_SKILL: Entry = layout(
+    PACKAGE_SKILL_PATH,
+    FileKind::AgentSkill,
+    ANTIGRAVITY_PACKAGE,
+    &[],
+);
+static PACKAGE_SKILLS: [Entry; 15] = shared_layout(
+    PACKAGE_SKILL_PATH,
+    PACKAGE_SKILL_PATH,
     FileKind::ClaudeSkill,
     FileKind::AgentSkill,
 );
-static PACKAGE_HOOKS: [Entry; 7] = shared_layout(
+static PACKAGE_HOOKS: [Entry; 15] = shared_layout(
     "hooks/hooks.json",
+    ANTIGRAVITY_HOOK_PATH,
     FileKind::HookConfig,
     FileKind::HookConfig,
 );
 
-const CLAUDE_CURSOR: &[Reader] = &[CURSOR_PACKAGE];
-const CLAUDE_CODEX: &[Reader] = &[CODEX_PACKAGE];
-const CLAUDE_CURSOR_CODEX: &[Reader] = &[CURSOR_PACKAGE, CODEX_PACKAGE];
-
 const fn shared_layout(
     pattern: &'static str,
+    antigravity_pattern: &'static str,
     claude_kind: FileKind,
     other: FileKind,
-) -> [Entry; 7] {
+) -> [Entry; 15] {
     [
         layout(pattern, claude_kind, CLAUDE_PACKAGE, &[]),
         layout(pattern, other, CURSOR_PACKAGE, &[]),
-        layout(pattern, claude_kind, CLAUDE_PACKAGE, CLAUDE_CURSOR),
+        layout(pattern, claude_kind, CLAUDE_PACKAGE, &[CURSOR_PACKAGE]),
         layout(pattern, other, CODEX_PACKAGE, &[]),
-        layout(pattern, claude_kind, CLAUDE_PACKAGE, CLAUDE_CODEX),
-        layout(pattern, other, CURSOR_PACKAGE, CLAUDE_CODEX),
-        layout(pattern, claude_kind, CLAUDE_PACKAGE, CLAUDE_CURSOR_CODEX),
+        layout(pattern, claude_kind, CLAUDE_PACKAGE, &[CODEX_PACKAGE]),
+        layout(pattern, other, CURSOR_PACKAGE, &[CODEX_PACKAGE]),
+        layout(
+            pattern,
+            claude_kind,
+            CLAUDE_PACKAGE,
+            &[CURSOR_PACKAGE, CODEX_PACKAGE],
+        ),
+        layout(antigravity_pattern, other, ANTIGRAVITY_PACKAGE, &[]),
+        layout(
+            antigravity_pattern,
+            claude_kind,
+            CLAUDE_PACKAGE,
+            &[ANTIGRAVITY_PACKAGE],
+        ),
+        layout(
+            antigravity_pattern,
+            other,
+            CURSOR_PACKAGE,
+            &[ANTIGRAVITY_PACKAGE],
+        ),
+        layout(
+            antigravity_pattern,
+            claude_kind,
+            CLAUDE_PACKAGE,
+            &[CURSOR_PACKAGE, ANTIGRAVITY_PACKAGE],
+        ),
+        layout(
+            antigravity_pattern,
+            other,
+            CODEX_PACKAGE,
+            &[ANTIGRAVITY_PACKAGE],
+        ),
+        layout(
+            antigravity_pattern,
+            claude_kind,
+            CLAUDE_PACKAGE,
+            &[CODEX_PACKAGE, ANTIGRAVITY_PACKAGE],
+        ),
+        layout(
+            antigravity_pattern,
+            other,
+            CURSOR_PACKAGE,
+            &[CODEX_PACKAGE, ANTIGRAVITY_PACKAGE],
+        ),
+        layout(
+            antigravity_pattern,
+            claude_kind,
+            CLAUDE_PACKAGE,
+            &[CURSOR_PACKAGE, CODEX_PACKAGE, ANTIGRAVITY_PACKAGE],
+        ),
     ]
 }
 
 /// Registry order picks the primary host. The other set bits are additional readers.
-fn shared_entry(entries: &'static [Entry; 7], readers: [bool; 3]) -> Option<&'static Entry> {
-    let [claude, cursor, codex] = readers;
-    let host_mask = usize::from(claude) | (usize::from(cursor) << 1) | (usize::from(codex) << 2);
+fn shared_entry(entries: &'static [Entry], readers: &[bool]) -> Option<&'static Entry> {
+    let host_mask = readers
+        .iter()
+        .enumerate()
+        .fold(0, |mask, (bit, &reads)| mask | (usize::from(reads) << bit));
     entries.get(host_mask.checked_sub(1)?)
 }
 
@@ -694,9 +806,17 @@ pub(crate) struct Discovery {
 struct PluginScope {
     hosts: BTreeSet<&'static str>,
     hooks: BTreeMap<&'static str, BTreeSet<String>>,
+    antigravity_manifest: Option<&'static str>,
 }
 
 impl PluginScope {
+    fn add_antigravity_manifest(&mut self, manifest: &Entry) {
+        self.hosts.insert(ANTIGRAVITY_PACKAGE.host);
+        if self.antigravity_manifest.is_none() || manifest.pattern == ANTIGRAVITY_VENDOR_MANIFEST {
+            self.antigravity_manifest = Some(manifest.pattern);
+        }
+    }
+
     fn add_host(&mut self, host: &'static str, manifest: Option<&Value>) {
         self.hosts.insert(host);
         let Some(hooks) = manifest.and_then(|doc| doc.get("hooks")) else {
@@ -719,6 +839,9 @@ impl PluginScope {
     fn reads_hook(&self, host: &str, component: &str) -> bool {
         if !self.hosts.contains(host) {
             return false;
+        }
+        if host == ANTIGRAVITY_PACKAGE.host {
+            return component == ANTIGRAVITY_HOOK_PATH;
         }
         let default = component == "hooks/hooks.json";
         self.hooks.get(host).map_or(default, |paths| {
@@ -747,10 +870,26 @@ impl Discovery {
                 continue;
             };
             let Some(host) = entry.primary else { continue };
-            if inventory
-                .emitted_host
-                .is_none_or(|selected| selected == host)
-            {
+            if !inventory.accepts(entry) {
+                continue;
+            }
+            if host == ANTIGRAVITY_PACKAGE.host {
+                if entry.pattern == ANTIGRAVITY_VENDOR_MANIFEST
+                    || inventory.emitted_host.is_some()
+                    || contents
+                        .and_then(parse_json)
+                        .as_ref()
+                        .and_then(|doc| doc.get("$schema"))
+                        .and_then(Value::as_str)
+                        == Some(ANTIGRAVITY_MANIFEST_SCHEMA)
+                {
+                    inventory
+                        .plugins
+                        .entry(root.to_owned())
+                        .or_default()
+                        .add_antigravity_manifest(entry);
+                }
+            } else {
                 let document = contents.and_then(parse_json);
                 inventory
                     .plugins
@@ -760,15 +899,17 @@ impl Discovery {
             }
         }
         for (path, contents) in evidence {
-            inventory.add_marketplace(path, contents.and_then(parse_json).as_ref());
+            inventory.add_marketplace(path, contents);
         }
         inventory
     }
 
-    fn add_marketplace(&mut self, path: &str, document: Option<&Value>) {
+    fn add_marketplace(&mut self, path: &str, contents: Option<&str>) {
         let Some((root, mut entry)) = marketplace(path) else {
             return;
         };
+        let document = contents.and_then(parse_json);
+        let document = document.as_ref();
         if entry.primary == Some("claude-code")
             && (self.emitted_host == Some("codex")
                 || document.is_some_and(codex_marketplace)
@@ -880,8 +1021,18 @@ impl Discovery {
         if let Some(entry) = self.indexes.get(rel) {
             return Some(entry);
         }
-        if let Some((_, entry)) = manifest(rel) {
-            return self.accepts(entry).then_some(entry);
+        if let Some((root, entry)) = manifest(rel) {
+            if entry.primary != Some(ANTIGRAVITY_PACKAGE.host) {
+                return self.accepts(entry).then_some(entry);
+            }
+            if self
+                .plugins
+                .get(root)
+                .and_then(|scope| scope.antigravity_manifest)
+                == Some(entry.pattern)
+            {
+                return Some(entry);
+            }
         }
         if let Some((root, scope)) = self.enclosing_plugin(rel) {
             let component = strip_layout_root(rel, root)?;
@@ -917,31 +1068,36 @@ fn plugin_component(component: &str, scope: &PluginScope) -> Option<&'static Ent
     let claude = scope.hosts.contains("claude-code");
     let cursor = scope.hosts.contains("cursor");
     let codex = scope.hosts.contains("codex");
+    let antigravity = scope.hosts.contains(ANTIGRAVITY_PACKAGE.host);
     if has_extension(component, &["json"]) {
         return shared_entry(
             &PACKAGE_HOOKS,
-            [
+            &[
                 scope.reads_hook("claude-code", component),
                 scope.reads_hook("cursor", component),
                 scope.reads_hook("codex", component),
+                scope.reads_hook(ANTIGRAVITY_PACKAGE.host, component),
             ],
         );
     }
 
     let parts: Vec<_> = component.split('/').collect();
     if matches!(parts.as_slice(), ["skills", _, "SKILL.md"]) {
-        return shared_entry(&PACKAGE_SKILLS, [claude, cursor, codex]);
+        return shared_entry(&PACKAGE_SKILLS, &[claude, cursor, codex, antigravity]);
     }
     match parts.as_slice() {
-        ["agents", name] => match (
-            claude && has_extension(name, &["md"]),
-            cursor && cursor_markdown(name),
-        ) {
-            (true, true) => Some(&SHARED_AGENTS),
-            (true, false) => Some(&CLAUDE_AGENT),
-            (false, true) => Some(&CURSOR_AGENT),
-            (false, false) => None,
+        ["agents", name] => {
+            let markdown = has_extension(name, &["md"]);
+            shared_entry(
+                &PACKAGE_AGENTS,
+                &[
+                    claude && markdown,
+                    cursor && cursor_markdown(name),
+                    antigravity && markdown,
+                ],
+            )
         },
+        ["agents", _, "agent.md"] if antigravity => Some(&ANTIGRAVITY_NESTED_AGENT),
         ["commands", name] if claude && has_extension(name, &["md"]) => {
             if cursor {
                 Some(&SHARED_COMMANDS)
@@ -971,7 +1127,22 @@ fn has_extension(name: &str, extensions: &[&str]) -> bool {
 }
 
 fn manifest(path: &str) -> Option<(&str, &'static Entry)> {
-    evidence_layout(path, &[&CLAUDE_PLUGIN, &CURSOR_PLUGIN, &CODEX_PLUGIN])
+    evidence_layout(
+        path,
+        &[
+            &CLAUDE_PLUGIN,
+            &CURSOR_PLUGIN,
+            &CODEX_PLUGIN,
+            &ANTIGRAVITY_VENDOR_PLUGIN,
+        ],
+    )
+    .or_else(|| {
+        let (root, entry) = evidence_layout(path, &[&ANTIGRAVITY_ROOT_PLUGIN])?;
+        (!root
+            .split('/')
+            .any(|dir| dir.starts_with('.') && dir.ends_with("-plugin")))
+        .then_some((root, entry))
+    })
 }
 
 fn marketplace(path: &str) -> Option<(&str, &'static Entry)> {

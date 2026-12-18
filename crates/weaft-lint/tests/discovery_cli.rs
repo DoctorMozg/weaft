@@ -227,6 +227,55 @@ fn explicit_file_and_directory_work_with_strict() {
 }
 
 #[test]
+fn antigravity_probes_both_manifests_above_selected_agent_inputs() {
+    use serde_json::{Value, json};
+
+    let agent = "plugins/review/agents/review/agent.md";
+    for (manifest, data) in [
+        (".antigravity-plugin/plugin.json", r#"{"name":"review"}"#),
+        (
+            "plugin.json",
+            include_str!("fixtures/antigravity_packages/manifest.json"),
+        ),
+    ] {
+        let tree = Tree::new();
+        tree.git_dir(".");
+        tree.file(&format!("plugins/review/{manifest}"), data);
+        tree.file(agent, "---\nname: review\n---\nReview the files.\n");
+        tree.file("plugins/review/agents/unselected.md", "# Other agent\n");
+
+        for (input, kind) in [
+            ("plugins/review/agents/review", "antigravity-agent"),
+            (agent, "prompt"),
+        ] {
+            let result = tree
+                .cmd()
+                .args(["--format", "json", "--allow-empty", input])
+                .assert()
+                .success();
+            let report: Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
+            assert_eq!(
+                report["files_checked"],
+                json!([{"path": agent, "kind": kind}]),
+                "{manifest}, {input}: {report}"
+            );
+            let findings = report["findings"].as_array().unwrap();
+            assert_eq!(findings.len(), 1, "{manifest}, {input}: {report}");
+            assert_eq!(findings[0]["path"], agent, "{report}");
+            assert_eq!(findings[0]["host"], "antigravity", "{report}");
+            assert_eq!(findings[0]["rule"], "WLS011", "{report}");
+            assert!(
+                findings[0]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("description"),
+                "{report}"
+            );
+        }
+    }
+}
+
+#[test]
 fn invalid_inputs_are_reported_even_with_allow_empty() {
     let tree = Tree::new();
     tree.git_dir(".");

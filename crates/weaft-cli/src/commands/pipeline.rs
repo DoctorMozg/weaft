@@ -1,4 +1,4 @@
-//! The per-target compile driver shared by `build`, `preview` and `lint`.
+//! The per-target compile driver shared by `build`, `preview`, `lint` and `tokens`.
 
 use self::CompanionPreparation::{Render, Reserve, Validate};
 use super::archive::file_mode;
@@ -179,7 +179,6 @@ struct TargetAcc {
     dependency_role_diags: Vec<Diagnostic>,
     emitted_roles: BTreeSet<PathBuf>,
     checked_role_fields: BTreeSet<(String, PathBuf)>,
-    token_role_beneficiaries: BTreeSet<String>,
     assets: Vec<AssetCopy>,
     inline: BTreeMap<String, Vec<InlineArtifact>>,
     package_paths: BTreeMap<String, Vec<PathBuf>>,
@@ -227,6 +226,17 @@ struct UnitRender<'a> {
     overrides: &'a [(String, String)],
 }
 
+impl UnitRender<'_> {
+    fn isolated(&self) -> Self {
+        Self {
+            unit: self.unit,
+            ctx: self.ctx.clone(),
+            roles: RoleLookup::new(self.unit, self.ctx.host, self.ctx.params, self.overrides),
+            overrides: self.overrides,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CompanionPreparation {
     Reserve,
@@ -242,6 +252,11 @@ struct PreparedCompanions {
 struct RenderedCompanion {
     bytes: Vec<u8>,
     findings: Vec<CompanionFinding>,
+}
+
+pub(super) struct TokenInventoryError {
+    pub plugin: Option<String>,
+    pub error: miette::Report,
 }
 
 pub(crate) fn compile_target(
@@ -268,8 +283,22 @@ pub(super) fn compile_lint_target(
 pub(super) fn compile_token_roles(
     input: &CompileInput<'_>,
     target: &dyn Target,
-) -> Result<CompileOutput, CompileFailure> {
-    compile(input, target, CompileMode::Tokens)
+) -> (CompileOutput, Vec<TokenInventoryError>) {
+    let mut acc = TargetAcc {
+        mode: CompileMode::Tokens,
+        ..TargetAcc::default()
+    };
+    acc.preselect(input, target);
+    let mut errors = Vec::new();
+    for (index, unit) in input.project.units().into_iter().enumerate() {
+        if let Err(error) = compile_unit(input, (index, unit), target, &mut acc) {
+            errors.push(TokenInventoryError {
+                plugin: unit.plugin_name().map(str::to_owned),
+                error,
+            });
+        }
+    }
+    (compile_output(input, target, acc, false), errors)
 }
 
 fn compile(
@@ -282,16 +311,24 @@ fn compile(
         ..TargetAcc::default()
     };
 
-    let named = validate_root_names(input, target, &mut acc);
+    // Queue selected plugins' root name errors before any build render can hide them.
+    acc.diags.extend(root_name_findings(input, target));
+    let named = !mode.collects_render_errors() && acc.diags.iter().any(Diagnostic::is_error);
     compile_units(input, target, &mut acc, named)?;
+    Ok(compile_output(input, target, acc, named))
+}
+
+fn compile_output(
+    input: &CompileInput<'_>,
+    target: &dyn Target,
+    mut acc: TargetAcc,
+    named: bool,
+) -> CompileOutput {
     if !named {
         acc.report_unrepresented_roles(input, target.capabilities());
     }
 
     target.post_emit(&mut acc.files);
-    if mode == CompileMode::Tokens {
-        acc.retain_token_render_findings();
-    }
 
     let specs = acc
         .files
@@ -338,19 +375,11 @@ fn compile(
     // The token query needs package validation only when it has role files to count.
     if input.project.is_collection()
         && !named
-        && (mode != CompileMode::Tokens || !acc.emitted_roles.is_empty())
+        && (acc.mode != CompileMode::Tokens || !acc.emitted_roles.is_empty())
     {
         super::package::package_stage(input, target, &mut out);
     }
-    Ok(out)
-}
-
-/// Queue the selected plugins' root name errors before any build render can hide them.
-fn validate_root_names(input: &CompileInput<'_>, target: &dyn Target, acc: &mut TargetAcc) -> bool {
-    if acc.mode != CompileMode::Tokens {
-        acc.diags.extend(root_name_findings(input, target));
-    }
-    !acc.mode.collects_render_errors() && acc.diags.iter().any(Diagnostic::is_error)
+    out
 }
 
 pub(super) fn root_name_findings(input: &CompileInput<'_>, target: &dyn Target) -> Vec<Diagnostic> {
@@ -572,15 +601,7 @@ fn compile_unit_artifacts(
             acc.publish_hooks(artifact, &resolved, &unit.project.root, target)?;
             continue;
         }
-        // Give a reached include's render error precedence over a companion walk error.
-        let prepared = acc.prepare_companions(unit, artifact, &resolved, (sources, Render));
-        if included && matches!(&prepared, Ok(Some(p)) if !p.variants.errors.is_empty()) {
-            continue;
-        }
-        let plan = acc.render_artifact((artifact, &view), &resolved, render, target)?;
-        if let Some(prepared) = prepared? {
-            acc.plan_companions(artifact, &resolved, plan, prepared)?;
-        }
+        acc.render_with_companions((artifact, &view), &resolved, render, (input, target))?;
     }
     Ok(reserves_package)
 }
@@ -693,9 +714,6 @@ impl TargetAcc {
         let Some(name) = beneficiary.plugin_name() else {
             return;
         };
-        if self.mode == CompileMode::Tokens && !lookup.attempted().is_empty() {
-            self.token_role_beneficiaries.insert(name.to_owned());
-        }
         if self.mode == CompileMode::Lint {
             for role in lookup
                 .attempted()
@@ -715,26 +733,6 @@ impl TargetAcc {
                 }
             }
         }
-    }
-
-    /// Publication renders more files than a token query reads. Keep its render errors where
-    /// it actually attempted a role or emitted role files for that beneficiary.
-    fn retain_token_render_findings(&mut self) {
-        self.token_role_beneficiaries
-            .extend(self.files.iter().filter_map(|emission| {
-                (emission.source.kind == ArtifactKind::Subagent.serde_name())
-                    .then(|| emission.file.plugin.clone())
-                    .flatten()
-            }));
-        self.diags.retain(|d| {
-            d.rule() != &rules::WLT001
-                || d.artifact
-                    .as_ref()
-                    .is_some_and(|a| a.kind == ArtifactKind::Subagent)
-                || d.plugin
-                    .as_ref()
-                    .is_some_and(|p| self.token_role_beneficiaries.contains(p))
-        });
     }
 
     fn reserve_roles(
@@ -845,7 +843,7 @@ impl TargetAcc {
         if let Some(prepared) =
             self.prepare_companions(unit, artifact, resolved, (sources, Reserve))?
         {
-            self.plan_companions(artifact, resolved, CompanionPlan::Reserve, prepared)?;
+            self.plan_companions(artifact, resolved, CompanionPlan::Reserve, &prepared)?;
         }
         Ok(())
     }
@@ -935,20 +933,21 @@ impl TargetAcc {
         }
     }
 
-    fn render_artifact<'a, 'ctx>(
+    fn render_artifact_body(
         &mut self,
-        (artifact, view): (&Artifact, &OverrideView),
+        artifact: &Artifact,
         resolved: &Resolved<'_>,
-        render: &'a UnitRender<'ctx>,
-        target: &dyn Target,
-    ) -> miette::Result<CompanionPlan<'a, 'ctx>> {
-        let ctx = &render.ctx;
-        let body = match compile::render_scoped(artifact, ctx, &render.roles) {
-            Ok(body) => body,
+        render: &UnitRender<'_>,
+    ) -> Result<Option<String>, WeftError> {
+        match compile::render_scoped(artifact, &render.ctx, &render.roles) {
+            Ok(body) => Ok(Some(body)),
             Err(error @ WeftError::Render { host, .. }) => {
                 let diagnose =
                     self.mode.collects_render_errors() || compile::is_raw_variant_include(&error);
-                if diagnose || nested_render_error(&error).is_some() {
+                let relevant = self.mode != CompileMode::Tokens
+                    || resolved.is_reference_file()
+                    || !render.roles.last_requests().is_empty();
+                if relevant && (diagnose || nested_render_error(&error).is_some()) {
                     self.diags.push(
                         Diagnostic::error(render_rule(&error), artifact_render_message(&error))
                             .with_artifact(artifact.kind, &artifact.frontmatter.name)
@@ -957,12 +956,37 @@ impl TargetAcc {
                             .with_help("check `host.*` references and `{% include %}` paths"),
                     );
                 }
-                if !diagnose {
-                    return Err(error.into());
-                }
-                return Ok(CompanionPlan::Diagnose(render));
+                if diagnose { Ok(None) } else { Err(error) }
             },
-            Err(error) => return Err(error.into()),
+            Err(error @ WeftError::Read { .. }) if self.mode == CompileMode::Tokens => {
+                if resolved.is_reference_file() {
+                    let authored = filesystem_member_path(
+                        artifact
+                            .source_path
+                            .strip_prefix(render.ctx.project_root)
+                            .expect("role source is in the project"),
+                    );
+                    self.diags.push(
+                        companion_error(&error, resolved.host_id, &authored)
+                            .with_artifact(artifact.kind, &artifact.frontmatter.name)
+                            .with_plugin(resolved.plugin),
+                    );
+                }
+                Ok(None)
+            },
+            Err(error) => Err(error),
+        }
+    }
+
+    fn render_artifact<'a, 'ctx>(
+        &mut self,
+        (artifact, view): (&Artifact, &OverrideView),
+        resolved: &Resolved<'_>,
+        render: &'a UnitRender<'ctx>,
+        target: &dyn Target,
+    ) -> miette::Result<CompanionPlan<'a, 'ctx>> {
+        let Some(body) = self.render_artifact_body(artifact, resolved, render)? else {
+            return Ok(CompanionPlan::Diagnose(render));
         };
         let mapped = map_fields(resolved, artifact, view, target.field_transforms());
         if resolved.placement == Placement::Inline {
@@ -983,7 +1007,11 @@ impl TargetAcc {
 
         let framed = target.frame_artifact(resolved, mapped, &body);
         let file = target.emit_artifact(resolved, &artifact.frontmatter.name, framed);
-        self.push_emitted(resolved, file, source_entry(artifact, ctx.project_root)?);
+        self.push_emitted(
+            resolved,
+            file,
+            source_entry(artifact, render.ctx.project_root)?,
+        );
         Ok(CompanionPlan::Select(render))
     }
 
@@ -1025,6 +1053,71 @@ impl TargetAcc {
             .or_insert((resolved.cell.budget, resolved.host_id));
         self.files.push(ArtifactEmission { file, source });
     }
+    fn render_with_companions(
+        &mut self,
+        (artifact, view): (&Artifact, &OverrideView),
+        resolved: &Resolved<'_>,
+        render: &UnitRender<'_>,
+        (input, target): (&CompileInput<'_>, &dyn Target),
+    ) -> miette::Result<()> {
+        // Give a reached include's render error precedence over a companion walk error.
+        let unit = render.unit;
+        let prepared = self.prepare_companions(unit, artifact, resolved, (input.sources(), Render));
+        let malformed = matches!(&prepared, Ok(Some(p)) if !p.variants.errors.is_empty());
+        if self.mode == CompileMode::Tokens && (prepared.is_err() || malformed) {
+            return self.diagnose_incomplete_token_skill(artifact, resolved, render, prepared);
+        }
+        if input.filter.includes(unit.plugin_name()) && malformed {
+            return Ok(());
+        }
+        let plan = self.render_artifact((artifact, view), resolved, render, target)?;
+        if let Some(prepared) = prepared? {
+            self.plan_companions(artifact, resolved, plan, &prepared)?;
+        }
+        Ok(())
+    }
+
+    fn diagnose_incomplete_token_skill(
+        &mut self,
+        owner: &Artifact,
+        resolved: &Resolved<'_>,
+        render: &UnitRender<'_>,
+        prepared: Result<Option<PreparedCompanions>, WeftError>,
+    ) -> miette::Result<()> {
+        // An incomplete skill cannot establish package eligibility or contribute role files.
+        let isolated = render.isolated();
+        self.render_artifact_body(owner, resolved, &isolated)?;
+        let requested = !isolated.roles.last_requests().is_empty();
+        let unit = render.unit;
+        let host = render.ctx.host;
+        self.collect_role_findings(unit, host, &isolated.roles);
+        match prepared {
+            Ok(Some(prepared)) => {
+                let root =
+                    companions::directory_root(unit, owner).expect("prepared skill has a root");
+                let names = prepared.variants.diagnostics(unit, root, Some(host.id));
+                let companion_requested = self.plan_companions(
+                    owner,
+                    resolved,
+                    CompanionPlan::Diagnose(render),
+                    &prepared,
+                )?;
+                if requested || companion_requested {
+                    self.diags.extend(names);
+                }
+            },
+            Err(error) if requested => self.diags.push(companion_discovery_error(
+                &error,
+                owner,
+                &unit.project.root,
+                resolved,
+            )),
+            Err(_) => {},
+            Ok(None) => unreachable!("incomplete skill companion preparation"),
+        }
+        Ok(())
+    }
+
     fn validate_rejected_artifact_companions(
         &mut self,
         unit: Unit<'_>,
@@ -1033,7 +1126,7 @@ impl TargetAcc {
         sources: &SourceDiscovery,
     ) {
         // The host-wide scan owns discovery diagnostics after parameter failure.
-        if !self.param_errors.is_empty() {
+        if self.mode == CompileMode::Tokens || !self.param_errors.is_empty() {
             return;
         }
         if let Err(error) = self.prepare_companions(unit, owner, resolved, (sources, Validate)) {
@@ -1078,11 +1171,15 @@ impl TargetAcc {
                 }
                 return Ok(None);
             },
+            Err(_) if self.mode == CompileMode::Tokens && preparation != Render => return Ok(None),
             Err(error) => return Err(error),
         };
         let variants = discovered.variants;
-        // The host-wide failure pass owns name diagnostics when any unit fails selection.
-        if preparation != Reserve && self.param_errors.is_empty() {
+        // Tokens evaluates preparation at the owning skill, even if another unit failed selection.
+        if self.mode != CompileMode::Tokens
+            && preparation != Reserve
+            && self.param_errors.is_empty()
+        {
             self.diags
                 .extend(variants.diagnostics(unit, root, Some(resolved.host_id)));
         }
@@ -1107,12 +1204,12 @@ impl TargetAcc {
         owner: &Artifact,
         resolved: &Resolved<'_>,
         plan: CompanionPlan<'_, '_>,
-        prepared: PreparedCompanions,
-    ) -> miette::Result<()> {
+        prepared: &PreparedCompanions,
+    ) -> miette::Result<bool> {
         let host = resolved.host_id;
         let name = &owner.frontmatter.name;
         let plugin = resolved.plugin;
-        let Some(skill_dir) = prepared.skill_dir else {
+        let Some(skill_dir) = &prepared.skill_dir else {
             let count = prepared
                 .variants
                 .select(host)
@@ -1129,11 +1226,12 @@ impl TargetAcc {
                     .with_plugin(plugin),
                 );
             }
-            return Ok(());
+            return Ok(false);
         };
+        let mut requested = false;
         for (relative, candidate) in prepared.variants.select(host) {
             if let Some(candidate) = candidate {
-                self.plan_companion(
+                requested |= self.plan_companion(
                     owner,
                     resolved,
                     plan,
@@ -1147,7 +1245,7 @@ impl TargetAcc {
                 ));
             }
         }
-        Ok(())
+        Ok(requested)
     }
 
     fn plan_plugin_files(
@@ -1222,9 +1320,14 @@ impl TargetAcc {
         let bytes = match render {
             Some(render) if files::renders_markdown(logical) => {
                 let ctx = &render.ctx;
+                let result = compile::render_plugin_markdown_scoped(file, ctx, &render.roles);
+                let requested = self.mode != CompileMode::Tokens
+                    || !render.roles.last_requests().is_empty()
+                    || result.as_ref().is_err_and(compile::is_raw_variant_include);
                 let rendered = self
                     .handle_companion_render(
-                        compile::render_plugin_markdown_scoped(file, ctx, &render.roles),
+                        result,
+                        requested,
                         (path, &source_path),
                         (ctx.host.id, plugin),
                     )
@@ -1237,8 +1340,8 @@ impl TargetAcc {
                 self.report_plugin_render_findings(findings, ctx, &source_path);
                 Some(bytes)
             },
-            Some(_) => Some(file.read_bytes()?),
-            None => None,
+            Some(_) if self.mode != CompileMode::Tokens => Some(file.read_bytes()?),
+            _ => None,
         };
         self.companions.push(Companion {
             path: path.to_path_buf(),
@@ -1286,37 +1389,36 @@ impl TargetAcc {
         resolved: &Resolved<'_>,
         plan: CompanionPlan<'_, '_>,
         (candidate, logical, path): (&CompanionCandidate, &Path, PathBuf),
-    ) -> miette::Result<()> {
+    ) -> miette::Result<bool> {
         let name = &owner.frontmatter.name;
         let plugin = resolved.plugin;
         let host = resolved.host_id;
         let source_path = filesystem_member_path(&candidate.source_path);
+        let mut requested = false;
         let bytes = if let CompanionPlan::Select(render) | CompanionPlan::Diagnose(render) = plan {
             let diagnose_only = matches!(plan, CompanionPlan::Diagnose(_));
             if diagnose_only && !candidate.is_markdown() {
-                return Ok(());
+                return Ok(false);
             }
             // Checking a failed skill's companion cannot commit its dependency copies.
-            let diagnostic_lookup = diagnose_only.then(|| {
-                RoleLookup::new(
-                    render.unit,
-                    render.ctx.host,
-                    render.ctx.params,
-                    render.overrides,
-                )
-            });
-            let lookup = diagnostic_lookup.as_ref().unwrap_or(&render.roles);
+            let diagnostic_render = diagnose_only.then(|| render.isolated());
+            let lookup = &diagnostic_render.as_ref().unwrap_or(render).roles;
             let result = compile::render_companion_scoped(owner, candidate, &render.ctx, lookup);
+            requested = self.mode == CompileMode::Tokens && !lookup.last_requests().is_empty();
             if diagnose_only {
                 self.collect_role_findings(render.unit, render.ctx.host, lookup);
                 if result.is_ok() {
-                    return Ok(());
+                    return Ok(requested);
                 }
             }
-            let Some(RenderedCompanion { bytes, findings }) =
-                self.handle_companion_render(result, (&path, &source_path), (host, plugin))?
+            let Some(RenderedCompanion { bytes, findings }) = self.handle_companion_render(
+                result,
+                self.mode != CompileMode::Tokens || requested,
+                (&path, &source_path),
+                (host, plugin),
+            )?
             else {
-                return Ok(());
+                return Ok(requested);
             };
             for finding in findings {
                 self.diags
@@ -1345,12 +1447,13 @@ impl TargetAcc {
             budget: resolved.cell.budget,
             icon: false,
         });
-        Ok(())
+        Ok(requested)
     }
 
     fn handle_companion_render(
         &mut self,
         result: Result<CompanionRender, WeftError>,
+        relevant: bool,
         (path, source_path): (&Path, &str),
         (host, plugin): (&'static str, Option<&str>),
     ) -> miette::Result<Option<RenderedCompanion>> {
@@ -1369,7 +1472,7 @@ impl TargetAcc {
             Err(error) => {
                 let diagnose =
                     self.mode.collects_render_errors() || compile::is_raw_variant_include(&error);
-                if diagnose || nested_render_error(&error).is_some() {
+                if relevant && (diagnose || nested_render_error(&error).is_some()) {
                     self.diags
                         .push(companion_error(&error, host, source_path).with_plugin(plugin));
                 }

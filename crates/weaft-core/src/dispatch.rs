@@ -43,6 +43,16 @@ pub struct ReachedRole<'a> {
     pub pins: RolePins,
 }
 
+/// A dispatch callback reached by the latest render, even if lookup or rendering fails.
+#[derive(Debug, Clone)]
+pub struct DispatchRequest {
+    pub role: String,
+    pub caller: String,
+    pub source: String,
+    pub host: &'static str,
+    pub beneficiary: Option<String>,
+}
+
 /// A mapped-value finding with the beneficiary kept separate from the diagnostic's source.
 #[derive(Debug)]
 pub struct RoleFinding<'a> {
@@ -127,7 +137,17 @@ impl<'a> RoleLookup<'a> {
             .collect()
     }
 
-    /// Reference roles attempted by a render, including those rejected before a body was produced.
+    /// Requests from the latest render, including nested callers and failed lookups.
+    #[must_use]
+    pub fn last_requests(&self) -> Vec<DispatchRequest> {
+        self.results
+            .lock()
+            .expect("role lookup poisoned")
+            .last_requests
+            .clone()
+    }
+
+    /// Resolved reference roles attempted by a render, including bodies that failed to render.
     #[must_use]
     pub fn attempted(&self) -> Vec<RoleIdentity<'_>> {
         let results = self.results.lock().expect("role lookup poisoned");
@@ -181,6 +201,11 @@ impl<'a> RoleLookup<'a> {
             || ctx.host.kinds.get(ArtifactKind::Subagent).plugin
                 != self.host.kinds.get(ArtifactKind::Subagent).plugin
         {
+            self.results
+                .lock()
+                .expect("role lookup poisoned")
+                .last_requests
+                .clear();
             return render(None);
         }
         let catalog = self.catalog().clone();
@@ -188,12 +213,16 @@ impl<'a> RoleLookup<'a> {
             catalog,
             sources: ctx.sources().clone(),
             stack: Vec::new(),
+            requests: Arc::default(),
             pending: Arc::default(),
             results: Arc::clone(&self.results),
         };
-        let output = render(Some(&run))?;
-        let mut pending = run.pending.lock().expect("dispatch graph poisoned");
+        let output = render(Some(&run));
+        let mut requests = run.requests.lock().expect("dispatch graph poisoned");
         let mut results = self.results.lock().expect("role lookup poisoned");
+        results.last_requests = std::mem::take(&mut requests);
+        let output = output?;
+        let mut pending = run.pending.lock().expect("dispatch graph poisoned");
         for (id, output) in pending.drain(..) {
             if !results.reached.iter().any(|(known, _)| *known == id) {
                 results
@@ -420,6 +449,7 @@ struct RoleOutput {
 
 #[derive(Default)]
 struct DispatchResults {
+    last_requests: Vec<DispatchRequest>,
     attempted: Vec<RoleId>,
     reached: Vec<(RoleId, RoleOutput)>,
     findings: Vec<(RoleId, Vec<Diagnostic>)>,
@@ -432,6 +462,7 @@ pub(crate) struct DispatchRun {
     catalog: Arc<Catalog>,
     sources: SourceDiscovery,
     stack: Vec<RoleId>,
+    requests: Arc<Mutex<Vec<DispatchRequest>>>,
     pending: Arc<Mutex<Pending>>,
     results: Arc<Mutex<DispatchResults>>,
 }
@@ -439,6 +470,19 @@ pub(crate) struct DispatchRun {
 impl DispatchRun {
     pub(crate) fn launch(&self, role: &str, site: &DispatchSite) -> Result<Value, Error> {
         let catalog = &self.catalog;
+        self.requests
+            .lock()
+            .expect("dispatch graph poisoned")
+            .push(DispatchRequest {
+                role: role.to_owned(),
+                caller: site.caller.clone(),
+                source: site.source.clone(),
+                host: site.host,
+                beneficiary: catalog
+                    .unit(catalog.beneficiary)
+                    .plugin_name()
+                    .map(str::to_owned),
+            });
         let owner = self.stack.last().map_or(catalog.beneficiary, |id| id.owner);
         let id = catalog
             .choose(owner, role)

@@ -1018,7 +1018,7 @@ impl Discovery {
         })
     }
 
-    /// Package co-readers use their agent dialect alongside installed layouts.
+    /// Native Cursor package agents and Antigravity co-readers use their own dialects.
     pub(crate) fn additional_target_layouts(
         &self,
         rel: &str,
@@ -1032,15 +1032,18 @@ impl Discovery {
                 matches!(
                     entry.kind,
                     FileKind::AntigravityAgent | FileKind::ClaudeSubagent | FileKind::CursorAgent
-                ) && entry_reads(ANTIGRAVITY_PACKAGE.host, entry)
+                )
             })
             .into_iter()
             .flat_map(|entry| {
+                let antigravity_reads = entry_reads(ANTIGRAVITY_PACKAGE.host, entry);
                 PACKAGE_AGENT_READERS
                     .into_iter()
                     .zip(PACKAGE_AGENT_KINDS)
                     .filter_map(move |(reader, kind)| {
-                        entry_reads(reader.host, entry).then_some((reader.host, kind))
+                        ((antigravity_reads || reader.host == CURSOR_PACKAGE.host)
+                            && entry_reads(reader.host, entry))
+                        .then_some((reader.host, kind))
                     })
             });
         let installed = supported
@@ -1054,7 +1057,6 @@ impl Discovery {
 
     pub(crate) fn reads_native_layout(&self, host: &str, entry: &Entry, rel: &str) -> bool {
         entry_reads_path(host, entry, rel)
-            || (host == "cursor" && self.is_native_cursor_package_agent(rel))
             || self
                 .additional_target_layouts(rel, entry.kind)
                 .any(|(reader, _)| reader == host)
@@ -1063,15 +1065,6 @@ impl Discovery {
     pub(crate) fn native_alternate_kind(&self, host: &str, file: &CheckedFile) -> Option<FileKind> {
         self.additional_target_layouts(&file.rel, file.kind)
             .find_map(|(reader, kind)| (reader == host).then_some(kind))
-    }
-
-    /// Cursor package agents can have a separate installed inventory layout.
-    pub(crate) fn is_native_cursor_package_agent(&self, rel: &str) -> bool {
-        self.emitted_host.is_none()
-            && self.package_entry(rel).is_some_and(|entry| {
-                matches!(entry.kind, FileKind::CursorAgent | FileKind::ClaudeSubagent)
-                    && entry_reads("cursor", entry)
-            })
     }
 
     fn package_entry(&self, rel: &str) -> Option<&'static Entry> {

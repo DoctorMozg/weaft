@@ -25,12 +25,25 @@ const SCOPED_FIELDS: &[(ArtifactKind, &str)] = &[(ArtifactKind::Subagent, "main_
 
 /// Check the fields read by each effective host and the limits of Claude Code's denylist.
 pub(super) fn check_artifact(unit: Unit<'_>, artifact: &Artifact) -> Vec<Diagnostic> {
+    let mut findings = check_artifact_for_hosts(unit, artifact, |_| true);
+    check_scoped_fields(unit, artifact, &mut findings);
+    findings
+}
+
+pub(super) fn check_artifact_for_hosts(
+    unit: Unit<'_>,
+    artifact: &Artifact,
+    includes: impl Fn(&HostCapabilities) -> bool,
+) -> Vec<Diagnostic> {
     let mut findings = Vec::new();
     let scope = Scope::for_unit(unit);
     let known = known_fields(artifact.kind);
     if !known.is_empty() {
         let top_level = top_level_known(artifact.kind);
-        for host in artifact_hosts(unit, &artifact.frontmatter.targets) {
+        for host in artifact_hosts(unit, &artifact.frontmatter.targets)
+            .into_iter()
+            .filter(|host| includes(host))
+        {
             let resolved = resolve(artifact, host, scope);
             if !matches!(
                 resolved.placement,
@@ -53,8 +66,7 @@ pub(super) fn check_artifact(unit: Unit<'_>, artifact: &Artifact) -> Vec<Diagnos
             }
         }
     }
-    check_override_leaves(unit, artifact, &known, &mut findings);
-    check_scoped_fields(unit, artifact, &mut findings);
+    check_override_leaves(unit, artifact, &known, includes, &mut findings);
     findings
 }
 
@@ -105,12 +117,13 @@ fn check_override_leaves(
     unit: Unit<'_>,
     artifact: &Artifact,
     known: &BTreeSet<&str>,
+    includes: impl Fn(&HostCapabilities) -> bool,
     findings: &mut Vec<Diagnostic>,
 ) {
     let scope = Scope::for_unit(unit);
     let declared = &unit.info().parameters;
     for id in artifact.frontmatter.targets.overrides.keys() {
-        let Some(host) = unit.info().targets.host(id) else {
+        let Some(host) = unit.info().targets.host(id).filter(|host| includes(host)) else {
             continue;
         };
         let resolved = resolve(artifact, host, scope);
@@ -139,7 +152,7 @@ fn check_override_leaves(
 }
 
 /// Description positions unused by a body-only package role, including inactive overrides.
-pub fn folded_role_description_findings(
+fn folded_role_description_findings(
     unit: Unit<'_>,
     artifact: &Artifact,
     host: &HostCapabilities,
@@ -961,7 +974,6 @@ mod tests {
         assert_eq!(found[0].plugin.as_deref(), Some("alpha"));
     }
 
-    // BEGIN D13 REPRESENTED FIELD TEST
     #[test]
     fn tools_not_enforced_plugin_subagent() {
         use crate::plugin::test_support::{collection_project, prose};
@@ -996,5 +1008,4 @@ mod tests {
         }
         assert_eq!(found.len(), 3, "{found:?}");
     }
-    // END D13 REPRESENTED FIELD TEST
 }

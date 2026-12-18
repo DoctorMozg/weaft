@@ -494,7 +494,6 @@ mod tests {
         }
     }
 
-    // BEGIN D13 RESOLVE TEST
     #[test]
     fn resolve_package_scope_real_matrix() {
         let pkg = Scope::Package {
@@ -557,8 +556,6 @@ mod tests {
         assert_eq!(root_skill.placement, Placement::Project);
         assert_eq!(root_skill.plugin, None);
     }
-
-    // END D13 RESOLVE TEST
 
     #[test]
     fn resolve_package_fold_and_inline_synthetic() {

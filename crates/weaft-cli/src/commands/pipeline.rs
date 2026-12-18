@@ -637,7 +637,7 @@ impl TargetAcc {
             self.emitted_roles.insert(artifact.source_path.clone());
             if self.mode == CompileMode::Lint && source.plugin_name() != role.beneficiary {
                 self.dependency_role_diags.extend(
-                    weaft_core::lint::folded_role_description_findings(source, artifact, host)
+                    weaft_core::lint::reached_role_field_findings(source, artifact, host)
                         .into_iter()
                         .map(|d| for_beneficiary(d, role.beneficiary)),
                 );

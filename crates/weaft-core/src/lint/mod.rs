@@ -89,7 +89,7 @@ fn field_findings(
     let hosts = project_hosts(project);
     per_unit(project, |unit| {
         let included = include(unit.plugin_name());
-        let enabled = unit_hosts(unit);
+        let targets = &unit.info().targets;
         unit.artifacts()
             .iter()
             .flat_map(|artifact| {
@@ -100,7 +100,7 @@ fn field_findings(
                             && [&WLC003, &WLC005].contains(&d.rule())
                             && hosts.iter().any(|host| {
                                 if d.host.as_deref().is_some_and(|id| id != host.id)
-                                    || !enabled.iter().any(|enabled| enabled.id == host.id)
+                                    || !targets.supports(host.id)
                                     || !artifact.frontmatter.targets.supports(host.id)
                                 {
                                     return false;

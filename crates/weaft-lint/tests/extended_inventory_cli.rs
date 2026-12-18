@@ -112,6 +112,117 @@ fn codex_marketplace_hooks_are_inventoried_without_claude_or_cursor_checks() {
 }
 
 #[test]
+fn antigravity_co_reads_flat_package_agents_with_each_hosts_own_checks() {
+    let tree = repo();
+    for (root, vendor, kind, other_host, other_field) in [
+        (
+            "plugins/with-claude",
+            ".claude-plugin",
+            "claude-subagent",
+            "claude-code",
+            "`background`",
+        ),
+        (
+            "plugins/with-cursor",
+            ".cursor-plugin",
+            "cursor-agent",
+            "cursor",
+            "`readonly`",
+        ),
+    ] {
+        let path = format!("{root}/agents/review.md");
+        for manifest_dir in [vendor, ".antigravity-plugin"] {
+            tree.file(
+                &format!("{root}/{manifest_dir}/plugin.json"),
+                r#"{"name":"review"}"#,
+            );
+        }
+        tree.file(
+            &format!("{root}/plugin.json"),
+            include_str!("fixtures/antigravity_packages/manifest.json"),
+        );
+        tree.file(
+            &path,
+            include_str!("fixtures/antigravity_packages/shared-agent.md"),
+        );
+
+        let result = scan(&tree);
+        let rows: Vec<_> = result["files_checked"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["path"] == path)
+            .collect();
+        assert_eq!(rows, [&json!({"path": path, "kind": kind})], "{result}");
+
+        let fields: Vec<_> = findings(&result, "WLS011")
+            .into_iter()
+            .filter(|item| item["path"] == path)
+            .collect();
+        assert_eq!(fields.len(), 4, "{result}");
+        for (host, field) in [
+            ("antigravity", "`model`"),
+            ("antigravity", "`subagent`"),
+            (other_host, "`model`"),
+            (other_host, other_field),
+        ] {
+            let count = fields
+                .iter()
+                .filter(|item| {
+                    item["host"] == host && item["message"].as_str().unwrap().contains(field)
+                })
+                .count();
+            assert_eq!(count, 1, "{host} {field}: {result}");
+        }
+    }
+}
+
+#[test]
+fn antigravity_and_claude_co_read_one_package_skill() {
+    let tree = repo();
+    let skill = "plugins/shared/skills/review/SKILL.md";
+    tree.file(
+        "plugins/shared/.claude-plugin/plugin.json",
+        r#"{"name":"shared"}"#,
+    );
+    tree.file(
+        "plugins/shared/.antigravity-plugin/plugin.json",
+        r#"{"name":"shared"}"#,
+    );
+    tree.file(
+        skill,
+        "---\nname: false\ndescription: Reviews files.\n---\nReview the files.\n",
+    );
+
+    let result = scan(&tree);
+    let rows: Vec<_> = result["files_checked"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["path"] == skill)
+        .collect();
+    assert_eq!(
+        rows,
+        [&json!({"path": skill, "kind": "claude-skill"})],
+        "{result}"
+    );
+
+    let mut hosts: Vec<_> = findings(&result, "WLS011")
+        .into_iter()
+        .filter(|item| item["path"] == skill)
+        .map(|item| {
+            assert!(
+                item["message"].as_str().unwrap().contains("`name`"),
+                "{result}"
+            );
+            item["host"].as_str().unwrap()
+        })
+        .collect();
+    hosts.sort_unstable();
+    assert_eq!(hosts, ["antigravity", "claude-code"], "{result}");
+}
+
+#[test]
 fn entry_only_plugins_resolve_same_name_dependencies_in_their_own_marketplace() {
     let tree = repo();
     let available = "available/.claude-plugin/marketplace.json";

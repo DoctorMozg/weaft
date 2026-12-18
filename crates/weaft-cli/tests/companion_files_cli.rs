@@ -987,6 +987,125 @@ fn collection() -> Project {
     project
 }
 
+const BAD_FAST_PARAM: &str = "parameter `fast` expects a bool value, got `maybe`";
+
+fn collection_with_bool_parameter() -> Project {
+    let project = collection();
+    project.write(
+        "weaft.yaml",
+        format!(
+            "{ROOT}{}",
+            COLLECTION.replace("[claude-code]", "[codex, claude-code]")
+        ),
+    );
+    project.write(
+        "plugins/chosen/plugin.yaml",
+        "version: 1.0.0\ndescription: Reviews files.\nauthor: {name: Fixture}\nparameters:\n  fast: {type: bool, default: false}\n",
+    );
+    project
+}
+
+fn malformed_companion_name_control(project: &Project) -> Vec<String> {
+    let malformed = "plugins/chosen/skills/chosen/scripts/demo##unknown.sh";
+    project.write(malformed, "Inert fixture.\n");
+    let bad_name = project
+        .cmd("build")
+        .args(["--param", "fast=false"])
+        .output()
+        .unwrap();
+    let name_log = stderr(&bad_name).replace('\\', "/");
+    assert_eq!(bad_name.status.code(), Some(1), "{name_log}");
+    assert!(!name_log.contains(BAD_FAST_PARAM), "{name_log}");
+    let name_errors: Vec<_> = name_log
+        .lines()
+        .filter(|line| line.starts_with("error[WLP019 "))
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(name_errors.len(), 2, "{name_log}");
+    for host in ["codex", "claude-code"] {
+        assert!(
+            name_errors.iter().any(
+                |line| line.contains(&format!("[chosen] `{host}`")) && line.contains(malformed)
+            ),
+            "{name_log}"
+        );
+    }
+    name_errors
+}
+
+fn invalid_unit_parameter_control(project: &Project) {
+    let bad_param = project
+        .cmd("build")
+        .args(["--param", "fast=maybe"])
+        .output()
+        .unwrap();
+    let log = stderr(&bad_param);
+    assert_eq!(bad_param.status.code(), Some(1), "{log}");
+    assert!(
+        log.contains(BAD_FAST_PARAM) && !log.contains("WLP019"),
+        "{log}"
+    );
+}
+
+#[test]
+fn malformed_companion_name_survives_an_independent_unit_parameter_error() {
+    let project = collection_with_bool_parameter();
+    project.cmd("build").arg("--sourcemap").assert().success();
+    let zip = &["--target", "codex", "--zip"][..];
+    project.cmd("build").args(zip).assert().success();
+    let out = project.scratch.0.join("out");
+    let before = inventory(&out);
+
+    invalid_unit_parameter_control(&project);
+    assert_eq!(inventory(&out), before);
+    let name_errors = malformed_companion_name_control(&project);
+    project.skill(
+        "plugins/other/skills/authored-other/SKILL.md",
+        "other",
+        "Review the updated files.",
+    );
+
+    let mut missing = Vec::new();
+    for (command, args, host_count) in [
+        ("build", &["--sourcemap"][..], 2),
+        ("build", zip, 1),
+        ("preview", &["--target", "codex"][..], 1),
+    ] {
+        let result = project
+            .cmd(command)
+            .args(args)
+            .args(["--param", "fast=maybe"])
+            .output()
+            .unwrap();
+        let log = stderr(&result).replace('\\', "/");
+        assert_eq!(result.status.code(), Some(1), "{command} {args:?}: {log}");
+        assert!(log.contains(BAD_FAST_PARAM), "{command} {args:?}: {log}");
+        assert!(
+            result.stdout.is_empty(),
+            "{}",
+            String::from_utf8_lossy(&result.stdout)
+        );
+        let expected = name_errors
+            .iter()
+            .filter(|line| host_count == 2 || line.contains("`codex`"))
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        let actual = log
+            .lines()
+            .filter(|line| line.starts_with("error[WLP019 "))
+            .collect::<Vec<_>>();
+        if actual.len() != expected.len() || !expected.iter().all(|line| actual.contains(line)) {
+            missing.push(format!("{command} {args:?}: {log}"));
+        }
+        assert_eq!(inventory(&out), before);
+    }
+    assert!(
+        missing.is_empty(),
+        "missing companion name diagnostics\n{}",
+        missing.join("\n")
+    );
+}
+
 #[test]
 fn excluded_plugin_reserves_companion_claims_without_evaluating_them() {
     assert_excluded_companion_collision("params.unknown");

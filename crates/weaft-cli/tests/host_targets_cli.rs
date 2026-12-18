@@ -92,6 +92,104 @@ fn field<'a>(contents: &'a str, key: &str) -> Option<&'a str> {
     })
 }
 
+fn assert_malformed_host_override(tag: &str, block: &str) {
+    let fixture = Fixture::new(tag, "targets: {supported: [claude-code, codex]}\n");
+    fixture.prompt(
+        REVIEWER,
+        "reviewer",
+        &format!("targets:\n  claude-code: {block}\n  codex: {{description: Codex reviewer.}}\n"),
+        "Review files.",
+    );
+
+    let codex = fixture.run_build("codex-only", &["--target", "codex"]);
+    assert!(
+        codex.ok && !codex.stderr.contains("WLC016"),
+        "{}",
+        codex.all()
+    );
+    let codex_agent = "codex/.codex/agents/reviewer.toml";
+    assert!(
+        fixture
+            .read("codex-only", codex_agent)
+            .contains("Codex reviewer.")
+    );
+
+    let build = fixture.run_build("dist", &[]);
+    let preview = fixture.run("preview", &["--target", "claude-code"]);
+    let lint = fixture.run("lint", &[]);
+    for (command, result) in [("build", build), ("preview", preview), ("lint", lint)] {
+        let output = result.all().replace('\\', "/");
+        assert!(!result.ok, "{command} {block}: {output}");
+        let stderr = result.stderr.replace('\\', "/");
+        let findings = error_lines(&stderr, "WLC016");
+        assert_eq!(findings.len(), 1, "{command} {block}: {output}");
+        for fragment in ["targets.claude-code", "reviewer → claude-code", REVIEWER] {
+            assert!(findings[0].contains(fragment), "{command}: {output}");
+        }
+        if command == "preview" {
+            assert!(result.stdout.is_empty(), "{command}: {output}");
+        } else {
+            assert!(
+                !result.stdout.contains("Review files."),
+                "{command}: {output}"
+            );
+        }
+    }
+    assert!(
+        !fixture
+            .built_path("dist", "claude-code/agents/reviewer.md")
+            .exists()
+    );
+    assert_eq!(
+        fixture.bytes("dist", codex_agent),
+        fixture.bytes("codex-only", codex_agent)
+    );
+}
+
+#[test]
+fn a_scalar_host_override_block_is_rejected() {
+    assert_malformed_host_override("scalar-host-block", "typo");
+}
+
+#[test]
+fn a_sequence_host_override_block_is_rejected() {
+    assert_malformed_host_override("list-host-block", "[typo]");
+}
+
+#[test]
+fn an_explicit_null_host_override_block_is_rejected() {
+    assert_malformed_host_override("null-host-block", "null");
+}
+
+#[test]
+fn a_non_string_direct_host_override_key_is_rejected() {
+    assert_malformed_host_override("boolean-host-key", "{true: typo}");
+}
+
+#[test]
+fn absent_and_empty_host_override_blocks_emit_the_same_agent() {
+    let fixture = Fixture::new(
+        "optional-host-block",
+        "targets: {supported: [claude-code]}\n",
+    );
+    for (out, fields) in [("absent", ""), ("empty", "targets: {claude-code: {}}\n")] {
+        fixture.prompt(REVIEWER, "reviewer", fields, "Review files.");
+        let build = fixture.run_build(out, &[]);
+        assert!(
+            build.ok && !build.stderr.contains("WLC016"),
+            "{}",
+            build.all()
+        );
+        let lint = fixture.run("lint", &[]);
+        assert!(lint.ok && !lint.stderr.contains("WLC016"), "{}", lint.all());
+    }
+    let agent = "claude-code/agents/reviewer.md";
+    assert_eq!(
+        fixture.bytes("absent", agent),
+        fixture.bytes("empty", agent)
+    );
+}
+
 #[test]
 fn antigravity_emits_modular_rules_skills_and_subagents() {
     let fixture = Fixture::new("antigravity", ANTIGRAVITY);

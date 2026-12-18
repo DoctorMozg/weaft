@@ -98,14 +98,43 @@ pub fn select_known(
     params: &ParamValues,
     unresolved: &BTreeSet<String>,
 ) -> Result<OverrideView, Vec<Diagnostic>> {
-    let Some(mut selection) = Selection::read_block(artifact, host_id, declared, params) else {
-        return Ok(OverrideView::empty());
-    };
-    selection.check_shapes();
-    selection.check_writers();
-    if !selection.errors.is_empty() {
-        return Err(selection.errors);
+    let (view, errors) = select_for_diagnostics(artifact, host_id, declared, params, unresolved);
+    if errors.is_empty() {
+        Ok(view.expect("valid overrides have a view"))
+    } else {
+        Err(errors)
     }
+}
+
+/// Select a diagnostic view even after field errors, leaving uncertain winners unresolved.
+/// A malformed block grammar has no view. Any returned error prevents emission.
+pub fn select_for_diagnostics(
+    artifact: &Artifact,
+    host_id: &str,
+    declared: &BTreeMap<String, Parameter>,
+    params: &ParamValues,
+    unresolved: &BTreeSet<String>,
+) -> (Option<OverrideView>, Vec<Diagnostic>) {
+    let Some(mut selection) = Selection::read_block(artifact, host_id, declared, params) else {
+        return (Some(OverrideView::empty()), Vec::new());
+    };
+    let malformed = !selection.errors.is_empty();
+    let invalid_leaves = selection.check_shapes();
+    let mut unresolved_fields = selection.check_writers();
+    if malformed {
+        return (None, selection.errors);
+    }
+    unresolved_fields.extend(
+        selection
+            .leaves
+            .iter()
+            .filter(|leaf| {
+                leaf.param
+                    .as_ref()
+                    .is_some_and(|name| unresolved.contains(name))
+            })
+            .map(|leaf| leaf.key.clone()),
+    );
     // Insert direct values first so authored key order never changes the winner.
     let mut effective: Mapping = selection
         .leaves
@@ -120,20 +149,21 @@ pub fn select_known(
     {
         effective.insert(Value::String(leaf.key.clone()), leaf.value.clone());
     }
-    Ok(OverrideView {
+    let mut view = OverrideView {
         effective: Some(effective),
-        unresolved_fields: selection
-            .leaves
-            .iter()
-            .filter(|leaf| {
-                leaf.param
-                    .as_ref()
-                    .is_some_and(|name| unresolved.contains(name))
-            })
-            .map(|leaf| leaf.key.clone())
-            .collect(),
+        unresolved_fields,
         leaves: selection.leaves,
-    })
+    };
+    for leaf in &view.leaves {
+        if invalid_leaves.contains(&leaf.path)
+            && view
+                .leaf(&leaf.key)
+                .is_some_and(|winner| winner.path == leaf.path)
+        {
+            view.unresolved_fields.insert(leaf.key.clone());
+        }
+    }
+    (Some(view), selection.errors)
 }
 
 /// Authored positions in a structurally valid block, even when a receiving row rejects a value.
@@ -229,17 +259,19 @@ impl<'a> Selection<'a> {
         declared: &BTreeMap<String, Parameter>,
         params: &ParamValues,
     ) -> Option<Self> {
-        let block = artifact
-            .frontmatter
-            .targets
-            .override_for(host)?
-            .as_mapping()?;
+        let block = artifact.frontmatter.targets.override_for(host)?;
         let mut selection = Self::new(artifact, host);
+        let Value::Mapping(block) = block else {
+            selection.error(format!("`targets.{host}` must be a mapping"));
+            return Some(selection);
+        };
         for (key, value) in block {
             match key.as_str() {
                 Some(WHEN) => selection.branches(value, declared, params),
                 Some(key) => selection.push(key, None, value, true),
-                None => {},
+                None => selection.error(format!(
+                    "`targets.{host}` has a field name that is not a string"
+                )),
             }
         }
         Some(selection)
@@ -322,7 +354,7 @@ impl<'a> Selection<'a> {
     }
 
     /// Check every leaf, active or not, against the row that receives it on this host.
-    fn check_shapes(&mut self) {
+    fn check_shapes(&mut self) -> BTreeSet<String> {
         let kind = self.artifact.kind;
         let mut errors = Vec::new();
         for leaf in &self.leaves {
@@ -331,19 +363,22 @@ impl<'a> Selection<'a> {
                 continue;
             };
             if let Some(problem) = shape.problem(&leaf.value) {
-                errors.push((leaf.param.clone(), format!("`{}` {problem}", leaf.path)));
+                errors.push((leaf.path.clone(), leaf.param.clone(), problem));
             }
         }
-        for (param, message) in errors {
+        let mut invalid = BTreeSet::new();
+        for (path, param, problem) in errors {
             if let Some(param) = param {
                 self.rejected.insert(param);
             }
-            self.error(message);
+            self.error(format!("`{path}` {problem}"));
+            invalid.insert(path);
         }
+        invalid
     }
 
     /// Two active branches may not set the same key.
-    fn check_writers(&mut self) {
+    fn check_writers(&mut self) -> BTreeSet<String> {
         let mut writers: BTreeMap<&str, Vec<&AuthoredLeaf>> = BTreeMap::new();
         for leaf in self
             .leaves
@@ -352,7 +387,7 @@ impl<'a> Selection<'a> {
         {
             writers.entry(&leaf.key).or_default().push(leaf);
         }
-        let messages: Vec<String> = writers
+        let conflicts: Vec<(String, String)> = writers
             .into_iter()
             .filter(|(_, leaves)| leaves.len() > 1)
             .map(|(key, leaves)| {
@@ -365,16 +400,21 @@ impl<'a> Selection<'a> {
                     .filter_map(|leaf| leaf.param.as_deref())
                     .map(|param| format!("`{param}`"))
                     .collect();
-                format!(
+                let message = format!(
                     "{} set `{key}` because {} are true; only one active branch may set a key",
                     paths.join(" and "),
                     params.join(" and ")
-                )
+                );
+                (key.to_owned(), message)
             })
             .collect();
-        for message in messages {
-            self.error(message);
-        }
+        conflicts
+            .into_iter()
+            .map(|(key, message)| {
+                self.error(message);
+                key
+            })
+            .collect()
     }
 
     fn reject(&mut self, param: &str, message: String) {

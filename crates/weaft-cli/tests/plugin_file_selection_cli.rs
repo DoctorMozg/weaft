@@ -48,6 +48,128 @@ fn stderr(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).replace('\\', "/")
 }
 
+const MERGED_GUIDE: &str = "plugins/sibling/instructions/guide.md";
+const MERGED_SKILL: &str = "plugins/sibling/skills/merged/SKILL.md";
+const UNRELATED_HELPER: &str = "plugins/sibling/agents/helper.md";
+const INELIGIBLE_GUIDE: &str = "plugins/sibling/instructions/other-host.md";
+
+fn merged_sibling_fixture() -> Collection {
+    let project = Collection::new();
+    let root = &project.0.0;
+    let manifest = root.join("weaft.yaml");
+    let settings = std::fs::read_to_string(&manifest).unwrap();
+    write(
+        &manifest,
+        format!("{settings}lint: {{rules: {{WLC003: error, WLC005: error}}}}\n"),
+    );
+    write(&root.join("plugins/sibling/plugin.yaml"), META);
+    write(
+        &root.join(MERGED_GUIDE),
+        "---\nname: guide\ndescription: Guides reviews.\ntargets: {supported: [codex], codex: {review_typo: true}}\n---\nMERGED-GUIDE\n",
+    );
+    write(
+        &root.join(MERGED_SKILL),
+        "---\nname: merged\ndescription: Reviews files.\nmerged_typo: true\ntargets: {supported: [agents-md], agents-md: {description: Unread description.}}\n---\nMERGED-SKILL\n",
+    );
+    write(
+        &root.join(UNRELATED_HELPER),
+        "---\nname: helper\ndescription: Helps reviewers.\ntargets: {supported: [codex], codex: {sibling_typo: true}}\n---\nUNRELATED-HELPER\n",
+    );
+    write(
+        &root.join(INELIGIBLE_GUIDE),
+        "---\nname: other-host\ndescription: Guides Claude reviews.\ntargets: {supported: [claude-code], codex: {ineligible_typo: true}}\n---\nINELIGIBLE-GUIDE\n",
+    );
+    project
+}
+
+fn assert_filtered_preview_contains_contributors(project: &Collection) {
+    for (host, marker) in [("codex", "MERGED-GUIDE"), ("agents-md", "MERGED-SKILL")] {
+        let preview = project
+            .cmd("preview", host)
+            .args(["--plugin", "review"])
+            .output()
+            .unwrap();
+        assert!(preview.status.success(), "{host}: {}", stderr(&preview));
+        let body = String::from_utf8(preview.stdout).unwrap();
+        let agents_md = body
+            .split("\n# === ")
+            .find_map(|section| section.strip_prefix("AGENTS.md ===\n"))
+            .unwrap_or_else(|| panic!("{host} missing AGENTS.md:\n{body}"));
+        assert!(
+            agents_md.contains(marker)
+                && !body.contains("UNRELATED-HELPER")
+                && !body.contains("INELIGIBLE-GUIDE"),
+            "{host}: {body}"
+        );
+    }
+}
+
+fn full_lint_sibling_findings(full_log: &str) -> Vec<&str> {
+    let expected = [
+        ("error[WLC005 ", "targets.codex.review_typo", MERGED_GUIDE),
+        (
+            "error[WLC003 ",
+            "targets.agents-md.description",
+            MERGED_SKILL,
+        ),
+        ("error[WLC005 ", "unknown field `merged_typo`", "(merged)"),
+        (
+            "error[WLC005 ",
+            "targets.codex.sibling_typo",
+            UNRELATED_HELPER,
+        ),
+        (
+            "error[WLC005 ",
+            "targets.codex.ineligible_typo",
+            INELIGIBLE_GUIDE,
+        ),
+    ];
+    expected
+        .iter()
+        .map(|(rule, field, attribution)| {
+            let lines: Vec<_> = full_log
+                .lines()
+                .filter(|line| {
+                    line.starts_with(rule)
+                        && line.contains("]: [sibling] ")
+                        && line.contains(field)
+                        && line.contains(attribution)
+                })
+                .collect();
+            assert_eq!(lines.len(), 1, "{field}: {full_log}");
+            lines[0]
+        })
+        .collect()
+}
+
+#[test]
+fn filtered_lint_retains_field_findings_for_merged_sibling_artifacts() {
+    let project = merged_sibling_fixture();
+    assert_filtered_preview_contains_contributors(&project);
+    let full = project.cmd("lint", "").output().unwrap();
+    let full_log = stderr(&full);
+    assert_eq!(full.status.code(), Some(1), "{full_log}");
+    let sibling_findings = full_lint_sibling_findings(&full_log);
+    let selected = project
+        .cmd("lint", "")
+        .args(["--plugin", "review"])
+        .output()
+        .unwrap();
+    let selected_log = stderr(&selected);
+    let fields: Vec<_> = selected_log
+        .lines()
+        .filter(|line| line.starts_with("error[WLC003 ") || line.starts_with("error[WLC005 "))
+        .collect();
+    assert_eq!(selected.status.code(), Some(1), "{selected_log}");
+    assert_eq!(fields.len(), 3, "{selected_log}");
+    for line in &sibling_findings[..3] {
+        assert!(fields.contains(line), "missing {line}\n{selected_log}");
+    }
+    for excluded_typo in ["sibling_typo", "ineligible_typo"] {
+        assert!(!selected_log.contains(excluded_typo), "{selected_log}");
+    }
+}
+
 #[test]
 fn plugin_markdown_cannot_render_an_authored_variant() {
     let project = Collection::new();

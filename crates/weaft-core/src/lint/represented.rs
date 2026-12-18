@@ -66,7 +66,7 @@ pub(super) fn check_artifact_for_hosts(
             }
         }
     }
-    check_override_leaves(unit, artifact, &known, includes, &mut findings);
+    check_override_leaves(unit, artifact, &known, &mut findings);
     findings
 }
 
@@ -117,13 +117,12 @@ fn check_override_leaves(
     unit: Unit<'_>,
     artifact: &Artifact,
     known: &BTreeSet<&str>,
-    includes: impl Fn(&HostCapabilities) -> bool,
     findings: &mut Vec<Diagnostic>,
 ) {
     let scope = Scope::for_unit(unit);
     let declared = &unit.info().parameters;
     for id in artifact.frontmatter.targets.overrides.keys() {
-        let Some(host) = unit.info().targets.host(id).filter(|host| includes(host)) else {
+        let Some(host) = unit.info().targets.host(id) else {
             continue;
         };
         let resolved = resolve(artifact, host, scope);

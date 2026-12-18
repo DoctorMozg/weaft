@@ -15,7 +15,7 @@ use super::build::{
     filesystem_member_path, select_targets, validate_flat_params, withholds_target,
 };
 use super::pipeline::{
-    CompileInput, admit_overrides, compile_target, dependency_role_findings, finish_target,
+    CompileInput, admit_overrides, compile_token_roles, dependency_role_findings, finish_target,
     has_reference_roles, parse_overrides, restriction_finding,
 };
 use super::plugin_filter::{PluginArgs, PluginFilter};
@@ -25,7 +25,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use weaft_core::companions::SourceDiscovery;
 use weaft_core::compile::{self, RenderCtx};
-use weaft_core::diag::WeftError;
+use weaft_core::diag::{Diagnostic, WeftError};
 use weaft_core::dispatch::RoleLookup;
 use weaft_core::ir::{Artifact, Unit};
 use weaft_core::lint;
@@ -34,6 +34,7 @@ use weaft_core::pipeline::resolve::{Resolved, Scope, resolve};
 use weaft_hosts::budget::{Budget, BudgetUnit};
 use weaft_hosts::capability::HostCapabilities;
 use weaft_hosts::kind::ArtifactKind;
+use weaft_hosts::rules;
 use weaft_hosts::tokens;
 use weaft_targets::Target;
 
@@ -97,12 +98,9 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
             rejected |= unit_rejected;
             admitted.extend(rows);
         }
-        rejected |= !print_rows(&admitted, host, &sources, &overrides)?;
-        if has_reference_roles(host)
-            && units
-                .iter()
-                .any(|unit| unit.plugin.is_some() && unit.agents().next().is_some())
-        {
+        let reference_roles = has_host_reference_roles(&units, host);
+        rejected |= !print_rows(&admitted, host, &sources, &overrides, reference_roles)?;
+        if reference_roles {
             rejected |= !print_reference_roles(&input, target);
         }
         println!();
@@ -120,6 +118,17 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     } else {
         ExitCode::SUCCESS
     })
+}
+
+fn has_host_reference_roles(units: &[Unit<'_>], host: &HostCapabilities) -> bool {
+    has_reference_roles(host)
+        && units.iter().any(|unit| {
+            unit.plugin.is_some()
+                && unit.info().targets.supports(host.id)
+                && unit
+                    .agents()
+                    .any(|role| role.frontmatter.targets.supports(host.id))
+        })
 }
 
 /// One unit's resolved parameters and the artifacts it admitted on a host.
@@ -148,12 +157,15 @@ fn admit_unit<'a>(
         // Gate on placement: only report budgets for artifacts that write a file on this host and
         // scope (Drop, Pending and Inline produce no standalone file).
         let resolved = resolve(artifact, host, scope);
-        if !resolved.writes_file() || resolved.is_reference_file() {
+        if !resolved.writes_file() {
             continue;
         }
         let params = selection.get_or_insert_with(|| {
             params::resolve_for_selection(&unit.info().parameters, overrides)
         });
+        if resolved.is_reference_file() {
+            continue;
+        }
         if admit(unit, artifact, target, &resolved, params)? {
             rows.push((artifact, resolved));
         } else {
@@ -175,6 +187,7 @@ fn print_rows(
     host: &HostCapabilities,
     sources: &SourceDiscovery,
     overrides: &[(String, String)],
+    reference_roles: bool,
 ) -> miette::Result<bool> {
     let mut rendered = true;
     for (unit, params, rows) in admitted {
@@ -196,14 +209,16 @@ fn print_rows(
             };
             print_line(&label, &body, resolved.cell.budget, host);
         }
-        report(&dependency_role_findings(&lookup).collect::<Vec<_>>());
+        if !reference_roles || unit.plugin.is_none() {
+            report(&dependency_role_findings(&lookup).collect::<Vec<_>>());
+        }
     }
     Ok(rendered)
 }
 
 /// Reuse the publication inventory for reference files reached through any rendered Markdown.
 fn print_reference_roles(input: &CompileInput<'_>, target: &dyn Target) -> bool {
-    let compiled = match compile_target(input, target) {
+    let compiled = match compile_token_roles(input, target) {
         Ok(compiled) => compiled,
         Err(failure) => {
             report(&failure.diags);
@@ -211,12 +226,19 @@ fn print_reference_roles(input: &CompileInput<'_>, target: &dyn Target) -> bool 
             return false;
         },
     };
+    let has_emitted_roles = compiled.specs.iter().any(|spec| {
+        spec.spec.plugin.is_some()
+            && spec
+                .source
+                .as_ref()
+                .is_some_and(|s| s.kind == ArtifactKind::Subagent.serde_name())
+    });
     let (members, findings) = finish_target(compiled, input.filter);
-    if withholds_target(&findings) {
-        report(&findings);
+    let withheld = has_emitted_roles && withholds_target(&findings);
+    let rejected = report_reference_role_findings(findings, withheld);
+    if withheld {
         return false;
     }
-
     let mut bodies = BTreeMap::new();
     for member in members.values() {
         for source in &member.sources {
@@ -245,7 +267,23 @@ fn print_reference_roles(input: &CompileInput<'_>, target: &dyn Target) -> bool 
             }
         }
     }
-    true
+    !rejected
+}
+
+fn report_reference_role_findings(findings: Vec<Diagnostic>, withheld: bool) -> bool {
+    let findings: Vec<_> = findings
+        .into_iter()
+        .filter(|d| {
+            (withheld && withholds_target(std::slice::from_ref(d)))
+                || d.rule() == &rules::WLT001
+                || ([&rules::WLC016, &rules::WLC017].contains(&d.rule())
+                    && d.artifact
+                        .as_ref()
+                        .is_some_and(|a| a.kind == ArtifactKind::Subagent)
+                    && d.plugin.is_some())
+        })
+        .collect();
+    report(&findings).has_errors()
 }
 
 /// Select the artifact's `targets.<host>` view and check it against the host, reporting its

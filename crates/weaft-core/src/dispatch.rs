@@ -127,6 +127,20 @@ impl<'a> RoleLookup<'a> {
             .collect()
     }
 
+    /// Reference roles attempted by a render, including those rejected before a body was produced.
+    #[must_use]
+    pub fn attempted(&self) -> Vec<RoleIdentity<'_>> {
+        let results = self.results.lock().expect("role lookup poisoned");
+        if results.attempted.is_empty() {
+            return Vec::new();
+        }
+        results
+            .attempted
+            .iter()
+            .map(|id| self.catalog().identity(*id))
+            .collect()
+    }
+
     /// Findings retained at pin evaluation, including from renders that fail afterward.
     #[must_use]
     pub fn findings(&self) -> Vec<RoleFinding<'_>> {
@@ -406,6 +420,7 @@ struct RoleOutput {
 
 #[derive(Default)]
 struct DispatchResults {
+    attempted: Vec<RoleId>,
     reached: Vec<(RoleId, RoleOutput)>,
     findings: Vec<(RoleId, Vec<Diagnostic>)>,
 }
@@ -528,6 +543,12 @@ impl DispatchRun {
 
     fn reach(&self, id: RoleId, site: &DispatchSite) -> Result<RolePins, Error> {
         let catalog = &self.catalog;
+        {
+            let mut results = self.results.lock().expect("role lookup poisoned");
+            if !results.attempted.contains(&id) {
+                results.attempted.push(id);
+            }
+        }
         if let Some(start) = self.stack.iter().position(|ancestor| *ancestor == id) {
             let cycle = self.stack[start..]
                 .iter()

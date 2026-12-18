@@ -179,6 +179,7 @@ struct TargetAcc {
     dependency_role_diags: Vec<Diagnostic>,
     emitted_roles: BTreeSet<PathBuf>,
     checked_role_fields: BTreeSet<(String, PathBuf)>,
+    token_role_beneficiaries: BTreeSet<String>,
     assets: Vec<AssetCopy>,
     inline: BTreeMap<String, Vec<InlineArtifact>>,
     package_paths: BTreeMap<String, Vec<PathBuf>>,
@@ -288,6 +289,9 @@ fn compile(
     }
 
     target.post_emit(&mut acc.files);
+    if mode == CompileMode::Tokens {
+        acc.retain_token_render_findings();
+    }
 
     let specs = acc
         .files
@@ -341,22 +345,32 @@ fn compile(
     Ok(out)
 }
 
-/// Queue the selected plugins' root name errors. Outside lint they outrank template errors,
-/// which would otherwise hide them, so they stop rendering for this host.
+/// Queue the selected plugins' root name errors before any build render can hide them.
 fn validate_root_names(input: &CompileInput<'_>, target: &dyn Target, acc: &mut TargetAcc) -> bool {
-    for unit in input.project.units() {
-        if let Some(plugin) = unit
-            .plugin
-            .filter(|plugin| input.filter.includes(Some(&plugin.name)))
-        {
-            acc.diags.extend(plugin.root_files.files.diagnostics(
-                unit,
-                &plugin.dir,
-                Some(target.id()),
-            ));
-        }
+    if acc.mode != CompileMode::Tokens {
+        acc.diags.extend(root_name_findings(input, target));
     }
     !acc.mode.collects_render_errors() && acc.diags.iter().any(Diagnostic::is_error)
+}
+
+pub(super) fn root_name_findings(input: &CompileInput<'_>, target: &dyn Target) -> Vec<Diagnostic> {
+    input
+        .project
+        .units()
+        .into_iter()
+        .filter_map(|unit| {
+            let plugin = unit
+                .plugin
+                .filter(|p| input.filter.includes(Some(&p.name)))?;
+            Some(
+                plugin
+                    .root_files
+                    .files
+                    .diagnostics(unit, &plugin.dir, Some(target.id())),
+            )
+        })
+        .flatten()
+        .collect()
 }
 
 /// Parameter failure can stop compilation before any later unit is reached.
@@ -676,10 +690,13 @@ impl TargetAcc {
                 self.dependency_role_diags.push(finding);
             }
         }
+        let Some(name) = beneficiary.plugin_name() else {
+            return;
+        };
+        if self.mode == CompileMode::Tokens && !lookup.attempted().is_empty() {
+            self.token_role_beneficiaries.insert(name.to_owned());
+        }
         if self.mode == CompileMode::Lint {
-            let Some(name) = beneficiary.plugin_name() else {
-                return;
-            };
             for role in lookup
                 .attempted()
                 .into_iter()
@@ -698,6 +715,26 @@ impl TargetAcc {
                 }
             }
         }
+    }
+
+    /// Publication renders more files than a token query reads. Keep its render errors where
+    /// it actually attempted a role or emitted role files for that beneficiary.
+    fn retain_token_render_findings(&mut self) {
+        self.token_role_beneficiaries
+            .extend(self.files.iter().filter_map(|emission| {
+                (emission.source.kind == ArtifactKind::Subagent.serde_name())
+                    .then(|| emission.file.plugin.clone())
+                    .flatten()
+            }));
+        self.diags.retain(|d| {
+            d.rule() != &rules::WLT001
+                || d.artifact
+                    .as_ref()
+                    .is_some_and(|a| a.kind == ArtifactKind::Subagent)
+                || d.plugin
+                    .as_ref()
+                    .is_some_and(|p| self.token_role_beneficiaries.contains(p))
+        });
     }
 
     fn reserve_roles(
@@ -1440,7 +1477,7 @@ fn for_beneficiary(mut diagnostic: Diagnostic, beneficiary: Option<&str>) -> Dia
     diagnostic
 }
 
-fn same_role_finding(a: &Diagnostic, b: &Diagnostic) -> bool {
+pub(super) fn same_role_finding(a: &Diagnostic, b: &Diagnostic) -> bool {
     a.rule() == b.rule() && a.host == b.host && a.location == b.location && a.message == b.message
 }
 

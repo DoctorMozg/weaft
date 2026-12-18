@@ -425,7 +425,11 @@ impl Content<'_> {
         let file = self.file;
         let frontmatter = file.frontmatter.as_ref();
         let alternates = (self.ctx.emitted.is_none() && self.ctx.virtual_assets.is_none())
-            .then(|| self.ctx.discovery.additional_target_layouts(file))
+            .then(|| {
+                self.ctx
+                    .discovery
+                    .additional_target_layouts(&file.rel, file.kind)
+            })
             .into_iter()
             .flatten();
         for host in [CLAUDE, CURSOR, OPENCODE, ANTIGRAVITY, PI] {
@@ -456,14 +460,19 @@ impl Content<'_> {
                 };
                 self.check_fields(&check, kind, out);
                 if host == CLAUDE {
-                    self.check_claude_fields(&check, authoring, out);
+                    self.check_claude_fields(&check, kind, authoring, out);
                 }
             }
         }
     }
 
-    fn check_claude_fields(&self, check: &FieldCheck<'_>, authoring: bool, out: &mut Vec<Finding>) {
-        let kind = self.file.kind;
+    fn check_claude_fields(
+        &self,
+        check: &FieldCheck<'_>,
+        kind: FileKind,
+        authoring: bool,
+        out: &mut Vec<Finding>,
+    ) {
         if kind == FileKind::ClaudeSubagent {
             if authoring {
                 let fields: &[&str] = if self.ctx.virtual_assets.is_some() {
@@ -485,7 +494,7 @@ impl Content<'_> {
 
     fn check_fields(&self, check: &FieldCheck<'_>, kind: FileKind, out: &mut Vec<Finding>) {
         let file = self.file;
-        if file.kind == FileKind::ClaudeSubagent
+        if kind == FileKind::ClaudeSubagent
             && check.host == Some(CLAUDE)
             && self.ctx.discovery.plugin_root(CLAUDE, &file.rel).is_some()
         {
@@ -520,7 +529,7 @@ impl Content<'_> {
         }
         check.field_types(kind, out);
         if matches!(check.host, Some(CLAUDE | CURSOR))
-            && matches!(file.kind, FileKind::ClaudeSubagent | FileKind::CursorAgent)
+            && matches!(kind, FileKind::ClaudeSubagent | FileKind::CursorAgent)
         {
             check.agent_name(out);
         }

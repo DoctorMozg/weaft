@@ -178,6 +178,90 @@ fn antigravity_co_reads_flat_package_agents_with_each_hosts_own_checks() {
 }
 
 #[test]
+fn package_agent_readers_keep_the_primary_memory_kind() {
+    let tree = repo();
+    let path = "agents/CLAUDE.md";
+    for host in ["claude", "cursor", "antigravity"] {
+        tree.file(
+            &format!(".{host}-plugin/plugin.json"),
+            r#"{"name":"review"}"#,
+        );
+    }
+    tree.file(
+        path,
+        include_str!("fixtures/antigravity_packages/shared-agent.md"),
+    );
+
+    for inputs in [&[][..], &[path][..]] {
+        let result = tree
+            .cmd()
+            .args(["--format", "json"])
+            .args(inputs)
+            .assert()
+            .success();
+        let report: Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
+        assert_eq!(checked_count(&report, path), 1, "{report}");
+        assert!(
+            report["files_checked"]
+                .as_array()
+                .unwrap()
+                .contains(&json!({"path": path, "kind": "claude-memory"})),
+            "{report}"
+        );
+        let mut model_hosts: Vec<_> = findings(&report, "WLS011")
+            .into_iter()
+            .filter(|item| {
+                item["path"] == path && item["message"].as_str().unwrap().contains("`model`")
+            })
+            .map(|item| item["host"].as_str().unwrap())
+            .collect();
+        model_hosts.sort_unstable();
+        assert_eq!(
+            model_hosts,
+            ["antigravity", "claude-code", "cursor"],
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn selecting_antigravity_admits_a_package_agent_with_pi_inventory_kind() {
+    let tree = repo();
+    let path = ".pi/agents/review.md";
+    tree.file(
+        "weaft-lint.toml",
+        "version = 1\nhosts = [\"antigravity\"]\n",
+    );
+    tree.file(
+        ".pi/.antigravity-plugin/plugin.json",
+        r#"{"name":"review"}"#,
+    );
+    tree.file(path, "---\nname: review\n---\nReview the files.\n");
+
+    for (inputs, kind) in [(&[][..], "pi-agent"), (&[path][..], "prompt")] {
+        let result = tree
+            .cmd()
+            .args(["--format", "json"])
+            .args(inputs)
+            .assert()
+            .success();
+        let report: Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
+        assert_eq!(checked_count(&report, path), 1, "{report}");
+        assert!(
+            report["files_checked"]
+                .as_array()
+                .unwrap()
+                .contains(&json!({"path": path, "kind": kind})),
+            "{report}"
+        );
+        let fields = findings(&report, "WLS011");
+        assert_eq!(fields.len(), 1, "{report}");
+        assert_eq!(fields[0]["path"], path, "{report}");
+        assert_eq!(fields[0]["host"], "antigravity", "{report}");
+    }
+}
+
+#[test]
 fn antigravity_and_claude_co_read_one_package_skill() {
     let tree = repo();
     let skill = "plugins/shared/skills/review/SKILL.md";

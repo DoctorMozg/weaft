@@ -222,7 +222,7 @@ fn native_hosts(
     inferred.extend(
         files
             .iter()
-            .flat_map(|file| discovery.additional_target_layouts(file))
+            .flat_map(|file| discovery.additional_target_layouts(&file.rel, file.kind))
             .map(|(host, _)| host),
     );
     inferred.extend(

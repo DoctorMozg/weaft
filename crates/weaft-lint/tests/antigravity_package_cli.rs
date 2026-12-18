@@ -78,6 +78,46 @@ fn native_antigravity_manifests_discover_package_components() {
 }
 
 #[test]
+fn native_bare_child_package_survives_an_outer_package() {
+    let tree = repo();
+    let manifest = "plugins/child/plugin.json";
+    let agent = "plugins/child/agents/review.md";
+    let hook = "plugins/child/hooks.json";
+    tree.file(VENDOR, PATH_MANIFEST);
+    tree.file(manifest, SCHEMA_MANIFEST);
+    tree.file(agent, "---\nname: review\n---\nReview the files.\n");
+    tree.file(
+        hook,
+        r#"{"review":{"SessionStart":[{"type":"command","command":"./scripts/missing.sh"}]}}"#,
+    );
+
+    let report = scan(&tree, &[]);
+    assert_eq!(
+        report["files_checked"],
+        json!([
+            {"path": VENDOR, "kind": "plugin-manifest"},
+            {"path": agent, "kind": "antigravity-agent"},
+            {"path": hook, "kind": "hook-config"},
+            {"path": manifest, "kind": "plugin-manifest"}
+        ]),
+        "{report}"
+    );
+    for (path, rule) in [(agent, "WLS011"), (hook, "WLH002")] {
+        for report in [&report, &scan(&tree, &[VENDOR, path])] {
+            let matching = report["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|item| {
+                    item["path"] == path && item["rule"] == rule && item["host"] == "antigravity"
+                })
+                .count();
+            assert_eq!(matching, 1, "{path}: {report}");
+        }
+    }
+}
+
+#[test]
 fn native_antigravity_agents_keep_their_overlapping_inventory_kinds() {
     let tree = repo();
     tree.file(VENDOR, PATH_MANIFEST);
@@ -257,6 +297,11 @@ fn embedded_hook_findings(manifest: (&str, &str), profiles: &[&'static str]) -> 
         ("plugins/review/hooks/hooks.json", HOOKS),
         ("plugins/unrelated/hooks.json", HOOKS),
         ("plugins/review/skills/example/plugin.json", PATH_MANIFEST),
+        (
+            "plugins/review/skills/example/.antigravity-plugin/plugin.json",
+            PATH_MANIFEST,
+        ),
+        ("plugins/review/skills/example/hooks.json", HOOKS),
         (
             EMBEDDED_SKILL,
             "---\nname: example\n---\nReview the files.\n",

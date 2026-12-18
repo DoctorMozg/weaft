@@ -453,10 +453,6 @@ impl Diagnostic {
         self
     }
 
-    pub(crate) fn source_path(&self) -> Option<&str> {
-        self.source.as_deref()
-    }
-
     /// The parenthesized context appended to the diagnostic message.
     pub fn display_context(&self) -> String {
         match (&self.artifact, &self.host, &self.location) {

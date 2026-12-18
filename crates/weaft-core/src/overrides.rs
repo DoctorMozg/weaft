@@ -136,34 +136,30 @@ pub fn select_for_diagnostics(
             .map(|leaf| leaf.key.clone()),
     );
     // Insert direct values first so authored key order never changes the winner.
-    let mut effective: Mapping = selection
+    let mut effective = Mapping::new();
+    let mut bad_winners = BTreeSet::new();
+    let direct = selection.leaves.iter().filter(|leaf| leaf.param.is_none());
+    let active = selection
         .leaves
         .iter()
-        .filter(|leaf| leaf.param.is_none())
-        .map(|leaf| (Value::String(leaf.key.clone()), leaf.value.clone()))
-        .collect();
-    for leaf in selection
-        .leaves
-        .iter()
-        .filter(|leaf| leaf.active && leaf.param.is_some())
-    {
+        .filter(|leaf| leaf.active && leaf.param.is_some());
+    for leaf in direct.chain(active) {
         effective.insert(Value::String(leaf.key.clone()), leaf.value.clone());
-    }
-    let mut view = OverrideView {
-        effective: Some(effective),
-        unresolved_fields,
-        leaves: selection.leaves,
-    };
-    for leaf in &view.leaves {
-        if invalid_leaves.contains(&leaf.path)
-            && view
-                .leaf(&leaf.key)
-                .is_some_and(|winner| winner.path == leaf.path)
-        {
-            view.unresolved_fields.insert(leaf.key.clone());
+        if invalid_leaves.contains(&leaf.path) {
+            bad_winners.insert(leaf.key.as_str());
+        } else {
+            bad_winners.remove(leaf.key.as_str());
         }
     }
-    (Some(view), selection.errors)
+    unresolved_fields.extend(bad_winners.into_iter().map(str::to_owned));
+    (
+        Some(OverrideView {
+            effective: Some(effective),
+            unresolved_fields,
+            leaves: selection.leaves,
+        }),
+        selection.errors,
+    )
 }
 
 /// Authored positions in a structurally valid block, even when a receiving row rejects a value.

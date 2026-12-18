@@ -13,13 +13,12 @@ mod unknown_field;
 pub mod unused;
 
 use crate::companions::SourceDiscovery;
-use crate::diag::{Diagnostic, Severity, project_relative};
-use crate::ir::{Project, ProjectInfo, Targets, Unit};
+use crate::diag::{Diagnostic, Severity};
+use crate::ir::{Artifact, Project, ProjectInfo, Targets, Unit};
 use crate::pipeline::map::mapped_value_findings;
 use crate::pipeline::resolve::{Placement, Scope, resolve};
 use crate::{overrides, params};
-use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use weaft_hosts::capability::{self, FieldRule, FieldSource, HostCapabilities};
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::{WLC003, WLC005};
@@ -52,12 +51,25 @@ pub fn collect(
     out.extend(targets::check(project));
     out.extend(layout::check(project));
     out.extend(ask_user::check(project));
-    out.extend(represented::check(project));
-    out.extend(unknown_field::check(project));
-    out.extend(unused::check(project, sources));
+    out.retain(|d| include(d.plugin.as_deref()));
+    out.extend(field_findings(
+        project,
+        include,
+        represented::check_artifact,
+    ));
+    out.extend(field_findings(
+        project,
+        include,
+        unknown_field::check_artifact,
+    ));
     // Selected overrides and mapped values never render, so a broken body cannot hide them.
-    out.extend(effective_overrides(project, include));
-    out.extend(budget::check(project, include, sources));
+    out.extend(
+        unused::check(project, sources)
+            .into_iter()
+            .chain(effective_overrides(project, include))
+            .chain(budget::check(project, include, sources))
+            .filter(|d| include(d.plugin.as_deref())),
+    );
     if strict {
         for diagnostic in &mut out {
             if diagnostic.severity == Severity::Warning && diagnostic.rule().escalates() {
@@ -65,63 +77,43 @@ pub fn collect(
             }
         }
     }
-    let merged = OnceCell::new();
-    out.retain(|d| {
-        if include(d.plugin.as_deref()) {
-            return true;
-        }
-        if d.rule() != &WLC003 && d.rule() != &WLC005 {
-            return false;
-        }
-        d.plugin
-            .as_deref()
-            .zip(d.source_path())
-            .and_then(|(plugin, source)| {
-                merged
-                    .get_or_init(|| merged_field_sources(project, include))
-                    .get(plugin)?
-                    .get(source)
-            })
-            .is_some_and(|hosts| d.host.as_deref().is_none_or(|host| hosts.contains(host)))
-    });
     out
 }
 
-type MergedFieldSources<'a> = BTreeMap<&'a str, BTreeMap<String, BTreeSet<&'static str>>>;
-
-/// Excluded plugins still contribute files through merge layouts on their enabled hosts.
-fn merged_field_sources<'a>(
-    project: &'a Project,
+/// Keep field findings from excluded plugins only where their artifact contributes to a merge.
+fn field_findings(
+    project: &Project,
     include: &dyn Fn(Option<&str>) -> bool,
-) -> MergedFieldSources<'a> {
-    let project_hosts = project_hosts(project);
-    let mut sources = BTreeMap::new();
-    for unit in project.units() {
-        let Some(plugin) = unit.plugin_name().filter(|name| !include(Some(name))) else {
-            continue;
-        };
-        let scope = Scope::for_unit(unit);
-        let hosts = unit_hosts(unit);
-        for artifact in unit.artifacts() {
-            let merging: BTreeSet<_> = project_hosts
-                .iter()
-                .filter(|host| hosts.iter().any(|enabled| enabled.id == host.id))
-                .filter(|host| artifact.frontmatter.targets.supports(host.id))
-                .filter(|host| {
-                    let resolved = resolve(artifact, host, scope);
-                    resolved.writes_file() && resolved.layout.merge
-                })
-                .map(|host| host.id)
-                .collect();
-            if !merging.is_empty() {
-                sources.entry(plugin).or_insert_with(BTreeMap::new).insert(
-                    project_relative(&artifact.source_path, &project.root),
-                    merging,
-                );
-            }
-        }
-    }
-    sources
+    pass: impl Fn(Unit<'_>, &Artifact) -> Vec<Diagnostic>,
+) -> Vec<Diagnostic> {
+    let hosts = project_hosts(project);
+    per_unit(project, |unit| {
+        let included = include(unit.plugin_name());
+        let enabled = unit_hosts(unit);
+        unit.artifacts()
+            .iter()
+            .flat_map(|artifact| {
+                let mut findings = pass(unit, artifact);
+                if !included {
+                    findings.retain(|d| {
+                        unit.plugin.is_some()
+                            && [&WLC003, &WLC005].contains(&d.rule())
+                            && hosts.iter().any(|host| {
+                                if d.host.as_deref().is_some_and(|id| id != host.id)
+                                    || !enabled.iter().any(|enabled| enabled.id == host.id)
+                                    || !artifact.frontmatter.targets.supports(host.id)
+                                {
+                                    return false;
+                                }
+                                let resolved = resolve(artifact, host, Scope::for_unit(unit));
+                                resolved.writes_file() && resolved.layout.merge
+                            })
+                    });
+                }
+                findings
+            })
+            .collect()
+    })
 }
 
 /// Select each included artifact's override block for every host that compiles it, with the

@@ -1156,6 +1156,56 @@ mod dispatch_contract {
         }
     }
 
+    #[test]
+    fn rejected_source_parameter_retains_model_finding_with_conflicting_effort() {
+        let fixture = conditional_dependency_fixture();
+        fixture.file(
+            "plugins/beta/plugin.yaml",
+            "parameters:\n  deep: {type: bool, default: false}\n  first: {type: bool, default: true}\n  second: {type: bool, default: false}\n",
+        );
+        fixture.role("alpha", "completed", "", "Renderable prompt.\n");
+        fixture.skill("{{ dispatch('completed') }}{{ dispatch('reviewer') }}");
+        fixture.role(
+            "beta",
+            "reviewer",
+            "targets:\n  codex:\n    model: ' rejected-model '\n    when:\n      first: {model_reasoning_effort: low}\n      second: {model_reasoning_effort: rejected-effort}\n",
+            "{{ unevaluated_prompt }}",
+        );
+        let project = fixture.load();
+        let unit = alpha(&project);
+        let host = package_codex();
+
+        for second in ["second=false", "second=true"] {
+            let flags = [
+                params::parse_override("deep=alpha-selected").unwrap(),
+                params::parse_override(second).unwrap(),
+            ];
+            let params = params::resolve(&unit.info().parameters, &flags).unwrap();
+            let ctx = RenderCtx::for_unit(unit, &host, &params);
+            let lookup = RoleLookup::new(unit, &host, &params, &flags);
+
+            let error = compile::render_scoped(entry(unit), &ctx, &lookup).unwrap_err();
+            let message = describe_dispatch_error(&error);
+            for detail in [
+                "parameters for beta:reviewer",
+                "deep",
+                "bool",
+                "alpha-selected",
+            ] {
+                assert!(message.contains(detail), "{second}: {message}");
+            }
+            assert!(
+                !message.contains("unevaluated_prompt"),
+                "{second}: {message}"
+            );
+            assert!(
+                lookup.reached().is_empty(),
+                "{second}: failed render must withhold even the completed role"
+            );
+            assert_beta_model_finding(&lookup, "reviewer");
+        }
+    }
+
     fn assert_pin_finding_after_failed_render(calls: &str, role: &str, reason: &str) {
         let fixture = CollectionFixture::new();
         fixture.file("plugins/alpha/plugin.yaml", "dependencies: [beta]\n");

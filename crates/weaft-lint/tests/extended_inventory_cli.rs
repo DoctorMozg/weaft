@@ -262,6 +262,71 @@ fn selecting_antigravity_admits_a_package_agent_with_pi_inventory_kind() {
 }
 
 #[test]
+fn cursor_checks_tools_on_primary_and_evidenced_alternate_package_agents() {
+    let tree = repo();
+    let primary = "agents/review.md";
+    let alternate = ".pi/agents/review.md";
+    let pi_only = "nested/.pi/agents/review.md";
+    tree.git_dir("nested");
+    tree.file("weaft-lint.toml", "version = 1\nhosts = ['cursor']\n");
+    for root in ["", ".pi/"] {
+        for host in ["antigravity", "cursor"] {
+            tree.file(
+                &format!("{root}.{host}-plugin/plugin.json"),
+                r#"{"name":"review"}"#,
+            );
+        }
+    }
+    for path in [primary, alternate, pi_only] {
+        tree.file(
+            path,
+            "---\nname: review\ndescription: Reviews files.\ntools: Read\n---\nReview the files.\n",
+        );
+    }
+
+    for (inputs, expected) in [
+        (
+            &[][..],
+            vec![(alternate, "pi-agent"), (primary, "cursor-agent")],
+        ),
+        (
+            &[primary, alternate][..],
+            vec![(alternate, "prompt"), (primary, "prompt")],
+        ),
+        (&[pi_only][..], vec![(pi_only, "prompt")]),
+    ] {
+        let result = tree
+            .cmd()
+            .args(["--format", "json"])
+            .args(inputs)
+            .assert()
+            .success();
+        let report: Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
+        let files = report["files_checked"].as_array().unwrap();
+        for (path, kind) in expected {
+            let row = json!({"path": path, "kind": kind});
+            assert_eq!(checked_count(&report, path), 1, "{report}");
+            assert!(files.contains(&row), "{report}");
+        }
+
+        let tools_paths: Vec<_> = findings(&report, "WLC008")
+            .iter()
+            .map(|item| {
+                assert_eq!(item["host"], "cursor", "{report}");
+                assert!(item["message"].as_str().unwrap().contains("`tools`"));
+                item["path"].as_str().unwrap()
+            })
+            .collect();
+        let expected_paths = if inputs == [pi_only] {
+            &[][..]
+        } else {
+            &[alternate, primary][..]
+        };
+        assert_eq!(tools_paths, expected_paths, "{report}");
+    }
+}
+
+#[test]
 fn antigravity_and_claude_co_read_one_package_skill() {
     let tree = repo();
     let skill = "plugins/shared/skills/review/SKILL.md";

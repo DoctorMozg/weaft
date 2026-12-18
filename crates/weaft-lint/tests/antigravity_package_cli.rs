@@ -1,6 +1,5 @@
 //! Antigravity package evidence in the standalone and embedded linter.
 
-#[expect(dead_code, reason = "this suite uses a subset of the shared fixture")]
 mod common;
 
 use common::Tree;
@@ -219,6 +218,82 @@ fn outer_package_evidence_does_not_cross_into_a_selected_checkout() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn linked_antigravity_manifest_needs_evidence_in_the_owning_checkout() {
+    for (target, is_local) in [
+        ("payload/manifest.json", true),
+        ("nested/manifest.json", false),
+    ] {
+        let tree = repo();
+        tree.git_file("nested");
+        tree.file(target, SCHEMA_MANIFEST);
+        tree.symlink(BARE, target);
+        tree.file(FLAT_AGENT, "---\nname: review\n---\nReview the files.\n");
+
+        let expected = if is_local {
+            json!([
+                {"path": FLAT_AGENT, "kind": "antigravity-agent"},
+                {"path": BARE, "kind": "plugin-manifest"}
+            ])
+        } else {
+            json!([])
+        };
+        let report = scan(&tree, &[]);
+        assert_eq!(report["files_checked"], expected, "{target}: {report}");
+        let selected = scan(&tree, &[FLAT_AGENT]);
+        assert_eq!(
+            selected["files_checked"],
+            json!([{"path": FLAT_AGENT, "kind": "prompt"}]),
+            "{target}: {selected}"
+        );
+        assert_eq!(
+            selected["findings"].as_array().unwrap().iter().any(|item| {
+                item["path"] == FLAT_AGENT
+                    && item["rule"] == "WLS011"
+                    && item["host"] == "antigravity"
+            }),
+            is_local,
+            "{target}: {selected}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_antigravity_skill_marker_needs_evidence_in_the_owning_checkout() {
+    let manifest = "skills/review/plugin.json";
+    let agent = "skills/review/agents/review.md";
+    for (target, is_skill) in [
+        (Some("payload/SKILL.md"), true),
+        (None, false),
+        (Some("nested/SKILL.md"), false),
+    ] {
+        let tree = repo();
+        tree.git_dir("nested");
+        tree.file(VENDOR, PATH_MANIFEST);
+        tree.file(manifest, SCHEMA_MANIFEST);
+        tree.file(agent, PROMPT);
+        if let Some(target) = target {
+            tree.file(target, PROMPT);
+            tree.symlink(SKILL, target);
+        }
+
+        let report = scan(&tree, &[]);
+        let files = report["files_checked"].as_array().unwrap();
+        assert_eq!(
+            files.contains(&json!({"path": manifest, "kind": "plugin-manifest"})),
+            !is_skill,
+            "{target:?}: {report}"
+        );
+        assert_eq!(
+            files.contains(&json!({"path": agent, "kind": "antigravity-agent"})),
+            !is_skill,
+            "{target:?}: {report}"
+        );
+    }
+}
+
 #[test]
 fn native_shared_memory_uses_the_claude_subagent_schema() {
     let tree = repo();
@@ -288,6 +363,54 @@ fn antigravity_only_walk_reports_malformed_shared_agent_yaml() {
         assert_eq!(findings[0]["severity"], "warning");
         assert_eq!(findings[0]["host"], host);
     }
+}
+
+#[test]
+fn other_alternate_readers_keep_their_malformed_yaml_selection() {
+    let tree = repo();
+    let agent = ".pi/agents/review.md";
+    for vendor in [".antigravity-plugin", ".claude-plugin", ".cursor-plugin"] {
+        tree.file(&format!(".pi/{vendor}/plugin.json"), PATH_MANIFEST);
+    }
+    tree.file(
+        agent,
+        "---\nname: review\ndescription: @invalid\n---\nReview the files.\n",
+    );
+
+    let results: Vec<_> = ["cursor", "claude-code"]
+        .into_iter()
+        .map(|host| {
+            tree.file(
+                "weaft-lint.toml",
+                format!("version = 1\nhosts = [{host:?}]\n"),
+            );
+            let result = tree.cmd().args(["--format", "json", "--strict"]).assert();
+            let output = result.get_output();
+            let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert!(
+                report["files_checked"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!({"path": agent, "kind": "pi-agent"})),
+                "{host}: {report}"
+            );
+            let yaml_hosts: Vec<_> = report["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|item| item["rule"] == "WLS004" && item["path"] == agent)
+                .map(|item| item["host"].clone())
+                .collect();
+            (host, output.status.code(), yaml_hosts)
+        })
+        .collect();
+    assert_eq!(
+        results,
+        [
+            ("cursor", Some(0), vec![]),
+            ("claude-code", Some(0), vec![])
+        ]
+    );
 }
 
 #[test]

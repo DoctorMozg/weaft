@@ -690,6 +690,20 @@ impl DispatchRun {
         }
     }
 
+    fn cached_pins(&self, id: RoleId) -> Option<RolePins> {
+        // The token source view can differ at each site, so reuse only that render's pending roles.
+        if self.token_accounting {
+            return None;
+        }
+        self.results
+            .lock()
+            .expect("role lookup poisoned")
+            .reached
+            .iter()
+            .find(|(known, _)| *known == id)
+            .map(|(_, output)| output.pins.clone())
+    }
+
     fn reach(&self, id: RoleId, site: &DispatchSite) -> Result<RolePins, Error> {
         let catalog = &self.catalog;
         {
@@ -708,19 +722,8 @@ impl DispatchRun {
                 .join(" → ");
             return Err(site.error(format!("role dispatch cycle: {cycle}")));
         }
-        // Token sites can have different companion source views. Their reached roles are
-        // deduplicated for output only, after a successful render.
-        if !self.token_accounting {
-            if let Some((_, output)) = self
-                .results
-                .lock()
-                .expect("role lookup poisoned")
-                .reached
-                .iter()
-                .find(|(known, _)| *known == id)
-            {
-                return Ok(output.pins.clone());
-            }
+        if let Some(pins) = self.cached_pins(id) {
+            return Ok(pins);
         }
         let position = {
             let mut pending = self.pending.lock().expect("dispatch graph poisoned");

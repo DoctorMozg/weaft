@@ -14,5 +14,6 @@ When invoked:
 3. Report findings grouped by severity.
 
 ## Example
-Given a diff that adds an auth check, verify the check cannot be bypassed."""
+Given a diff that adds an auth check, verify the check cannot be bypassed.
+"""
 name = "code-reviewer"

@@ -12,7 +12,9 @@
 //!
 //! `UndefinedBehavior::Strict` is set — a `{{ host.* }}` typo is a hard error by design.
 
-use crate::companions::{CompanionCandidate, CompanionFinding, SourceDiscovery};
+use crate::companions::{
+    CompanionCandidate, CompanionFinding, RejectedCompanionInclude, SourceDiscovery,
+};
 use crate::diag::WeftError;
 use crate::dispatch::{DispatchRun, DispatchSite, RoleLookup};
 use crate::fs::{CompanionFile, normalize_root};
@@ -183,6 +185,9 @@ fn template_loader(
                 variant_label(&project_root, &target),
             ));
         }
+        if let Some(rejected) = sources.rejected_template(&project_root, &candidate, &target) {
+            return Err(rejected.into_template_error());
+        }
         read_contained_template(&target)
     }
 }
@@ -213,6 +218,7 @@ fn prepare_template(source: Cow<'_, str>) -> Cow<'_, str> {
 enum DeferredFragment {
     Guarded(String),
     Variant(PathBuf),
+    Rejected(RejectedCompanionInclude),
 }
 
 fn variant_label<'a>(root: &Path, target: &'a Path) -> &'a Path {
@@ -232,6 +238,13 @@ fn register_fragments(
         if ctx.sources.is_variant(&path, &target) {
             let label = variant_label(ctx.project_root, &target).to_path_buf();
             deferred.insert(name, DeferredFragment::Variant(label));
+            continue;
+        }
+        if let Some(rejected) = ctx
+            .sources
+            .rejected_template(ctx.project_root, &path, &target)
+        {
+            deferred.insert(name, DeferredFragment::Rejected(rejected));
             continue;
         }
         let body =
@@ -360,6 +373,9 @@ fn render_environment(
     env.set_loader(move |name| {
         let source = match deferred.get(name) {
             Some(DeferredFragment::Variant(target)) => return Err(raw_variant_error(name, target)),
+            Some(DeferredFragment::Rejected(rejected)) => {
+                return Err(rejected.clone().into_template_error());
+            },
             Some(DeferredFragment::Guarded(body)) => Some(Cow::Borrowed(body.as_str())),
             None => loader(name)?.map(Cow::Owned),
         };

@@ -3221,3 +3221,173 @@ fn tokens_accounting_keeps_entry_dispatch_with_incidental_nested_skill() {
     assert_clean_tokens(&actual, &[ENTRY_ROW, REVIEWER_ROW]);
     assert_eq!(actual.stdout, clean.stdout);
 }
+
+#[cfg(unix)]
+#[test]
+fn tokens_live_d13_0099_reports_required_raw_variant_seen_only_by_partial_probe() {
+    use std::os::unix::fs::symlink;
+
+    let scratch = token_probe();
+    let project = scratch.path();
+    simple_role(project, "alpha", "local");
+    let required = "plugins/alpha/skills/entry/body.txt";
+    let alias = project.join("plugins/alpha/skills/entry/variants/raw##codex.txt");
+    let nested = "plugins/alpha/skills/entry/retired/SKILL.md";
+    write_token_fixture(project, required, "Required text.\n");
+    write_token_fixture(
+        project,
+        ENTRY,
+        format!("{ENTRY_BODY}{{% include 'body.txt' %}}{{{{ dispatch('alpha:local') }}}}\n"),
+    );
+    let clean = run(project, &TOKEN_QUERY);
+    assert_clean_tokens(&clean, &[ENTRY_ROW, LOCAL_ROW]);
+    write_token_fixture(project, nested, "Unused nested skill.\n");
+    assert_same_token_query(&run(project, &TOKEN_QUERY), &clean);
+
+    fs::create_dir_all(alias.parent().unwrap()).unwrap();
+    symlink("../body.txt", alias).unwrap();
+    let partial = run(project, &TOKEN_QUERY);
+    fs::remove_file(project.join(nested)).unwrap();
+    let strict = run(project, &TOKEN_QUERY);
+    let strict_report = stderr(&strict);
+    assert_eq!(strict.status.code(), Some(1), "{strict_report}");
+    assert_token_rows(&strict, &[]);
+    for detail in ["weaft::compile::render", "WLP019", "raw variant"] {
+        assert_eq!(strict_report.matches(detail).count(), 1, "{strict_report}");
+    }
+
+    failing_tokens(
+        &partial,
+        &[ENTRY_ROW],
+        &[(
+            WLP019,
+            &["[alpha]", "codex", ENTRY, required, "raw variant templates"],
+        )],
+    );
+    assert_surviving_token_rows(&partial, &clean, &[ENTRY_ROW]);
+}
+
+const BETA_BOOLEAN: &str =
+    "description: Beta source.\nparameters: {flag: {type: bool, default: false}}\n";
+const INVALID_BOOLEAN: &str = "parameter `flag` expects a bool value, got `invalid`";
+
+#[test]
+fn tokens_live_d13_0099_prefers_filtered_ordinary_dispatch_parameter_diagnostic() {
+    let scratch = token_probe();
+    let project = scratch.path();
+    write_token_fixture(project, "plugins/beta/plugin.yaml", BETA_BOOLEAN);
+    simple_role(project, "beta", "reviewer");
+    delta_role(project, false);
+    write_token_fixture(project, STEP, ROLE_CALL);
+    let invalid = [&ALPHA_DELTA[..], &["--param", "flag=invalid"]].concat();
+    let inventory_only = run(project, &invalid);
+    assert_parameter_diagnostic(&inventory_only);
+    assert_token_rows(&inventory_only, &[ENTRY_ROW, OTHER_ROW, INDEPENDENT_ROW]);
+
+    write_token_fixture(project, ENTRY, format!("{ENTRY_BODY}{ROLE_CALL}"));
+    let clean = run(project, &ALPHA_DELTA);
+    assert_clean_tokens(
+        &clean,
+        &[ENTRY_ROW, OTHER_ROW, REVIEWER_ROW, INDEPENDENT_ROW],
+    );
+    let ordinary = run(project, &invalid);
+    let survivors = [OTHER_ROW, INDEPENDENT_ROW];
+    assert_eq!(ordinary.status.code(), Some(1), "{}", stderr(&ordinary));
+    assert_token_rows(&ordinary, &survivors);
+    assert_surviving_token_rows(&ordinary, &clean, &survivors);
+    let report = stderr(&ordinary);
+    let ordinary_text: String = report
+        .chars()
+        .filter(|ch| !ch.is_whitespace() && *ch != '│')
+        .collect();
+    for detail in [
+        "weaft::compile::render",
+        "template render failed for codex: entry",
+        ENTRY,
+        "parameters for beta:reviewer",
+        INVALID_BOOLEAN,
+    ] {
+        assert_eq!(
+            ordinary_text.matches(&detail.replace(' ', "")).count(),
+            1,
+            "{detail}: {report}",
+        );
+    }
+    assert!(!report.contains("weaft::param::type_mismatch"), "{report}");
+}
+
+#[test]
+fn tokens_live_d13_0099_reports_required_include_pruned_with_nested_skill() {
+    let scratch = token_probe();
+    let project = scratch.path();
+    independent_followup(project);
+    simple_role(project, "beta", "reviewer");
+    let required = "plugins/alpha/skills/entry/retired/body.txt";
+    write_token_fixture(project, required, "Required text.\n");
+    write_token_fixture(
+        project,
+        ENTRY,
+        format!("{ENTRY_BODY}{{% include 'retired/body.txt' %}}{ROLE_CALL}"),
+    );
+    let clean = run(project, &TOKEN_QUERY);
+    assert_clean_tokens(
+        &clean,
+        &[ENTRY_ROW, FOLLOWUP_ROW, REVIEWER_ROW, SECOND_ROLE_ROW],
+    );
+
+    let unused = "plugins/alpha/skills/entry/unused/SKILL.md";
+    write_token_fixture(project, unused, "Inert nested skill.\n");
+    assert_same_token_query(&run(project, &TOKEN_QUERY), &clean);
+
+    let rejected = "plugins/alpha/skills/entry/retired/SKILL.md";
+    fs::rename(project.join(unused), project.join(rejected)).unwrap();
+    let query = run(project, &TOKEN_QUERY);
+    let survivors = [ENTRY_ROW, FOLLOWUP_ROW, SECOND_ROLE_ROW];
+    failing_tokens(
+        &query,
+        &survivors,
+        &[(WLT001, &["[alpha]", "codex", rejected, "nested SKILL.md"])],
+    );
+    assert_surviving_token_rows(&query, &clean, &survivors);
+}
+
+#[test]
+fn tokens_live_d13_0099_skips_root_validation_when_hook_leaves_no_anchor() {
+    let scratch = token_probe();
+    let project = scratch.path();
+    fs::remove_file(project.join(ENTRY)).unwrap();
+    write_token_fixture(project, "plugins/beta/plugin.yaml", BETA_BOOLEAN);
+    simple_role(project, "beta", "reviewer");
+    delta_role(project, false);
+    let survivors = [OTHER_ROW, INDEPENDENT_ROW];
+    let invalid = [&ALPHA_DELTA[..], &["--param", "flag=invalid"]].concat();
+
+    put_hook(project, HOOK_VALID);
+    write_token_fixture(project, PROCEDURE, ROLE_CALL);
+    let clean = run(project, &ALPHA_DELTA);
+    assert_clean_tokens(&clean, &[OTHER_ROW, REVIEWER_ROW, INDEPENDENT_ROW]);
+    let bad_dependency = run(project, &invalid);
+    assert_parameter_diagnostic(&bad_dependency);
+    assert_token_rows(&bad_dependency, &survivors);
+
+    write_token_fixture(project, PROCEDURE, BROKEN_ROOT);
+    failing_tokens(&run(project, &ALPHA_DELTA), &survivors, &[ROOT_UNDEFINED]);
+    write_token_fixture(project, PROCEDURE, ROLE_CALL);
+    put_hook(project, HOOK_REJECTED);
+    failing_tokens(&run(project, &ALPHA_DELTA), &survivors, &[HOOK_FINDING]);
+
+    for body in [
+        include_str!("fixtures/port_codex_roles/hook-prerequisites/withdrawn.json"),
+        include_str!("fixtures/port_codex_roles/hook-prerequisites/empty.json"),
+    ] {
+        put_hook(project, body);
+        write_token_fixture(project, PROCEDURE, ROLE_CALL);
+        let no_anchor = run(project, &ALPHA_DELTA);
+        assert_clean_tokens(&no_anchor, &survivors);
+        assert_surviving_token_rows(&no_anchor, &clean, &survivors);
+        assert_same_token_query(&run(project, &invalid), &no_anchor);
+        write_token_fixture(project, PROCEDURE, BROKEN_ROOT);
+        assert_same_token_query(&run(project, &ALPHA_DELTA), &no_anchor);
+    }
+    assert!(!project.join(HOOK_MARKER).exists());
+}

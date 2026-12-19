@@ -434,7 +434,9 @@ fn compile_token_unit(
 
     compile_unit_artifacts(input, (index, unit), target, acc, Some(&render))?;
     let has_anchor = acc.package_paths.contains_key(name) || acc.inline.contains_key(name);
-    if has_anchor || placement.anchor == AnchorPlacement::NonHook || hook_only_root {
+    // A hard rejection still admits prerequisite diagnostics for a potential root caller.
+    let rejected_hook_prerequisite = hook_only_root && !acc.token_hook_errors.is_empty();
+    if has_anchor || placement.anchor == AnchorPlacement::NonHook || rejected_hook_prerequisite {
         acc.plan_plugin_files(unit, host, Some(&render), true)?;
     }
     acc.collect_role_findings(unit, host, &render.roles);
@@ -1108,6 +1110,7 @@ impl TargetAcc {
                     self.mode.collects_render_errors() || compile::is_raw_variant_include(&error);
                 let relevant = self.mode != CompileMode::Tokens
                     || resolved.is_reference_file()
+                    || (resolved.plugin.is_some() && is_blocked_include(&error))
                     || !render.roles.last_requests().is_empty();
                 if relevant && (diagnose || nested_render_error(&error).is_some()) {
                     let finding = if self.mode == CompileMode::Tokens && resolved.plugin.is_some() {
@@ -1605,7 +1608,7 @@ impl TargetAcc {
             }
             let relevant = self.mode != CompileMode::Tokens
                 || requested
-                || result.as_ref().is_err_and(compile::is_raw_variant_include);
+                || result.as_ref().is_err_and(is_blocked_include);
             let Some(RenderedCompanion { bytes, findings }) = self.handle_companion_render(
                 result,
                 relevant,
@@ -1793,7 +1796,7 @@ pub(super) fn dependency_role_findings(
     })
 }
 
-pub(super) fn retain_dependency_parameter_error(
+fn retain_dependency_parameter_error(
     errors: &mut BTreeMap<usize, miette::Report>,
     error: &WeftError,
 ) -> bool {
@@ -1807,7 +1810,7 @@ pub(super) fn retain_dependency_parameter_error(
     true
 }
 
-fn artifact_token_render_error(
+pub(super) fn artifact_token_render_error(
     error: &WeftError,
     artifact: &Artifact,
     resolved: &Resolved<'_>,
@@ -1841,6 +1844,10 @@ fn render_rule(error: &WeftError) -> &'static Rule {
     } else {
         &rules::WLT001
     }
+}
+
+fn is_blocked_include(error: &WeftError) -> bool {
+    compile::is_raw_variant_include(error) || companions::is_rejected_companion_include(error)
 }
 
 fn companion_error(error: &WeftError, host: &'static str, path: &str) -> Diagnostic {

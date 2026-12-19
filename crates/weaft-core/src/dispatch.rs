@@ -63,13 +63,12 @@ pub struct RoleFinding<'a> {
 
 /// A reached dependency's rejected parameter, owned by its index in `Project::units()`.
 #[derive(Debug, thiserror::Error)]
-#[error("parameter coercion failed for dependency `{plugin}`")]
+#[error("{diagnostic}")]
 pub struct DependencyParameterError {
     pub owner: usize,
     pub plugin: String,
     pub host: &'static str,
-    #[source]
-    source: WeftError,
+    diagnostic: WeftError,
 }
 
 impl DependencyParameterError {
@@ -91,7 +90,7 @@ impl DependencyParameterError {
             name,
             expected,
             got,
-        } = &self.source
+        } = &self.diagnostic
         else {
             unreachable!("dependency parameter errors contain only type mismatches");
         };
@@ -673,9 +672,10 @@ impl DispatchRun {
 
     fn parameter_error(&self, id: RoleId, site: &DispatchSite, error: WeftError) -> Error {
         let catalog = &self.catalog;
-        let render_error = site.error(format!("parameters for {}: {error}", catalog.qualified(id)));
+        let role = catalog.qualified(id);
         match error {
-            source @ WeftError::ParamType { .. } if self.token_accounting => render_error
+            diagnostic @ WeftError::ParamType { .. } if self.token_accounting => site
+                .error(format!("parameters for {role}"))
                 .with_source(DependencyParameterError {
                     owner: id.owner,
                     plugin: catalog
@@ -684,9 +684,9 @@ impl DispatchRun {
                         .expect("local dependency plugin")
                         .to_owned(),
                     host: catalog.host.id,
-                    source,
+                    diagnostic,
                 }),
-            _ => render_error,
+            _ => site.error(format!("parameters for {role}: {error}")),
         }
     }
 

@@ -6,7 +6,8 @@ use crate::compile::{
 };
 use crate::diag::{Diagnostic, WeftError};
 use crate::fs::{
-    CompanionFile, CompanionWalk, companion_files, has_hidden_component, has_variant_marker,
+    CompanionFile, CompanionWalk, NESTED_SKILL_ERROR, companion_files, has_hidden_component,
+    has_variant_marker,
 };
 use crate::ir::{Artifact, Project, Unit};
 use crate::parse::leading_frontmatter;
@@ -116,6 +117,32 @@ struct ProbeScope {
     scope: VariantScope,
 }
 
+#[derive(Debug, Clone, thiserror::Error)]
+#[error(
+    "required template `{authored}` is in a subtree rejected at `{marker}`: {NESTED_SKILL_ERROR}"
+)]
+pub(crate) struct RejectedCompanionInclude {
+    authored: PathBuf,
+    marker: PathBuf,
+}
+
+impl RejectedCompanionInclude {
+    pub(crate) fn into_template_error(self) -> minijinja::Error {
+        minijinja::Error::new(
+            minijinja::ErrorKind::InvalidOperation,
+            "template load rejected by companion discovery",
+        )
+        .with_source(self)
+    }
+}
+
+/// Recognize a reached template load from a subtree pruned by the owning skill's probe.
+pub fn is_rejected_companion_include(error: &WeftError) -> bool {
+    let error: &(dyn std::error::Error + 'static) = error;
+    std::iter::successors(error.source(), |cause| cause.source())
+        .any(<dyn std::error::Error + 'static>::is::<RejectedCompanionInclude>)
+}
+
 /// A snapshot of accepted source walks, shared across hosts and render environments.
 #[derive(Debug, Clone)]
 pub struct SourceDiscovery {
@@ -172,6 +199,31 @@ impl SourceDiscovery {
 
     pub(crate) fn is_variant(&self, authored: &Path, target: &Path) -> bool {
         self.has_variant_claim(target) || self.member(authored).is_some_and(|file| file.marked)
+    }
+
+    fn rejected_marker(&self, authored: &Path, target: &Path) -> Option<&Path> {
+        let probe = self.probe.as_ref()?;
+        let walk = self.walk(&probe.root).ok()?;
+        walk.inventory.rejected.marker(authored, target)
+    }
+
+    pub(crate) fn rejected_template(
+        &self,
+        project_root: &Path,
+        authored: &Path,
+        target: &Path,
+    ) -> Option<RejectedCompanionInclude> {
+        let marker = self.rejected_marker(authored, target)?;
+        Some(RejectedCompanionInclude {
+            authored: authored
+                .strip_prefix(project_root)
+                .unwrap_or(authored)
+                .to_path_buf(),
+            marker: marker
+                .strip_prefix(project_root)
+                .unwrap_or(marker)
+                .to_path_buf(),
+        })
     }
 
     fn has_variant_claim(&self, target: &Path) -> bool {
@@ -648,7 +700,9 @@ impl IncludeScan<'_> {
             canonical = path.canonicalize().ok()?;
             &canonical
         };
-        if self.sources.is_variant(path, target) {
+        if self.sources.is_variant(path, target)
+            || self.sources.rejected_marker(path, target).is_some()
+        {
             return None;
         }
         // An unrendered reference can point to an unavailable or invalid template.
@@ -2788,9 +2842,15 @@ mod tests {
         use super::SourceDiscovery;
         use std::os::unix::fs::symlink;
 
-        let tree = tree("token-probe-rejected-subtree-aliases", "Parent skill.");
+        let tree = tree(
+            "token-probe-rejected-subtree-aliases",
+            "{% if false %}{% include 'm-nested/notes.md' %}{% endif %}Parent skill.",
+        );
         tree.file("skills/translate/m-nested/SKILL.md", "Nested skill.")
-            .file("skills/translate/m-nested/notes.md", "Nested notes.")
+            .file(
+                "skills/translate/m-nested/notes.md",
+                "{% include 'm-nested-safe.md' %}",
+            )
             .file(
                 "skills/translate/m-nested/0-child/guide.md",
                 "Nested descendant.",
@@ -2801,6 +2861,16 @@ mod tests {
         symlink("m-nested/0-child", root.join("a-directory-alias")).unwrap();
         symlink("m-nested/0-child", root.join("z-directory-alias")).unwrap();
         symlink("m-nested-safe.md", root.join("z-safe-alias.md")).unwrap();
+        symlink(
+            "../../m-nested-safe.md",
+            root.join("m-nested/0-child/outbound.md"),
+        )
+        .unwrap();
+        symlink(
+            "skills/translate/m-nested/0-child",
+            tree.root().join("fragments"),
+        )
+        .unwrap();
         let project = tree.load().unwrap();
         let unit = project.units()[0];
         let owner = owner(unit);
@@ -2836,6 +2906,39 @@ mod tests {
         ] {
             assert_eq!(probe.sources.logical_path(&root.join(path)), None, "{path}");
         }
+
+        let params = ParamValues::new();
+        let ctx = RenderCtx::with_sources(unit, &CODEX, &params, &probe.sources);
+        let strict_ctx = RenderCtx::with_sources(unit, &CODEX, &params, &sources);
+        assert_rejected_template_loads(owner, &ctx, &strict_ctx);
+    }
+
+    #[cfg(unix)]
+    fn assert_rejected_template_loads(
+        owner: &Artifact,
+        ctx: &RenderCtx<'_>,
+        strict_ctx: &RenderCtx<'_>,
+    ) {
+        use super::is_rejected_companion_include;
+
+        assert_eq!(render(owner, ctx).unwrap(), "Parent skill.");
+
+        let mut caller = owner.clone();
+        for path in [
+            "m-nested/notes.md",
+            "a-file-alias.md",
+            "a-directory-alias/guide.md",
+            "m-nested/0-child/outbound.md",
+            "z-directory-alias/outbound.md",
+            "fragments/guide.md",
+        ] {
+            caller.body = format!("{{% include '{path}' %}}");
+            let error = render(&caller, ctx).unwrap_err();
+            assert!(is_rejected_companion_include(&error), "{path}: {error:?}");
+            assert!(render(&caller, strict_ctx).is_ok(), "{path}");
+        }
+        caller.body = "{% include 'z-safe-alias.md' %}".into();
+        assert_eq!(render(&caller, ctx).unwrap(), "Independent sibling.");
     }
 
     #[test]

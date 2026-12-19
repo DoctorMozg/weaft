@@ -13,9 +13,9 @@
 
 use super::build::{Member, filesystem_member_path, select_targets, validate_flat_params};
 use super::pipeline::{
-    CompileInput, TokenInventory, admit_overrides, compile_token_roles, dependency_role_findings,
-    finish_target_with_collisions, has_reference_roles, parse_overrides, restriction_finding,
-    retain_dependency_parameter_error, same_role_finding,
+    CompileInput, TokenInventory, admit_overrides, artifact_token_render_error,
+    compile_token_roles, dependency_role_findings, finish_target_with_collisions,
+    has_reference_roles, parse_overrides, restriction_finding, same_role_finding,
 };
 use super::plugin_filter::{PluginArgs, PluginFilter};
 use super::report;
@@ -25,7 +25,7 @@ use std::process::ExitCode;
 use weaft_core::companions::SourceDiscovery;
 use weaft_core::compile::{self, RenderCtx};
 use weaft_core::diag::{Diagnostic, WeftError};
-use weaft_core::dispatch::RoleLookup;
+use weaft_core::dispatch::{DependencyParameterError, RoleLookup};
 use weaft_core::ir::{Artifact, Project, Unit};
 use weaft_core::lint;
 use weaft_core::params::{self, ParamValues, SelectionParams};
@@ -78,6 +78,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
         ));
     }
     let mut rejected = false;
+    let mut render_parameter_errors = BTreeMap::new();
     let mut inventory_parameter_errors = BTreeMap::new();
     for target in targets {
         let host = target.capabilities();
@@ -85,17 +86,23 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
 
         let mut rows = print_ordinary_rows(&input, target, &units, &mut selections)?;
         rejected |= rows.rejected;
-        inventory_parameter_errors.append(&mut rows.parameter_errors);
+        for (owner, error) in std::mem::take(&mut rows.parameter_errors) {
+            render_parameter_errors.entry(owner).or_insert(error);
+        }
         if project.is_collection() && has_reference_roles(host) {
             let mut inventory = compile_token_roles(&input, target);
             inventory_parameter_errors.append(&mut inventory.parameter_errors);
-            rejected |= print_reference_roles(&input, target, inventory, rows.findings);
+            rejected |= print_reference_roles(&input, target, inventory, rows);
         } else {
             rejected |= report(&rows.findings).has_errors();
         }
         println!();
     }
-    rejected |= report_parameter_errors(selections, inventory_parameter_errors);
+    rejected |= report_parameter_errors(
+        selections,
+        render_parameter_errors,
+        inventory_parameter_errors,
+    );
 
     println!(
         "note: token counts are tokenizer approximations and token budgets are weaft heuristics. Byte counts measure rendered bodies."
@@ -137,15 +144,17 @@ fn print_ordinary_rows(
 
 fn report_parameter_errors(
     selections: Vec<Option<SelectionParams>>,
+    mut render_errors: BTreeMap<usize, miette::Report>,
     mut inventory_errors: BTreeMap<usize, miette::Report>,
 ) -> bool {
     let mut rejected = false;
     for (index, selection) in selections.into_iter().enumerate() {
-        let inventory = inventory_errors.remove(&index);
-        let ordinary = selection
+        let error = selection
             .and_then(|selection| selection.error)
-            .map(miette::Report::from);
-        if let Some(error) = ordinary.or(inventory) {
+            .map(miette::Report::from)
+            .or_else(|| render_errors.remove(&index))
+            .or_else(|| inventory_errors.remove(&index));
+        if let Some(error) = error {
             eprintln!("{error:?}");
             rejected = true;
         }
@@ -202,6 +211,7 @@ struct TokenRowReport {
     rejected: bool,
     findings: Vec<Diagnostic>,
     parameter_errors: BTreeMap<usize, miette::Report>,
+    reported_raw_includes: Vec<Diagnostic>,
 }
 
 /// Render the admitted rows and retain their role diagnostics for the inventory report.
@@ -214,7 +224,8 @@ fn print_rows(
 ) -> miette::Result<()> {
     for (unit, params, rows) in admitted {
         let ctx = RenderCtx::with_sources(*unit, host, params, sources);
-        let lookup = if unit.plugin.is_some() && has_reference_roles(host) {
+        let token_accounting = unit.plugin.is_some() && has_reference_roles(host);
+        let lookup = if token_accounting {
             RoleLookup::for_tokens(*unit, host, params, overrides)
         } else {
             RoleLookup::new(*unit, host, params, overrides)
@@ -222,12 +233,24 @@ fn print_rows(
         for (artifact, resolved) in rows {
             let body = match compile::render_scoped(artifact, &ctx, &lookup) {
                 Ok(body) => body,
-                Err(error)
-                    if retain_dependency_parameter_error(&mut pending.parameter_errors, &error) =>
-                {
-                    continue;
-                },
                 Err(error @ (WeftError::Render { .. } | WeftError::Read { .. })) => {
+                    if let Some(cause) = DependencyParameterError::from_render(&error) {
+                        pending
+                            .parameter_errors
+                            .entry(cause.owner)
+                            .or_insert_with(|| error.into());
+                        continue;
+                    }
+                    if token_accounting && compile::is_raw_variant_include(&error) {
+                        pending
+                            .reported_raw_includes
+                            .push(artifact_token_render_error(
+                                &error,
+                                artifact,
+                                resolved,
+                                ctx.project_root,
+                            ));
+                    }
                     eprintln!("{:?}", miette::Report::from(error));
                     pending.rejected = true;
                     continue;
@@ -250,11 +273,20 @@ fn print_reference_roles(
     input: &CompileInput<'_>,
     target: &dyn Target,
     inventory: TokenInventory,
-    row_findings: Vec<Diagnostic>,
+    rows: TokenRowReport,
 ) -> bool {
     let (members, mut findings) =
         finish_target_with_collisions(inventory.output, input.filter, Vec::new());
     findings.retain(|d| {
+        // The ordinary pass already printed any matching raw include rejection.
+        if d.rule() == &rules::WLP019
+            && rows
+                .reported_raw_includes
+                .iter()
+                .any(|known| known.plugin == d.plugin && same_role_finding(known, d))
+        {
+            return false;
+        }
         [
             &rules::WLT001,
             &rules::WLP002,
@@ -268,7 +300,7 @@ fn print_reference_roles(
         .contains(&d.rule())
             || ([&rules::WLC016, &rules::WLC017].contains(&d.rule()) && is_package_role_finding(d))
     });
-    merge_row_findings(&mut findings, row_findings);
+    merge_row_findings(&mut findings, rows.findings);
     let rejected = report(&findings).has_errors() || !inventory.errors.is_empty();
     for error in inventory.errors {
         eprintln!("{error:?}");

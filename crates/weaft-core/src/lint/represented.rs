@@ -4,6 +4,7 @@ use super::{FieldPosition, artifact_hosts, authored_position, is_set, known_fiel
 use crate::diag::Diagnostic;
 use crate::ir::{Artifact, Project, Unit};
 use crate::pipeline::resolve::{Placement, Scope, resolve};
+use crate::profiles;
 use std::collections::BTreeSet;
 use weaft_hosts::capability::{
     CLAUDE_CODE, CLAUDE_NON_WRITING_TOOLS, CLAUDE_WRITE_TOOLS, FieldSource, HostCapabilities,
@@ -73,6 +74,10 @@ fn check_host_fields(
         if !known.contains(key)
             || !is_set(value)
             || emits_at(cell, position, key)
+            || (artifact.kind == ArtifactKind::Subagent
+                && position == FieldPosition::TopLevel
+                && profiles::PROFILE_FIELDS.contains(&key))
+            || (key == "model" && profiles::opted_in(artifact))
             || (host.id == "pi"
                 && host.agent_supports_tools
                 && artifact.kind == ArtifactKind::Subagent

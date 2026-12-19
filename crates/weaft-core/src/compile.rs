@@ -13,7 +13,10 @@
 //! `UndefinedBehavior::Strict` is set — a `{{ host.* }}` typo is a hard error by design.
 
 use crate::diag::WeftError;
-use crate::ir::{Agent, Artifact, ProjectInfo, Skill, Unit};
+#[cfg(test)]
+use crate::ir::{Agent, Skill};
+use crate::ir::{Artifact, ProjectInfo, Unit};
+use crate::operations::Inventory;
 use crate::params::ParamValues;
 use minijinja::{Environment, ErrorKind, UndefinedBehavior, context, path_loader};
 use serde::Serialize;
@@ -115,19 +118,28 @@ fn check_fragment_containment(
     Ok(())
 }
 
+const OPS_TEMPLATE: &str = concat!(
+    include_str!("templates/ops.j2"),
+    "\n",
+    include_str!("templates/workflow.j2")
+);
+
 fn set_template_loader(
     env: &mut Environment<'static>,
     loader_root: &Path,
     project_root: &Path,
     enforce_containment: bool,
 ) {
-    if !enforce_containment {
-        env.set_loader(path_loader(loader_root));
-        return;
-    }
+    let load = path_loader(loader_root);
     let loader_root_buf = loader_root.to_path_buf();
     let project_root_buf = normalize_root(project_root).to_path_buf();
     env.set_loader(move |name| {
+        if name == "weaft/ops.j2" {
+            return Ok(Some(OPS_TEMPLATE.to_owned()));
+        }
+        if !enforce_containment {
+            return load(name);
+        }
         let Some(candidate) = safe_join(&loader_root_buf, name) else {
             return Ok(None);
         };
@@ -324,6 +336,7 @@ fn project_view(project: &ProjectInfo) -> minijinja::Value {
         lint: _,
         plugins_dir: _,
         marketplace: _,
+        model_profiles: _,
     } = project;
     context! {
         name => name,
@@ -390,101 +403,55 @@ fn with_plugin(context: minijinja::Value, plugin: Option<PluginView<'_>>) -> min
     }
 }
 
-/// Render a skill body. Templates see `skill`, `project`, `host`, and `params`. The `host`
-/// context is the [`HostView`] projection scoped to the `Skill` kind cell.
-pub(crate) fn render_skill(skill: &Skill, ctx: &RenderCtx<'_>) -> Result<String, WeftError> {
-    let loader_root = skill_loader_root(&skill.source_path, ctx.source_dir);
-    let env = environment(
-        loader_root,
-        ctx.project_root,
-        ctx.project.plugins_dir.is_some(),
-    )?;
-    let context = context! {
-        skill => &skill.frontmatter,
-        project => project_view(ctx.project),
-        host => host_view(ctx.host, ArtifactKind::Skill),
-        params => ctx.params,
-    };
-    let body = format!("{ASK_IMPORT}\n{}", skill.body);
-    let context = with_plugin(context, ctx.plugin);
-    render_body(&env, &skill.frontmatter.name, &body, context)
-}
-
-/// Render a subagent body. Templates see `agent`, `project`, `host`, and `params`. The `host`
-/// context is the [`HostView`] projection scoped to the `Subagent` kind cell.
-pub(crate) fn render_agent(agent: &Agent, ctx: &RenderCtx<'_>) -> Result<String, WeftError> {
-    let env = environment(
-        ctx.source_dir,
-        ctx.project_root,
-        ctx.project.plugins_dir.is_some(),
-    )?;
-    let context = context! {
-        agent => &agent.frontmatter,
-        project => project_view(ctx.project),
-        host => host_view(ctx.host, ArtifactKind::Subagent),
-        params => ctx.params,
-    };
-    let body = format!("{ASK_IMPORT}\n{}", agent.body);
-    let context = with_plugin(context, ctx.plugin);
-    render_body(&env, &agent.frontmatter.name, &body, context)
-}
-
-/// Render an instruction body. Unlike skills/subagents an instruction carries no kind-specific
-/// frontmatter object, so templates see only `project`, `host`, and `params`. The body is real
-/// prose (parsed from `instructions/*.md`) that the matrix merges into a shared file
-/// (`AGENTS.md` / `CLAUDE.md`), so it must be rendered, not discarded.
-fn render_instruction(artifact: &Artifact, ctx: &RenderCtx<'_>) -> Result<String, WeftError> {
-    let env = environment(
-        ctx.source_dir,
-        ctx.project_root,
-        ctx.project.plugins_dir.is_some(),
-    )?;
-    let context = context! {
-        project => project_view(ctx.project),
-        host => host_view(ctx.host, ArtifactKind::Instruction),
-        params => ctx.params,
-    };
-    let context = with_plugin(context, ctx.plugin);
-    render_body(&env, &artifact.frontmatter.name, &artifact.body, context)
-}
-
-/// Render any artifact's body, dispatching on its kind to the kind-scoped context.
-///
-/// The generic pipeline driver renders every artifact regardless of kind, so this is the
-/// single entry the driver calls. `Skill` and `Subagent` delegate to `render_skill` /
-/// `render_agent` (reconstructing the v1 [`Skill`] / [`Agent`] view via the lossless
-/// `to_skill_meta` / `to_agent_meta` round-trip) so their rendered bodies stay byte-identical
-/// to v1 — the contract that keeps the snapshots valid. `Instruction` is also a file-backed
-/// prose kind: its body is rendered via `render_instruction` and merged into a shared file
-/// (`AGENTS.md` / `CLAUDE.md`). The remaining kinds are singleton config whose payload lives
-/// entirely in frontmatter (an empty Jinja body), so rendering yields the empty string without
-/// invoking the template engine.
+/// Render without project inventory. References requiring one fail explicitly.
 pub fn render(artifact: &Artifact, ctx: &RenderCtx<'_>) -> Result<String, WeftError> {
-    match artifact.kind {
-        ArtifactKind::Skill => {
-            let skill = Skill {
-                frontmatter: artifact.frontmatter.to_skill_meta(),
-                body: artifact.body.clone(),
-                source_path: artifact.source_path.clone(),
-            };
-            render_skill(&skill, ctx)
-        },
-        ArtifactKind::Subagent => {
-            let agent = Agent {
-                frontmatter: artifact.frontmatter.to_agent_meta(),
-                body: artifact.body.clone(),
-                source_path: artifact.source_path.clone(),
-            };
-            render_agent(&agent, ctx)
-        },
-        ArtifactKind::Instruction => render_instruction(artifact, ctx),
-        ArtifactKind::Command
-        | ArtifactKind::McpServer
-        | ArtifactKind::Settings
-        | ArtifactKind::Plugin
-        | ArtifactKind::Hook
-        | ArtifactKind::Ignore => Ok(String::new()),
+    render_with_inventory(artifact, ctx, None)
+}
+
+/// Render an artifact against the resolved output of its target.
+pub fn render_with_inventory(
+    artifact: &Artifact,
+    ctx: &RenderCtx<'_>,
+    inventory: Option<&Inventory>,
+) -> Result<String, WeftError> {
+    use ArtifactKind::{Instruction, Skill, Subagent};
+    if !matches!(artifact.kind, Skill | Subagent | Instruction) {
+        return Ok(String::new());
     }
+    let root = if artifact.kind == Skill {
+        skill_loader_root(&artifact.source_path, ctx.source_dir)
+    } else {
+        ctx.source_dir
+    };
+    let mut env = environment(root, ctx.project_root, ctx.project.plugins_dir.is_some())?;
+    crate::operations::register(&mut env, ctx, artifact, inventory);
+    let context = context! {
+        project => project_view(ctx.project),
+        host => host_view(ctx.host, artifact.kind),
+        params => ctx.params,
+    };
+    let context = match artifact.kind {
+        Skill => context! {skill => artifact.frontmatter.to_skill_meta(), ..context},
+        Subagent => context! {agent => artifact.frontmatter.to_agent_meta(), ..context},
+        _ => context,
+    };
+    let context = with_plugin(context, ctx.plugin);
+    let body = if artifact.kind == Instruction {
+        artifact.body.clone()
+    } else {
+        format!("{ASK_IMPORT}\n{}", artifact.body)
+    };
+    render_body(&env, &artifact.frontmatter.name, &body, context)
+}
+
+#[cfg(test)]
+fn render_skill(skill: &Skill, ctx: &RenderCtx<'_>) -> Result<String, WeftError> {
+    render(&Artifact::from_skill(skill.clone()), ctx)
+}
+
+#[cfg(test)]
+fn render_agent(agent: &Agent, ctx: &RenderCtx<'_>) -> Result<String, WeftError> {
+    render(&Artifact::from_agent(agent.clone()), ctx)
 }
 
 /// A flat-project render context rooted at `root`, for the unit tests below.
@@ -532,6 +499,7 @@ mod tests {
             meta: Default::default(),
             targets: Targets::default(),
             parameters: BTreeMap::new(),
+            model_profiles: BTreeMap::new(),
             settings: None,
             mcp_servers: BTreeMap::new(),
             ignore: Vec::new(),
@@ -819,6 +787,7 @@ mod v2_kind_scoped_context_tests {
             meta: Default::default(),
             targets: Targets::default(),
             parameters: BTreeMap::new(),
+            model_profiles: BTreeMap::new(),
             settings: None,
             mcp_servers: BTreeMap::new(),
             ignore: Vec::new(),
@@ -954,6 +923,7 @@ mod skill_dir_loader_tests {
             meta: Default::default(),
             targets: Targets::default(),
             parameters: BTreeMap::new(),
+            model_profiles: BTreeMap::new(),
             settings: None,
             mcp_servers: BTreeMap::new(),
             ignore: Vec::new(),

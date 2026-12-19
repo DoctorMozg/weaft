@@ -1,0 +1,253 @@
+//! Portable operations through the public CLI.
+
+use assert_cmd::Command;
+use predicates::prelude::*;
+use std::fs;
+use tempfile::{TempDir, tempdir};
+
+fn project(hosts: &str, body: &str) -> TempDir {
+    let root = tempdir().unwrap();
+    fs::create_dir(root.path().join("skills")).unwrap();
+    fs::write(
+        root.path().join("weaft.yaml"),
+        format!("name: portable-ops\nversion: 0.1.0\ntargets: {{supported: [{hosts}]}}\n"),
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("skills/portable-ops.md"),
+        format!("---\nname: portable-ops\ndescription: Run portable operations.\n---\n{body}\n"),
+    )
+    .unwrap();
+    root
+}
+
+fn reviewer(root: &TempDir) {
+    fs::create_dir(root.path().join("agents")).unwrap();
+    fs::write(
+        root.path().join("agents/reviewer.md"),
+        "---\nname: reviewer\ndescription: Review a change.\ntargets: {supported: [claude-code]}\n---\nCheck the change.\n",
+    )
+    .unwrap();
+}
+
+fn weaft(root: &TempDir, command: &str) -> Command {
+    let mut cli = Command::cargo_bin("weaft").unwrap();
+    cli.args([command, "--manifest-path"])
+        .arg(root.path())
+        .current_dir(root.path());
+    cli
+}
+
+#[test]
+fn queries_see_forward_references_after_host_filtering() {
+    let root = project(
+        "claude-code, cursor",
+        r#"{% from "weaft/ops.j2" import supports, available %}
+Ask capability: {% if supports("ask") %}supported{% else %}unavailable{% endif %}
+Reviewer role: {% if available("subagent", "reviewer") %}available{% else %}unavailable{% endif %}"#,
+    );
+    reviewer(&root);
+
+    let out = root.path().join("dist");
+    weaft(&root, "build")
+        .arg("--out")
+        .arg(&out)
+        .assert()
+        .success();
+    let claude = fs::read_to_string(out.join("claude-code/skills/portable-ops/SKILL.md")).unwrap();
+    assert!(claude.contains("Ask capability: supported"), "{claude}");
+    assert!(claude.contains("Reviewer role: available"), "{claude}");
+
+    weaft(&root, "preview")
+        .args(["--target", "cursor"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Reviewer role: unavailable"));
+    weaft(&root, "lint").assert().success();
+    weaft(&root, "tokens")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("portable-ops:"));
+}
+
+#[test]
+fn confirm_call_block_preserves_the_prompt_and_gated_body() {
+    let root = project(
+        "claude-code",
+        r#"{% from "weaft/ops.j2" import confirm %}
+{% call confirm("Deploy?") %}
+Deploy the approved revision.
+{% endcall %}"#,
+    );
+
+    weaft(&root, "preview")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Deploy?"))
+        .stdout(predicate::str::contains("Deploy the approved revision."))
+        .stdout(predicate::str::is_match("(?i)\\b(wait|affirmative|approval)\\b").unwrap());
+}
+
+#[test]
+fn delegate_uses_native_role_when_available_and_reports_inline_fallback() {
+    let root = project(
+        "claude-code, agents-md",
+        r#"{% from "weaft/ops.j2" import delegate %}
+{{ delegate("reviewer", "Check the revision", fallback="inline") }}"#,
+    );
+    reviewer(&root);
+
+    weaft(&root, "preview")
+        .args(["--target", "claude-code"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("reviewer"))
+        .stdout(predicate::str::contains("Check the revision"));
+    weaft(&root, "preview")
+        .args(["--target", "agents-md"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Check the revision"))
+        .stderr(predicate::str::contains("inline"))
+        .stderr(predicate::str::contains("agents-md"))
+        .stderr(predicate::str::contains("portable-ops"));
+}
+
+#[test]
+fn required_role_fails_on_all_rendering_commands() {
+    let root = project(
+        "claude-code",
+        r#"{% from "weaft/ops.j2" import delegate %}
+{{ delegate("missing-reviewer", "Check the revision") }}"#,
+    );
+
+    for command in ["build", "preview", "lint", "tokens"] {
+        weaft(&root, command)
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("missing-reviewer"))
+            .stderr(predicate::str::contains("portable-ops"));
+    }
+}
+
+#[test]
+fn inline_fallback_cannot_satisfy_independent_review() {
+    let root = project(
+        "agents-md",
+        r#"{% from "weaft/ops.j2" import delegate %}
+{{ delegate("reviewer", "Check the revision", fallback="inline", independent=true) }}"#,
+    );
+    reviewer(&root);
+
+    weaft(&root, "preview")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("independent"))
+        .stderr(predicate::str::contains("agents-md"));
+}
+
+#[test]
+fn unknown_operation_is_a_render_error() {
+    let root = project(
+        "claude-code",
+        r#"{% from "weaft/ops.j2" import supports %}
+{{ supports("not-an-operation") }}"#,
+    );
+
+    weaft(&root, "preview")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("not-an-operation"))
+        .stderr(predicate::str::contains("portable-ops"));
+}
+
+#[test]
+fn skill_path_uses_the_target_layout() {
+    let root = project(
+        "claude-code",
+        r#"{% from "weaft/ops.j2" import skill_path %}
+Read {{ skill_path("target-skill") }}."#,
+    );
+    fs::write(
+        root.path().join("skills/target-skill.md"),
+        "---\nname: target-skill\ndescription: Target skill.\n---\nA reusable skill.\n",
+    )
+    .unwrap();
+
+    weaft(&root, "preview")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Read skills/target-skill/SKILL.md.",
+        ));
+}
+
+#[test]
+fn skill_path_rejects_traversal_and_absolute_paths() {
+    for path in ["../target-skill", "/target-skill"] {
+        let root = project(
+            "claude-code",
+            &format!(
+                "{{% from \"weaft/ops.j2\" import skill_path %}}\n{{{{ skill_path(\"{path}\") }}}}"
+            ),
+        );
+
+        weaft(&root, "preview")
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains(path))
+            .stderr(predicate::str::contains("portable-ops"));
+    }
+}
+
+#[test]
+fn repeated_invocation_is_a_cycle_but_path_queries_are_not() {
+    let root = project(
+        "claude-code",
+        r#"{% from "weaft/ops.j2" import invoke_skill %}
+{{ invoke_skill("portable-ops") }}"#,
+    );
+    weaft(&root, "build")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("cyclic operation"));
+}
+
+#[test]
+fn asset_paths_and_embedded_content_follow_emission() {
+    let root = project(
+        "claude-code, cursor",
+        r#"{% from "weaft/ops.j2" import skill_dir, read_asset %}
+{{ skill_dir() }}
+{{ read_asset("notes.txt", fallback="embed") }}"#,
+    );
+    fs::create_dir(root.path().join("assets")).unwrap();
+    fs::write(root.path().join("assets/notes.txt"), "Test rubric.").unwrap();
+    weaft(&root, "preview")
+        .args(["--target", "claude-code"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("skills/portable-ops/notes.txt"));
+    weaft(&root, "preview")
+        .args(["--target", "cursor"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Test rubric."));
+}
+
+#[test]
+fn codex_lifecycle_requires_completed_receipts() {
+    let root = project(
+        "codex",
+        r#"{% from "weaft/ops.j2" import wait, send_message, instructions_path %}
+{{ instructions_path() }}
+{{ send_message("reviewer", "Check the diff") }}
+{{ wait(["reviewer"]) }}"#,
+    );
+    weaft(&root, "preview")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("AGENTS.md"))
+        .stdout(predicate::str::contains("Check the diff"))
+        .stdout(predicate::str::contains("incomplete"));
+}

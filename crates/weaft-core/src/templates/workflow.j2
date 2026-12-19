@@ -1,0 +1,153 @@
+{% from "weaft/ask.j2" import ask as _ask %}
+
+{% macro ask(question, options=[], multi=false, subagent=false, fallback=none) -%}
+{%- if fallback not in [none, "chat", "error"] -%}
+{{ _ops_error("invalid question fallback: " ~ fallback) }}
+{%- elif fallback is not none and (not supports("ask") or (subagent and not host.ask_user_in_subagents)) -%}
+{%- if fallback == "error" %}{{ _ops_error("structured question unavailable") }}{% endif -%}
+{{ _ops_warn("using chat fallback for question") }}Ask the user in chat: "{{ question }}"{% if options %} (options: {{ options|join(", ") }}){% endif %}.{% if multi %} Allow multiple selections.{% endif %}
+{%- else -%}
+{{ _ask(question, options=options, multi=multi, subagent=subagent) }}
+{%- endif -%}
+{%- endmacro %}
+
+{% macro choose(question, options, recommended=none, multi=false) -%}
+{%- if not options -%}
+{{ _ops_error("choose requires at least one option") }}
+{%- elif recommended is not none and recommended not in options -%}
+{{ _ops_error("choose recommendation must be one of the listed options") }}
+{%- endif -%}
+{{ ask(question, options=options, multi=multi) }}
+{%- if recommended is not none %} Recommend "{{ recommended }}" and let the user choose.{% endif -%}
+{%- endmacro %}
+
+{% macro ask_many(questions) -%}
+{%- for question in questions -%}
+{{ ask(question) if question is string else ask(question.question, options=question.options | default([]), multi=question.multi | default(false)) }}
+{% endfor -%}
+{%- endmacro %}
+
+{% macro notify(message) -%}
+Tell the user: "{{ message }}".
+{%- endmacro %}
+
+{% macro _approval(question, action) -%}
+{%- if host.ask_user_support == "structured" and (host.ask_user_in_subagents or agent is not defined) -%}
+{{ ask(question, options=["Yes", "No"]) }}
+{%- else -%}
+Ask the user to confirm: "{{ question }}" (options: Yes, No).
+{%- endif %}
+Wait for an explicit affirmative reply before proceeding. If the user declines, gives an ambiguous answer, cancels, or does not reply, stop.
+{%- if action %}
+
+Only after approval:
+
+{{ action }}
+{%- endif -%}
+{%- endmacro %}
+
+{% macro confirm(question, action="", enforce=false) -%}
+{%- if enforce -%}
+{{ _ops_error("confirm requires host enforcement; this operation emits instructions only") }}
+{%- else -%}
+{{ _approval(question, caller() if caller is defined else action) }}
+{%- endif -%}
+{%- endmacro %}
+
+{% macro require_approval(question, action="", enforce=false) -%}
+{%- if enforce -%}
+{{ _ops_error("require_approval requires host enforcement; this operation emits instructions only") }}
+{%- else -%}
+{{ _approval(question, caller() if caller is defined else action) }}
+{%- endif -%}
+{%- endmacro %}
+
+{% macro readonly(enforce=false) -%}
+{%- if enforce -%}
+{{ _ops_error("readonly requires host enforcement; this operation emits instructions only") }}
+{%- else -%}
+Inspect the relevant material without modifying files or external state.
+{%- endif -%}
+{%- endmacro %}
+
+{% macro restrict_tools(tools, enforce=false) -%}
+{%- if enforce -%}
+{{ _ops_error("restrict_tools requires host enforcement; this operation emits instructions only") }}
+{%- elif not tools -%}
+Work without using tools.
+{%- else -%}
+Use only these tools: {{ tools | join(", ") }}. Stop if they cannot complete the task.
+{%- endif -%}
+{%- endmacro %}
+
+{% macro plan(goal="") -%}
+Write an ordered plan{% if goal %} for {{ goal }}{% endif %}. Give each step an observable completion check.
+{%- if caller is defined %}
+
+{{ caller() }}
+{%- endif -%}
+{%- endmacro %}
+
+{% macro task_create(title, detail="") -%}
+Add a task named "{{ title }}" to the current task list.{% if detail %} Include: {{ detail }}{% endif %}
+{%- endmacro %}
+
+{% macro task_start(task) -%}
+Mark "{{ task }}" as in progress in the current task list.
+{%- endmacro %}
+
+{% macro task_update(task, detail) -%}
+Update "{{ task }}" in the current task list with: {{ detail }}
+{%- endmacro %}
+
+{% macro task_get(task) -%}
+Read the current status and details of "{{ task }}" from the task list.
+{%- endmacro %}
+
+{% macro task_list() -%}
+Read the current task list and report each task's status.
+{%- endmacro %}
+
+{% macro task_stop(task, reason="") -%}
+Stop work on "{{ task }}" and record it as stopped.{% if reason %} Record the reason: {{ reason }}{% endif %}
+{%- endmacro %}
+
+{% macro task_done(task) -%}
+Verify the completion checks for "{{ task }}" before marking it done.
+{%- endmacro %}
+
+{% macro task_blocked(task, reason) -%}
+Mark "{{ task }}" as blocked and record what must be resolved: {{ reason }}
+{%- endmacro %}
+
+{% macro enter_plan_mode() -%}
+Inspect the relevant material and draft a plan. Wait for the user's approval before implementing it.
+{%- endmacro %}
+
+{% macro approve_plan(question="Approve this plan?", action="", enforce=false) -%}
+{%- if enforce -%}
+{{ _ops_error("approve_plan requires host enforcement; this operation emits instructions only") }}
+{%- else -%}
+{{ _approval(question, caller() if caller is defined else action) }}
+{%- endif -%}
+{%- endmacro %}
+
+{% macro checkpoint(path) -%}
+Record the current goal, decisions, completed checks and next step in `{{ path }}`.
+{%- endmacro %}
+
+{% macro save_context(path) -%}
+Save the context needed to resume this work in `{{ path }}`, including relevant files, decisions, and open questions. Leave out secrets.
+{%- endmacro %}
+
+{% macro restore_context(path) -%}
+Read `{{ path }}` and verify its current relevance before resuming the work it describes.
+{%- endmacro %}
+
+{% macro summarize_context(focus="") -%}
+Summarize the goal, decisions, results, and open questions{% if focus %}, focusing on {{ focus }}{% endif %}.
+{%- endmacro %}
+
+{% macro remember(detail, path="") -%}
+Record this durable context{% if path %} in `{{ path }}`{% endif %}: {{ detail }}
+{%- endmacro %}

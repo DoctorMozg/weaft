@@ -1760,3 +1760,21 @@ fn targets_prints_plugin_scope_column() {
         "expected opencode subagent cell to be `inline`:\n{stdout}"
     );
 }
+
+#[test]
+fn portable_inline_skill_embeds_source_asset_without_publishing_a_path() {
+    let fx = Fixture::new("portable-inline", &["opencode"])
+        .skill(
+            "alpha",
+            "triage",
+            r#"{% from "weaft/ops.j2" import read_asset, available %}
+{% if available("asset","notes.txt") %}Unexpected path{% endif %}
+{{ read_asset("notes.txt",fallback="embed") }}"#,
+        )
+        .file("plugins/alpha/assets/notes.txt", "Inline rubric");
+    fx.cmd("preview")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Inline rubric"))
+        .stdout(predicate::str::contains("Unexpected path").not());
+}

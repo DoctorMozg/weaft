@@ -122,6 +122,9 @@ pub struct ProjectInfo {
     pub targets: Targets,
     #[serde(default)]
     pub parameters: BTreeMap<String, Parameter>,
+    /// Explicit per-host selections for roles that opt into a model tier.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_profiles: crate::profiles::ModelProfiles,
     /// Opaque host settings document (C-SOURCE-LAYOUT singleton). Carried verbatim and
     /// emitted by hosts whose `Settings` cell is native (e.g. `.claude/settings.json`).
     #[serde(default)]

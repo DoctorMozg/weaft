@@ -55,6 +55,8 @@ See [Lint configuration](lint-config.md) for source project settings.
 | [`WLX007`](rules/wlx007.md) | unknown-dispatched-agent | `weaft-lint` | `WLX` | true | true | false | live |
 | [`WLT001`](rules/wlt001.md) | render | `weaft` | `WLT` | true | false | false | live |
 | [`WLT002`](rules/wlt002.md) | unused-parameter | `weaft` | `WLT` | true | true | false | live |
+| [`WLT004`](rules/wlt004.md) | operation-fallback | `weaft` | `WLT` | true | true | false | live |
+| [`WLT005`](rules/wlt005.md) | prefer-portable-operation | `weaft` | `WLT` | true | true | false | live |
 | [`WLF001`](rules/wlf001.md) | lint-config | `weaft` | `WLF` | true | false | false | live |
 | [`WLF002`](rules/wlf002.md) | invalid-target-id | `weaft` | `WLF` | true | false | false | live |
 | [`WLF003`](rules/wlf003.md) | config-notice | `weaft-lint` | `WLF` | false | false | false | live |

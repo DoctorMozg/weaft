@@ -22,6 +22,7 @@ pub mod opencode;
 pub mod opencode_plugin;
 pub mod package;
 pub mod pi;
+pub mod portable_hooks;
 pub mod serialize;
 
 pub use package::{InlineArtifact, PluginPackage};
@@ -173,9 +174,13 @@ fn reject_agent_overrides(host: &'static str, artifact: &Artifact) -> Result<(),
     let reason = match extra_key {
         Some(key) => format!("cannot represent the authored `{key}` restriction"),
         None if overrides.is_some_and(|value| {
-            !value
-                .as_mapping()
-                .is_some_and(yaml_serde::Mapping::is_empty)
+            !value.as_mapping().is_some_and(|mapping| {
+                mapping.is_empty()
+                    || (host == capability::ANTIGRAVITY.id
+                        && weaft_core::profiles::opted_in(artifact)
+                        && mapping.len() == 1
+                        && mapping.contains_key("model"))
+            })
         }) =>
         {
             format!("cannot represent authored `targets.{host}` subagent overrides")

@@ -262,27 +262,9 @@ impl Catalog {
             .iter()
             .position(|candidate| candidate.plugin_name() == unit.plugin_name())
             .expect("beneficiary is a project unit");
-        let market = marketplace_name(&project);
         let dependencies = units
             .iter()
-            .map(|unit| {
-                let mut owners = Vec::new();
-                for declared in unit
-                    .plugin
-                    .into_iter()
-                    .flat_map(|p| &p.manifest.dependencies)
-                {
-                    let Some(name) = local_name(declared, market) else {
-                        continue;
-                    };
-                    if let Some(owner) = units.iter().position(|u| u.plugin_name() == Some(name)) {
-                        if !owners.contains(&owner) {
-                            owners.push(owner);
-                        }
-                    }
-                }
-                owners
-            })
+            .map(|&unit| direct_dependencies(unit, &units))
             .collect();
         Self {
             project,
@@ -395,6 +377,40 @@ impl Catalog {
             |owner| format!("{owner}:{}", role.name),
         )
     }
+}
+
+/// Whether a direct local dependency can supply a reference role before any render.
+#[must_use]
+pub fn has_direct_reference_dependency(unit: Unit<'_>, host: &HostCapabilities) -> bool {
+    let units = unit.project.units();
+    direct_dependencies(unit, &units).into_iter().any(|index| {
+        let dependency = units[index];
+        dependency.info().targets.supports(host.id)
+            && dependency.agents().any(|role| {
+                role.frontmatter.targets.supports(host.id)
+                    && resolve(role, host, Scope::for_unit(dependency)).is_reference_file()
+            })
+    })
+}
+
+fn direct_dependencies(unit: Unit<'_>, units: &[Unit<'_>]) -> Vec<usize> {
+    let market = marketplace_name(unit.project);
+    let mut owners = Vec::new();
+    for declared in unit
+        .plugin
+        .into_iter()
+        .flat_map(|p| &p.manifest.dependencies)
+    {
+        let Some(name) = local_name(declared, market) else {
+            continue;
+        };
+        if let Some(owner) = units.iter().position(|u| u.plugin_name() == Some(name)) {
+            if !owners.contains(&owner) {
+                owners.push(owner);
+            }
+        }
+    }
+    owners
 }
 
 fn role_project(project: &Project) -> Project {

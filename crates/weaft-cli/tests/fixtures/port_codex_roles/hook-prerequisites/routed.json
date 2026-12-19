@@ -1,0 +1,27 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/inert.sh",
+            "targets": {
+              "codex": {
+                "replace": {
+                  "event": "PostToolUse",
+                  "matcher": "apply_patch",
+                  "handler": {
+                    "type": "command",
+                    "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/inert.sh"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

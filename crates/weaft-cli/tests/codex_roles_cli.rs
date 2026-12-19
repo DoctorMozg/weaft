@@ -835,12 +835,21 @@ fn tokens_keeps_role_rows_and_diagnostics_from_independent_units() {
         !both_rows.contains("[gamma] leaf (subagent):"),
         "{both_rows}"
     );
-    let diagnostics = stderr(&both);
-    assert!(
+    assert_dependency_parameter_error(&stderr(&both));
+}
+
+fn assert_dependency_parameter_error(diagnostics: &str) {
+    let code = "weaft::param::type_mismatch";
+    let deep_error = "parameter `deep` expects a bool value, got `notabool`";
+    assert_eq!(diagnostics.matches(code).count(), 2, "{diagnostics}");
+    assert_eq!(diagnostics.matches(deep_error).count(), 1, "{diagnostics}");
+    assert_eq!(
         diagnostics
-            .lines()
-            .any(|line| line.starts_with("error[WLT001 ")
-                && line.contains("parameters for beta:reviewer: parameter `deep` expects a bool")),
+            .split(code)
+            .skip(1)
+            .filter(|report| report.contains(deep_error))
+            .count(),
+        1,
         "{diagnostics}"
     );
 }
@@ -3066,4 +3075,54 @@ fn tokens_requires_an_admitted_anchor_before_validating_package_or_marketplace()
         failing_tokens(&with_anchor, &[ENTRY_ROW], &[gate]);
         assert_eq!(with_anchor.stdout, without_anchor.stdout);
     }
+}
+
+#[test]
+fn tokens_accounting_reports_dependency_parameter_error_once_for_its_owner() {
+    let scratch = token_probe();
+    let project = scratch.path();
+    write_independent_beneficiary(project, "dependencies: [beta]\n");
+    write_token_fixture(
+        project,
+        "plugins/beta/plugin.yaml",
+        "description: Beta source.\nparameters: {flag: {type: bool, default: false}}\n",
+    );
+    simple_role(project, "beta", "reviewer");
+    write_token_fixture(project, STEP, ROLE_CALL);
+    write_token_fixture(project, "plugins/delta/shared/procedure.md", ROLE_CALL);
+
+    let clean = run(project, &ALPHA_DELTA);
+    assert_clean_tokens(&clean, &[ENTRY_ROW, OTHER_ROW, REVIEWER_ROW]);
+
+    let query = [&ALPHA_DELTA[..], &["--param", "flag=invalid"]].concat();
+    let rejected = run(project, &query);
+    assert_token_rows(&rejected, &[ENTRY_ROW, OTHER_ROW]);
+    assert_surviving_token_rows(&rejected, &clean, &[ENTRY_ROW, OTHER_ROW]);
+    assert_parameter_diagnostic(&rejected);
+    let diagnostics = stderr(&rejected);
+    assert!(
+        diagnostics
+            .lines()
+            .any(|line| line.contains("[beta]") && line.contains("codex")),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn tokens_accounting_keeps_entry_dispatch_with_incidental_nested_skill() {
+    let scratch = token_probe();
+    let project = scratch.path();
+    simple_role(project, "beta", "reviewer");
+    write_token_fixture(project, ENTRY, format!("{ENTRY_BODY}{ROLE_CALL}"));
+    let clean = run(project, &TOKEN_QUERY);
+    assert_clean_tokens(&clean, &[ENTRY_ROW, REVIEWER_ROW]);
+
+    write_token_fixture(
+        project,
+        "plugins/alpha/skills/entry/references/rejected/SKILL.md",
+        "Inert companion.\n",
+    );
+    let actual = run(project, &TOKEN_QUERY);
+    assert_clean_tokens(&actual, &[ENTRY_ROW, REVIEWER_ROW]);
+    assert_eq!(actual.stdout, clean.stdout);
 }

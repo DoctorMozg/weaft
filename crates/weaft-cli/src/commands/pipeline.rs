@@ -19,7 +19,9 @@ use weaft_core::companions::{
 };
 use weaft_core::compile::{self, CompanionRender, RenderCtx};
 use weaft_core::diag::{Diagnostic, WeftError};
-use weaft_core::dispatch::{RoleIdentity, RoleLookup, has_direct_reference_dependency};
+use weaft_core::dispatch::{
+    DependencyParameterError, RoleIdentity, RoleLookup, has_direct_reference_dependency,
+};
 use weaft_core::fs;
 use weaft_core::ir::{Artifact, Project, Unit};
 use weaft_core::overrides::{self, OverrideView};
@@ -196,6 +198,7 @@ struct TargetAcc {
     params: BTreeMap<usize, ParamValues>,
     // Selected units whose parameters failed, kept until the compile loop reaches them.
     param_errors: BTreeMap<usize, miette::Report>,
+    token_parameter_errors: BTreeMap<usize, miette::Report>,
     token_relevance: BTreeSet<String>,
     token_gates: super::gate::RoleGates,
     token_hook_errors: Vec<Diagnostic>,
@@ -227,18 +230,12 @@ struct UnitRender<'a> {
     unit: Unit<'a>,
     ctx: RenderCtx<'a>,
     roles: Rc<RoleLookup<'a>>,
-    overrides: &'a [(String, String)],
 }
 
 impl<'a> UnitRender<'a> {
     fn site_roles(&self, isolated: bool) -> Rc<RoleLookup<'a>> {
         if isolated {
-            Rc::new(RoleLookup::new(
-                self.unit,
-                self.ctx.host,
-                self.ctx.params,
-                self.overrides,
-            ))
+            Rc::new(self.roles.isolated())
         } else {
             Rc::clone(&self.roles)
         }
@@ -312,15 +309,8 @@ pub(super) fn compile_token_roles(input: &CompileInput<'_>, target: &dyn Target)
         .collect();
     acc.preselect(input, target);
     let mut errors = Vec::new();
-    let mut parameter_errors = BTreeMap::new();
     for (index, (unit, placement)) in selected.into_iter().enumerate() {
-        if let Err(error) = compile_token_unit(
-            input,
-            (index, unit, placement),
-            target,
-            &mut acc,
-            &mut parameter_errors,
-        ) {
+        if let Err(error) = compile_token_unit(input, (index, unit, placement), target, &mut acc) {
             if let Some(name) = unit.plugin_name() {
                 acc.token_gates.block_package(name);
             }
@@ -331,6 +321,7 @@ pub(super) fn compile_token_roles(input: &CompileInput<'_>, target: &dyn Target)
     let mut relevant = std::mem::take(&mut acc.token_relevance);
     relevant.retain(|name| acc.package_paths.contains_key(name) || acc.inline.contains_key(name));
     let mut gates = std::mem::take(&mut acc.token_gates);
+    let parameter_errors = std::mem::take(&mut acc.token_parameter_errors);
     let mut output = compile_output(input, target, acc, false);
     super::package::token_role_package_gates(input, target, &mut output, &relevant, &mut gates);
     let collisions = super::gate::token_role_collisions(&output, &relevant, &mut gates);
@@ -401,7 +392,6 @@ fn compile_token_unit(
     (index, unit, placement): (usize, Unit<'_>, Option<TokenPlacement>),
     target: &dyn Target,
     acc: &mut TargetAcc,
-    parameter_errors: &mut BTreeMap<usize, miette::Report>,
 ) -> miette::Result<()> {
     let host = target.capabilities();
     let (Some(plugin), Some(placement)) = (unit.plugin, placement) else {
@@ -420,8 +410,7 @@ fn compile_token_unit(
     let render = UnitRender {
         unit,
         ctx: RenderCtx::with_sources(unit, host, &params, input.sources()),
-        roles: Rc::new(RoleLookup::new(unit, host, &params, input.overrides)),
-        overrides: input.overrides,
+        roles: Rc::new(RoleLookup::for_tokens(unit, host, &params, input.overrides)),
     };
     let hook_only_root = placement.anchor == AnchorPlacement::HookWithRootDependency;
     if placement.own_role || hook_only_root {
@@ -429,7 +418,9 @@ fn compile_token_unit(
     }
     if let Some(error) = acc.param_errors.remove(&index) {
         if (placement.own_role && placement.anchor != AnchorPlacement::None) || hook_only_root {
-            parameter_errors.insert(index, error.wrap_err(format!("[{name}] {}", host.id)));
+            acc.token_parameter_errors
+                .entry(index)
+                .or_insert_with(|| error.wrap_err(format!("[{name}] {}", host.id)));
         }
         for skill in unit
             .skills()
@@ -671,7 +662,6 @@ fn compile_unit(
         unit,
         ctx: RenderCtx::with_sources(unit, host, params, input.sources()),
         roles: Rc::new(RoleLookup::new(unit, host, params, input.overrides)),
-        overrides: input.overrides,
     });
     let result = compile_unit_artifacts(input, (index, unit), target, acc, render.as_ref())
         .and_then(|reserves_package| {
@@ -1108,6 +1098,11 @@ impl TargetAcc {
     ) -> Result<Option<String>, WeftError> {
         match compile::render_scoped(artifact, &render.ctx, &render.roles) {
             Ok(body) => Ok(Some(body)),
+            Err(error)
+                if retain_dependency_parameter_error(&mut self.token_parameter_errors, &error) =>
+            {
+                Ok(None)
+            },
             Err(error @ WeftError::Render { host, .. }) => {
                 let diagnose =
                     self.mode.collects_render_errors() || compile::is_raw_variant_include(&error);
@@ -1283,8 +1278,7 @@ impl TargetAcc {
         let scoped = UnitRender {
             unit,
             ctx: RenderCtx::with_sources(unit, host, render.ctx.params, &probe.sources),
-            roles: render.site_roles(incomplete),
-            overrides: render.overrides,
+            roles: render.site_roles(malformed),
         };
         let plan = if malformed {
             self.render_artifact_body(owner, resolved, &scoped)?;
@@ -1292,7 +1286,8 @@ impl TargetAcc {
         } else {
             self.render_artifact((owner, view), resolved, &scoped, target)?
         };
-        let requested = !scoped.roles.last_requests().is_empty();
+        let failed_entry_requested =
+            matches!(plan, CompanionPlan::Diagnose(_)) && !scoped.roles.last_requests().is_empty();
         let plan = if incomplete {
             CompanionPlan::Diagnose(&scoped)
         } else {
@@ -1300,7 +1295,7 @@ impl TargetAcc {
         };
         let companion_requested = self.plan_companions(owner, resolved, plan, &prepared)?;
         self.collect_role_findings(unit, host, &scoped.roles);
-        if requested || companion_requested {
+        if failed_entry_requested || companion_requested {
             self.diags.extend(probe.errors.iter().map(|error| {
                 companion_discovery_error(error, owner, &unit.project.root, resolved)
             }));
@@ -1671,6 +1666,11 @@ impl TargetAcc {
                 });
                 Ok(None)
             },
+            Err(error)
+                if retain_dependency_parameter_error(&mut self.token_parameter_errors, &error) =>
+            {
+                Ok(None)
+            },
             Err(error) => {
                 let diagnose =
                     self.mode.collects_render_errors() || compile::is_raw_variant_include(&error);
@@ -1793,6 +1793,20 @@ pub(super) fn dependency_role_findings(
         (finding.beneficiary != finding.diagnostic.plugin.as_deref())
             .then(|| for_beneficiary(finding.diagnostic, finding.beneficiary))
     })
+}
+
+pub(super) fn retain_dependency_parameter_error(
+    errors: &mut BTreeMap<usize, miette::Report>,
+    error: &WeftError,
+) -> bool {
+    let Some(cause) = DependencyParameterError::from_render(error) else {
+        return false;
+    };
+    errors.entry(cause.owner).or_insert_with(|| {
+        miette::Report::from(cause.diagnostic())
+            .wrap_err(format!("[{}] {}", cause.plugin, cause.host))
+    });
+    true
 }
 
 fn artifact_token_render_error(

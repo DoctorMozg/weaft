@@ -1,7 +1,7 @@
 //! Filesystem helpers: asset discovery and output-path construction.
 
 use crate::diag::WeftError;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
@@ -99,7 +99,10 @@ impl CompanionFile {
 pub(crate) struct CompanionFiles {
     pub files: Vec<CompanionFile>,
     pub marker_dirs: Vec<PathBuf>,
+    pub rejected: RejectedSubtrees,
 }
+
+pub(crate) const NESTED_SKILL_ERROR: &str = "nested SKILL.md in skill directory";
 
 #[derive(Debug)]
 pub(crate) struct CompanionWalk {
@@ -141,41 +144,56 @@ pub(crate) fn walk_companions(
     walk_checked(canonical_root, owner_root, canonical_owner, skill, Err)
 }
 
-#[derive(Default)]
-struct RejectedSubtrees {
-    targets: BTreeSet<PathBuf>,
-    aliases: Vec<(PathBuf, PathBuf)>,
+#[derive(Debug, Default)]
+pub(crate) struct RejectedSubtrees {
+    targets: BTreeMap<PathBuf, PathBuf>,
+    authored: BTreeMap<PathBuf, PathBuf>,
 }
 
 impl RejectedSubtrees {
-    fn track_alias(&mut self, skill: bool, path: &Path, target: &Path, entry_path: &Path) {
-        if skill && target != entry_path {
-            self.aliases
-                .push((path.to_path_buf(), target.to_path_buf()));
-        }
+    fn record(&mut self, authored: PathBuf, target: PathBuf, marker: PathBuf) {
+        self.targets.entry(target).or_insert_with(|| marker.clone());
+        self.authored.insert(authored, marker);
     }
 
-    fn prune(&self, inventory: &mut CompanionFiles) {
+    fn target_marker(&self, target: &Path) -> Option<&PathBuf> {
+        target.ancestors().find_map(|dir| self.targets.get(dir))
+    }
+
+    pub(crate) fn marker(&self, authored: &Path, target: &Path) -> Option<&Path> {
+        authored
+            .ancestors()
+            .find_map(|dir| self.authored.get(dir))
+            .or_else(|| self.target_marker(target))
+            .map(PathBuf::as_path)
+    }
+
+    fn prune(mut self, inventory: &mut CompanionFiles, aliases: Vec<(PathBuf, PathBuf)>) {
         if self.targets.is_empty() {
             return;
         }
-        let rejected_target =
-            |target: &Path| target.ancestors().any(|dir| self.targets.contains(dir));
-        let rejected_aliases: BTreeSet<_> = self
-            .aliases
-            .iter()
-            .filter(|(_, target)| rejected_target(target))
-            .map(|(path, _)| path.as_path())
+        let rejected_aliases: BTreeMap<_, _> = aliases
+            .into_iter()
+            .filter_map(|(path, target)| {
+                self.target_marker(&target)
+                    .map(|marker| (path, marker.clone()))
+            })
             .collect();
-        let under_rejected_alias =
-            |path: &Path| path.ancestors().any(|dir| rejected_aliases.contains(dir));
+        let under_rejected_alias = |path: &Path| {
+            path.ancestors()
+                .any(|dir| rejected_aliases.contains_key(dir))
+        };
         // An alias can be visited on either side of the rejection in traversal order.
-        inventory
-            .files
-            .retain(|file| !rejected_target(&file.target) && !under_rejected_alias(&file.authored));
+        inventory.files.retain(|file| {
+            self.target_marker(&file.target).is_none() && !under_rejected_alias(&file.authored)
+        });
         inventory
             .marker_dirs
             .retain(|path| !path.parent().is_some_and(under_rejected_alias));
+        for (alias, marker) in rejected_aliases {
+            self.authored.entry(alias).or_insert(marker);
+        }
+        inventory.rejected = self;
     }
 }
 
@@ -203,6 +221,7 @@ fn walk_checked(
         return Ok(inventory);
     }
     let mut rejected = RejectedSubtrees::default();
+    let mut aliases = Vec::new();
     let mut dirs = vec![(owner_root.to_path_buf(), canonical_owner, Vec::new())];
     'directories: while let Some((dir, canonical_dir, mut ancestors)) = dirs.pop() {
         if dir != owner_root && dir.file_name().is_some_and(has_variant_marker) {
@@ -234,16 +253,15 @@ fn walk_checked(
                     },
                 };
             if metadata.is_dir() {
-                rejected.track_alias(skill, &path, &target, &entry_path);
+                if skill && target != entry_path {
+                    aliases.push((path.clone(), target.clone()));
+                }
                 dirs.push((path, target, ancestors.clone()));
             } else if metadata.is_file() {
                 if skill && name == "SKILL.md" {
-                    on_error(invalid_companion(
-                        &path,
-                        "nested SKILL.md in skill directory",
-                    ))?;
+                    on_error(invalid_companion(&path, NESTED_SKILL_ERROR))?;
                     // A nested skill disqualifies the whole directory, including its queued children.
-                    rejected.targets.insert(canonical_dir);
+                    rejected.record(dir, canonical_dir, path);
                     inventory.files.truncate(file_start);
                     dirs.truncate(dir_start);
                     continue 'directories;
@@ -255,7 +273,7 @@ fn walk_checked(
             }
         }
     }
-    rejected.prune(&mut inventory);
+    rejected.prune(&mut inventory, aliases);
     inventory.marker_dirs.sort();
     inventory.files.sort_by(|a, b| a.authored.cmp(&b.authored));
     Ok(inventory)

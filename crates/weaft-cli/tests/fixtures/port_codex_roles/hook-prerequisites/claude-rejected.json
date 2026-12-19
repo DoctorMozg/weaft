@@ -1,0 +1,21 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/inert.sh",
+            "timeout": 30,
+            "targets": {
+              "claude-code": {
+                "event": "Stop"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

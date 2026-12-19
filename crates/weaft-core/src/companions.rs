@@ -5,7 +5,9 @@ use crate::compile::{
     relative_display, safe_join,
 };
 use crate::diag::{Diagnostic, WeftError};
-use crate::fs::{CompanionFile, CompanionFiles, companion_files, has_variant_marker};
+use crate::fs::{
+    CompanionFile, CompanionWalk, companion_files, has_hidden_component, has_variant_marker,
+};
 use crate::ir::{Artifact, Project, Unit};
 use crate::parse::leading_frontmatter;
 use crate::parse::template_tags::{Blocks, literal_name, split_tag};
@@ -21,6 +23,13 @@ use std::sync::Arc;
 pub struct CompanionDiscovery {
     pub variants: VariantInventory<CompanionCandidate>,
     pub findings: Vec<CompanionFinding>,
+}
+
+#[derive(Debug)]
+pub struct TokenCompanionProbe {
+    pub discovery: CompanionDiscovery,
+    pub errors: Vec<WeftError>,
+    pub sources: SourceDiscovery,
 }
 
 #[derive(Debug)]
@@ -67,17 +76,22 @@ struct VariantMember {
 #[derive(Debug, Default)]
 struct VariantScope {
     members: BTreeMap<PathBuf, VariantMember>,
-    marked_targets: BTreeSet<PathBuf>,
-    skills: BTreeMap<PathBuf, Result<(PathBuf, CompanionFiles), WeftError>>,
+    marked_targets: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
 }
 
 impl VariantScope {
-    fn admit(&mut self, file: &CompanionFile, class_root: &Path) {
+    fn admit(&mut self, file: &CompanionFile, class_root: &Path, require_utf8: bool) {
         let relative = project_relative(class_root, &file.authored);
         let marked = relative.iter().any(has_variant_marker);
         // A malformed spelling makes no claim on the file it points to (ADR-0024 determination 4).
         if marked && variant_claim(relative, false).is_ok() {
-            self.marked_targets.insert(file.target.clone());
+            self.marked_targets
+                .entry(file.target.clone())
+                .or_default()
+                .insert(class_root.to_path_buf());
+        }
+        if require_utf8 && relative.to_str().is_none() {
+            return;
         }
         self.members.insert(
             file.authored.clone(),
@@ -90,9 +104,24 @@ impl VariantScope {
     }
 }
 
+#[derive(Debug, Default)]
+struct SourceSnapshot {
+    scope: VariantScope,
+    skills: BTreeMap<PathBuf, Result<CompanionWalk, WeftError>>,
+}
+
+#[derive(Debug)]
+struct ProbeScope {
+    root: PathBuf,
+    scope: VariantScope,
+}
+
 /// A snapshot of accepted source walks, shared across hosts and render environments.
 #[derive(Debug, Clone)]
-pub struct SourceDiscovery(Arc<VariantScope>);
+pub struct SourceDiscovery {
+    snapshot: Arc<SourceSnapshot>,
+    probe: Option<Arc<ProbeScope>>,
+}
 
 #[cfg(test)]
 thread_local! {
@@ -104,11 +133,11 @@ impl SourceDiscovery {
     pub fn new(project: &Project) -> Self {
         #[cfg(test)]
         DISCOVERIES.with(|count| count.set(count.get() + 1));
-        let mut scope = VariantScope::default();
+        let mut snapshot = SourceSnapshot::default();
         for unit in project.units() {
             if let Some(plugin) = unit.plugin {
                 for file in &plugin.root_files.members {
-                    scope.admit(file, unit.source_dir());
+                    snapshot.scope.admit(file, unit.source_dir(), false);
                 }
             }
             for root in unit
@@ -116,24 +145,43 @@ impl SourceDiscovery {
                 .filter_map(|owner| unit.directory_skill_root(owner))
             {
                 let walk = companion_files(unit.source_dir(), root);
-                if let Ok((_, walked)) = &walk {
-                    for file in &walked.files {
-                        scope.admit(file, root);
+                if let Ok(walk) = &walk {
+                    if walk.errors.is_empty() {
+                        for file in &walk.inventory.files {
+                            snapshot.scope.admit(file, root, false);
+                        }
                     }
                 }
-                scope.skills.insert(root.to_path_buf(), walk);
+                snapshot.skills.insert(root.to_path_buf(), walk);
             }
         }
-        Self(scope.into())
+        Self {
+            snapshot: snapshot.into(),
+            probe: None,
+        }
     }
 
     fn member(&self, authored: &Path) -> Option<&VariantMember> {
-        self.0.members.get(authored)
+        if let Some(probe) = &self.probe {
+            if authored.starts_with(&probe.root) {
+                return probe.scope.members.get(authored);
+            }
+        }
+        self.snapshot.scope.members.get(authored)
     }
 
     pub(crate) fn is_variant(&self, authored: &Path, target: &Path) -> bool {
-        self.0.marked_targets.contains(target)
-            || self.member(authored).is_some_and(|file| file.marked)
+        self.has_variant_claim(target) || self.member(authored).is_some_and(|file| file.marked)
+    }
+
+    fn has_variant_claim(&self, target: &Path) -> bool {
+        let claims = self.snapshot.scope.marked_targets.get(target);
+        let Some(probe) = &self.probe else {
+            return claims.is_some();
+        };
+        // Replace only the selected owner's claims, including when a sibling claims the same target.
+        probe.scope.marked_targets.contains_key(target)
+            || claims.is_some_and(|roots| roots.iter().any(|root| root != &probe.root))
     }
 
     /// The logical path of a valid member, relative to its class.
@@ -155,28 +203,81 @@ impl SourceDiscovery {
         let Some(root) = unit.directory_skill_root(owner) else {
             return Ok(CompanionDiscovery::default());
         };
-        let walk = self
-            .0
-            .skills
-            .get(root)
-            .expect("directory skill belongs to the discovered project");
-        let (canonical_unit, walked) = match walk {
-            Ok(walk) => walk,
-            Err(WeftError::Read { path, source }) => {
-                return Err(WeftError::Read {
-                    path: path.clone(),
-                    source: Error::new(source.kind(), source.to_string()),
-                });
-            },
-            Err(error) => unreachable!("companion walk returned {error}"),
+        let walk = self.walk(root).map_err(copy_read_error)?;
+        if let Some(error) = walk.errors.first() {
+            return Err(copy_read_error(error));
+        }
+        let sources = Self {
+            snapshot: Arc::clone(&self.snapshot),
+            probe: None,
         };
-        discover_paths(
+        discover_paths(owner, unit, walk, (&sources, report_findings), None)
+    }
+
+    /// Inspect one directory skill's safe companions and errors from the cached traversal.
+    pub fn token_companion_probe(&self, owner: &Artifact, unit: Unit<'_>) -> TokenCompanionProbe {
+        let mut result = TokenCompanionProbe {
+            discovery: CompanionDiscovery::default(),
+            errors: Vec::new(),
+            sources: Self {
+                snapshot: Arc::clone(&self.snapshot),
+                probe: None,
+            },
+        };
+        let Some(root) = unit.directory_skill_root(owner) else {
+            return result;
+        };
+        let mut probe = ProbeScope {
+            root: root.to_path_buf(),
+            scope: VariantScope::default(),
+        };
+        let walk = match self.walk(root) {
+            Ok(walk) => walk,
+            Err(error) => {
+                result.errors.push(copy_read_error(error));
+                return result;
+            },
+        };
+        result
+            .errors
+            .extend(walk.errors.iter().map(copy_read_error));
+        if has_hidden_component(project_relative(unit.source_dir(), root)) {
+            result.sources.probe = Some(Arc::new(probe));
+            return result;
+        }
+        for file in &walk.inventory.files {
+            probe.scope.admit(file, root, true);
+        }
+        result.sources.probe = Some(Arc::new(probe));
+        match discover_paths(
             owner,
             unit,
-            root,
-            (canonical_unit, walked),
-            (self, report_findings),
-        )
+            walk,
+            (&result.sources, false),
+            Some(&mut result.errors),
+        ) {
+            Ok(discovery) => result.discovery = discovery,
+            Err(error) => result.errors.push(error),
+        }
+        result
+    }
+
+    fn walk(&self, root: &Path) -> Result<&CompanionWalk, &WeftError> {
+        self.snapshot
+            .skills
+            .get(root)
+            .expect("directory skill belongs to the discovered project")
+            .as_ref()
+    }
+}
+
+fn copy_read_error(error: &WeftError) -> WeftError {
+    let WeftError::Read { path, source } = error else {
+        unreachable!("companion walk returned {error}");
+    };
+    WeftError::Read {
+        path: path.clone(),
+        source: Error::new(source.kind(), source.to_string()),
     }
 }
 
@@ -188,17 +289,21 @@ pub fn discover(owner: &Artifact, unit: Unit<'_>) -> Result<CompanionDiscovery, 
 fn discover_paths(
     owner: &Artifact,
     unit: Unit<'_>,
-    root: &Path,
-    (canonical_unit, walked): (&Path, &CompanionFiles),
+    walk: &CompanionWalk,
     (sources, report_findings): (&SourceDiscovery, bool),
+    mut errors: Option<&mut Vec<WeftError>>,
 ) -> Result<CompanionDiscovery, WeftError> {
     let mut discovery = CompanionDiscovery::default();
     let project_root = &unit.project.root;
+    let root = owner
+        .source_path
+        .parent()
+        .expect("directory skill has a source directory");
     let scan = IncludeScan {
         root,
-        canonical_unit,
+        canonical_unit: &walk.canonical_unit,
         fragments: &checked_fragments(unit)?,
-        files: &walked.files,
+        files: &walk.inventory.files,
         sources,
     };
     let (withheld, dynamic) = scan.inventory(owner, report_findings);
@@ -207,21 +312,27 @@ fn discover_paths(
     }
     let skill_path = project_relative(unit.source_dir(), root);
     let variants = &mut discovery.variants;
-    for path in &walked.marker_dirs {
+    for path in &walk.inventory.marker_dirs {
         variants.check_directory(project_relative(root, path));
     }
-    for file in &walked.files {
+    for file in &walk.inventory.files {
         let path = &file.authored;
         let relative = project_relative(root, path);
+        let renderable = markdown(relative);
         // Let the variant grammar diagnose marked paths before checking display encoding.
-        if relative.to_str().is_none()
-            && !withheld.contains_key(path)
-            && variant_path(relative).is_ok()
-        {
-            return Err(WeftError::Read {
+        if relative.to_str().is_none() && !withheld.contains_key(path) {
+            let error = || WeftError::Read {
                 path: path.clone(),
                 source: Error::new(ErrorKind::InvalidData, "companion path is not UTF-8"),
-            });
+            };
+            if let Some(errors) = errors.as_deref_mut() {
+                if variant_claim(relative, renderable).is_ok() {
+                    errors.push(error());
+                    continue;
+                }
+            } else if variant_path(relative).is_ok() {
+                return Err(error());
+            }
         }
         variants.insert(
             relative,
@@ -231,7 +342,7 @@ fn discover_paths(
                 owner_source_path: project_relative(project_root, &owner.source_path).to_path_buf(),
                 file: file.clone(),
             },
-            markdown(relative),
+            renderable,
             |included| {
                 withheld
                     .contains_key(&root.join(included))
@@ -556,10 +667,14 @@ impl IncludeScan<'_> {
         owner: &Artifact,
         report_findings: bool,
     ) -> (BTreeMap<PathBuf, bool>, DynamicSites) {
-        let (mut withheld, dynamic) = self.scan(owner, |_| true);
+        let standalone =
+            |path: &Path| self.sources.probe.is_none() || self.sources.member(path).is_some();
+        let (mut withheld, dynamic) = self.scan(owner, standalone);
         if report_findings && !withheld.is_empty() {
             // Include-only files contribute source edges but cannot run as standalone companions.
-            let (reachable, _) = self.scan(owner, |path| !withheld.contains_key(path));
+            let (reachable, _) = self.scan(owner, |path| {
+                standalone(path) && !withheld.contains_key(path)
+            });
             for (path, conditional) in &mut withheld {
                 if let Some(reachable) = reachable.get(path) {
                     *conditional = *reachable;
@@ -2148,4 +2263,685 @@ mod tests {
         assert_eq!(bytes, b"{{ x }} / {#");
         assert!(findings.is_empty());
     }
+
+    // BEGIN D13 TOKEN COMPANION PROBE DISCOVERY FIXTURES
+    const NESTED_SKILL_ERROR: &str = "nested SKILL.md in skill directory";
+
+    fn selected_probe_paths(discovery: &CompanionDiscovery) -> Vec<&Path> {
+        discovery
+            .variants
+            .select(CODEX.id)
+            .map(|(logical, candidate)| {
+                candidate
+                    .unwrap_or_else(|| panic!("unexpected unselected family {logical:?}"))
+                    .relative_path
+                    .as_path()
+            })
+            .collect()
+    }
+
+    fn assert_invalid_companion(error: &WeftError, authored: &Path, reason: &str) {
+        let WeftError::Read { path, source } = error else {
+            panic!("unexpected discovery error: {error:?}");
+        };
+        assert_eq!(path, authored);
+        assert_eq!(source.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(source.to_string(), reason);
+    }
+
+    fn assert_nested_skill_errors(errors: &[WeftError], paths: &[&Path]) {
+        assert_eq!(
+            errors.len(),
+            paths.len(),
+            "unexpected discovery errors: {errors:?}"
+        );
+        for (error, path) in errors.iter().zip(paths) {
+            assert_invalid_companion(error, path, NESTED_SKILL_ERROR);
+        }
+    }
+
+    fn cached_walk_tree() -> Tree {
+        let tree = tree("token-probe-cached-walk", "Parent skill.");
+        tree.file(
+            "skills/translate/a-obsolete/0-before.md",
+            "inside invalid tree",
+        )
+        .file("skills/translate/a-obsolete/SKILL.md", "nested")
+        .file(
+            "skills/translate/m-usable/summary.md",
+            "For {{ host.id }}.\n",
+        )
+        .file(
+            "skills/translate/z-obsolete/0-before.md",
+            "inside invalid tree",
+        )
+        .file("skills/translate/z-obsolete/SKILL.md", "nested")
+        .file(
+            "skills/translate/z-obsolete/0-queued/notes.md",
+            "inside invalid tree",
+        );
+        tree
+    }
+
+    #[test]
+    fn token_companion_probe_reuses_the_walk_and_keeps_strict_error_precedence() {
+        use super::SourceDiscovery;
+
+        let tree = cached_walk_tree();
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let owner = owner(unit);
+        let root = owner.source_path.parent().unwrap();
+        let high = root.join("z-obsolete/SKILL.md");
+        let low = root.join("a-obsolete/SKILL.md");
+        let early_file = Path::new("a-obsolete/0-before.md");
+        let late_file = Path::new("z-obsolete/0-before.md");
+        let queued_file = Path::new("z-obsolete/0-queued/notes.md");
+        let sources = SourceDiscovery::new(&project);
+        std::fs::remove_file(&high).unwrap();
+        let params = ParamValues::new();
+
+        for _ in 0..2 {
+            let probe = sources.token_companion_probe(owner, unit);
+            assert_nested_skill_errors(&probe.errors, &[&high, &low]);
+            assert_eq!(
+                selected_probe_paths(&probe.discovery),
+                [Path::new("m-usable/summary.md")]
+            );
+            for path in [early_file, late_file, queued_file] {
+                assert_eq!(
+                    probe.sources.logical_path(&root.join(path)),
+                    None,
+                    "{path:?}"
+                );
+            }
+            let summary = candidate(&probe.discovery, "m-usable/summary.md");
+            let ctx = RenderCtx::with_sources(unit, &CODEX, &params, &probe.sources);
+            let (bytes, _) = emitted(render_companion(owner, summary, &ctx).unwrap());
+            assert_eq!(bytes, b"For codex.\n");
+            assert_invalid_companion(
+                &sources.companions(owner, unit, false).unwrap_err(),
+                &high,
+                NESTED_SKILL_ERROR,
+            );
+        }
+
+        let refreshed = SourceDiscovery::new(&project);
+        assert_invalid_companion(
+            &refreshed.companions(owner, unit, false).unwrap_err(),
+            &low,
+            NESTED_SKILL_ERROR,
+        );
+        let probe = refreshed.token_companion_probe(owner, unit);
+        assert_nested_skill_errors(&probe.errors, &[&low]);
+        assert_eq!(
+            selected_probe_paths(&probe.discovery),
+            [Path::new("m-usable/summary.md"), late_file, queued_file]
+        );
+        assert_eq!(probe.sources.logical_path(&root.join(early_file)), None);
+        for path in [late_file, queued_file] {
+            assert_eq!(
+                probe.sources.logical_path(&root.join(path)).as_deref(),
+                Some(path)
+            );
+        }
+    }
+
+    #[test]
+    fn token_companion_probe_includes_healthy_skill_members() {
+        use super::SourceDiscovery;
+
+        let tree = tree("token-probe-healthy-skill", "Parent skill.");
+        tree.file(
+            "skills/translate/references/guide.md",
+            "For {{ host.id }}.\n",
+        )
+        .file("skills/translate/scripts/check##codex.sh", "#!/bin/sh\n");
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let owner = owner(unit);
+        let root = owner.source_path.parent().unwrap();
+        let sources = SourceDiscovery::new(&project);
+        let probe = sources.token_companion_probe(owner, unit);
+        let expected = [
+            Path::new("references/guide.md"),
+            Path::new("scripts/check##codex.sh"),
+        ];
+
+        assert!(probe.errors.is_empty(), "{:?}", probe.errors);
+        assert!(probe.discovery.variants.errors.is_empty());
+        assert_eq!(selected_probe_paths(&probe.discovery), expected);
+        assert_eq!(
+            probe
+                .sources
+                .logical_path(&root.join(expected[0]))
+                .as_deref(),
+            Some(expected[0])
+        );
+        assert_eq!(
+            probe
+                .sources
+                .logical_path(&root.join(expected[1]))
+                .as_deref(),
+            Some(Path::new("scripts/check.sh"))
+        );
+        let params = ParamValues::new();
+        let ctx = RenderCtx::with_sources(unit, &CODEX, &params, &probe.sources);
+        let guide = candidate(&probe.discovery, "references/guide.md");
+        let (bytes, _) = emitted(render_companion(owner, guide, &ctx).unwrap());
+        assert_eq!(bytes, b"For codex.\n");
+    }
+
+    #[cfg(unix)]
+    fn assert_unsafe_template_rendering(owner: &Artifact, ctx: &RenderCtx<'_>) {
+        let mut caller = owner.clone();
+        caller.body = "{% include 'a-escape/external.txt' %}".into();
+        let escape = render(&caller, ctx).unwrap_err();
+        let cause = assert_render_error(escape, "codex", "translate", ErrorKind::InvalidOperation);
+        assert!(
+            cause
+                .to_string()
+                .contains("resolves outside the project: `a-escape/external.txt`")
+        );
+        caller.body = "{% include '.shelf/private.txt' %}".into();
+        let hidden = render(&caller, ctx).unwrap_err();
+        assert_render_error(hidden, "codex", "translate", ErrorKind::TemplateNotFound);
+        caller.body = "{% include 'c-hidden-alias.txt' %}".into();
+        assert_eq!(render(&caller, ctx).unwrap(), "Private template.\n");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn token_companion_probe_excludes_unsafe_entries_and_keeps_authored_error_paths() {
+        use super::SourceDiscovery;
+        use std::ffi::OsString;
+        use std::os::unix::{ffi::OsStringExt, fs::symlink};
+
+        let outside = Tree::new("token-probe-unsafe-entry-target", "");
+        outside.file("external.txt", "Outside.");
+        let tree = tree("token-probe-unsafe-entries", "Parent skill.");
+        tree.file("skills/translate/.shelf/private.txt", "Private template.\n")
+            .file("skills/translate/z-visible.md", "Useful notes.\n");
+        let root = tree.root().join("skills/translate");
+        symlink(outside.root(), root.join("a-escape")).unwrap();
+        symlink(".", root.join("b-loop")).unwrap();
+        symlink(".shelf/private.txt", root.join("c-hidden-alias.txt")).unwrap();
+        symlink(
+            ".shelf/private.txt",
+            root.join("c-hidden-variant##codex.txt"),
+        )
+        .unwrap();
+        symlink("z-visible.md", root.join(".hidden-authored.md")).unwrap();
+        let non_utf8 = root.join(OsString::from_vec(b"d-non-utf8-\xff.md".to_vec()));
+        std::fs::write(&non_utf8, "Unrepresentable path.").unwrap();
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let owner = owner(unit);
+        let sources = SourceDiscovery::new(&project);
+        let probe = sources.token_companion_probe(owner, unit);
+
+        assert_eq!(
+            selected_probe_paths(&probe.discovery),
+            [Path::new("z-visible.md")]
+        );
+        assert!(probe.discovery.variants.errors.is_empty());
+        let [escape, cycle, encoding] = probe.errors.as_slice() else {
+            panic!("unexpected typed discovery errors: {:?}", probe.errors);
+        };
+        assert_invalid_companion(escape, &root.join("a-escape"), "resolves outside the unit");
+        assert_invalid_companion(cycle, &root.join("b-loop"), "companion directory cycle");
+        assert_invalid_companion(encoding, &non_utf8, "companion path is not UTF-8");
+        assert_eq!(
+            probe
+                .sources
+                .logical_path(&root.join("z-visible.md"))
+                .as_deref(),
+            Some(Path::new("z-visible.md"))
+        );
+        for name in [
+            "a-escape/external.txt",
+            "b-loop/z-visible.md",
+            ".shelf/private.txt",
+            ".hidden-authored.md",
+            "c-hidden-alias.txt",
+            "c-hidden-variant##codex.txt",
+        ] {
+            assert_eq!(probe.sources.logical_path(&root.join(name)), None, "{name}");
+        }
+
+        let params = ParamValues::new();
+        for view in [&sources, &probe.sources] {
+            let ctx = RenderCtx::with_sources(unit, &CODEX, &params, view);
+            assert_unsafe_template_rendering(owner, &ctx);
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn token_companion_probe_rejects_missing_and_escaped_owner_roots() {
+        use super::SourceDiscovery;
+        use std::os::unix::fs::symlink;
+
+        let outside = Tree::new("token-probe-unsafe-owner-target", "");
+        outside.file("outside.md", "Outside.");
+        let tree = tree("token-probe-unsafe-owner", "Parent skill.");
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let owner = owner(unit);
+        let root = owner.source_path.parent().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        let missing = SourceDiscovery::new(&project).token_companion_probe(owner, unit);
+        assert!(selected_probe_paths(&missing.discovery).is_empty());
+        let [WeftError::Read { path, source }] = missing.errors.as_slice() else {
+            panic!("unexpected missing-root errors: {:?}", missing.errors);
+        };
+        assert_eq!(path.as_path(), root);
+        assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
+
+        symlink(outside.root(), root).unwrap();
+        let sources = SourceDiscovery::new(&project);
+        let probe = sources.token_companion_probe(owner, unit);
+
+        assert!(selected_probe_paths(&probe.discovery).is_empty());
+        assert!(probe.discovery.variants.errors.is_empty());
+        assert_eq!(probe.sources.logical_path(&root.join("outside.md")), None);
+        let [error] = probe.errors.as_slice() else {
+            panic!("unexpected unsafe-root errors: {:?}", probe.errors);
+        };
+        assert_invalid_companion(error, root, "resolves outside the unit");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn token_companion_probe_keeps_malformed_variants_separate_from_read_errors() {
+        use super::SourceDiscovery;
+        use std::os::unix::fs::symlink;
+
+        let tree = tree("token-probe-distinct-errors", "Parent skill.");
+        tree.file("skills/translate/m-invalid##codex.md", "Malformed variant.")
+            .file("skills/translate/z-readable.md", "Useful notes.");
+        let root = tree.root().join("skills/translate");
+        let broken = root.join("a-dangling.txt");
+        symlink("absent.txt", &broken).unwrap();
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let sources = SourceDiscovery::new(&project);
+        let probe = sources.token_companion_probe(owner(unit), unit);
+
+        let [WeftError::Read { path, source }] = probe.errors.as_slice() else {
+            panic!("unexpected typed discovery errors: {:?}", probe.errors);
+        };
+        assert_eq!(path.as_path(), broken.as_path());
+        assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
+        let [variant] = probe.discovery.variants.errors.as_slice() else {
+            panic!(
+                "unexpected variant errors: {:?}",
+                probe.discovery.variants.errors
+            );
+        };
+        assert_eq!(variant.authored, Path::new("m-invalid##codex.md"));
+        assert!(
+            variant
+                .reason
+                .contains("Markdown destination `m-invalid.md` cannot have variants")
+        );
+        assert_eq!(
+            selected_probe_paths(&probe.discovery),
+            [Path::new("z-readable.md")]
+        );
+    }
+
+    #[cfg(unix)]
+    fn partial_alias_tree() -> Tree {
+        use std::os::unix::fs::symlink;
+
+        let tree = tree(
+            "token-probe-alias-scope",
+            "{% include 'payload-template.txt' %}",
+        );
+        tree.file("shared/payload.txt", "Payload template.\n")
+            .file("shared/neighbor.txt", "Independent template.\n")
+            .file("skills/translate/a-retired/SKILL.md", "nested")
+            .file(
+                "skills/translate/m-readable/summary.md",
+                "{% include 'neighbor-template.txt' %}",
+            )
+            .file("skills/translate/z-retired/SKILL.md", "nested")
+            .prose("skills/neighbor/SKILL.md")
+            .file("skills/neighbor/nested/SKILL.md", "nested");
+        let root = tree.root().join("skills/translate");
+        let neighbor = tree.root().join("skills/neighbor/neighbor##codex.txt");
+        for name in ["payload##codex.txt", "payload-template.txt"] {
+            symlink("../../shared/payload.txt", root.join(name)).unwrap();
+        }
+        symlink("../../shared/neighbor.txt", &neighbor).unwrap();
+        symlink(
+            "../../shared/neighbor.txt",
+            root.join("neighbor-template.txt"),
+        )
+        .unwrap();
+        tree
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn token_companion_probe_admits_only_its_owners_partial_aliases() {
+        use super::SourceDiscovery;
+        use crate::compile::is_raw_variant_include;
+
+        let tree = partial_alias_tree();
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let owner = owner(unit);
+        let root = owner.source_path.parent().unwrap();
+        let marked = root.join("payload##codex.txt");
+        let alias = root.join("payload-template.txt");
+        let neighbor = tree.root().join("skills/neighbor/neighbor##codex.txt");
+        let sources = SourceDiscovery::new(&project);
+        let high = root.join("z-retired/SKILL.md");
+        let low = root.join("a-retired/SKILL.md");
+        std::fs::remove_file(&high).unwrap();
+        std::fs::remove_file(&low).unwrap();
+        let params = ParamValues::new();
+        let check_strict = || {
+            let error = sources.companions(owner, unit, false).unwrap_err();
+            assert_invalid_companion(&error, &high, NESTED_SKILL_ERROR);
+            assert_eq!(sources.logical_path(&marked), None);
+            assert_eq!(sources.logical_path(&alias), None);
+            let ctx = RenderCtx::with_sources(unit, &CODEX, &params, &sources);
+            assert_eq!(render(owner, &ctx).unwrap(), "Payload template.\n");
+        };
+        check_strict();
+
+        let probe = sources.token_companion_probe(owner, unit);
+        assert_nested_skill_errors(&probe.errors, &[&high, &low]);
+        assert_eq!(
+            probe.sources.logical_path(&marked).as_deref(),
+            Some(Path::new("payload.txt"))
+        );
+        assert_eq!(
+            probe.sources.logical_path(&alias).as_deref(),
+            Some(Path::new("payload-template.txt"))
+        );
+        assert_eq!(probe.sources.logical_path(&neighbor), None);
+        assert_eq!(
+            selected_probe_paths(&probe.discovery),
+            [
+                Path::new("m-readable/summary.md"),
+                Path::new("payload##codex.txt")
+            ]
+        );
+        let ctx = RenderCtx::with_sources(unit, &CODEX, &params, &probe.sources);
+        assert!(is_raw_variant_include(&render(owner, &ctx).unwrap_err()));
+        let summary = candidate(&probe.discovery, "m-readable/summary.md");
+        let (bytes, _) = emitted(render_companion(owner, summary, &ctx).unwrap());
+        assert_eq!(bytes, b"Independent template.\n");
+        check_strict();
+
+        let refreshed = SourceDiscovery::new(&project);
+        assert!(refreshed.companions(owner, unit, false).is_ok());
+        let ctx = RenderCtx::with_sources(unit, &CODEX, &params, &refreshed);
+        assert!(is_raw_variant_include(&render(owner, &ctx).unwrap_err()));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn token_companion_probe_preserves_distinct_strict_walk_and_raw_include_errors() {
+        use super::SourceDiscovery;
+        use crate::compile::is_raw_variant_include;
+        use std::os::unix::fs::symlink;
+
+        let tree = tree("token-probe-dual-errors", "{% include 'bridge.txt' %}");
+        tree.prose("skills/indexer/SKILL.md")
+            .file(
+                "skills/indexer/bridge##codex.txt",
+                "Raw host-specific content.",
+            )
+            .file("skills/translate/nested/SKILL.md", "nested")
+            .file("skills/translate/notes.md", "Usable sibling.");
+        let root = tree.root().join("skills/translate");
+        symlink("../indexer/bridge##codex.txt", root.join("bridge.txt")).unwrap();
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let owner = owner(unit);
+        let sources = SourceDiscovery::new(&project);
+        let params = ParamValues::new();
+        let check_strict = || {
+            let strict = sources.companions(owner, unit, true).unwrap_err();
+            assert_invalid_companion(
+                &strict,
+                &root.join("nested/SKILL.md"),
+                "nested SKILL.md in skill directory",
+            );
+            let ctx = RenderCtx::with_sources(unit, &CODEX, &params, &sources);
+            assert!(is_raw_variant_include(&render(owner, &ctx).unwrap_err()));
+        };
+        check_strict();
+        let probe = sources.token_companion_probe(owner, unit);
+        assert_eq!(
+            selected_probe_paths(&probe.discovery),
+            [Path::new("notes.md")]
+        );
+        let [error] = probe.errors.as_slice() else {
+            panic!(
+                "unexpected dual-fixture discovery errors: {:?}",
+                probe.errors
+            );
+        };
+        assert_invalid_companion(
+            error,
+            &root.join("nested/SKILL.md"),
+            "nested SKILL.md in skill directory",
+        );
+        let ctx = RenderCtx::with_sources(unit, &CODEX, &params, &probe.sources);
+        assert!(is_raw_variant_include(&render(owner, &ctx).unwrap_err()));
+        check_strict();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn token_companion_probe_does_not_scan_unencodable_standalone_markdown() {
+        use super::SourceDiscovery;
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+
+        let tree = tree(
+            "token-probe-unencodable-markdown",
+            "{% include 'a-include.md' %}",
+        );
+        tree.file("skills/translate/a-include.md", "Included by the owner.")
+            .file("skills/translate/b-leaf.md", "Included by a companion.")
+            .file(
+                "skills/translate/m-unrelated.md",
+                "{% include 'b-leaf.md' %}",
+            )
+            .file("skills/translate/z-readable.md", "Standalone Markdown.");
+        let root = tree.root().join("skills/translate");
+        let rejected = root.join(OsString::from_vec(b"rejected-\xff.md".to_vec()));
+        std::fs::write(&rejected, "{% include 'z-readable.md' %}").unwrap();
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let owner = owner(unit);
+        let sources = SourceDiscovery::new(&project);
+        let probe = sources.token_companion_probe(owner, unit);
+
+        assert_invalid_companion(
+            &sources.companions(owner, unit, true).unwrap_err(),
+            &rejected,
+            "companion path is not UTF-8",
+        );
+        let [encoding] = probe.errors.as_slice() else {
+            panic!("unexpected probe errors: {:?}", probe.errors);
+        };
+        assert_invalid_companion(encoding, &rejected, "companion path is not UTF-8");
+        assert!(probe.discovery.variants.errors.is_empty());
+        assert_eq!(probe.sources.logical_path(&rejected), None);
+        assert_eq!(
+            selected_probe_paths(&probe.discovery),
+            [Path::new("m-unrelated.md"), Path::new("z-readable.md")]
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn token_companion_probe_prunes_aliases_to_a_rejected_nested_skill() {
+        use super::SourceDiscovery;
+        use std::os::unix::fs::symlink;
+
+        let tree = tree("token-probe-rejected-subtree-aliases", "Parent skill.");
+        tree.file("skills/translate/m-nested/SKILL.md", "Nested skill.")
+            .file("skills/translate/m-nested/notes.md", "Nested notes.")
+            .file(
+                "skills/translate/m-nested/0-child/guide.md",
+                "Nested descendant.",
+            )
+            .file("skills/translate/m-nested-safe.md", "Independent sibling.");
+        let root = tree.root().join("skills/translate");
+        symlink("m-nested/notes.md", root.join("a-file-alias.md")).unwrap();
+        symlink("m-nested/0-child", root.join("a-directory-alias")).unwrap();
+        symlink("m-nested/0-child", root.join("z-directory-alias")).unwrap();
+        symlink("m-nested-safe.md", root.join("z-safe-alias.md")).unwrap();
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let owner = owner(unit);
+        let sources = SourceDiscovery::new(&project);
+        let probe = sources.token_companion_probe(owner, unit);
+
+        let marker = root.join("m-nested/SKILL.md");
+        assert_invalid_companion(
+            &sources.companions(owner, unit, true).unwrap_err(),
+            &marker,
+            NESTED_SKILL_ERROR,
+        );
+        assert_nested_skill_errors(&probe.errors, &[&marker]);
+        assert!(probe.discovery.variants.errors.is_empty());
+        let safe_alias = Path::new("z-safe-alias.md");
+        assert_eq!(
+            probe
+                .sources
+                .logical_path(&root.join(safe_alias))
+                .as_deref(),
+            Some(safe_alias)
+        );
+        assert_eq!(
+            selected_probe_paths(&probe.discovery),
+            [Path::new("m-nested-safe.md"), safe_alias]
+        );
+        for path in [
+            "a-directory-alias/guide.md",
+            "a-file-alias.md",
+            "m-nested/0-child/guide.md",
+            "m-nested/notes.md",
+            "z-directory-alias/guide.md",
+        ] {
+            assert_eq!(probe.sources.logical_path(&root.join(path)), None, "{path}");
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn token_companion_probe_preserves_a_raw_claim_under_an_unencodable_directory() {
+        use super::SourceDiscovery;
+        use crate::compile::is_raw_variant_include;
+        use std::ffi::OsString;
+        use std::os::unix::{ffi::OsStringExt, fs::symlink};
+
+        let tree = tree("token-probe-unencodable-raw", "{% include 'alias.txt' %}");
+        tree.file("skills/translate/keep.md", "Independent sibling.");
+        let root = tree.root().join("skills/translate");
+        let directory = OsString::from_vec(b"raw-\xff".to_vec());
+        let raw = Path::new(&directory).join("template##codex.txt");
+        let rejected = root.join(&raw);
+        std::fs::create_dir(root.join(&directory)).unwrap();
+        std::fs::write(&rejected, "Raw marker: {{ host.id }}").unwrap();
+        symlink(&raw, root.join("alias.txt")).unwrap();
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let owner = owner(unit);
+        let sources = SourceDiscovery::new(&project);
+        let params = ParamValues::new();
+
+        assert_invalid_companion(
+            &sources.companions(owner, unit, true).unwrap_err(),
+            &rejected,
+            "companion path is not UTF-8",
+        );
+        let strict_ctx = RenderCtx::with_sources(unit, &CODEX, &params, &sources);
+        assert!(is_raw_variant_include(
+            &render(owner, &strict_ctx).unwrap_err()
+        ));
+
+        let probe = sources.token_companion_probe(owner, unit);
+        let [encoding] = probe.errors.as_slice() else {
+            panic!("unexpected probe errors: {:?}", probe.errors);
+        };
+        assert_invalid_companion(encoding, &rejected, "companion path is not UTF-8");
+        assert!(probe.discovery.variants.errors.is_empty());
+        assert_eq!(probe.sources.logical_path(&rejected), None);
+        let alias = Path::new("alias.txt");
+        assert_eq!(
+            probe.sources.logical_path(&root.join(alias)).as_deref(),
+            Some(alias)
+        );
+        assert_eq!(
+            selected_probe_paths(&probe.discovery),
+            [Path::new("keep.md")]
+        );
+        let probe_ctx = RenderCtx::with_sources(unit, &CODEX, &params, &probe.sources);
+        let error = render(owner, &probe_ctx).expect_err("probe rendered a raw variant alias");
+        assert!(is_raw_variant_include(&error), "{error:?}");
+        assert!(error_chain(&error).contains("raw variant templates: `alias.txt`"));
+    }
+
+    #[test]
+    fn token_companion_probe_reports_a_malformed_rejected_directory_once() {
+        use super::SourceDiscovery;
+
+        let tree = tree("token-probe-rejected-variant-directory", "Parent skill.");
+        tree.file(
+            "skills/translate/invalid##codex/0-before.txt",
+            "Unqualified descendant.",
+        )
+        .file(
+            "skills/translate/invalid##codex/0-queued/child.txt",
+            "Unqualified nested descendant.",
+        )
+        .file("skills/translate/invalid##codex/SKILL.md", "Nested skill.")
+        .file("skills/translate/keep.md", "Independent sibling.");
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let owner = owner(unit);
+        let root = owner.source_path.parent().unwrap();
+        let sources = SourceDiscovery::new(&project);
+        let probe = sources.token_companion_probe(owner, unit);
+
+        let marker = root.join("invalid##codex/SKILL.md");
+        assert_invalid_companion(
+            &sources.companions(owner, unit, true).unwrap_err(),
+            &marker,
+            NESTED_SKILL_ERROR,
+        );
+        assert_nested_skill_errors(&probe.errors, &[&marker]);
+        assert_eq!(
+            selected_probe_paths(&probe.discovery),
+            [Path::new("keep.md")]
+        );
+        assert!(probe.sources.member(&root.join("keep.md")).is_some());
+        for path in ["0-before.txt", "0-queued/child.txt"] {
+            let authored = root.join("invalid##codex").join(path);
+            assert!(probe.sources.member(&authored).is_none(), "{authored:?}");
+        }
+        let [variant] = probe.discovery.variants.errors.as_slice() else {
+            panic!(
+                "expected one malformed directory error, got {:?}",
+                probe.discovery.variants.errors
+            );
+        };
+        assert_eq!(variant.authored, Path::new("invalid##codex"));
+        assert_eq!(
+            variant.reason,
+            "variant markers are only allowed in file names"
+        );
+    }
+    // END D13 TOKEN COMPANION PROBE DISCOVERY FIXTURES
 }

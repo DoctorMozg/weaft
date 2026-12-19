@@ -11,13 +11,11 @@
 //! taken from the resolved cell, so byte budgets are labeled distinctly from token budgets.
 //! Package roles use the final output inventory and are counted once per authored source.
 
-use super::build::{
-    Member, filesystem_member_path, select_targets, validate_flat_params, withholds_target,
-};
+use super::build::{Member, filesystem_member_path, select_targets, validate_flat_params};
 use super::pipeline::{
-    CompileInput, CompileOutput, admit_overrides, compile_token_roles, dependency_role_findings,
-    finish_target, has_reference_roles, parse_overrides, restriction_finding, root_name_findings,
-    same_role_finding,
+    CompileInput, TokenInventory, admit_overrides, compile_token_roles, dependency_role_findings,
+    finish_target_with_collisions, has_reference_roles, parse_overrides, restriction_finding,
+    retain_dependency_parameter_error, same_role_finding,
 };
 use super::plugin_filter::{PluginArgs, PluginFilter};
 use super::report;
@@ -67,8 +65,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     let targets = targets?;
     report(&project.warnings);
 
-    let sources = SourceDiscovery::new(&project);
-    let input = CompileInput::with_sources(&project, &overrides, false, &filter, sources.clone());
+    let input = CompileInput::new(&project, &overrides, false, &filter);
     let units = project.units();
     // Each unit's parameters, resolved on first use. A failed unit keeps its known values, so
     // its independent findings still report while it prints no rows (ADR-0035 D2).
@@ -81,39 +78,24 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
         ));
     }
     let mut rejected = false;
+    let mut inventory_parameter_errors = BTreeMap::new();
     for target in targets {
         let host = target.capabilities();
         println!("{} ({}):", host.display_name, host.id);
 
-        let mut admitted = Vec::new();
-        let mut rows = TokenRowReport::default();
-        for (unit, selection) in units.iter().copied().zip(&mut selections) {
-            if !filter.includes(unit.plugin_name()) {
-                continue;
-            }
-            if unit.plugin_name().is_some()
-                && !lint::unit_hosts(unit).iter().any(|h| h.id == host.id)
-            {
-                continue;
-            }
-            admitted.extend(admit_unit(
-                unit,
-                selection,
-                target,
-                &overrides,
-                &mut rows.findings,
-            )?);
-        }
-        print_rows(&admitted, host, &sources, &overrides, &mut rows)?;
+        let mut rows = print_ordinary_rows(&input, target, &units, &mut selections)?;
         rejected |= rows.rejected;
+        inventory_parameter_errors.append(&mut rows.parameter_errors);
         if project.is_collection() && has_reference_roles(host) {
-            rejected |= print_reference_roles(&input, target, rows.findings);
+            let mut inventory = compile_token_roles(&input, target);
+            inventory_parameter_errors.append(&mut inventory.parameter_errors);
+            rejected |= print_reference_roles(&input, target, inventory, rows.findings);
         } else {
             rejected |= report(&rows.findings).has_errors();
         }
         println!();
     }
-    rejected |= report_parameter_errors(selections);
+    rejected |= report_parameter_errors(selections, inventory_parameter_errors);
 
     println!(
         "note: token counts are tokenizer approximations and token budgets are weaft heuristics. Byte counts measure rendered bodies."
@@ -125,11 +107,48 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     })
 }
 
-fn report_parameter_errors(selections: Vec<Option<SelectionParams>>) -> bool {
+fn print_ordinary_rows(
+    input: &CompileInput<'_>,
+    target: &dyn Target,
+    units: &[Unit<'_>],
+    selections: &mut [Option<SelectionParams>],
+) -> miette::Result<TokenRowReport> {
+    let host = target.capabilities();
+    let mut admitted = Vec::new();
+    let mut rows = TokenRowReport::default();
+    for (unit, selection) in units.iter().copied().zip(selections) {
+        if !input.filter.includes(unit.plugin_name()) {
+            continue;
+        }
+        if unit.plugin_name().is_some() && !lint::unit_hosts(unit).iter().any(|h| h.id == host.id) {
+            continue;
+        }
+        admitted.extend(admit_unit(
+            unit,
+            selection,
+            target,
+            input.overrides,
+            &mut rows.findings,
+        )?);
+    }
+    print_rows(&admitted, host, input.sources(), input.overrides, &mut rows)?;
+    Ok(rows)
+}
+
+fn report_parameter_errors(
+    selections: Vec<Option<SelectionParams>>,
+    mut inventory_errors: BTreeMap<usize, miette::Report>,
+) -> bool {
     let mut rejected = false;
-    for error in selections.into_iter().flatten().filter_map(|s| s.error) {
-        eprintln!("{:?}", miette::Report::from(error));
-        rejected = true;
+    for (index, selection) in selections.into_iter().enumerate() {
+        let inventory = inventory_errors.remove(&index);
+        let ordinary = selection
+            .and_then(|selection| selection.error)
+            .map(miette::Report::from);
+        if let Some(error) = ordinary.or(inventory) {
+            eprintln!("{error:?}");
+            rejected = true;
+        }
     }
     rejected
 }
@@ -182,6 +201,7 @@ fn admit_unit<'a>(
 struct TokenRowReport {
     rejected: bool,
     findings: Vec<Diagnostic>,
+    parameter_errors: BTreeMap<usize, miette::Report>,
 }
 
 /// Render the admitted rows and retain their role diagnostics for the inventory report.
@@ -194,10 +214,19 @@ fn print_rows(
 ) -> miette::Result<()> {
     for (unit, params, rows) in admitted {
         let ctx = RenderCtx::with_sources(*unit, host, params, sources);
-        let lookup = RoleLookup::new(*unit, host, params, overrides);
+        let lookup = if unit.plugin.is_some() && has_reference_roles(host) {
+            RoleLookup::for_tokens(*unit, host, params, overrides)
+        } else {
+            RoleLookup::new(*unit, host, params, overrides)
+        };
         for (artifact, resolved) in rows {
             let body = match compile::render_scoped(artifact, &ctx, &lookup) {
                 Ok(body) => body,
+                Err(error)
+                    if retain_dependency_parameter_error(&mut pending.parameter_errors, &error) =>
+                {
+                    continue;
+                },
                 Err(error @ (WeftError::Render { .. } | WeftError::Read { .. })) => {
                     eprintln!("{:?}", miette::Report::from(error));
                     pending.rejected = true;
@@ -216,54 +245,48 @@ fn print_rows(
     Ok(())
 }
 
-/// Reuse the publication inventory for reference files reached through any rendered Markdown.
+/// Count authored sources after applying the gates owned by their beneficiary or host.
 fn print_reference_roles(
     input: &CompileInput<'_>,
     target: &dyn Target,
+    inventory: TokenInventory,
     row_findings: Vec<Diagnostic>,
 ) -> bool {
-    let root_names = root_name_findings(input, target);
-    let root_name_rejected = root_names.iter().any(Diagnostic::is_error);
-    let (compiled, errors) = compile_token_roles(input, target);
-    let has_emitted_roles = has_emitted_reference_roles(&compiled);
-    let (members, mut findings) = finish_target(compiled, input.filter);
-    // Selection and render failures have already excluded the affected role copies.
-    let global_gate = root_name_rejected
-        || (has_emitted_roles
-            && findings
-                .iter()
-                .any(|d| withholds_role_rows(d) && d.plugin.is_none()));
-    let blocked_packages: Vec<_> = findings
-        .iter()
-        .filter(|d| withholds_role_rows(d))
-        .filter_map(|d| d.plugin.as_deref())
-        .chain(
-            errors
-                .iter()
-                .filter_map(|failure| failure.plugin.as_deref()),
-        )
-        .map(weaft_core::plugin::package_root)
-        .collect();
-    findings.extend(root_names);
+    let (members, mut findings) =
+        finish_target_with_collisions(inventory.output, input.filter, Vec::new());
     findings.retain(|d| {
-        (has_emitted_roles && withholds_role_rows(d))
-            || [&rules::WLT001, &rules::WLP019].contains(&d.rule())
+        [
+            &rules::WLT001,
+            &rules::WLP002,
+            &rules::WLP005,
+            &rules::WLP006,
+            &rules::WLP007,
+            &rules::WLP015,
+            &rules::WLP019,
+            &rules::WLH006,
+        ]
+        .contains(&d.rule())
             || ([&rules::WLC016, &rules::WLC017].contains(&d.rule()) && is_package_role_finding(d))
     });
     merge_row_findings(&mut findings, row_findings);
-    let rejected = report(&findings).has_errors() || !errors.is_empty();
-    for failure in errors {
-        eprintln!("{:?}", failure.error);
+    let rejected = report(&findings).has_errors() || !inventory.errors.is_empty();
+    for error in inventory.errors {
+        eprintln!("{error:?}");
     }
-    if global_gate {
-        return true;
+    if !inventory.gates.host_blocked {
+        let blocked_packages = inventory
+            .gates
+            .packages
+            .iter()
+            .map(|name| weaft_core::plugin::package_root(name))
+            .collect::<Vec<_>>();
+        print_finalized_roles(
+            input.project,
+            target.capabilities(),
+            &members,
+            &blocked_packages,
+        );
     }
-    print_finalized_roles(
-        input.project,
-        target.capabilities(),
-        &members,
-        &blocked_packages,
-    );
     rejected
 }
 
@@ -308,16 +331,6 @@ fn print_finalized_roles(
     }
 }
 
-fn has_emitted_reference_roles(compiled: &CompileOutput) -> bool {
-    compiled.specs.iter().any(|spec| {
-        spec.spec.plugin.is_some()
-            && spec
-                .source
-                .as_ref()
-                .is_some_and(|s| s.kind == ArtifactKind::Subagent.serde_name())
-    })
-}
-
 fn merge_row_findings(findings: &mut Vec<Diagnostic>, row_findings: Vec<Diagnostic>) {
     for finding in row_findings {
         if !findings.iter().any(|known| {
@@ -329,12 +342,6 @@ fn merge_row_findings(findings: &mut Vec<Diagnostic>, row_findings: Vec<Diagnost
             findings.push(finding);
         }
     }
-}
-
-fn withholds_role_rows(finding: &Diagnostic) -> bool {
-    finding.rule() != &rules::WLP019
-        && withholds_target(std::slice::from_ref(finding))
-        && (finding.rule() != &rules::WLC016 || !is_package_role_finding(finding))
 }
 
 fn is_package_role_finding(finding: &Diagnostic) -> bool {

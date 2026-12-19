@@ -10,6 +10,7 @@ use crate::pipeline::map::{NoTransforms, map_fields, mapped_value_findings};
 use crate::pipeline::resolve::{Resolved, Scope, resolve};
 use crate::plugin::{Collection, Plugin};
 use minijinja::{Error, ErrorKind, Value, context};
+use std::error::Error as _;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -60,12 +61,55 @@ pub struct RoleFinding<'a> {
     pub beneficiary: Option<&'a str>,
 }
 
+/// A reached dependency's rejected parameter, owned by its index in `Project::units()`.
+#[derive(Debug, thiserror::Error)]
+#[error("parameter coercion failed for dependency `{plugin}`")]
+pub struct DependencyParameterError {
+    pub owner: usize,
+    pub plugin: String,
+    pub host: &'static str,
+    #[source]
+    source: WeftError,
+}
+
+impl DependencyParameterError {
+    #[must_use]
+    pub fn from_render(error: &WeftError) -> Option<&Self> {
+        let mut cause = error.source();
+        while let Some(inner) = cause {
+            if let Some(error) = inner.downcast_ref::<Self>() {
+                return Some(error);
+            }
+            cause = inner.source();
+        }
+        None
+    }
+
+    #[must_use]
+    pub fn diagnostic(&self) -> WeftError {
+        let WeftError::ParamType {
+            name,
+            expected,
+            got,
+        } = &self.source
+        else {
+            unreachable!("dependency parameter errors contain only type mismatches");
+        };
+        WeftError::ParamType {
+            name: name.clone(),
+            expected,
+            got: got.clone(),
+        }
+    }
+}
+
 /// A host and beneficiary's lookup, reused across their rendered entry points.
 pub struct RoleLookup<'a> {
     unit: Unit<'a>,
     host: &'a HostCapabilities,
     params: &'a ParamValues,
     invocation_overrides: &'a [(String, String)],
+    token_accounting: bool,
     catalog: OnceLock<Arc<Catalog>>,
     results: Arc<Mutex<DispatchResults>>,
 }
@@ -85,8 +129,32 @@ impl<'a> RoleLookup<'a> {
             host,
             params,
             invocation_overrides,
+            token_accounting: false,
             catalog: OnceLock::new(),
             results: Arc::default(),
+        }
+    }
+
+    /// Validate each token accounting site and preserve its dependency parameter errors.
+    #[must_use]
+    pub fn for_tokens(
+        unit: Unit<'a>,
+        host: &'a HostCapabilities,
+        params: &'a ParamValues,
+        invocation_overrides: &'a [(String, String)],
+    ) -> Self {
+        Self {
+            token_accounting: true,
+            ..Self::new(unit, host, params, invocation_overrides)
+        }
+    }
+
+    /// Evaluate a site without committing its dispatches to this lookup.
+    #[must_use]
+    pub fn isolated(&self) -> Self {
+        Self {
+            token_accounting: self.token_accounting,
+            ..Self::new(self.unit, self.host, self.params, self.invocation_overrides)
         }
     }
 
@@ -212,6 +280,7 @@ impl<'a> RoleLookup<'a> {
         let run = DispatchRun {
             catalog,
             sources: ctx.sources().clone(),
+            token_accounting: self.token_accounting,
             stack: Vec::new(),
             requests: Arc::default(),
             pending: Arc::default(),
@@ -262,27 +331,9 @@ impl Catalog {
             .iter()
             .position(|candidate| candidate.plugin_name() == unit.plugin_name())
             .expect("beneficiary is a project unit");
-        let market = marketplace_name(&project);
         let dependencies = units
             .iter()
-            .map(|unit| {
-                let mut owners = Vec::new();
-                for declared in unit
-                    .plugin
-                    .into_iter()
-                    .flat_map(|p| &p.manifest.dependencies)
-                {
-                    let Some(name) = local_name(declared, market) else {
-                        continue;
-                    };
-                    if let Some(owner) = units.iter().position(|u| u.plugin_name() == Some(name)) {
-                        if !owners.contains(&owner) {
-                            owners.push(owner);
-                        }
-                    }
-                }
-                owners
-            })
+            .map(|&unit| direct_dependencies(unit, &units))
             .collect();
         Self {
             project,
@@ -397,6 +448,40 @@ impl Catalog {
     }
 }
 
+/// Whether a direct local dependency can supply a reference role before any render.
+#[must_use]
+pub fn has_direct_reference_dependency(unit: Unit<'_>, host: &HostCapabilities) -> bool {
+    let units = unit.project.units();
+    direct_dependencies(unit, &units).into_iter().any(|index| {
+        let dependency = units[index];
+        dependency.info().targets.supports(host.id)
+            && dependency.agents().any(|role| {
+                role.frontmatter.targets.supports(host.id)
+                    && resolve(role, host, Scope::for_unit(dependency)).is_reference_file()
+            })
+    })
+}
+
+fn direct_dependencies(unit: Unit<'_>, units: &[Unit<'_>]) -> Vec<usize> {
+    let market = marketplace_name(unit.project);
+    let mut owners = Vec::new();
+    for declared in unit
+        .plugin
+        .into_iter()
+        .flat_map(|p| &p.manifest.dependencies)
+    {
+        let Some(name) = local_name(declared, market) else {
+            continue;
+        };
+        if let Some(owner) = units.iter().position(|u| u.plugin_name() == Some(name)) {
+            if !owners.contains(&owner) {
+                owners.push(owner);
+            }
+        }
+    }
+    owners
+}
+
 fn role_project(project: &Project) -> Project {
     // MiniJinja owns its callbacks, so snapshot only the artifacts they can dispatch.
     let agents = |plugin| Unit { project, plugin }.agents().cloned().collect();
@@ -461,6 +546,7 @@ type Pending = Vec<(RoleId, Option<RoleOutput>)>;
 pub(crate) struct DispatchRun {
     catalog: Arc<Catalog>,
     sources: SourceDiscovery,
+    token_accounting: bool,
     stack: Vec<RoleId>,
     requests: Arc<Mutex<Vec<DispatchRequest>>>,
     pending: Arc<Mutex<Pending>>,
@@ -569,7 +655,7 @@ impl DispatchRun {
             }
         }
         if let Some(error) = params.error {
-            return Err(site.error(format!("parameters for {}: {error}", catalog.qualified(id))));
+            return Err(self.parameter_error(id, site, error));
         }
         let Some(view) = selected.filter(|_| diagnostics.is_empty()) else {
             let errors = diagnostics
@@ -583,6 +669,39 @@ impl DispatchRun {
             params.values,
             selected_role_pins(&resolved, artifact, &view),
         ))
+    }
+
+    fn parameter_error(&self, id: RoleId, site: &DispatchSite, error: WeftError) -> Error {
+        let catalog = &self.catalog;
+        let render_error = site.error(format!("parameters for {}: {error}", catalog.qualified(id)));
+        match error {
+            source @ WeftError::ParamType { .. } if self.token_accounting => render_error
+                .with_source(DependencyParameterError {
+                    owner: id.owner,
+                    plugin: catalog
+                        .unit(id.owner)
+                        .plugin_name()
+                        .expect("local dependency plugin")
+                        .to_owned(),
+                    host: catalog.host.id,
+                    source,
+                }),
+            _ => render_error,
+        }
+    }
+
+    fn cached_pins(&self, id: RoleId) -> Option<RolePins> {
+        // The token source view can differ at each site, so reuse only that render's pending roles.
+        if self.token_accounting {
+            return None;
+        }
+        self.results
+            .lock()
+            .expect("role lookup poisoned")
+            .reached
+            .iter()
+            .find(|(known, _)| *known == id)
+            .map(|(_, output)| output.pins.clone())
     }
 
     fn reach(&self, id: RoleId, site: &DispatchSite) -> Result<RolePins, Error> {
@@ -603,15 +722,8 @@ impl DispatchRun {
                 .join(" → ");
             return Err(site.error(format!("role dispatch cycle: {cycle}")));
         }
-        if let Some((_, output)) = self
-            .results
-            .lock()
-            .expect("role lookup poisoned")
-            .reached
-            .iter()
-            .find(|(known, _)| *known == id)
-        {
-            return Ok(output.pins.clone());
+        if let Some(pins) = self.cached_pins(id) {
+            return Ok(pins);
         }
         let position = {
             let mut pending = self.pending.lock().expect("dispatch graph poisoned");

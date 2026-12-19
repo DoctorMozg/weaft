@@ -929,6 +929,10 @@ fn install_fixture_hand_goldens() {
     let files = tree(&out_dir);
     let actual_paths: Vec<&str> = files.keys().map(String::as_str).collect();
     assert_eq!(actual_paths, INSTALL_FIXTURE_PATHS);
+    assert_eq!(
+        files["codex/plugins/reviewer-kit/roles/code-reviewer.md"],
+        b"Review the diff with high strictness. Report each finding with its file and line.\n"
+    );
 
     let claude_market =
         fs::read_to_string(out_dir.join("claude-code/.claude-plugin/marketplace.json")).unwrap();

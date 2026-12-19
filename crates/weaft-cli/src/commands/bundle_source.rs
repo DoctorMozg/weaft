@@ -4,11 +4,10 @@ use super::archive::{ArchiveEntry, EntryKind, publish_archive, validate_inventor
 use miette::{IntoDiagnostic, Result, WrapErr, bail, miette};
 #[cfg(unix)]
 use std::collections::HashSet;
-use std::fs::Metadata;
 use std::io::ErrorKind;
 use std::path::{self, Path, PathBuf};
 use std::process::ExitCode;
-use walkdir::WalkDir;
+use walkdir::{Metadata, WalkDir};
 
 const MANIFEST: &str = "weaft.yaml";
 
@@ -56,8 +55,7 @@ pub fn run(args: &Args) -> Result<ExitCode> {
 fn canonical_source(path: &Path) -> Result<PathBuf> {
     // A trailing slash or `/.` would make a metadata lookup follow a final link.
     let path = path.components().as_path();
-    let metadata = path
-        .symlink_metadata()
+    let metadata = walkdir::symlink_metadata(path)
         .into_diagnostic()
         .wrap_err_with(|| format!("could not inspect source directory {}", path.display()))?;
     if !metadata.is_dir() || is_link(&metadata) {
@@ -80,7 +78,7 @@ fn source_inventory(source: &Path) -> Result<SourceInventory> {
     #[cfg(unix)]
     inventory
         .directories
-        .insert(directory_id(&source.metadata().into_diagnostic()?));
+        .insert(directory_id(&walkdir::metadata(source).into_diagnostic()?));
     let mut has_manifest = false;
     for entry in WalkDir::new(source)
         .follow_root_links(false)
@@ -133,7 +131,7 @@ fn source_inventory(source: &Path) -> Result<SourceInventory> {
 fn is_link(metadata: &Metadata) -> bool {
     #[cfg(windows)]
     {
-        use std::os::windows::fs::MetadataExt;
+        use walkdir::os::windows::MetadataExt;
 
         // Junctions and other reparse points may report as ordinary directories.
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
@@ -223,7 +221,7 @@ fn existing_ancestor(mut path: &Path) -> Result<PathBuf> {
 
 #[cfg(unix)]
 fn directory_id(metadata: &Metadata) -> (u64, u64) {
-    use std::os::unix::fs::MetadataExt;
+    use walkdir::os::unix::MetadataExt;
 
     (metadata.dev(), metadata.ino())
 }
@@ -232,8 +230,7 @@ fn directory_id(metadata: &Metadata) -> (u64, u64) {
 fn aliases_source(ancestor: &Path, source: &SourceInventory) -> Result<bool> {
     // A Unix mount can expose a source subdirectory at a different canonical path.
     for path in ancestor.ancestors() {
-        let entry = path
-            .metadata()
+        let entry = walkdir::metadata(path)
             .into_diagnostic()
             .wrap_err_with(|| format!("could not inspect output ancestor {}", path.display()))?;
         if source.directories.contains(&directory_id(&entry)) {

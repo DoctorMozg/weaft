@@ -640,6 +640,22 @@ fn filtered_lint_checks_authored_fields_of_reached_roles() {
         !diagnostics.contains("targets.codex.model_reasoning_effort"),
         "{diagnostics}"
     );
+
+    assert_tokens_ignores_reached_field_lint(project);
+}
+
+fn assert_tokens_ignores_reached_field_lint(project: &Path) {
+    let tokens = run(
+        project,
+        &["tokens", "--target", "codex", "--plugin", "alpha"],
+    );
+    let report = stderr(&tokens);
+    assert_eq!(tokens.status.code(), Some(0), "{report}");
+    assert!(
+        !report.contains("WLC003") && !report.contains("WLC005"),
+        "{report}"
+    );
+    assert!(String::from_utf8_lossy(&tokens.stdout).contains("  [beta] reviewer (subagent):"));
 }
 
 #[test]
@@ -1359,20 +1375,50 @@ fn token_probe_role(project: &Path, owner: &str, fields: &str) {
 fn assert_token_rows(output: &Output, expected: &[&str]) {
     let report = std::str::from_utf8(&output.stdout).unwrap();
     assert!(report.starts_with("OpenAI Codex (codex):\n"), "{report}");
+    let rows = token_row_labels(report);
+    let mut expected = expected.to_vec();
+    expected.sort_unstable();
+    assert_eq!(rows, expected, "{report}\n{}", stderr(output));
+}
+
+fn token_row_labels(report: &str) -> Vec<&str> {
     let mut rows: Vec<_> = report
         .lines()
         .filter_map(|line| line.strip_prefix("  "))
         .map(|row| {
             let (label, value) = row.split_once(": ").expect("token count row");
-            let count = value.split_whitespace().next().unwrap();
+            let value = value.split_whitespace().next().unwrap();
+            let (count, budget) = value
+                .split_once('/')
+                .map_or((value, None), |(count, budget)| (count, Some(budget)));
             assert!(count.parse::<usize>().is_ok(), "{row}");
+            assert!(
+                budget.is_none_or(|budget| budget.parse::<usize>().is_ok()),
+                "{row}"
+            );
             label
         })
         .collect();
     rows.sort_unstable();
-    let mut expected = expected.to_vec();
-    expected.sort_unstable();
-    assert_eq!(rows, expected, "{report}\n{}", stderr(output));
+    rows
+}
+
+fn token_output_row<'a>(output: &'a Output, label: &str) -> &'a str {
+    let report = std::str::from_utf8(&output.stdout).unwrap();
+    let prefix = format!("  {label}: ");
+    report
+        .lines()
+        .find(|line| line.starts_with(&prefix))
+        .unwrap_or_else(|| panic!("missing {label}: {report}"))
+}
+
+fn assert_surviving_token_rows(affected: &Output, clean: &Output, rows: &[&str]) {
+    for row in rows {
+        assert_eq!(
+            token_output_row(affected, row),
+            token_output_row(clean, row)
+        );
+    }
 }
 
 fn assert_clean_tokens(output: &Output, rows: &[&str]) {
@@ -1771,4 +1817,1253 @@ fn tokens_omits_a_role_when_its_dispatching_companion_cannot_read_an_include() {
         &["[alpha]", "codex", STEP, "could not read template"],
     );
     assert_eq!(output.status.code(), Some(1), "{diagnostics}");
+}
+
+const ALL_CODEX: [&str; 3] = ["tokens", "--target", "codex"];
+const ALPHA_DELTA: [&str; 7] = [
+    "tokens", "--target", "codex", "--plugin", "alpha", "--plugin", "delta",
+];
+const ALPHA_MANIFEST: &str = "plugins/alpha/plugin.yaml";
+const ALPHA_METADATA: &str = "description: Alpha package.\nversion: 1.0.0\nauthor: {name: Test}\ndependencies: [beta, gamma]\n";
+const MARKETPLACE: &str = "marketplace: {name: local-market, owner: {name: Test}}\n";
+const DELTA_ENTRY: &str = "plugins/delta/skills/other.md";
+const DELTA_BODY: &str = "---\nname: other\ndescription: Independent skill.\n---\n";
+const LOCAL_ROW: &str = "[alpha] local (subagent)";
+const FOLLOWUP_ROW: &str = "[alpha] followup";
+const SECOND_ROLE_ROW: &str = "[beta] secondary (subagent)";
+const SECOND_CALL: &str = "{{ dispatch('beta:secondary') }}\n";
+const MISSING_CALL: &str = "{{ dispatch('beta:absent') }}\n";
+const MISSING_ROLE: &str = "unknown role \"beta:absent\"";
+const WLT001: &str = "error[WLT001 render]:";
+const WLP019: &str = "error[WLP019 ";
+
+fn token_manifest(project: &Path, hosts: &str, index: &str) {
+    write_token_fixture(
+        project,
+        "weaft.yaml",
+        format!(
+            "name: token-probe\nversion: 0.1.0\nplugins_dir: plugins\ntargets: {{supported: [{hosts}]}}\n{index}"
+        ),
+    );
+}
+
+fn simple_role(project: &Path, owner: &str, name: &str) {
+    write_token_fixture(
+        project,
+        &format!("plugins/{owner}/agents/{name}.md"),
+        format!("---\nname: {name}\ndescription: Test role.\n---\n{name} prompt.\n"),
+    );
+}
+
+fn delta_role(project: &Path, shared: bool) {
+    write_independent_beneficiary(project, "dependencies: [beta]\n");
+    simple_role(project, "delta", "independent");
+    let body = if shared {
+        ROLE_CALL
+    } else {
+        "Independent body.\n"
+    };
+    write_token_fixture(project, DELTA_ENTRY, format!("{DELTA_BODY}{body}"));
+}
+
+fn failing_tokens(output: &Output, rows: &[&str], findings: &[(&str, &[&str])]) {
+    let diagnostics = stderr(output);
+    assert_eq!(output.status.code(), Some(1), "{diagnostics}");
+    assert_token_rows(output, rows);
+    let mut lines: Vec<_> = diagnostics
+        .lines()
+        .filter(|line| !line.starts_with("  help: "))
+        .collect();
+    for (code, parts) in findings {
+        let index = lines
+            .iter()
+            .position(|line| line.starts_with(code) && parts.iter().all(|part| line.contains(part)))
+            .unwrap_or_else(|| panic!("missing {code} {parts:?}: {diagnostics}"));
+        lines.remove(index);
+    }
+    assert!(lines.is_empty(), "unexpected diagnostics: {lines:?}");
+}
+
+fn independent_followup(project: &Path) {
+    simple_role(project, "beta", "secondary");
+    write_token_fixture(
+        project,
+        "plugins/alpha/skills/followup.md",
+        format!("---\nname: followup\ndescription: Independent skill.\n---\n{SECOND_CALL}"),
+    );
+}
+
+#[test]
+fn tokens_reports_attempted_and_rejected_companions_on_both_sides_of_a_discovery_error() {
+    let scratch = token_probe();
+    let project = scratch.path();
+    independent_followup(project);
+    simple_role(project, "beta", "reviewer");
+    let ordinary = [ENTRY_ROW, FOLLOWUP_ROW, SECOND_ROLE_ROW];
+    let nested = "plugins/alpha/skills/entry/m-rejected/SKILL.md";
+    for companion in [
+        "plugins/alpha/skills/entry/a-readable/Guide.md",
+        "plugins/alpha/skills/entry/z-readable/step.md",
+    ] {
+        write_token_fixture(project, companion, ROLE_CALL);
+        assert_clean_tokens(
+            &run(project, &TOKEN_QUERY),
+            &[ENTRY_ROW, FOLLOWUP_ROW, REVIEWER_ROW, SECOND_ROLE_ROW],
+        );
+        write_token_fixture(project, companion, "Plain companion.\n");
+        let inert = run(project, &TOKEN_QUERY);
+        assert_clean_tokens(&inert, &ordinary);
+        write_token_fixture(project, nested, "Invalid nested skill.\n");
+        assert_same_token_query(&run(project, &TOKEN_QUERY), &inert);
+
+        let discovery = (WLT001, &["[alpha]", "codex", nested, "nested SKILL.md"][..]);
+        write_token_fixture(project, companion, ROLE_CALL);
+        let affected = run(project, &TOKEN_QUERY);
+        failing_tokens(&affected, &ordinary, &[discovery]);
+        assert_eq!(affected.stdout, inert.stdout);
+
+        write_token_fixture(project, companion, MISSING_CALL);
+        let rejected = run(project, &TOKEN_QUERY);
+        failing_tokens(
+            &rejected,
+            &ordinary,
+            &[
+                discovery,
+                (
+                    WLT001,
+                    &["[alpha]", "codex dispatch from", companion, MISSING_ROLE],
+                ),
+            ],
+        );
+        assert_eq!(rejected.stdout, inert.stdout);
+        fs::remove_file(project.join(companion)).unwrap();
+        fs::remove_file(project.join(nested)).unwrap();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn tokens_probes_safe_companions_without_admitting_hidden_or_escaping_paths() {
+    use std::os::unix::fs::symlink;
+
+    let scratch = token_probe();
+    let project = scratch.path();
+    simple_role(project, "beta", "reviewer");
+    write_token_fixture(project, STEP, ROLE_CALL);
+    let clean = run(project, &TOKEN_QUERY);
+    assert_clean_tokens(&clean, &[ENTRY_ROW, REVIEWER_ROW]);
+
+    let directory = project.join("plugins/alpha/skills/entry/references");
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("escape.md"), MISSING_CALL).unwrap();
+    fs::write(directory.join(".hidden.md"), MISSING_CALL).unwrap();
+    symlink(".hidden.md", directory.join("visible.md")).unwrap();
+    symlink(
+        outside.path().join("escape.md"),
+        directory.join("escape.md"),
+    )
+    .unwrap();
+    let input = directory.join(non_utf8_companion());
+    if let Err(error) = fs::write(&input, MISSING_CALL) {
+        assert!(
+            cfg!(target_os = "macos") && error.raw_os_error() == Some(92),
+            "{error}"
+        );
+        return;
+    }
+    let relative = input.strip_prefix(project).unwrap().to_string_lossy();
+    let rejected = run(project, &TOKEN_QUERY);
+    failing_tokens(
+        &rejected,
+        &[ENTRY_ROW],
+        &[
+            (WLT001, &["[alpha]", "codex", &relative, "not UTF-8"]),
+            (
+                WLT001,
+                &[
+                    "[alpha]",
+                    "codex",
+                    "plugins/alpha/skills/entry/references/escape.md",
+                    "resolves outside the unit",
+                ],
+            ),
+        ],
+    );
+
+    write_token_fixture(project, STEP, "Plain companion.\n");
+    assert_clean_tokens(&run(project, &TOKEN_QUERY), &[ENTRY_ROW]);
+}
+
+#[test]
+fn tokens_reports_nested_lookup_and_raw_variant_with_caller_and_host() {
+    for (caller, root, directory) in [
+        (STEP, "plugins/alpha/skills/entry", "references"),
+        (PROCEDURE, "plugins/alpha", "shared"),
+    ] {
+        let scratch = token_probe();
+        let project = scratch.path();
+        independent_followup(project);
+        simple_role(project, "beta", "reviewer");
+        write_token_fixture(
+            project,
+            caller,
+            format!("{{% include '{directory}/wrapper.j2' %}}"),
+        );
+        write_token_fixture(
+            project,
+            &format!("{root}/{directory}/wrapper.j2"),
+            format!("{{% include '{directory}/body.j2' %}}"),
+        );
+        let body = format!("{root}/{directory}/body.j2");
+        write_token_fixture(project, &body, ROLE_CALL);
+        let ordinary = [ENTRY_ROW, FOLLOWUP_ROW, SECOND_ROLE_ROW];
+        assert_clean_tokens(
+            &run(project, &TOKEN_QUERY),
+            &[ENTRY_ROW, FOLLOWUP_ROW, REVIEWER_ROW, SECOND_ROLE_ROW],
+        );
+        write_token_fixture(project, &body, format!("{ROLE_CALL}{MISSING_CALL}"));
+        failing_tokens(
+            &run(project, &TOKEN_QUERY),
+            &ordinary,
+            &[(
+                WLT001,
+                &["[alpha]", "codex dispatch from", caller, MISSING_ROLE],
+            )],
+        );
+
+        assert_nested_lookup_preview(project, caller);
+
+        let variant = format!("{root}/scripts/lesson##codex.sh");
+        write_token_fixture(project, &variant, "Inert variant.\n");
+        write_token_fixture(
+            project,
+            &body,
+            format!("{ROLE_CALL}{{% set raw = 'scripts/lesson##codex.sh' %}}{{% include raw %}}"),
+        );
+        let parts = ["[alpha]", caller, variant.as_str(), "raw variant templates"];
+        let query = run(project, &TOKEN_QUERY);
+        failing_tokens(&query, &ordinary, &[(WLP019, &parts)]);
+        let diagnostic = stderr(&query).replace("##codex", "");
+        assert_token_diagnostic(&diagnostic, WLP019, &["codex", caller]);
+
+        let preview = run(project, &TOKEN_PREVIEW);
+        let report = stderr(&preview);
+        assert_eq!(preview.status.code(), Some(1), "{report}");
+        assert!(preview.stdout.is_empty());
+        assert_token_diagnostic(&report, WLP019, &["[alpha]", caller]);
+    }
+}
+
+fn assert_nested_lookup_preview(project: &Path, caller: &str) {
+    let preview = run(project, &TOKEN_PREVIEW);
+    let diagnostics = stderr(&preview);
+    assert_eq!(preview.status.code(), Some(1), "{diagnostics}");
+    assert!(preview.stdout.is_empty());
+    let mut lines = diagnostics.lines().filter(|line| !line.trim().is_empty());
+    assert_eq!(
+        lines.next(),
+        Some("weaft::compile::render"),
+        "{diagnostics}"
+    );
+    let mut cause = String::new();
+    for line in lines {
+        assert!(line.starts_with(char::is_whitespace), "{diagnostics}");
+        cause.extend(line.chars().filter(|ch| !ch.is_whitespace() && *ch != '│'));
+    }
+    // The authored Alpha path also names the beneficiary in the publisher's report.
+    for detail in ["codex dispatch from", caller, MISSING_ROLE] {
+        assert!(
+            cause.contains(&detail.replace(' ', "")),
+            "missing {detail:?}: {diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn tokens_keeps_same_package_companion_copy_after_root_read_or_render_failure() {
+    let scratch = token_probe();
+    let project = scratch.path();
+    simple_role(project, "beta", "reviewer");
+    write_token_fixture(project, STEP, ROLE_CALL);
+    write_token_fixture(project, PROCEDURE, "Plain procedure.\n");
+    let clean = run(project, &TOKEN_QUERY);
+    assert_clean_tokens(&clean, &[ENTRY_ROW, REVIEWER_ROW]);
+
+    for (body, cause) in [
+        (&[0xff][..], "invalid utf-8"),
+        (&b"{{ missing_input }}"[..], "undefined value"),
+    ] {
+        write_token_fixture(project, PROCEDURE, body);
+        let failed = run(project, &TOKEN_QUERY);
+        failing_tokens(
+            &failed,
+            &[ENTRY_ROW, REVIEWER_ROW],
+            &[(WLT001, &["[alpha]", "codex", PROCEDURE, cause])],
+        );
+        assert_eq!(failed.stdout, clean.stdout);
+    }
+    delta_role(project, false);
+    let delta = ["tokens", "--target", "codex", "--plugin", "delta"];
+    let excluded = run(project, &delta);
+    assert_clean_tokens(&excluded, &[OTHER_ROW, INDEPENDENT_ROW]);
+    write_token_fixture(
+        project,
+        "plugins/alpha/scripts/lesson##unknown.sh",
+        "Inert variant.\n",
+    );
+    assert_same_token_query(&run(project, &delta), &excluded);
+}
+
+#[test]
+fn tokens_ignores_a_corrupt_standalone_companion_with_independent_roles() {
+    let scratch = token_probe();
+    let project = scratch.path();
+    simple_role(project, "alpha", "local");
+    simple_role(project, "beta", "reviewer");
+    write_token_fixture(project, PROCEDURE, ROLE_CALL);
+    let standalone = "plugins/alpha/skills/entry/references/standalone.md";
+    let mut rows = vec![ENTRY_ROW, LOCAL_ROW, REVIEWER_ROW];
+    for separate_skill in [false, true] {
+        if separate_skill {
+            independent_followup(project);
+            rows.extend([FOLLOWUP_ROW, SECOND_ROLE_ROW]);
+        }
+        write_token_fixture(project, standalone, "Plain companion.\n");
+        let readable = run(project, &TOKEN_QUERY);
+        assert_clean_tokens(&readable, &rows);
+        write_token_fixture(project, standalone, [0xff]);
+        assert_same_token_query(&run(project, &TOKEN_QUERY), &readable);
+    }
+}
+
+#[test]
+fn tokens_gates_every_copy_from_a_package_with_a_bad_root_filename() {
+    let scratch = token_probe();
+    let project = scratch.path();
+    token_manifest(project, "codex", MARKETPLACE);
+    simple_role(project, "alpha", "local");
+    simple_role(project, "beta", "reviewer");
+    simple_role(project, "beta", "secondary");
+    write_token_fixture(project, STEP, format!("{ROLE_CALL}{SECOND_CALL}"));
+    let valid = "plugins/alpha/scripts/lesson##codex.sh";
+    let malformed = "plugins/alpha/scripts/lesson##unknown.sh";
+    for shared in [false, true] {
+        delta_role(project, shared);
+        write_token_fixture(project, valid, "Inert variant.\n");
+        assert_clean_tokens(
+            &run(project, &ALL_CODEX),
+            &[
+                ENTRY_ROW,
+                OTHER_ROW,
+                LOCAL_ROW,
+                REVIEWER_ROW,
+                SECOND_ROLE_ROW,
+                INDEPENDENT_ROW,
+            ],
+        );
+        fs::rename(project.join(valid), project.join(malformed)).unwrap();
+        let mut rows = vec![ENTRY_ROW, OTHER_ROW, INDEPENDENT_ROW];
+        if shared {
+            rows.push(REVIEWER_ROW);
+        }
+        failing_tokens(
+            &run(project, &ALL_CODEX),
+            &rows,
+            &[(
+                WLP019,
+                &["[alpha]", "`codex`", malformed, "unknown variant host"],
+            )],
+        );
+        write_token_fixture(project, STEP, MISSING_CALL);
+        failing_tokens(
+            &run(project, &ALL_CODEX),
+            &rows,
+            &[
+                (
+                    WLP019,
+                    &["[alpha]", "`codex`", malformed, "unknown variant host"],
+                ),
+                (
+                    WLT001,
+                    &["[alpha]", "codex dispatch from", STEP, MISSING_ROLE],
+                ),
+            ],
+        );
+        fs::remove_file(project.join(malformed)).unwrap();
+        write_token_fixture(project, STEP, format!("{ROLE_CALL}{SECOND_CALL}"));
+    }
+}
+
+#[test]
+fn tokens_anchor_survives_incidental_discovery_but_not_malformed_companion_name() {
+    let scratch = token_probe();
+    let project = scratch.path();
+    simple_role(project, "alpha", "local");
+    simple_role(project, "beta", "reviewer");
+    write_token_fixture(project, PROCEDURE, ROLE_CALL);
+    let valid = "plugins/alpha/skills/entry/scripts/lesson##codex.sh";
+    let malformed = "plugins/alpha/skills/entry/scripts/lesson##unknown.sh";
+    write_token_fixture(project, valid, "Inert variant.\n");
+    let clean = run(project, &TOKEN_QUERY);
+    assert_clean_tokens(&clean, &[ENTRY_ROW, LOCAL_ROW, REVIEWER_ROW]);
+
+    let nested = "plugins/alpha/skills/entry/references/SKILL.md";
+    write_token_fixture(project, nested, "Inert nested skill.\n");
+    assert_same_token_query(&run(project, &TOKEN_QUERY), &clean);
+    write_token_fixture(project, PROCEDURE, MISSING_CALL);
+    failing_tokens(
+        &run(project, &TOKEN_QUERY),
+        &[ENTRY_ROW, LOCAL_ROW],
+        &[(
+            WLT001,
+            &["[alpha]", "codex dispatch from", PROCEDURE, MISSING_ROLE],
+        )],
+    );
+
+    let raw = "plugins/alpha/scripts/root##codex.sh";
+    write_token_fixture(project, raw, "Inert root variant.\n");
+    write_token_fixture(
+        project,
+        PROCEDURE,
+        format!("{ROLE_CALL}{{% set raw = 'scripts/root##codex.sh' %}}{{% include raw %}}"),
+    );
+    let variant = run(project, &TOKEN_QUERY);
+    failing_tokens(
+        &variant,
+        &[ENTRY_ROW, LOCAL_ROW],
+        &[(
+            WLP019,
+            &["[alpha]", raw, PROCEDURE, "raw variant templates"],
+        )],
+    );
+    assert_token_diagnostic(&stderr(&variant).replace("##codex", ""), WLP019, &["codex"]);
+
+    fs::remove_file(project.join(nested)).unwrap();
+    write_token_fixture(project, PROCEDURE, ROLE_CALL);
+    fs::rename(project.join(valid), project.join(malformed)).unwrap();
+    let finding = (
+        WLP019,
+        &["[alpha]", "`codex`", malformed, "unknown variant host"][..],
+    );
+    failing_tokens(&run(project, &TOKEN_QUERY), &[ENTRY_ROW], &[finding]);
+
+    independent_followup(project);
+    failing_tokens(
+        &run(project, &TOKEN_QUERY),
+        &[
+            ENTRY_ROW,
+            FOLLOWUP_ROW,
+            LOCAL_ROW,
+            REVIEWER_ROW,
+            SECOND_ROLE_ROW,
+        ],
+        &[finding],
+    );
+}
+
+const HOOK: &str = "plugins/alpha/hooks/hooks.json";
+const HOOK_SCRIPT: &str = "plugins/alpha/scripts/inert.sh";
+const HOOK_MARKER: &str = ".hook-handler-ran";
+const HOOK_REJECTED: &str =
+    include_str!("fixtures/port_codex_roles/hook-prerequisites/rejected.json");
+const HOOK_VALID: &str = include_str!("fixtures/port_codex_roles/hook-prerequisites/valid.json");
+const WLH006: &str = "error[WLH006 hook-translation-failed]:";
+const HOOK_FINDING: (&str, &[&str]) = (WLH006, &["[alpha] codex:", HOOK, "/hooks/Notification"]);
+
+fn put_hook(project: &Path, body: &str) {
+    write_token_fixture(project, HOOK, body);
+    let marker = project.join(HOOK_MARKER);
+    let destination = marker
+        .to_str()
+        .expect("scratch fixture path")
+        .replace('\'', "'\\''");
+    write_token_fixture(
+        project,
+        HOOK_SCRIPT,
+        format!("#!/bin/sh\nprintf ran > '{destination}'\n"),
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        fs::set_permissions(project.join(HOOK_SCRIPT), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+#[test]
+fn tokens_uses_only_hard_hook_outcomes_for_hook_only_own_or_reached_roles() {
+    for own in [true, false] {
+        let scratch = token_probe();
+        let project = scratch.path();
+        fs::remove_file(project.join(ENTRY)).unwrap();
+        let (row, prompt) = if own {
+            simple_role(project, "alpha", "local");
+            (LOCAL_ROW, "local prompt.\n")
+        } else {
+            simple_role(project, "beta", "reviewer");
+            write_token_fixture(project, PROCEDURE, ROLE_CALL);
+            (REVIEWER_ROW, "reviewer prompt.\n")
+        };
+        let count = tokens::count(prompt, CODEX.tokenizer);
+        let expected = format!("  {row}: {count} (no budget)");
+        for (body, counts, routed) in [
+            (HOOK_VALID, true, false),
+            (
+                include_str!("fixtures/port_codex_roles/hook-prerequisites/routed.json"),
+                true,
+                true,
+            ),
+            (
+                include_str!("fixtures/port_codex_roles/hook-prerequisites/empty.json"),
+                false,
+                false,
+            ),
+            (
+                include_str!("fixtures/port_codex_roles/hook-prerequisites/withdrawn.json"),
+                false,
+                false,
+            ),
+        ] {
+            put_hook(project, body);
+            let output = run(project, &TOKEN_QUERY);
+            assert!(
+                !project.join(HOOK_MARKER).exists(),
+                "tokens executed a hook handler"
+            );
+            if counts {
+                assert_clean_tokens(&output, &[row]);
+                assert_eq!(token_output_row(&output, row), expected);
+            } else {
+                assert_clean_tokens(&output, &[]);
+            }
+            if routed {
+                let preview = run(project, &TOKEN_PREVIEW);
+                assert_eq!(preview.status.code(), Some(0), "{}", stderr(&preview));
+                assert_token_diagnostic(&stderr(&preview), "warning[WLH005 ", &["[alpha]", HOOK]);
+            }
+        }
+        put_hook(project, HOOK_REJECTED);
+        let preview = run(project, &TOKEN_PREVIEW);
+        assert_eq!(preview.status.code(), Some(1), "{}", stderr(&preview));
+        assert!(preview.stdout.is_empty());
+        assert_token_diagnostic(&stderr(&preview), HOOK_FINDING.0, HOOK_FINDING.1);
+        failing_tokens(&run(project, &TOKEN_QUERY), &[], &[HOOK_FINDING]);
+    }
+}
+
+fn mixed_hook_pair(
+    project: &Path,
+    alpha_role: Option<&str>,
+    findings: &[(&str, &[&str])],
+) -> Output {
+    let mut rows = vec![ENTRY_ROW, OTHER_ROW];
+    rows.extend(alpha_role);
+    let without_delta_role = run(project, &ALPHA_DELTA);
+    let assert_query = |output: &Output, expected: &[&str]| {
+        if findings.is_empty() {
+            assert_clean_tokens(output, expected);
+        } else {
+            failing_tokens(output, expected, findings);
+        }
+    };
+    assert_query(&without_delta_role, &rows);
+
+    simple_role(project, "delta", "independent");
+    let with_delta_role = run(project, &ALPHA_DELTA);
+    rows.push(INDEPENDENT_ROW);
+    assert_query(&with_delta_role, &rows);
+    assert_eq!(with_delta_role.stderr, without_delta_role.stderr);
+    assert_delta_role_only_adds_its_row(&with_delta_role, &without_delta_role);
+    fs::remove_file(project.join("plugins/delta/agents/independent.md")).unwrap();
+    without_delta_role
+}
+
+fn assert_delta_role_only_adds_its_row(with_role: &Output, without_role: &Output) {
+    let with_delta = std::str::from_utf8(&with_role.stdout).unwrap();
+    let without_delta = std::str::from_utf8(&without_role.stdout).unwrap();
+    let extra = format!("  {INDEPENDENT_ROW}: ");
+    assert!(
+        with_delta
+            .lines()
+            .filter(|line| !line.starts_with(&extra))
+            .eq(without_delta.lines()),
+        "{with_delta}\n{without_delta}",
+    );
+}
+
+#[test]
+fn tokens_reports_mixed_hook_failure_only_with_eligible_own_or_attempted_role() {
+    let scratch = token_probe();
+    let project = scratch.path();
+    simple_role(project, "beta", "reviewer");
+    write_independent_beneficiary(project, "");
+    put_hook(project, HOOK_VALID);
+    write_token_fixture(project, PROCEDURE, ROLE_CALL);
+    mixed_hook_pair(project, Some(REVIEWER_ROW), &[]);
+
+    put_hook(project, HOOK_REJECTED);
+    mixed_hook_pair(project, None, &[HOOK_FINDING]);
+    let broken = "{{ missing_after_dispatch }}\n";
+    write_token_fixture(project, PROCEDURE, format!("{ROLE_CALL}{broken}"));
+    let site_failure = (
+        WLT001,
+        &["[alpha]", "codex", PROCEDURE, "undefined value"][..],
+    );
+    let attempted = mixed_hook_pair(project, None, &[site_failure, HOOK_FINDING]);
+
+    write_token_fixture(project, PROCEDURE, broken);
+    let without_attempt = mixed_hook_pair(project, None, &[site_failure]);
+    assert_eq!(without_attempt.stdout, attempted.stdout);
+
+    write_token_fixture(
+        project,
+        PROCEDURE,
+        format!("{{% if false %}}{ROLE_CALL}{{% endif %}}{broken}"),
+    );
+    let inactive = mixed_hook_pair(project, None, &[site_failure]);
+    assert_eq!(inactive.stdout, attempted.stdout);
+
+    write_token_fixture(project, PROCEDURE, MISSING_CALL);
+    mixed_hook_pair(
+        project,
+        None,
+        &[(
+            WLT001,
+            &["[alpha]", "codex dispatch from", PROCEDURE, MISSING_ROLE],
+        )],
+    );
+    write_token_fixture(project, PROCEDURE, "Plain procedure.\n");
+    mixed_hook_pair(project, None, &[]);
+
+    simple_role(project, "alpha", "local");
+    put_hook(project, HOOK_VALID);
+    mixed_hook_pair(project, Some(LOCAL_ROW), &[]);
+    put_hook(project, HOOK_REJECTED);
+    mixed_hook_pair(project, None, &[HOOK_FINDING]);
+    put_hook(
+        project,
+        include_str!("fixtures/port_codex_roles/hook-prerequisites/multiple-rejections.json"),
+    );
+    mixed_hook_pair(
+        project,
+        None,
+        &[
+            HOOK_FINDING,
+            (
+                WLH006,
+                &["[alpha] codex:", HOOK, "/hooks/SessionStart/0/hooks/0/once"],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn tokens_keeps_a_shared_source_through_another_beneficiary_after_hook_rejection() {
+    let scratch = token_probe();
+    let project = scratch.path();
+    simple_role(project, "beta", "reviewer");
+    simple_role(project, "beta", "secondary");
+    delta_role(project, true);
+    put_hook(project, HOOK_VALID);
+    write_token_fixture(project, PROCEDURE, format!("{ROLE_CALL}{SECOND_CALL}"));
+    let clean = run(project, &ALPHA_DELTA);
+    assert_clean_tokens(
+        &clean,
+        &[
+            ENTRY_ROW,
+            OTHER_ROW,
+            REVIEWER_ROW,
+            SECOND_ROLE_ROW,
+            INDEPENDENT_ROW,
+        ],
+    );
+
+    put_hook(project, HOOK_REJECTED);
+    let rejected = run(project, &ALPHA_DELTA);
+    let survivors = [ENTRY_ROW, OTHER_ROW, REVIEWER_ROW, INDEPENDENT_ROW];
+    failing_tokens(&rejected, &survivors, &[HOOK_FINDING]);
+    assert_surviving_token_rows(&rejected, &clean, &survivors);
+}
+
+#[test]
+fn tokens_scopes_hook_only_root_precondition_and_preserves_exclusion_rules() {
+    let scratch = token_probe();
+    let project = scratch.path();
+    token_manifest(project, "codex, claude-code", MARKETPLACE);
+    fs::remove_file(project.join(ENTRY)).unwrap();
+    simple_role(project, "beta", "reviewer");
+    delta_role(project, false);
+    put_hook(project, HOOK_REJECTED);
+    let clean = run(project, &ALL_CODEX);
+    assert_clean_tokens(&clean, &[OTHER_ROW, INDEPENDENT_ROW]);
+
+    write_token_fixture(project, PROCEDURE, "Plain procedure.\n");
+    failing_tokens(
+        &run(project, &ALL_CODEX),
+        &[OTHER_ROW, INDEPENDENT_ROW],
+        &[HOOK_FINDING],
+    );
+    put_hook(project, HOOK_VALID);
+    assert_same_token_query(&run(project, &ALL_CODEX), &clean);
+
+    put_hook(project, HOOK_REJECTED);
+    write_token_fixture(
+        project,
+        ALPHA_MANIFEST,
+        ALPHA_METADATA.replace("dependencies: [beta, gamma]\n", ""),
+    );
+    assert_same_token_query(&run(project, &ALL_CODEX), &clean);
+
+    write_token_fixture(
+        project,
+        ALPHA_MANIFEST,
+        ALPHA_METADATA.replace("dependencies: [beta, gamma]", "dependencies: [gamma]"),
+    );
+    write_token_fixture(
+        project,
+        "plugins/gamma/plugin.yaml",
+        "description: Roleless bridge.\ndependencies: [beta]\n",
+    );
+    assert_same_token_query(&run(project, &ALL_CODEX), &clean);
+
+    write_token_fixture(
+        project,
+        ALPHA_MANIFEST,
+        format!("{ALPHA_METADATA}targets: {{supported: [claude-code]}}\n"),
+    );
+    assert_same_token_query(&run(project, &ALL_CODEX), &clean);
+    write_token_fixture(project, ALPHA_MANIFEST, ALPHA_METADATA);
+    put_hook(project, HOOK_REJECTED);
+    let delta = ["tokens", "--target", "codex", "--plugin", "delta"];
+    assert_same_token_query(&run(project, &delta), &clean);
+    put_hook(project, r#"{"hooks":{"Stop":{}}}"#);
+    let malformed = run(project, &delta);
+    let report = stderr(&malformed).replace("\n  │ ", "");
+    assert_eq!(malformed.status.code(), Some(1), "{report}");
+    assert!(malformed.stdout.is_empty());
+    for detail in ["weaft::hooks::source", HOOK, "/hooks/Stop"] {
+        assert_eq!(report.matches(detail).count(), 1, "{report}");
+    }
+    assert!(!report.contains("WLH006"), "{report}");
+}
+
+#[test]
+fn claude_tokens_ignores_a_selected_hook_rejected_by_preview() {
+    let scratch = token_probe();
+    let project = scratch.path();
+    token_manifest(project, "codex, claude-code", MARKETPLACE);
+    let tokens = ["tokens", "--target", "claude-code", "--plugin", "alpha"];
+    put_hook(project, HOOK_VALID);
+    let valid = run(project, &tokens);
+    assert_eq!(valid.status.code(), Some(0), "{}", stderr(&valid));
+    assert!(valid.stderr.is_empty());
+    assert_eq!(
+        token_row_labels(token_host_section(&valid, CLAUDE_HEADER)),
+        [ENTRY_ROW]
+    );
+
+    put_hook(
+        project,
+        include_str!("fixtures/port_codex_roles/hook-prerequisites/claude-rejected.json"),
+    );
+    let preview = run(
+        project,
+        &["preview", "--target", "claude-code", "--plugin", "alpha"],
+    );
+    let report = stderr(&preview);
+    assert_eq!(preview.status.code(), Some(1), "{report}");
+    assert!(preview.stdout.is_empty());
+    assert_token_diagnostic(
+        &report,
+        WLH006,
+        &[
+            "[alpha]",
+            "claude-code",
+            HOOK,
+            "/hooks/PostToolUse/0/hooks/0",
+        ],
+    );
+    assert_same_token_query(&run(project, &tokens), &valid);
+}
+
+#[test]
+fn flat_project_tokens_ignores_codex_hook_translation() {
+    let flat = tempfile::tempdir().unwrap();
+    write_token_fixture(
+        flat.path(),
+        "weaft.yaml",
+        "name: flat-hooks\nversion: 0.1.0\ntargets: {supported: [codex]}\n",
+    );
+    write_token_fixture(flat.path(), "skills/entry.md", ENTRY_BODY);
+    let without = run(flat.path(), &ALL_CODEX);
+    assert_clean_tokens(&without, &["entry"]);
+    write_token_fixture(flat.path(), "hooks/hooks.json", HOOK_REJECTED);
+    assert_same_token_query(&run(flat.path(), &ALL_CODEX), &without);
+}
+
+#[test]
+fn tokens_prefers_later_ordinary_parameter_error_over_codex_inventory_context() {
+    let scratch = token_probe();
+    let project = scratch.path();
+    token_manifest(project, "codex, claude-code", MARKETPLACE);
+    write_token_fixture(
+        project,
+        ALPHA_MANIFEST,
+        format!("{ALPHA_METADATA}parameters: {{flag: {{type: bool, default: false}}}}\n"),
+    );
+    write_token_fixture(
+        project,
+        ENTRY,
+        ENTRY_BODY.replace(
+            "---\nEntry body.",
+            "targets: {supported: [claude-code]}\n---\nEntry body.",
+        ),
+    );
+    write_token_fixture(
+        project,
+        PROCEDURE,
+        format!("{{% if params.flag %}}{ROLE_CALL}{{% endif %}}"),
+    );
+    simple_role(project, "beta", "reviewer");
+    delta_role(project, false);
+    put_hook(project, HOOK_VALID);
+    let valid = [&ALPHA_DELTA[..], &["--param", "flag=true"]].concat();
+    assert_clean_tokens(
+        &run(project, &valid),
+        &[OTHER_ROW, INDEPENDENT_ROW, REVIEWER_ROW],
+    );
+
+    let disabled = ["--param", "flag=false"];
+    let codex_only = run(project, &[&ALPHA_DELTA[..], &disabled].concat());
+    assert_clean_tokens(&codex_only, &[OTHER_ROW, INDEPENDENT_ROW]);
+    assert_multihost_parameter_parity(project, &disabled, &codex_only, true);
+
+    put_hook(project, HOOK_REJECTED);
+    let bad = ["--param", "flag=invalid"];
+    let inventory = run(project, &[&ALPHA_DELTA[..], &bad].concat());
+    assert_parameter_diagnostic(&inventory);
+    assert_token_rows(&inventory, &[OTHER_ROW, INDEPENDENT_ROW]);
+    let inventory_report = stderr(&inventory);
+    let owner = inventory_report
+        .lines()
+        .find(|line| line.contains("[alpha]"))
+        .unwrap_or_else(|| panic!("{inventory_report}"));
+    assert!(
+        owner
+            .split(|ch: char| !ch.is_ascii_alphanumeric())
+            .any(|word| word == "codex"),
+        "{inventory_report}"
+    );
+    assert!(!inventory_report.contains("[beta]"), "{inventory_report}");
+
+    assert_multihost_parameter_parity(project, &bad, &inventory, false);
+
+    delta_role(project, true);
+    let inventory = run(project, &[&ALPHA_DELTA[..], &bad].concat());
+    assert_parameter_diagnostic(&inventory);
+    assert_eq!(stderr(&inventory), inventory_report);
+    assert_token_rows(&inventory, &[OTHER_ROW, INDEPENDENT_ROW, REVIEWER_ROW]);
+}
+
+const CODEX_HEADER: &str = "OpenAI Codex (codex):";
+const CLAUDE_HEADER: &str = "Claude Code (claude-code):";
+
+fn token_host_section<'a>(output: &'a Output, heading: &str) -> &'a str {
+    let report = std::str::from_utf8(&output.stdout).unwrap();
+    let (_, section) = report
+        .split_once(heading)
+        .unwrap_or_else(|| panic!("{report}"));
+    section.split_once("\n\n").expect(report).0
+}
+
+fn assert_multihost_parameter_parity(
+    project: &Path,
+    arg: &[&str],
+    codex_only: &Output,
+    valid: bool,
+) {
+    let selection = ["--plugin", "alpha", "--plugin", "delta"];
+    let ordinary = run(
+        project,
+        &[&["tokens", "--target", "claude-code"][..], &selection, arg].concat(),
+    );
+    let both = run(project, &[&["tokens"][..], &selection, arg].concat());
+    let report = std::str::from_utf8(&both.stdout).unwrap();
+    assert!(report.starts_with(CODEX_HEADER), "{report}");
+    assert_eq!(both.stderr, ordinary.stderr);
+    assert_eq!(
+        token_host_section(&both, CODEX_HEADER),
+        token_host_section(codex_only, CODEX_HEADER)
+    );
+
+    let later = token_host_section(&both, CLAUDE_HEADER);
+    assert_eq!(later, token_host_section(&ordinary, CLAUDE_HEADER));
+    let mut rows = vec![INDEPENDENT_ROW, OTHER_ROW];
+    if valid {
+        assert_eq!(ordinary.status.code(), Some(0), "{}", stderr(&ordinary));
+        assert_eq!(both.status.code(), Some(0), "{}", stderr(&both));
+        assert!(both.stderr.is_empty());
+        rows.insert(0, ENTRY_ROW);
+    } else {
+        assert_eq!(ordinary.status.code(), Some(1), "{}", stderr(&ordinary));
+        assert_eq!(both.status.code(), Some(1), "{}", stderr(&both));
+        let stable = stderr(&ordinary)
+            .replace("\r\n", "\n")
+            .replace("\n  x ", "\n  × ");
+        assert_eq!(
+            stable,
+            "weaft::param::type_mismatch\n\n  × parameter `flag` expects a bool value, got `invalid`\n\n"
+        );
+    }
+    assert_eq!(token_row_labels(later), rows, "{report}");
+}
+
+fn assert_parameter_diagnostic(output: &Output) {
+    let report = stderr(output);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    let unwrapped = report.replace("\n  │ ", "");
+    for text in [
+        "weaft::param::type_mismatch",
+        "parameter `flag` expects a bool value, got `invalid`",
+    ] {
+        assert_eq!(unwrapped.matches(text).count(), 1, "{report}");
+    }
+    assert!(!report.contains("WLH"), "{report}");
+    assert_eq!(
+        report
+            .lines()
+            .filter(|line| !line.trim().is_empty() && !line.starts_with("  "))
+            .count(),
+        1,
+        "{report}",
+    );
+}
+
+const BAD_VERSION: (&str, &[&str]) = (
+    "error[WLP006 ",
+    &["[alpha]", "`codex` manifest", "`version` `1.0`"],
+);
+const MISSING_DESCRIPTION: (&str, &[&str]) = (
+    "error[WLP005 ",
+    &["[alpha]", "`codex` manifest", "required `description`"],
+);
+
+const ROLE_COLLISION: (&str, &[&str]) = (
+    "error[WLP015 ",
+    &[
+        "`codex`",
+        "beneficiary `alpha`",
+        "plugins/alpha/roles/reviewer.md",
+        INVALID_ROLE_SOURCE,
+        "plugins/gamma/agents/reviewer.md",
+    ],
+);
+
+#[test]
+fn tokens_applies_role_collision_and_package_field_gates_per_beneficiary() {
+    let scratch = token_probe();
+    let project = scratch.path();
+    token_manifest(project, "codex", MARKETPLACE);
+    for (owner, name) in [
+        ("alpha", "local"),
+        ("beta", "reviewer"),
+        ("gamma", "reviewer"),
+        ("beta", "secondary"),
+    ] {
+        simple_role(project, owner, name);
+    }
+    for shared in [false, true] {
+        delta_role(project, shared);
+        let straight = format!("{ROLE_CALL}{SECOND_CALL}");
+        write_token_fixture(project, STEP, &straight);
+        let clean = run(project, &ALL_CODEX);
+        assert_clean_tokens(
+            &clean,
+            &[
+                ENTRY_ROW,
+                OTHER_ROW,
+                LOCAL_ROW,
+                REVIEWER_ROW,
+                SECOND_ROLE_ROW,
+                INDEPENDENT_ROW,
+            ],
+        );
+        let mut remaining = vec![ENTRY_ROW, OTHER_ROW, INDEPENDENT_ROW];
+        if shared {
+            remaining.push(REVIEWER_ROW);
+        }
+        let gamma_call = "{{ dispatch('gamma:reviewer') }}\n";
+        for (first, second) in [(ROLE_CALL, gamma_call), (gamma_call, ROLE_CALL)] {
+            write_token_fixture(project, STEP, format!("{first}{second}{SECOND_CALL}"));
+            let rejected = run(project, &ALL_CODEX);
+            failing_tokens(&rejected, &remaining, &[ROLE_COLLISION]);
+            assert_surviving_token_rows(&rejected, &clean, &remaining);
+        }
+        write_token_fixture(project, STEP, &straight);
+        for (metadata, finding) in [
+            (ALPHA_METADATA.replace("1.0.0", "1.0"), BAD_VERSION),
+            (
+                ALPHA_METADATA.replace("description: Alpha package.\n", ""),
+                MISSING_DESCRIPTION,
+            ),
+        ] {
+            write_token_fixture(project, ALPHA_MANIFEST, metadata);
+            let rejected = run(project, &ALL_CODEX);
+            failing_tokens(&rejected, &remaining, &[finding]);
+            assert_surviving_token_rows(&rejected, &clean, &remaining);
+        }
+        write_token_fixture(project, ALPHA_MANIFEST, ALPHA_METADATA);
+    }
+}
+
+#[test]
+fn tokens_keeps_marketplace_gate_host_wide_and_omits_it_for_filtered_queries() {
+    let scratch = token_probe();
+    let project = scratch.path();
+    simple_role(project, "beta", "reviewer");
+    write_token_fixture(project, STEP, ROLE_CALL);
+    for shared in [false, true] {
+        delta_role(project, shared);
+        token_manifest(project, "codex", MARKETPLACE);
+        let rows = [ENTRY_ROW, OTHER_ROW, REVIEWER_ROW, INDEPENDENT_ROW];
+        let clean = run(project, &ALL_CODEX);
+        assert_clean_tokens(&clean, &rows);
+        let filtered = run(project, &ALPHA_DELTA);
+        assert_clean_tokens(&filtered, &rows);
+        let invalid = MARKETPLACE.replace("local-market", "Invalid_Market");
+        for (index, code, parts) in [
+            (
+                invalid.as_str(),
+                "error[WLP006 ",
+                &["`codex` index", "`marketplace.name` `Invalid_Market`"][..],
+            ),
+            ("", "error[WLP007 ", &["codex", "marketplace"][..]),
+        ] {
+            token_manifest(project, "codex", index);
+            let rejected = run(project, &ALL_CODEX);
+            failing_tokens(&rejected, &[ENTRY_ROW, OTHER_ROW], &[(code, parts)]);
+            assert_surviving_token_rows(&rejected, &clean, &[ENTRY_ROW, OTHER_ROW]);
+            assert_same_token_query(&run(project, &ALPHA_DELTA), &filtered);
+        }
+    }
+}
+
+const REQUIRED_INDEX: (&str, &[&str]) = ("error[WLP007 ", &["codex", "marketplace"]);
+const ROOT_UNDEFINED: (&str, &[&str]) =
+    (WLT001, &["[alpha]", "codex", PROCEDURE, "undefined value"]);
+const BROKEN_ROOT: &str = "{{ missing_after_dispatch }}\n";
+
+#[test]
+fn tokens_leaves_unrelated_package_metadata_quiet_with_or_without_an_index() {
+    let scratch = token_probe();
+    let project = scratch.path();
+    let incomplete = ALPHA_METADATA.replace("description: Alpha package.\n", "");
+    write_token_fixture(project, ALPHA_MANIFEST, &incomplete);
+    simple_role(project, "beta", "reviewer");
+    write_independent_beneficiary(project, "");
+    let ordinary_rows = [ENTRY_ROW, OTHER_ROW];
+    let without_index = run(project, &ALL_CODEX);
+    assert_clean_tokens(&without_index, &ordinary_rows);
+
+    token_manifest(project, "codex", MARKETPLACE);
+    let valid_index = run(project, &ALL_CODEX);
+    assert_same_token_query(&valid_index, &without_index);
+    simple_role(project, "delta", "independent");
+    let independent = run(project, &ALL_CODEX);
+    assert_clean_tokens(&independent, &[ENTRY_ROW, OTHER_ROW, INDEPENDENT_ROW]);
+    assert_delta_role_only_adds_its_row(&independent, &valid_index);
+
+    token_manifest(project, "codex", "");
+    let missing = run(project, &ALL_CODEX);
+    failing_tokens(&missing, &ordinary_rows, &[REQUIRED_INDEX]);
+    assert_surviving_token_rows(&missing, &valid_index, &ordinary_rows);
+    assert_same_token_query(&run(project, &ALPHA_DELTA), &independent);
+}
+
+#[test]
+fn tokens_validates_relevant_package_even_if_a_reached_role_does_not_finalize() {
+    let scratch = token_probe();
+    let project = scratch.path();
+    token_manifest(project, "codex", MARKETPLACE);
+    simple_role(project, "beta", "reviewer");
+    delta_role(project, false);
+    let ordinary_rows = [ENTRY_ROW, OTHER_ROW];
+    let rows = [ENTRY_ROW, OTHER_ROW, INDEPENDENT_ROW];
+    write_token_fixture(project, PROCEDURE, ROLE_CALL);
+    let clean = run(project, &ALL_CODEX);
+    assert_clean_tokens(
+        &clean,
+        &[ENTRY_ROW, OTHER_ROW, REVIEWER_ROW, INDEPENDENT_ROW],
+    );
+
+    let incomplete = ALPHA_METADATA.replace("description: Alpha package.\n", "");
+    write_token_fixture(project, ALPHA_MANIFEST, &incomplete);
+    let attempted = format!("{ROLE_CALL}{BROKEN_ROOT}");
+    write_token_fixture(project, PROCEDURE, BROKEN_ROOT);
+    let unrelated = run(project, &ALL_CODEX);
+    failing_tokens(&unrelated, &rows, &[ROOT_UNDEFINED]);
+    assert_surviving_token_rows(&unrelated, &clean, &rows);
+
+    write_token_fixture(project, PROCEDURE, &attempted);
+    let relevant = run(project, &ALL_CODEX);
+    failing_tokens(&relevant, &rows, &[ROOT_UNDEFINED, MISSING_DESCRIPTION]);
+    assert_eq!(relevant.stdout, unrelated.stdout);
+    write_token_fixture(project, ALPHA_MANIFEST, ALPHA_METADATA);
+    let complete = run(project, &ALL_CODEX);
+    failing_tokens(&complete, &rows, &[ROOT_UNDEFINED]);
+    assert_eq!(complete.stdout, relevant.stdout);
+
+    fs::remove_file(project.join("plugins/delta/agents/independent.md")).unwrap();
+    token_manifest(project, "codex", "");
+    write_token_fixture(project, PROCEDURE, BROKEN_ROOT);
+    let unrelated = run(project, &ALL_CODEX);
+    failing_tokens(&unrelated, &ordinary_rows, &[ROOT_UNDEFINED]);
+    assert_surviving_token_rows(&unrelated, &clean, &ordinary_rows);
+
+    write_token_fixture(project, PROCEDURE, attempted);
+    let relevant = run(project, &ALL_CODEX);
+    failing_tokens(&relevant, &ordinary_rows, &[ROOT_UNDEFINED, REQUIRED_INDEX]);
+    assert_eq!(relevant.stdout, unrelated.stdout);
+    let filtered = run(project, &ALPHA_DELTA);
+    failing_tokens(&filtered, &ordinary_rows, &[ROOT_UNDEFINED]);
+    assert_eq!(filtered.stdout, relevant.stdout);
+}
+
+#[test]
+fn tokens_failed_entry_requires_a_separate_anchor_for_own_and_reached_roles() {
+    let scratch = token_probe();
+    let project = scratch.path();
+    simple_role(project, "alpha", "local");
+    simple_role(project, "beta", "reviewer");
+    write_token_fixture(project, PROCEDURE, ROLE_CALL);
+    delta_role(project, false);
+    assert_clean_tokens(
+        &run(project, &ALPHA_DELTA),
+        &[
+            ENTRY_ROW,
+            OTHER_ROW,
+            LOCAL_ROW,
+            REVIEWER_ROW,
+            INDEPENDENT_ROW,
+        ],
+    );
+    write_token_fixture(
+        project,
+        ENTRY,
+        format!("{ENTRY_BODY}{{{{ missing_entry_input }}}}"),
+    );
+    for backup in [false, true] {
+        let mut rows = vec![OTHER_ROW, INDEPENDENT_ROW];
+        if backup {
+            independent_followup(project);
+            rows.extend([FOLLOWUP_ROW, SECOND_ROLE_ROW, LOCAL_ROW, REVIEWER_ROW]);
+        }
+        let result = run(project, &ALPHA_DELTA);
+        assert_eq!(result.status.code(), Some(1), "{}", stderr(&result));
+        assert_token_rows(&result, &rows);
+        let diagnostics = stderr(&result);
+        for detail in [
+            "weaft::compile::render",
+            "template render failed for codex: entry",
+            "undefined value",
+        ] {
+            assert!(diagnostics.contains(detail), "{diagnostics}");
+        }
+        assert!(!diagnostics.contains("WLP"), "{diagnostics}");
+    }
+}
+
+#[test]
+fn tokens_rejects_malformed_companion_filename_with_no_eligible_roles() {
+    let scratch = token_probe();
+    let project = scratch.path();
+    let valid = "plugins/alpha/skills/entry/scripts/lesson##codex.sh";
+    let invalid = "plugins/alpha/skills/entry/scripts/lesson##unknown.sh";
+    write_token_fixture(project, valid, "Inert variant.\n");
+    let clean = run(project, &TOKEN_QUERY);
+    assert_clean_tokens(&clean, &[ENTRY_ROW]);
+    fs::rename(project.join(valid), project.join(invalid)).unwrap();
+    let malformed = run(project, &TOKEN_QUERY);
+    failing_tokens(
+        &malformed,
+        &[ENTRY_ROW],
+        &[(
+            WLP019,
+            &["[alpha]", "`codex`", invalid, "unknown variant host"],
+        )],
+    );
+    assert_eq!(malformed.stdout, clean.stdout);
+}
+
+#[test]
+fn tokens_keeps_mixed_hook_quiet_when_companion_render_fails_without_attempt() {
+    let scratch = token_probe();
+    let project = scratch.path();
+    simple_role(project, "beta", "reviewer");
+    write_independent_beneficiary(project, "");
+    let broken = "{{ missing_after_dispatch }}\n";
+    put_hook(project, HOOK_VALID);
+    write_token_fixture(project, STEP, ROLE_CALL);
+    mixed_hook_pair(project, Some(REVIEWER_ROW), &[]);
+    put_hook(project, HOOK_REJECTED);
+    write_token_fixture(project, STEP, format!("{ROLE_CALL}{broken}"));
+    let attempted = mixed_hook_pair(
+        project,
+        None,
+        &[
+            (WLT001, &["[alpha]", "codex", STEP, "undefined value"]),
+            HOOK_FINDING,
+        ],
+    );
+
+    write_token_fixture(project, STEP, broken);
+    let without_attempt = mixed_hook_pair(project, None, &[]);
+    assert_eq!(without_attempt.stdout, attempted.stdout);
+
+    write_token_fixture(
+        project,
+        STEP,
+        format!("{{% if false %}}{ROLE_CALL}{{% endif %}}{broken}"),
+    );
+    let inactive = mixed_hook_pair(project, None, &[]);
+    assert_eq!(inactive.stdout, attempted.stdout);
+}
+
+#[test]
+fn tokens_requires_an_admitted_anchor_before_validating_package_or_marketplace() {
+    let scratch = token_probe();
+    let project = scratch.path();
+    simple_role(project, "alpha", "local");
+    let valid = "plugins/alpha/skills/entry/scripts/anchor##codex.sh";
+    let invalid = "plugins/alpha/skills/entry/scripts/anchor##unknown.sh";
+    write_token_fixture(project, valid, "Inert variant.\n");
+    token_manifest(project, "codex", MARKETPLACE);
+    let clean = run(project, &ALL_CODEX);
+    assert_clean_tokens(&clean, &[ENTRY_ROW, LOCAL_ROW]);
+
+    let incomplete = ALPHA_METADATA.replace("description: Alpha package.\n", "");
+    for (metadata, index, gate) in [
+        (incomplete.as_str(), MARKETPLACE, MISSING_DESCRIPTION),
+        (ALPHA_METADATA, "", REQUIRED_INDEX),
+    ] {
+        write_token_fixture(project, ALPHA_MANIFEST, metadata);
+        token_manifest(project, "codex", index);
+        fs::rename(project.join(valid), project.join(invalid)).unwrap();
+
+        let without_anchor = run(project, &ALL_CODEX);
+        failing_tokens(
+            &without_anchor,
+            &[ENTRY_ROW],
+            &[(
+                WLP019,
+                &["[alpha]", "`codex`", invalid, "unknown variant host"],
+            )],
+        );
+        assert_surviving_token_rows(&without_anchor, &clean, &[ENTRY_ROW]);
+
+        fs::rename(project.join(invalid), project.join(valid)).unwrap();
+        let with_anchor = run(project, &ALL_CODEX);
+        failing_tokens(&with_anchor, &[ENTRY_ROW], &[gate]);
+        assert_eq!(with_anchor.stdout, without_anchor.stdout);
+    }
 }

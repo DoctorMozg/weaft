@@ -1,6 +1,7 @@
 //! Filesystem helpers: asset discovery and output-path construction.
 
 use crate::diag::WeftError;
+use std::collections::BTreeSet;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
@@ -140,6 +141,56 @@ pub(crate) fn walk_companions(
     walk_checked(canonical_root, owner_root, canonical_owner, skill, Err)
 }
 
+#[derive(Default)]
+struct RejectedSubtrees {
+    targets: BTreeSet<PathBuf>,
+    aliases: Vec<(PathBuf, PathBuf)>,
+}
+
+impl RejectedSubtrees {
+    fn track_alias(&mut self, skill: bool, path: &Path, target: &Path, entry_path: &Path) {
+        if skill && target != entry_path {
+            self.aliases
+                .push((path.to_path_buf(), target.to_path_buf()));
+        }
+    }
+
+    fn prune(&self, inventory: &mut CompanionFiles) {
+        if self.targets.is_empty() {
+            return;
+        }
+        let rejected_target =
+            |target: &Path| target.ancestors().any(|dir| self.targets.contains(dir));
+        let rejected_aliases: BTreeSet<_> = self
+            .aliases
+            .iter()
+            .filter(|(_, target)| rejected_target(target))
+            .map(|(path, _)| path.as_path())
+            .collect();
+        let under_rejected_alias =
+            |path: &Path| path.ancestors().any(|dir| rejected_aliases.contains(dir));
+        // An alias can be visited on either side of the rejection in traversal order.
+        inventory
+            .files
+            .retain(|file| !rejected_target(&file.target) && !under_rejected_alias(&file.authored));
+        inventory
+            .marker_dirs
+            .retain(|path| !path.parent().is_some_and(under_rejected_alias));
+    }
+}
+
+fn companion_entries(
+    dir: &Path,
+    canonical_dir: &Path,
+) -> Result<Vec<std::fs::DirEntry>, WeftError> {
+    let mut entries = canonical_dir
+        .read_dir()
+        .and_then(Iterator::collect::<Result<Vec<_>, _>>)
+        .map_err(|error| companion_read_error(dir, error))?;
+    entries.sort_by_key(std::fs::DirEntry::file_name);
+    Ok(entries)
+}
+
 fn walk_checked(
     canonical_root: &Path,
     owner_root: &Path,
@@ -151,20 +202,20 @@ fn walk_checked(
     if !visible_companion(canonical_root, owner_root, &canonical_owner)? {
         return Ok(inventory);
     }
+    let mut rejected = RejectedSubtrees::default();
     let mut dirs = vec![(owner_root.to_path_buf(), canonical_owner, Vec::new())];
     'directories: while let Some((dir, canonical_dir, mut ancestors)) = dirs.pop() {
-        let mut entries = match canonical_dir
-            .read_dir()
-            .and_then(Iterator::collect::<Result<Vec<_>, _>>)
-        {
+        if dir != owner_root && dir.file_name().is_some_and(has_variant_marker) {
+            inventory.marker_dirs.push(dir.clone());
+        }
+        let entries = match companion_entries(&dir, &canonical_dir) {
             Ok(entries) => entries,
             Err(error) => {
-                on_error(companion_read_error(&dir, error))?;
+                on_error(error)?;
                 continue;
             },
         };
-        ancestors.push(canonical_dir);
-        entries.sort_by_key(std::fs::DirEntry::file_name);
+        ancestors.push(canonical_dir.clone());
         let (file_start, dir_start) = (inventory.files.len(), dirs.len());
         for entry in entries {
             let name = entry.file_name();
@@ -172,8 +223,9 @@ fn walk_checked(
                 continue;
             }
             let path = dir.join(&name);
+            let entry_path = entry.path();
             let (target, metadata) =
-                match checked_companion(canonical_root, &path, &entry.path(), &ancestors) {
+                match checked_companion(canonical_root, &path, &entry_path, &ancestors) {
                     Ok(Some(checked)) => checked,
                     Ok(None) => continue,
                     Err(error) => {
@@ -182,6 +234,7 @@ fn walk_checked(
                     },
                 };
             if metadata.is_dir() {
+                rejected.track_alias(skill, &path, &target, &entry_path);
                 dirs.push((path, target, ancestors.clone()));
             } else if metadata.is_file() {
                 if skill && name == "SKILL.md" {
@@ -190,6 +243,7 @@ fn walk_checked(
                         "nested SKILL.md in skill directory",
                     ))?;
                     // A nested skill disqualifies the whole directory, including its queued children.
+                    rejected.targets.insert(canonical_dir);
                     inventory.files.truncate(file_start);
                     dirs.truncate(dir_start);
                     continue 'directories;
@@ -200,10 +254,8 @@ fn walk_checked(
                 });
             }
         }
-        if dir != owner_root && dir.file_name().is_some_and(has_variant_marker) {
-            inventory.marker_dirs.push(dir);
-        }
     }
+    rejected.prune(&mut inventory);
     inventory.marker_dirs.sort();
     inventory.files.sort_by(|a, b| a.authored.cmp(&b.authored));
     Ok(inventory)

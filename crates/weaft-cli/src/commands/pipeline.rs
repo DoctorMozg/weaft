@@ -1286,8 +1286,6 @@ impl TargetAcc {
         } else {
             self.render_artifact((owner, view), resolved, &scoped, target)?
         };
-        let failed_entry_requested =
-            matches!(plan, CompanionPlan::Diagnose(_)) && !scoped.roles.last_requests().is_empty();
         let plan = if incomplete {
             CompanionPlan::Diagnose(&scoped)
         } else {
@@ -1295,7 +1293,7 @@ impl TargetAcc {
         };
         let companion_requested = self.plan_companions(owner, resolved, plan, &prepared)?;
         self.collect_role_findings(unit, host, &scoped.roles);
-        if failed_entry_requested || companion_requested {
+        if companion_requested {
             self.diags.extend(probe.errors.iter().map(|error| {
                 companion_discovery_error(error, owner, &unit.project.root, resolved)
             }));

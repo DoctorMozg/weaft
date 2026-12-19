@@ -1846,6 +1846,101 @@ const MISSING_ROLE: &str = "unknown role \"beta:absent\"";
 const WLT001: &str = "error[WLT001 render]:";
 const WLP019: &str = "error[WLP019 ";
 
+#[cfg(unix)]
+#[test]
+fn tokens_accounting_final_checks_required_role_include_with_a_warm_cache() {
+    use std::os::unix::fs::symlink;
+
+    let scratch = token_probe();
+    let project = scratch.path();
+    fs::remove_file(project.join(ENTRY)).unwrap();
+    let warm_skill = "plugins/alpha/skills/a-warm/SKILL.md";
+    let partial_skill = "plugins/alpha/skills/z-probe/SKILL.md";
+    let role = "plugins/alpha/agents/local.md";
+    let included = "plugins/alpha/partials/body.txt";
+    for (path, name) in [(warm_skill, "a-warm"), (partial_skill, "z-probe")] {
+        write_token_fixture(
+            project,
+            path,
+            format!(
+                "---\nname: {name}\ndescription: Dispatches a local role.\n---\n{{{{ dispatch('alpha:local') }}}}\n"
+            ),
+        );
+    }
+    write_token_fixture(
+        project,
+        role,
+        "---\nname: local\ndescription: Reads a required include.\n---\nRole body.\n{% include 'partials/body.txt' %}\n",
+    );
+    write_token_fixture(project, included, "Required text.\n");
+    let warm_rows = ["[alpha] a-warm", "[alpha] z-probe", LOCAL_ROW];
+    let clean = run(project, &TOKEN_QUERY);
+    assert_clean_tokens(&clean, &warm_rows);
+
+    write_token_fixture(
+        project,
+        "plugins/alpha/skills/z-probe/retired/SKILL.md",
+        "Unused nested skill.\n",
+    );
+    symlink(
+        "../../partials/body.txt",
+        project.join("plugins/alpha/skills/z-probe/body##codex.txt"),
+    )
+    .unwrap();
+    let warm = run(project, &TOKEN_QUERY);
+    fs::remove_file(project.join(warm_skill)).unwrap();
+    let cold = run(project, &TOKEN_QUERY);
+
+    let finding = (
+        WLP019,
+        &[
+            "[alpha]",
+            "codex dispatch from z-probe",
+            partial_skill,
+            role,
+            included,
+            "raw variant templates",
+        ][..],
+    );
+    failing_tokens(&warm, &warm_rows, &[finding]);
+    failing_tokens(&cold, &["[alpha] z-probe"], &[finding]);
+    assert_eq!(warm.stderr, cold.stderr);
+    assert_surviving_token_rows(&warm, &clean, &warm_rows);
+}
+
+#[test]
+fn tokens_accounting_final_ignores_unused_discovery_after_a_failed_entry_dispatch() {
+    let scratch = token_probe();
+    let project = scratch.path();
+    independent_followup(project);
+    simple_role(project, "beta", "reviewer");
+    let entry = ENTRY_BODY.replace("Entry body.\n", ROLE_CALL);
+    write_token_fixture(project, ENTRY, &entry);
+    let clean = run(project, &TOKEN_QUERY);
+    assert_clean_tokens(
+        &clean,
+        &[ENTRY_ROW, FOLLOWUP_ROW, REVIEWER_ROW, SECOND_ROLE_ROW],
+    );
+
+    write_token_fixture(project, ENTRY, format!("{entry}{{{{ missing_input }}}}\n"));
+    let failed = run(project, &TOKEN_QUERY);
+    let surviving = [FOLLOWUP_ROW, SECOND_ROLE_ROW];
+    assert_token_rows(&failed, &surviving);
+    assert_eq!(failed.status.code(), Some(1), "{}", stderr(&failed));
+    let finding = ["[alpha]", "codex", ENTRY, "undefined value"];
+    assert_token_diagnostic(&stderr(&failed), WLT001, &finding);
+    assert_surviving_token_rows(&failed, &clean, &surviving);
+
+    write_token_fixture(
+        project,
+        "plugins/alpha/skills/entry/retired/SKILL.md",
+        "Unused nested skill.\n",
+    );
+    let incidental = run(project, &TOKEN_QUERY);
+    assert_token_diagnostic(&stderr(&incidental), WLT001, &finding);
+    assert_same_token_query(&incidental, &failed);
+}
+
 fn token_manifest(project: &Path, hosts: &str, index: &str) {
     write_token_fixture(
         project,

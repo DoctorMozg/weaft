@@ -109,7 +109,7 @@ pub struct RoleLookup<'a> {
     host: &'a HostCapabilities,
     params: &'a ParamValues,
     invocation_overrides: &'a [(String, String)],
-    owns_parameter_errors: bool,
+    token_accounting: bool,
     catalog: OnceLock<Arc<Catalog>>,
     results: Arc<Mutex<DispatchResults>>,
 }
@@ -129,13 +129,13 @@ impl<'a> RoleLookup<'a> {
             host,
             params,
             invocation_overrides,
-            owns_parameter_errors: false,
+            token_accounting: false,
             catalog: OnceLock::new(),
             results: Arc::default(),
         }
     }
 
-    /// Preserve dependency parameter errors for token accounting.
+    /// Validate each token accounting site and preserve its dependency parameter errors.
     #[must_use]
     pub fn for_tokens(
         unit: Unit<'a>,
@@ -144,7 +144,7 @@ impl<'a> RoleLookup<'a> {
         invocation_overrides: &'a [(String, String)],
     ) -> Self {
         Self {
-            owns_parameter_errors: true,
+            token_accounting: true,
             ..Self::new(unit, host, params, invocation_overrides)
         }
     }
@@ -153,7 +153,7 @@ impl<'a> RoleLookup<'a> {
     #[must_use]
     pub fn isolated(&self) -> Self {
         Self {
-            owns_parameter_errors: self.owns_parameter_errors,
+            token_accounting: self.token_accounting,
             ..Self::new(self.unit, self.host, self.params, self.invocation_overrides)
         }
     }
@@ -280,7 +280,7 @@ impl<'a> RoleLookup<'a> {
         let run = DispatchRun {
             catalog,
             sources: ctx.sources().clone(),
-            owns_parameter_errors: self.owns_parameter_errors,
+            token_accounting: self.token_accounting,
             stack: Vec::new(),
             requests: Arc::default(),
             pending: Arc::default(),
@@ -546,7 +546,7 @@ type Pending = Vec<(RoleId, Option<RoleOutput>)>;
 pub(crate) struct DispatchRun {
     catalog: Arc<Catalog>,
     sources: SourceDiscovery,
-    owns_parameter_errors: bool,
+    token_accounting: bool,
     stack: Vec<RoleId>,
     requests: Arc<Mutex<Vec<DispatchRequest>>>,
     pending: Arc<Mutex<Pending>>,
@@ -675,7 +675,7 @@ impl DispatchRun {
         let catalog = &self.catalog;
         let render_error = site.error(format!("parameters for {}: {error}", catalog.qualified(id)));
         match error {
-            source @ WeftError::ParamType { .. } if self.owns_parameter_errors => render_error
+            source @ WeftError::ParamType { .. } if self.token_accounting => render_error
                 .with_source(DependencyParameterError {
                     owner: id.owner,
                     plugin: catalog
@@ -708,15 +708,19 @@ impl DispatchRun {
                 .join(" → ");
             return Err(site.error(format!("role dispatch cycle: {cycle}")));
         }
-        if let Some((_, output)) = self
-            .results
-            .lock()
-            .expect("role lookup poisoned")
-            .reached
-            .iter()
-            .find(|(known, _)| *known == id)
-        {
-            return Ok(output.pins.clone());
+        // Token sites can have different companion source views. Their reached roles are
+        // deduplicated for output only, after a successful render.
+        if !self.token_accounting {
+            if let Some((_, output)) = self
+                .results
+                .lock()
+                .expect("role lookup poisoned")
+                .reached
+                .iter()
+                .find(|(known, _)| *known == id)
+            {
+                return Ok(output.pins.clone());
+            }
         }
         let position = {
             let mut pending = self.pending.lock().expect("dispatch graph poisoned");

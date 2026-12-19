@@ -15,7 +15,7 @@ use super::build::{Member, filesystem_member_path, select_targets, validate_flat
 use super::pipeline::{
     CompileInput, TokenInventory, admit_overrides, compile_token_roles, dependency_role_findings,
     finish_target_with_collisions, has_reference_roles, parse_overrides, restriction_finding,
-    same_role_finding,
+    retain_dependency_parameter_error, same_role_finding,
 };
 use super::plugin_filter::{PluginArgs, PluginFilter};
 use super::report;
@@ -83,8 +83,9 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
         let host = target.capabilities();
         println!("{} ({}):", host.display_name, host.id);
 
-        let rows = print_ordinary_rows(&input, target, &units, &mut selections)?;
+        let mut rows = print_ordinary_rows(&input, target, &units, &mut selections)?;
         rejected |= rows.rejected;
+        inventory_parameter_errors.append(&mut rows.parameter_errors);
         if project.is_collection() && has_reference_roles(host) {
             let mut inventory = compile_token_roles(&input, target);
             inventory_parameter_errors.append(&mut inventory.parameter_errors);
@@ -200,6 +201,7 @@ fn admit_unit<'a>(
 struct TokenRowReport {
     rejected: bool,
     findings: Vec<Diagnostic>,
+    parameter_errors: BTreeMap<usize, miette::Report>,
 }
 
 /// Render the admitted rows and retain their role diagnostics for the inventory report.
@@ -212,10 +214,19 @@ fn print_rows(
 ) -> miette::Result<()> {
     for (unit, params, rows) in admitted {
         let ctx = RenderCtx::with_sources(*unit, host, params, sources);
-        let lookup = RoleLookup::new(*unit, host, params, overrides);
+        let lookup = if unit.plugin.is_some() && has_reference_roles(host) {
+            RoleLookup::for_tokens(*unit, host, params, overrides)
+        } else {
+            RoleLookup::new(*unit, host, params, overrides)
+        };
         for (artifact, resolved) in rows {
             let body = match compile::render_scoped(artifact, &ctx, &lookup) {
                 Ok(body) => body,
+                Err(error)
+                    if retain_dependency_parameter_error(&mut pending.parameter_errors, &error) =>
+                {
+                    continue;
+                },
                 Err(error @ (WeftError::Render { .. } | WeftError::Read { .. })) => {
                     eprintln!("{:?}", miette::Report::from(error));
                     pending.rejected = true;

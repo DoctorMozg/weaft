@@ -2836,14 +2836,12 @@ mod tests {
         );
     }
 
-    #[test]
     #[cfg(unix)]
-    fn token_companion_probe_prunes_aliases_to_a_rejected_nested_skill() {
-        use super::SourceDiscovery;
+    fn rejected_subtree_alias_tree(tag: &str) -> Tree {
         use std::os::unix::fs::symlink;
 
         let tree = tree(
-            "token-probe-rejected-subtree-aliases",
+            tag,
             "{% if false %}{% include 'm-nested/notes.md' %}{% endif %}Parent skill.",
         );
         tree.file("skills/translate/m-nested/SKILL.md", "Nested skill.")
@@ -2871,6 +2869,16 @@ mod tests {
             tree.root().join("fragments"),
         )
         .unwrap();
+        tree
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn token_companion_probe_prunes_aliases_to_a_rejected_nested_skill() {
+        use super::SourceDiscovery;
+
+        let tree = rejected_subtree_alias_tree("token-probe-rejected-subtree-aliases");
+        let root = tree.root().join("skills/translate");
         let project = tree.load().unwrap();
         let unit = project.units()[0];
         let owner = owner(unit);
@@ -2906,22 +2914,23 @@ mod tests {
         ] {
             assert_eq!(probe.sources.logical_path(&root.join(path)), None, "{path}");
         }
+    }
 
+    #[test]
+    #[cfg(unix)]
+    fn token_companion_probe_rejects_reached_templates_in_pruned_subtrees() {
+        use super::{SourceDiscovery, is_rejected_companion_include};
+
+        let tree = rejected_subtree_alias_tree("token-probe-rejected-template-loads");
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let owner = owner(unit);
+        let sources = SourceDiscovery::new(&project);
+        let probe = sources.token_companion_probe(owner, unit);
         let params = ParamValues::new();
         let ctx = RenderCtx::with_sources(unit, &CODEX, &params, &probe.sources);
         let strict_ctx = RenderCtx::with_sources(unit, &CODEX, &params, &sources);
-        assert_rejected_template_loads(owner, &ctx, &strict_ctx);
-    }
-
-    #[cfg(unix)]
-    fn assert_rejected_template_loads(
-        owner: &Artifact,
-        ctx: &RenderCtx<'_>,
-        strict_ctx: &RenderCtx<'_>,
-    ) {
-        use super::is_rejected_companion_include;
-
-        assert_eq!(render(owner, ctx).unwrap(), "Parent skill.");
+        assert_eq!(render(owner, &ctx).unwrap(), "Parent skill.");
 
         let mut caller = owner.clone();
         for path in [
@@ -2933,12 +2942,12 @@ mod tests {
             "fragments/guide.md",
         ] {
             caller.body = format!("{{% include '{path}' %}}");
-            let error = render(&caller, ctx).unwrap_err();
+            let error = render(&caller, &ctx).unwrap_err();
             assert!(is_rejected_companion_include(&error), "{path}: {error:?}");
-            assert!(render(&caller, strict_ctx).is_ok(), "{path}");
+            assert!(render(&caller, &strict_ctx).is_ok(), "{path}");
         }
         caller.body = "{% include 'z-safe-alias.md' %}".into();
-        assert_eq!(render(&caller, ctx).unwrap(), "Independent sibling.");
+        assert_eq!(render(&caller, &ctx).unwrap(), "Independent sibling.");
     }
 
     #[test]

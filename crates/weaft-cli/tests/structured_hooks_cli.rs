@@ -918,6 +918,128 @@ fn snapshot(root: &Path) -> BTreeMap<String, Node> {
     nodes
 }
 
+const MAPPED_DIRECTORY_BUILD: &[&str] = &["build", "--out", "out", "--sourcemap"];
+const CLAUDE_HOOK_ZIP_BUILD: &[&str] =
+    &["build", "--zip", "--target", "claude-code", "--out", "out"];
+
+fn unexpected_route_notices(project: &Collection, fatal_render: bool) -> Vec<String> {
+    let mut failures = Vec::new();
+    for (command, args) in [
+        ("directory", MAPPED_DIRECTORY_BUILD),
+        ("ZIP", CLAUDE_HOOK_ZIP_BUILD),
+        ("preview", &["preview", "--target", "claude-code"][..]),
+        ("lint", &["lint"][..]),
+    ] {
+        let output = project.run(args);
+        failed(&output, command);
+        let log = stderr(&output);
+        if fatal_render {
+            assert!(
+                log.contains("template render failed for claude-code: broken"),
+                "{command}: {log}"
+            );
+        } else {
+            assert!(
+                log.lines().any(|line| line.starts_with("error[WLC016 ")
+                    && line.contains("[z-broken]")
+                    && line.contains("targets.claude-code.when")
+                    && line.contains("plugins/z-broken/skills/broken/SKILL.md")),
+                "{command}: {log}"
+            );
+        }
+        if command == "preview" {
+            assert!(output.stdout.is_empty(), "{}", stdout(&output));
+        }
+        let clean_host_notices = if command == "lint" || (command == "directory" && !fatal_render) {
+            &["codex"][..]
+        } else {
+            &[]
+        };
+        let expected: Vec<_> = DROPS
+            .notices
+            .iter()
+            .filter(|notice| clean_host_notices.contains(&notice.host))
+            .collect();
+        let notices = notice_lines(&log);
+        if notices.len() != expected.len()
+            || !expected
+                .iter()
+                .all(|notice| notices.iter().any(|line| notice.matches("memo", line)))
+        {
+            failures.push(format!("{command}: {log}"));
+        }
+    }
+    failures
+}
+
+fn check_notices_after_compile_failure(fatal_render: bool) {
+    let project = Collection::new(BOTH, "");
+    project.plugin("memo", CLEAN, FAILING_SCRIPTS);
+    succeeded(
+        &project.run(MAPPED_DIRECTORY_BUILD),
+        "clean directory build",
+    );
+    succeeded(&project.run(CLAUDE_HOOK_ZIP_BUILD), "clean ZIP");
+    let published = |host: &str| {
+        (
+            snapshot(&project.root().join(format!("out/{host}"))),
+            project.read(&format!("out/.weaft/{host}.sourcemap.json")),
+        )
+    };
+    let prior_claude = published("claude-code");
+    let prior_codex = published("codex");
+    let prior_zip = project.read("out/claude-code.zip");
+
+    project.plugin("memo", DROPS.source, DROPS.scripts);
+    let drops = project.run(&["preview", "--target", "claude-code"]);
+    succeeded(&drops, "admitted withdrawal");
+    assert_notices(&stderr(&drops), DROPS.notices, &["claude-code"], "control");
+
+    let (fields, body) = if fatal_render {
+        (
+            "",
+            "{% if host.id == 'claude-code' %}{{ missing_value }}{% endif %}Ready for review.",
+        )
+    } else {
+        (
+            "targets: {claude-code: {when: false}}\n",
+            "Ready for review.",
+        )
+    };
+    project.write("plugins/z-broken/plugin.yaml", PLUGIN_INFO);
+    project.write(
+        "plugins/z-broken/skills/broken/SKILL.md",
+        format!("---\nname: broken\ndescription: Reviews files.\n{fields}---\n{body}\n"),
+    );
+    let failures = unexpected_route_notices(&project, fatal_render);
+
+    assert_eq!(published("claude-code"), prior_claude);
+    assert_eq!(project.read("out/claude-code.zip"), prior_zip);
+    if fatal_render {
+        assert_eq!(published("codex"), prior_codex);
+    } else {
+        assert_eq!(
+            text(&project.read(&format!("out/codex/{MEMO_HOOKS}"))),
+            DROP_CODEX
+        );
+    }
+    assert!(
+        failures.is_empty(),
+        "unexpected route notices\n{}",
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn an_invalid_field_withholds_its_hosts_route_notices() {
+    check_notices_after_compile_failure(false);
+}
+
+#[test]
+fn a_fatal_render_withholds_its_hosts_route_notices() {
+    check_notices_after_compile_failure(true);
+}
+
 #[test]
 fn failed_host_keeps_prior_files_index_sidecar_and_zip_and_previews_no_body() {
     let project = Collection::new(BOTH, "");
@@ -2268,28 +2390,59 @@ fn direct_unlinked_republication_replaces_hook_bytes() {
     }
 }
 
-/// Hook paths are package-namespaced, so the collision comes from a shared Codex subagent path.
-#[test]
-fn collision_between_hook_bearing_packages_fails_the_host_filtered_and_unfiltered() {
+fn hook_packages_with_independent_reviewers() -> Collection {
     let project = Collection::new(BOTH, "");
     project.plugin("memo", MEMO, &["memory-inject.sh"]);
     project.plugin("handoff", HANDOFF, &["handoff-stop.sh"]);
     for plugin in ["memo", "handoff"] {
+        add_skill(&project, plugin);
         project.write(
             &format!("plugins/{plugin}/agents/reviewer.md"),
-            "---\nname: reviewer\ndescription: Reviews hooks.\n---\nReview hooks.\n",
+            format!(
+                "---\nname: reviewer\ndescription: Reviews hooks.\n---\nReview {plugin} hooks.\n"
+            ),
         );
     }
+    let clean = project.run(&["build", "--out", "out-clean"]);
+    succeeded(&clean, "build with roles in independent packages");
+    for plugin in ["memo", "handoff"] {
+        assert_eq!(
+            text(&project.read(&format!(
+                "out-clean/codex/plugins/{plugin}/roles/reviewer.md"
+            ))),
+            format!("Review {plugin} hooks.\n"),
+        );
+    }
+    project
+}
+
+/// Independent role paths coexist until both sources are dispatched into the same package.
+#[test]
+fn collision_between_hook_bearing_packages_fails_the_host_filtered_and_unfiltered() {
+    let project = hook_packages_with_independent_reviewers();
+    project.write(
+        "plugins/memo/plugin.yaml",
+        format!("{PLUGIN_INFO}dependencies: [handoff@fixture-market]\n"),
+    );
+    project.write(
+        "plugins/memo/skills/recall.md",
+        "---\nname: recall\ndescription: Recalls notes.\n---\n{% if host.id == 'codex' %}{{ dispatch('reviewer') }}\n{{ dispatch('handoff@fixture-market:reviewer') }}{% endif %}\n",
+    );
     let clash = |out: &Output, what: &str| {
         assert_eq!(out.status.code(), Some(1), "{what}\n{}", log(out));
-        assert!(
-            stderr(out)
-                .lines()
-                .any(|line| line.starts_with("error[WLP002 clash]:")
-                    && line.contains(".codex/agents/reviewer.toml")),
-            "{what}\n{}",
-            log(out)
-        );
+        let diagnostics = stderr(out);
+        let clashes: Vec<_> = diagnostics
+            .lines()
+            .filter(|line| line.starts_with("error[WLP015 "))
+            .collect();
+        assert_eq!(clashes.len(), 1, "{what}\n{}", log(out));
+        for path in [
+            "plugins/memo/roles/reviewer.md",
+            "plugins/memo/agents/reviewer.md",
+            "plugins/handoff/agents/reviewer.md",
+        ] {
+            assert!(clashes[0].contains(path), "{path}: {what}\n{}", log(out));
+        }
     };
     for (out, filter) in [
         ("out-unfiltered", &[][..]),

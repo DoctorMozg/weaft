@@ -758,7 +758,7 @@ const fn codex_kinds() -> KindCapabilitiesTable {
             field_map: FieldMap(CODEX_SUBAGENT_FIELDS),
             budget: None,
             omitted_on_purpose: CODEX_SUBAGENT_OMITTED,
-            plugin: PluginCell::PROJECT,
+            plugin: PluginCell::reference_file("roles/{name}.md"),
         },
         drop_cell(ArtifactKind::Command),
         drop_cell(ArtifactKind::McpServer),

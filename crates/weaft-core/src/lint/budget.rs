@@ -14,10 +14,12 @@
 use crate::companions::SourceDiscovery;
 use crate::compile::{self, RenderCtx};
 use crate::diag::Diagnostic;
+use crate::dispatch::RoleLookup;
 use crate::ir::{Artifact, Project, Unit};
 use crate::params;
 use crate::pipeline::resolve::{Scope, resolve};
 use weaft_hosts::budget::{Budget, BudgetUnit};
+use weaft_hosts::capability::HostCapabilities;
 use weaft_hosts::rules;
 use weaft_hosts::tokens;
 
@@ -39,7 +41,7 @@ pub fn check(
         .into_iter()
         .filter(|unit| include(unit.plugin_name()))
         .flat_map(|unit| {
-            check_unit(unit, sources)
+            check_unit(unit, sources, &super::unit_hosts(unit))
                 .into_iter()
                 .map(move |d| d.with_plugin(unit.plugin_name()))
         })
@@ -47,7 +49,11 @@ pub fn check(
 }
 
 /// The pass for one unit; [`super::per_unit`] tags each finding with the unit's plugin.
-fn check_unit(unit: Unit<'_>, sources: &SourceDiscovery) -> Vec<Diagnostic> {
+fn check_unit(
+    unit: Unit<'_>,
+    sources: &SourceDiscovery,
+    hosts: &[&HostCapabilities],
+) -> Vec<Diagnostic> {
     let mut out = Vec::new();
 
     // Lint renders with declared defaults; CLI build may override with --param.
@@ -60,8 +66,15 @@ fn check_unit(unit: Unit<'_>, sources: &SourceDiscovery) -> Vec<Diagnostic> {
     };
 
     let scope = Scope::for_unit(unit);
+    let lookups: Vec<_> = hosts
+        .iter()
+        .map(|&host| (host, RoleLookup::new(unit, host, &resolved, &[])))
+        .collect();
     for artifact in unit.artifacts() {
-        for host in super::artifact_hosts(unit, &artifact.frontmatter.targets) {
+        for (host, lookup) in &lookups {
+            if !artifact.frontmatter.targets.supports(host.id) {
+                continue;
+            }
             let cell = resolve(artifact, host, scope);
             // Only artifacts that write a file on this host and scope are checked for soft
             // token budgets (Drop, Pending and Inline write no standalone file).
@@ -73,9 +86,10 @@ fn check_unit(unit: Unit<'_>, sources: &SourceDiscovery) -> Vec<Diagnostic> {
             let Some(budget) = soft_token_budget(cell.cell.budget) else {
                 continue;
             };
-            match compile::render(
+            match compile::render_scoped(
                 artifact,
                 &RenderCtx::with_sources(unit, host, &resolved, sources),
+                lookup,
             ) {
                 Ok(body) => out.extend(check_one(artifact, host.id, &budget, &body)),
                 Err(e) => out.push(render_error(artifact, host.id, &e)),
@@ -217,6 +231,66 @@ mod soft_token_tests {
             .filter(|d| d.rule() == &rules::WLB001)
             .filter(|d| d.artifact.as_ref().is_some_and(|a| a.name == name))
             .collect()
+    }
+
+    #[test]
+    fn codex_soft_budget_counts_rendered_dispatch_text() {
+        use crate::compile::{self, RenderCtx};
+        use crate::dispatch::RoleLookup;
+        use crate::ir::ArtifactMeta;
+        use weaft_hosts::budget::{Budget, BudgetSeverity, BudgetUnit};
+        use weaft_hosts::capability::CODEX;
+        use weaft_hosts::kind::ArtifactKind;
+        use weaft_hosts::tokens;
+
+        let source = "{{ dispatch('reviewer') }}\n";
+        let mut project = project(vec![skill("entry", source, &["codex"])]);
+        project.artifacts.push(Artifact {
+            kind: ArtifactKind::Subagent,
+            frontmatter: ArtifactMeta {
+                name: "reviewer".into(),
+                description: "Budget test role.".into(),
+                targets: Targets::default(),
+                kind_override: None,
+                fields: Default::default(),
+            },
+            body: "Private role body. ".repeat(1_000),
+            source_path: project.root.join("agents/reviewer.md"),
+        });
+        let unit = project.units()[0];
+        let params = crate::params::resolve(&unit.info().parameters, &[]).unwrap();
+        let ctx = RenderCtx::for_unit(unit, &CODEX, &params);
+        let lookup = RoleLookup::new(unit, &CODEX, &params, &[]);
+        let artifact = &unit.artifacts()[0];
+        let rendered = compile::render_scoped(artifact, &ctx, &lookup).unwrap();
+        let count = tokens::count(&rendered, CODEX.tokenizer);
+        assert!(
+            count > tokens::count(source, CODEX.tokenizer) + 1,
+            "{rendered}"
+        );
+        assert!(!rendered.contains("Private role body."), "{rendered}");
+
+        let sources = SourceDiscovery::new(&project);
+        let mut host = CODEX;
+        for (limit, rule) in [(count - 1, &rules::WLB001), (count, &rules::WLB002)] {
+            host.kinds.0[ArtifactKind::Skill.index()].budget = Some(Budget {
+                unit: BudgetUnit::Tokens(CODEX.tokenizer),
+                limit,
+                severity: BudgetSeverity::Soft,
+                source: "synthetic Codex skill budget",
+            });
+            let diagnostics = super::check_unit(unit, &sources, &[&host]);
+            let [diag] = diagnostics.as_slice() else {
+                panic!("expected one budget diagnostic, got {diagnostics:?}");
+            };
+            assert_eq!(diag.rule(), rule, "{diag:?}");
+            assert_eq!(diag.host.as_deref(), Some(CODEX.id), "{diag:?}");
+            assert_eq!(diag.artifact.as_ref().unwrap().name, "entry");
+            assert!(
+                diag.message.contains(&format!("{count}/{limit}")),
+                "{diag:?}"
+            );
+        }
     }
 
     #[test]

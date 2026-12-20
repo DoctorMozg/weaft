@@ -5,7 +5,7 @@ use super::{
     FieldPosition, artifact_hosts, authored_position, is_set, known_fields, top_level_known,
 };
 use crate::diag::{Diagnostic, FieldPath};
-use crate::ir::{Artifact, Project, Unit};
+use crate::ir::{Artifact, Unit};
 use crate::overrides::{self, AuthoredLeaf};
 use crate::params::ParamValues;
 use crate::pipeline::resolve::{Placement, Scope, resolve};
@@ -24,43 +24,48 @@ use yaml_serde::Value;
 const SCOPED_FIELDS: &[(ArtifactKind, &str)] = &[(ArtifactKind::Subagent, "main_agent")];
 
 /// Check the fields read by each effective host and the limits of Claude Code's denylist.
-pub(super) fn check(project: &Project) -> Vec<Diagnostic> {
-    super::per_unit(project, check_unit)
+pub(super) fn check_artifact(unit: Unit<'_>, artifact: &Artifact) -> Vec<Diagnostic> {
+    check_artifact_for_hosts(unit, artifact, |_| true)
 }
 
-/// The pass for one unit; [`super::per_unit`] tags each finding with the unit's plugin.
-fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
+pub(super) fn check_artifact_for_hosts(
+    unit: Unit<'_>,
+    artifact: &Artifact,
+    includes: impl Fn(&HostCapabilities) -> bool,
+) -> Vec<Diagnostic> {
     let mut findings = Vec::new();
     let scope = Scope::for_unit(unit);
-    for artifact in unit.artifacts() {
-        let known = known_fields(artifact.kind);
-        if !known.is_empty() {
-            let top_level = top_level_known(artifact.kind);
-            for host in artifact_hosts(unit, &artifact.frontmatter.targets) {
-                let resolved = resolve(artifact, host, scope);
-                if !matches!(
-                    resolved.placement,
-                    Placement::Project | Placement::Package | Placement::Inline
-                ) || resolved.layout.merge
-                    || resolved.cell.format == SerFormat::Json
-                {
-                    continue;
-                }
-                check_host_fields(
-                    artifact,
-                    (host, resolved.cell),
-                    &top_level,
-                    &unit.project.root,
-                    &mut findings,
-                );
-                if host.id == CLAUDE_CODE.id && artifact.kind == ArtifactKind::Subagent {
-                    check_claude_readonly(unit, artifact, &mut findings);
-                }
+    let known = known_fields(artifact.kind);
+    if !known.is_empty() {
+        let top_level = top_level_known(artifact.kind);
+        for host in artifact_hosts(unit, &artifact.frontmatter.targets)
+            .into_iter()
+            .filter(|host| includes(host))
+        {
+            let resolved = resolve(artifact, host, scope);
+            if !matches!(
+                resolved.placement,
+                Placement::Project | Placement::Package | Placement::Inline
+            ) || resolved.layout.merge
+                || resolved.cell.format == SerFormat::Json
+            {
+                continue;
+            }
+            findings.extend(folded_role_description_findings(unit, artifact, host));
+            check_host_fields(
+                artifact,
+                (host, resolved.cell),
+                &top_level,
+                &unit.project.root,
+                &mut findings,
+            );
+            if host.id == CLAUDE_CODE.id && artifact.kind == ArtifactKind::Subagent {
+                check_claude_readonly(unit, artifact, &mut findings);
             }
         }
-        check_override_leaves(unit, artifact, &known, &mut findings);
-        check_scoped_fields(unit, artifact, &mut findings);
     }
+    check_override_leaves(unit, artifact, &known, &mut findings);
+    check_scoped_fields(unit, artifact, &mut findings);
     findings
 }
 
@@ -125,6 +130,9 @@ fn check_override_leaves(
             Placement::Project | Placement::Package | Placement::Inline
         );
         for leaf in overrides::structurally_valid_leaves(artifact, host.id, declared) {
+            if resolved.is_reference_file() && leaf.key == "description" {
+                continue;
+            }
             if (field_mapped && reads_override(resolved.cell, host.id, &leaf.key))
                 || resolved
                     .cell
@@ -139,6 +147,48 @@ fn check_override_leaves(
             findings.push(finding);
         }
     }
+}
+
+/// Description positions unused by a body-only package role, including inactive overrides.
+fn folded_role_description_findings(
+    unit: Unit<'_>,
+    artifact: &Artifact,
+    host: &HostCapabilities,
+) -> Vec<Diagnostic> {
+    let resolved = resolve(artifact, host, Scope::for_unit(unit));
+    if !resolved.is_reference_file() {
+        return Vec::new();
+    }
+    let mut findings = Vec::new();
+    if !artifact.frontmatter.description.trim().is_empty() {
+        findings.push(
+            Diagnostic::warning(
+                &WLC003,
+                format!(
+                    "weaft does not emit the authored `description` field for `{}`",
+                    host.id
+                ),
+            )
+            .with_artifact(artifact.kind, &artifact.frontmatter.name)
+            .with_field(Some(host.id), "description")
+            .with_leaf(FieldPath::top_level("description"))
+            .with_source_identity(&artifact.source_path, &unit.project.root),
+        );
+    }
+    let known = known_fields(artifact.kind);
+    findings.extend(
+        overrides::structurally_valid_leaves(artifact, host.id, &unit.info().parameters)
+            .into_iter()
+            .filter(|leaf| leaf.key == "description")
+            .map(|leaf| {
+                unread_override(artifact, host.id, resolved.cell, &leaf, &known)
+                    .with_project_source(&artifact.source_path, &unit.project.root)
+            }),
+    );
+    for finding in &mut findings {
+        finding.plugin = unit.plugin_name().map(str::to_owned);
+    }
+    findings
 }
 
 /// A WLC003 for a key known elsewhere in the registry, else a WLC005 with migration help.
@@ -531,6 +581,66 @@ mod tests {
     }
 
     #[test]
+    fn guard_filter_preserves_unmatched_findings_in_order() {
+        let root = std::path::Path::new("project");
+        let source = root.join("example.md");
+        let leaf = FieldPath::override_leaf("antigravity", None, "readonly");
+        let advisory = |message| {
+            Diagnostic::warning(&WLC003, message)
+                .with_artifact(Subagent, "example")
+                .with_field(Some("antigravity"), "readonly")
+                .with_plugin(Some("checks"))
+                .with_source_identity(&source, root)
+                .with_leaf(leaf.clone())
+        };
+        let guard = Diagnostic::error(&WLC018, "guard")
+            .with_artifact(Subagent, "example")
+            .with_host("antigravity")
+            .with_plugin(Some("checks"))
+            .with_project_source(&source, root)
+            .guarding(leaf.clone());
+        let mut relaxed = guard.clone();
+        relaxed.severity = crate::diag::Severity::Warning;
+        relaxed.message = "relaxed guard".to_owned();
+        let messages = |all: &[Diagnostic]| -> Vec<String> {
+            all.iter().map(|finding| finding.message.clone()).collect()
+        };
+        let mut unguarded = vec![advisory("first"), relaxed, advisory("last")];
+        let before = messages(&unguarded);
+        drop_guarded_advisories(&mut unguarded);
+        assert_eq!(messages(&unguarded), before);
+
+        let mut interleaved = vec![
+            advisory("other host").with_host("claude-code"),
+            advisory("covered before guard"),
+            advisory("other plugin").with_plugin(Some("other")),
+            advisory("other source").with_source_identity(&root.join("other.md"), root),
+            guard,
+            advisory("other kind").with_artifact(Skill, "example"),
+            advisory("covered after guard"),
+            advisory("other artifact").with_artifact(Subagent, "other"),
+            advisory("other leaf").with_leaf(FieldPath::override_leaf(
+                "antigravity",
+                Some("fast"),
+                "readonly",
+            )),
+        ];
+        drop_guarded_advisories(&mut interleaved);
+        assert_eq!(
+            messages(&interleaved),
+            [
+                "other host",
+                "other plugin",
+                "other source",
+                "guard",
+                "other kind",
+                "other artifact",
+                "other leaf"
+            ]
+        );
+    }
+
+    #[test]
     fn uses_effective_artifact_targets_for_readonly() {
         let actual = subagent_findings(
             "readonly: true\ntargets:\n  supported: [cursor]",
@@ -853,10 +963,11 @@ mod tests {
         for plugin in &mut project.collection.as_mut().unwrap().plugins {
             plugin.info.targets.supported = vec!["cursor".into()];
         }
-        let found: Vec<Diagnostic> = super::check(&project)
-            .into_iter()
-            .filter(|d| d.rule() == &WLC003)
-            .collect();
+        let found: Vec<Diagnostic> =
+            super::super::field_findings(&project, &|_| true, super::check_artifact)
+                .into_iter()
+                .filter(|d| d.rule() == &WLC003)
+                .collect();
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].plugin.as_deref(), Some("alpha"));
     }
@@ -873,23 +984,26 @@ mod tests {
         for plugin in &mut project.collection.as_mut().unwrap().plugins {
             plugin.info.targets.supported = vec!["codex".into(), "opencode".into()];
         }
-        let found: Vec<Diagnostic> = super::check(&project)
-            .into_iter()
-            .filter(|d| d.rule() == &WLC003)
-            .collect();
-        assert_eq!(
-            found.len(),
-            2,
-            "both codex Project and opencode Inline warn: {found:?}"
-        );
+        let found: Vec<Diagnostic> =
+            super::super::field_findings(&project, &|_| true, super::check_artifact)
+                .into_iter()
+                .filter(|d| d.rule() == &WLC003)
+                .collect();
         assert!(found.iter().all(|d| d.plugin.as_deref() == Some("alpha")));
-        assert!(
-            found.iter().any(|d| d.message.contains("codex")),
-            "{found:?}"
-        );
-        assert!(
-            found.iter().any(|d| d.message.contains("opencode")),
-            "{found:?}"
-        );
+        for (host, field) in [
+            ("codex", "tools"),
+            ("opencode", "tools"),
+            ("codex", "description"),
+        ] {
+            assert_eq!(
+                found
+                    .iter()
+                    .filter(|d| d.field_covers(Some(host), field))
+                    .count(),
+                1,
+                "{host} {field}: {found:?}"
+            );
+        }
+        assert_eq!(found.len(), 3, "{found:?}");
     }
 }

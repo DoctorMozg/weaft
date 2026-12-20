@@ -81,8 +81,20 @@ impl FieldTransformSet for NoTransforms {
 ///
 /// Iterates the field-map in declaration order; for each non-dropped rule it reads the canonical
 /// value (per its [`FieldSource`]), optionally routes it through the `transforms` hook, and emits
-/// the result under the recased key. Absent values are omitted. See the module docs for the full
-/// contract.
+/// the result under the recased key. Absent values are omitted.
+///
+/// # Migrating Rust callers
+///
+/// Resolve the artifact and host with [`crate::pipeline::resolve::resolve`] and resolve the
+/// owning unit's parameters with [`crate::params::resolve`]. Pass those parameters and the unit's
+/// declarations to [`crate::overrides::select`] using the same artifact and host ID. Report
+/// selection errors with plugin and source attribution and withhold emission on error.
+///
+/// Pass the selected view to `Target::preflight` and `Target::validate_artifact` before rendering,
+/// then to this function with the target's transforms. Preflight collects compile-owned errors
+/// across selected artifacts. Add plugin and source attribution and withhold on errors from
+/// either validation step. Use [`mapped_value_findings`] with the matching view and project root
+/// to report attributed warnings for values the mapper omits.
 #[must_use]
 pub fn map_fields(
     resolved: &Resolved<'_>,
@@ -167,15 +179,14 @@ pub fn mapped_value_findings(
     rejected_fields(resolved, artifact, view)
         .into_iter()
         .map(|rejected| {
+            let path = escape_controls(&rejected.path);
+            let value = escape_controls(&rejected.value);
+            let release_clause = release_clause(resolved, rejected.field, &value);
             Diagnostic::warning(
                 &WLC017,
                 format!(
-                    "`{}` rejected value `{}`: `{}` omits the `{}` field{}",
-                    rejected.path,
-                    rejected.value,
-                    resolved.host_id,
-                    rejected.field,
-                    release_clause(resolved, &rejected)
+                    "`{path}` rejected value `{value}`: `{}` omits the `{}` field{release_clause}",
+                    resolved.host_id, rejected.field,
                 ),
             )
             .with_artifact(artifact.kind, &artifact.frontmatter.name)
@@ -186,18 +197,30 @@ pub fn mapped_value_findings(
         .collect()
 }
 
+fn escape_controls(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        if character.is_control() || matches!(character, '\u{2028}' | '\u{2029}') {
+            escaped.extend(character.escape_debug());
+        } else {
+            escaped.push(character);
+        }
+    }
+    escaped
+}
+
 /// Name the pinned release when the Codex effort table alone judged the value (ADR-0039 D7); every
 /// other row keeps its message unchanged.
-fn release_clause(resolved: &Resolved<'_>, rejected: &RejectedField) -> String {
+fn release_clause(resolved: &Resolved<'_>, field: &str, value: &str) -> String {
     let mut matching = model_aliases::tables().iter().filter(|table| {
         table.host == resolved.host_id
             && table.kind == resolved.effective_kind
-            && table.field == rejected.field
+            && table.field == field
     });
     match (matching.next(), matching.next()) {
         (Some(table), None) if *table == model_aliases::CODEX_REASONING_EFFORTS => format!(
-            "; `{}` is outside weaft's accepted Codex effort vocabulary for {}",
-            rejected.value, table.source
+            "; `{value}` is outside weaft's accepted Codex effort vocabulary for {}",
+            table.source
         ),
         _ => String::new(),
     }

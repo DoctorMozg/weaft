@@ -1,14 +1,15 @@
 //! Package stage: build per-plugin manifests and the per-host marketplace index (ADR-0013).
 
-use super::pipeline::{CompileInput, CompileOutput, TaggedSpec};
+use super::gate::RoleGates;
+use super::pipeline::{CompileInput, CompileOutput, TaggedSpec, same_role_finding};
 use std::collections::BTreeSet;
 use weaft_core::diag::Diagnostic;
 use weaft_core::ir::Project;
 use weaft_core::pipeline::emit::EmittedSpec;
-use weaft_core::plugin::{Collection, Marketplace};
+use weaft_core::plugin::{Collection, Marketplace, Plugin};
 use weaft_hosts::capability::HostCapabilities;
 use weaft_hosts::rules::{self, Category};
-use weaft_targets::{PluginPackage, Target};
+use weaft_targets::{EmittedFile, PluginPackage, Target};
 
 /// True when any diagnostic is a plugin or hook error (`WLP*` per ADR-0016 §5, `WLH*` per
 /// ADR-0027 D6). These errors withhold the affected host in builds and previews.
@@ -76,40 +77,105 @@ pub(crate) fn package_stage(
         .plugins
         .iter()
         .filter(|plugin| input.filter.includes(Some(&plugin.name)))
-        .map(|plugin| PluginPackage {
-            name: &plugin.name,
-            manifest: &plugin.manifest,
-            files: out
-                .package_paths
-                .get(&plugin.name)
-                .cloned()
-                .unwrap_or_default(),
-            inline: out.inline.get(&plugin.name).cloned().unwrap_or_default(),
-        })
+        .map(|plugin| plugin_package(plugin, out))
         .collect();
 
     let has_non_empty = packages.iter().any(|pkg| !pkg.is_empty());
     let marketplace = select_marketplace(input, collection, host, has_non_empty, &mut out.diags);
 
     match target.package_files(&packages, marketplace) {
-        Ok(files) => {
-            for file in files {
-                let contents = String::from_utf8(file.contents)
-                    .expect("package files are UTF-8 text (manifests and indexes)");
-                out.specs.push(TaggedSpec {
-                    spec: EmittedSpec {
-                        relative_path: file.relative_path,
-                        contents,
-                        merge: false,
-                        plugin: file.plugin,
-                    },
-                    budget: None,
-                    host_id: host.id,
-                    source: None,
-                });
-            }
-        },
+        Ok(files) => append_package_files(out, files),
         Err(diags) => out.diags.extend(diags),
+    }
+}
+
+/// Evaluate each beneficiary's manifest independently of the host's marketplace.
+pub(super) fn token_role_package_gates(
+    input: &CompileInput<'_>,
+    target: &dyn Target,
+    out: &mut CompileOutput,
+    relevant: &BTreeSet<String>,
+    gates: &mut RoleGates,
+) {
+    let Some(collection) = &input.project.collection else {
+        return;
+    };
+    let packages: Vec<_> = collection
+        .plugins
+        .iter()
+        .filter(|plugin| relevant.contains(&plugin.name))
+        .map(|plugin| plugin_package(plugin, out))
+        .collect();
+    let mut index_findings = Vec::new();
+    let marketplace = select_marketplace(
+        input,
+        collection,
+        out.host,
+        !packages.is_empty(),
+        &mut index_findings,
+    );
+    let mut manifest_findings = Vec::new();
+    for package in &packages {
+        match target.package_files(std::slice::from_ref(package), None) {
+            Ok(files) => append_package_files(out, files),
+            Err(findings) => {
+                gates.block_package(package.name);
+                manifest_findings.extend(findings);
+            },
+        }
+    }
+    if let Some(marketplace) = marketplace.filter(|_| !packages.is_empty()) {
+        match target.package_files(&packages, Some(marketplace)) {
+            Ok(mut files) => {
+                let index = out.host.package.and_then(|spec| spec.index_path);
+                files.retain(|file| {
+                    index.is_some_and(|index| file.relative_path == std::path::Path::new(index))
+                });
+                append_package_files(out, files);
+            },
+            Err(findings) => {
+                // The marketplace is the only input changed in this validation.
+                index_findings.extend(findings.into_iter().filter(|finding| {
+                    !manifest_findings
+                        .iter()
+                        .any(|known| same_role_finding(known, finding))
+                }));
+            },
+        }
+    }
+    gates.host_blocked |= index_findings.iter().any(Diagnostic::is_error);
+    out.diags.extend(manifest_findings);
+    out.diags.extend(index_findings);
+}
+
+fn plugin_package<'a>(plugin: &'a Plugin, out: &CompileOutput) -> PluginPackage<'a> {
+    PluginPackage {
+        name: &plugin.name,
+        manifest: &plugin.manifest,
+        files: out
+            .package_paths
+            .get(&plugin.name)
+            .cloned()
+            .unwrap_or_default(),
+        inline: out.inline.get(&plugin.name).cloned().unwrap_or_default(),
+    }
+}
+
+fn append_package_files(out: &mut CompileOutput, files: Vec<EmittedFile>) {
+    for file in files {
+        let contents = String::from_utf8(file.contents)
+            .expect("package files are UTF-8 text (manifests and indexes)");
+        out.specs.push(TaggedSpec {
+            spec: EmittedSpec {
+                relative_path: file.relative_path,
+                contents,
+                merge: false,
+                plugin: file.plugin,
+            },
+            budget: None,
+            host_id: out.host.id,
+            source: None,
+        });
     }
 }
 

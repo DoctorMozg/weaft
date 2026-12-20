@@ -12,8 +12,11 @@
 //!
 //! `UndefinedBehavior::Strict` is set — a `{{ host.* }}` typo is a hard error by design.
 
-use crate::companions::{CompanionCandidate, CompanionFinding, SourceDiscovery};
+use crate::companions::{
+    CompanionCandidate, CompanionFinding, RejectedCompanionInclude, SourceDiscovery,
+};
 use crate::diag::WeftError;
+use crate::dispatch::{DispatchRun, DispatchSite, RoleLookup};
 use crate::fs::{CompanionFile, normalize_root};
 use crate::ir::{Agent, Artifact, ProjectInfo, Skill, SkillMeta, Unit};
 use crate::params::ParamValues;
@@ -46,6 +49,9 @@ const ASK_J2: &str = include_str!("templates/ask.j2");
 /// rendered artifact; the trimming variant renders to an empty string so output stays byte-identical
 /// to rendering the body alone.
 const ASK_IMPORT: &str = "{%- from \"weaft/ask.j2\" import ask -%}";
+const DISPATCH_NAME: &str = "weaft/dispatch.j2";
+const DISPATCH_J2: &str = include_str!("templates/dispatch.j2");
+const DISPATCH_IMPORT: &str = "{%- from \"weaft/dispatch.j2\" import dispatch -%}";
 
 /// The loader root for a skill source. A directory skill (`skills/name/SKILL.md`) resolves its
 /// relative includes against its own directory; any other source (a flat skill, or a kind that
@@ -179,6 +185,9 @@ fn template_loader(
                 variant_label(&project_root, &target),
             ));
         }
+        if let Some(rejected) = sources.rejected_template(&project_root, &candidate, &target) {
+            return Err(rejected.into_template_error());
+        }
         read_contained_template(&target)
     }
 }
@@ -209,6 +218,7 @@ fn prepare_template(source: Cow<'_, str>) -> Cow<'_, str> {
 enum DeferredFragment {
     Guarded(String),
     Variant(PathBuf),
+    Rejected(RejectedCompanionInclude),
 }
 
 fn variant_label<'a>(root: &Path, target: &'a Path) -> &'a Path {
@@ -228,6 +238,13 @@ fn register_fragments(
         if ctx.sources.is_variant(&path, &target) {
             let label = variant_label(ctx.project_root, &target).to_path_buf();
             deferred.insert(name, DeferredFragment::Variant(label));
+            continue;
+        }
+        if let Some(rejected) = ctx
+            .sources
+            .rejected_template(ctx.project_root, &path, &target)
+        {
+            deferred.insert(name, DeferredFragment::Rejected(rejected));
             continue;
         }
         let body =
@@ -356,6 +373,9 @@ fn render_environment(
     env.set_loader(move |name| {
         let source = match deferred.get(name) {
             Some(DeferredFragment::Variant(target)) => return Err(raw_variant_error(name, target)),
+            Some(DeferredFragment::Rejected(rejected)) => {
+                return Err(rejected.clone().into_template_error());
+            },
             Some(DeferredFragment::Guarded(body)) => Some(Cow::Borrowed(body.as_str())),
             None => loader(name)?.map(Cow::Owned),
         };
@@ -506,6 +526,10 @@ pub struct RenderCtx<'a> {
 }
 
 impl<'a> RenderCtx<'a> {
+    pub(crate) fn sources(&self) -> &SourceDiscovery {
+        &self.sources
+    }
+
     /// The context for rendering `unit`'s artifacts on `host`. A plugin unit loads flat sources
     /// from its plugin directory and exposes `{{ plugin.* }}`; a flat or project-level unit loads
     /// from the project root and has no `plugin` variable (plan decision 6).
@@ -546,10 +570,26 @@ fn with_plugin(context: Value, plugin: Option<PluginView<'_>>) -> Value {
 
 /// Render a skill body. Templates see `skill`, `project`, `host`, and `params`. The `host`
 /// context is the [`HostView`] projection scoped to the `Skill` kind cell.
+#[cfg(test)]
 pub(crate) fn render_skill(skill: &Skill, ctx: &RenderCtx<'_>) -> Result<String, WeftError> {
+    render_skill_with_dispatch(skill, ctx, None)
+}
+
+fn render_skill_with_dispatch(
+    skill: &Skill,
+    ctx: &RenderCtx<'_>,
+    dispatch: Option<&DispatchRun>,
+) -> Result<String, WeftError> {
     let loader_root = skill_loader_root(&skill.source_path, ctx.source_dir);
-    let env = environment(loader_root, ctx)?;
-    let body = format!("{ASK_IMPORT}\n{}", skill.body);
+    let mut env = environment(loader_root, ctx)?;
+    install_dispatch(
+        &mut env,
+        (&skill.source_path, &skill.frontmatter.name),
+        ctx,
+        true,
+        dispatch,
+    );
+    let body = format!("{ASK_IMPORT}{DISPATCH_IMPORT}\n{}", skill.body);
     render_body(
         &env,
         (ctx.host.id, &skill.frontmatter.name),
@@ -572,15 +612,31 @@ fn skill_context(skill: &SkillMeta, ctx: &RenderCtx<'_>) -> Value {
 
 /// Render a subagent body. Templates see `agent`, `project`, `host`, and `params`. The `host`
 /// context is the [`HostView`] projection scoped to the `Subagent` kind cell.
+#[cfg(test)]
 pub(crate) fn render_agent(agent: &Agent, ctx: &RenderCtx<'_>) -> Result<String, WeftError> {
-    let env = environment(ctx.source_dir, ctx)?;
+    render_agent_with_dispatch(agent, ctx, None)
+}
+
+fn render_agent_with_dispatch(
+    agent: &Agent,
+    ctx: &RenderCtx<'_>,
+    dispatch: Option<&DispatchRun>,
+) -> Result<String, WeftError> {
+    let mut env = environment(ctx.source_dir, ctx)?;
+    install_dispatch(
+        &mut env,
+        (&agent.source_path, &agent.frontmatter.name),
+        ctx,
+        false,
+        dispatch,
+    );
     let context = context! {
         agent => &agent.frontmatter,
         project => project_view(ctx.project),
         host => host_view(ctx.host, ArtifactKind::Subagent),
         params => ctx.params,
     };
-    let body = format!("{ASK_IMPORT}\n{}", agent.body);
+    let body = format!("{ASK_IMPORT}{DISPATCH_IMPORT}\n{}", agent.body);
     let context = with_plugin(context, ctx.plugin);
     render_body(&env, (ctx.host.id, &agent.frontmatter.name), &body, context)
 }
@@ -608,6 +664,25 @@ fn render_instruction(artifact: &Artifact, ctx: &RenderCtx<'_>) -> Result<String
 /// Render file-backed prose with its kind-scoped context, preserving authored trailing newlines as
 /// LF unless the template trims them. Config-only kinds have no body.
 pub fn render(artifact: &Artifact, ctx: &RenderCtx<'_>) -> Result<String, WeftError> {
+    render_with_dispatch(artifact, ctx, None)
+}
+
+/// Render an artifact with access to eligible roles in its compilation unit.
+pub fn render_scoped(
+    artifact: &Artifact,
+    ctx: &RenderCtx<'_>,
+    lookup: &RoleLookup<'_>,
+) -> Result<String, WeftError> {
+    lookup.render(ctx, |dispatch| {
+        render_with_dispatch(artifact, ctx, dispatch)
+    })
+}
+
+pub(crate) fn render_with_dispatch(
+    artifact: &Artifact,
+    ctx: &RenderCtx<'_>,
+    dispatch: Option<&DispatchRun>,
+) -> Result<String, WeftError> {
     match artifact.kind {
         ArtifactKind::Skill => {
             let skill = Skill {
@@ -615,7 +690,7 @@ pub fn render(artifact: &Artifact, ctx: &RenderCtx<'_>) -> Result<String, WeftEr
                 body: artifact.body.clone(),
                 source_path: artifact.source_path.clone(),
             };
-            render_skill(&skill, ctx)
+            render_skill_with_dispatch(&skill, ctx, dispatch)
         },
         ArtifactKind::Subagent => {
             let agent = Agent {
@@ -623,7 +698,7 @@ pub fn render(artifact: &Artifact, ctx: &RenderCtx<'_>) -> Result<String, WeftEr
                 body: artifact.body.clone(),
                 source_path: artifact.source_path.clone(),
             };
-            render_agent(&agent, ctx)
+            render_agent_with_dispatch(&agent, ctx, dispatch)
         },
         ArtifactKind::Instruction => render_instruction(artifact, ctx),
         ArtifactKind::Command
@@ -651,6 +726,27 @@ pub fn render_companion(
     owner: &Artifact,
     candidate: &CompanionCandidate,
     ctx: &RenderCtx<'_>,
+) -> Result<CompanionRender, WeftError> {
+    render_companion_with_dispatch(owner, candidate, ctx, None)
+}
+
+/// Render a companion with the same dispatch scope as its owning skill.
+pub fn render_companion_scoped(
+    owner: &Artifact,
+    candidate: &CompanionCandidate,
+    ctx: &RenderCtx<'_>,
+    lookup: &RoleLookup<'_>,
+) -> Result<CompanionRender, WeftError> {
+    lookup.render(ctx, |dispatch| {
+        render_companion_with_dispatch(owner, candidate, ctx, dispatch)
+    })
+}
+
+fn render_companion_with_dispatch(
+    owner: &Artifact,
+    candidate: &CompanionCandidate,
+    ctx: &RenderCtx<'_>,
+    dispatch: Option<&DispatchRun>,
 ) -> Result<CompanionRender, WeftError> {
     let relative = relative_display(Path::new(""), &candidate.relative_path);
     let label = format!("{}/{relative}", owner.frontmatter.name);
@@ -685,6 +781,7 @@ pub fn render_companion(
             owner,
             context: skill_context(&skill, ctx),
         },
+        dispatch,
     )
 }
 
@@ -692,6 +789,25 @@ pub fn render_companion(
 pub fn render_plugin_markdown(
     file: &CompanionFile,
     ctx: &RenderCtx<'_>,
+) -> Result<CompanionRender, WeftError> {
+    render_plugin_markdown_with_dispatch(file, ctx, None)
+}
+
+/// Render plugin-root Markdown with access to eligible roles in the plugin.
+pub fn render_plugin_markdown_scoped(
+    file: &CompanionFile,
+    ctx: &RenderCtx<'_>,
+    lookup: &RoleLookup<'_>,
+) -> Result<CompanionRender, WeftError> {
+    lookup.render(ctx, |dispatch| {
+        render_plugin_markdown_with_dispatch(file, ctx, dispatch)
+    })
+}
+
+fn render_plugin_markdown_with_dispatch(
+    file: &CompanionFile,
+    ctx: &RenderCtx<'_>,
+    dispatch: Option<&DispatchRun>,
 ) -> Result<CompanionRender, WeftError> {
     check_standalone_markdown(file, ctx)?;
     let bytes = file.read_bytes()?;
@@ -713,6 +829,7 @@ pub fn render_plugin_markdown(
         &bytes,
         ctx,
         FileTemplate::Plugin { context },
+        dispatch,
     )
 }
 
@@ -738,6 +855,7 @@ fn render_file_markdown(
     bytes: &[u8],
     ctx: &RenderCtx<'_>,
     template: FileTemplate<'_>,
+    dispatch: Option<&DispatchRun>,
 ) -> Result<CompanionRender, WeftError> {
     let source = std::str::from_utf8(bytes).map_err(|source| WeftError::Read {
         path: ctx.project_root.join(source_path),
@@ -745,19 +863,19 @@ fn render_file_markdown(
     })?;
     let (when, body) = companion_header(source_path, source)?;
     let plugin_file = matches!(template, FileTemplate::Plugin { .. });
-    let (env, body_template, context) = match template {
+    let (mut env, body_template, context) = match template {
         FileTemplate::Skill { owner, context } => {
             let env = environment(skill_loader_root(&owner.source_path, ctx.source_dir), ctx)?;
             // Separate the trimming import from the authored leading whitespace.
             (
                 env,
-                Cow::Owned(format!("{ASK_IMPORT}{{# #}}{body}")),
+                format!("{ASK_IMPORT}{DISPATCH_IMPORT}{{# #}}{body}"),
                 context,
             )
         },
         FileTemplate::Plugin { context } => {
             let env = render_environment(ctx.source_dir, ctx, true)?;
-            (env, Cow::Borrowed(body), context)
+            (env, format!("{DISPATCH_IMPORT}{{# #}}{body}"), context)
         },
     };
     if let Some(when) = when {
@@ -765,6 +883,7 @@ fn render_file_markdown(
             return Ok(CompanionRender::Omitted { when });
         }
     }
+    install_dispatch(&mut env, (source_path, label), ctx, !plugin_file, dispatch);
     let rendered =
         render_body(&env, (ctx.host.id, label), &body_template, context).map_err(|error| {
             match error {
@@ -799,6 +918,32 @@ fn render_file_markdown(
         bytes: rendered.into_bytes(),
         findings,
     })
+}
+
+fn install_dispatch(
+    env: &mut Environment<'static>,
+    (source, caller): (&Path, &str),
+    ctx: &RenderCtx<'_>,
+    in_skill: bool,
+    dispatch: Option<&DispatchRun>,
+) {
+    env.add_template(DISPATCH_NAME, DISPATCH_J2)
+        .expect("built-in dispatch macro template must compile");
+    if ctx.host.id == "codex" {
+        let site = DispatchSite {
+            host: ctx.host.id,
+            caller: caller.to_owned(),
+            source: relative_display(ctx.project_root, source),
+            in_skill,
+        };
+        let dispatch = dispatch.cloned();
+        env.add_function("weaft_codex_dispatch", move |role: String| {
+            let run = dispatch
+                .as_ref()
+                .ok_or_else(|| site.error("missing role lookup context"))?;
+            run.launch(&role, &site)
+        });
+    }
 }
 
 pub(crate) fn companion_header<'a>(

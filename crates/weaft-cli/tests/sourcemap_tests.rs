@@ -486,3 +486,33 @@ fn omission_entry_uses_the_strict_v1_contract() {
     assert_eq!(entry.source_path, "skills/authored/guide.md");
     assert_eq!(entry.when, "params.flag");
 }
+
+#[test]
+fn codex_role_copy_maps_destination_to_its_authored_source() {
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/port_codex_roles/inventory");
+    let out = tempfile::tempdir().unwrap();
+    build(&fixture, out.path())
+        .args(["--target", "codex", "--sourcemap"])
+        .assert()
+        .success();
+    let map = read_map(out.path(), "codex");
+    for beneficiary in ["alpha", "delta"] {
+        let copied = entry(&map, &format!("plugins/{beneficiary}/roles/reviewer.md"));
+        assert_sources(
+            copied,
+            &[("reviewer", "subagent", "plugins/beta/agents/reviewer.md")],
+        );
+        assert_hash(&out.path().join("codex"), copied);
+    }
+    let own = entry(&map, "plugins/alpha/roles/local.md");
+    assert_sources(
+        own,
+        &[("local", "subagent", "plugins/alpha/agents/local.md")],
+    );
+    assert!(
+        !map.files
+            .iter()
+            .any(|file| file.path.starts_with(".codex/agents/"))
+    );
+}

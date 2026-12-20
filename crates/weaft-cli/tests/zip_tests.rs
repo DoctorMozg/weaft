@@ -890,3 +890,76 @@ fn antigravity_restriction_preserves_the_existing_archive() {
         fixture.assert_preserved();
     }
 }
+
+fn assert_codex_role_archive(archive: &Path, host_dir: &Path) {
+    let members = read_stored_zip(archive);
+    assert_eq!(members, regular_files(host_dir));
+    let index: serde_json::Value = serde_json::from_slice(
+        members[".agents/plugins/marketplace.json"]
+            .as_ref()
+            .unwrap(),
+    )
+    .unwrap();
+    let names: Vec<_> = index["plugins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|plugin| plugin["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["alpha", "delta"]);
+    for beneficiary in ["alpha", "delta"] {
+        let member = &members[&format!("plugins/{beneficiary}/roles/leaf.md")];
+        assert_eq!(member.as_deref(), Some(b"Leaf prompt.\n".as_slice()));
+    }
+}
+
+#[test]
+fn codex_roles_zip_matches_full_host_and_preserves_prior_archive_on_role_failure() {
+    let scratch = Scratch::new();
+    let project = scratch.0.join("project");
+    let output = scratch.0.join("out");
+    let source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/port_codex_roles/inventory");
+    materialize(&project, &inventory(&source));
+
+    build(&project, &output, "codex").assert().success();
+    build(&project, &output, "codex")
+        .arg("--zip")
+        .assert()
+        .success();
+    let archive = output.join("codex.zip");
+    assert_codex_role_archive(&archive, &output.join("codex"));
+
+    let role = project.join("plugins/beta/agents/reviewer.md");
+    let body = fs::read_to_string(&role)
+        .unwrap()
+        .replace("model: default-model", "model: ' rejected-model '");
+    write(&role, body.as_bytes());
+    let mapped = build(&project, &output, "codex")
+        .arg("--zip")
+        .output()
+        .unwrap();
+    let diagnostics = String::from_utf8_lossy(&mapped.stderr).replace('\\', "/");
+    assert!(mapped.status.success(), "{diagnostics}");
+    for beneficiary in ["alpha", "delta"] {
+        assert!(
+            diagnostics.lines().any(|line| line.contains("WLC017")
+                && line.contains("plugins/beta/agents/reviewer.md")
+                && line.contains(beneficiary)),
+            "{diagnostics}"
+        );
+    }
+
+    let prior = fs::read(&archive).unwrap();
+    let entry = project.join("plugins/alpha/skills/entry/SKILL.md");
+    let body = fs::read_to_string(&entry)
+        .unwrap()
+        .replace("dispatch('local')", "dispatch('missing-role')");
+    write(&entry, body.as_bytes());
+    build(&project, &output, "codex")
+        .arg("--zip")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("missing-role"));
+    assert_eq!(fs::read(archive).unwrap(), prior);
+}

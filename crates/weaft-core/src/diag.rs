@@ -206,7 +206,7 @@ impl Severity {
 ///
 /// Two paths are equal only when their components are; a literal key that contains a dot displays
 /// quoted (`targets.codex."when.fast.model"`), so it never reads as the nested position.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FieldPath(Vec<String>);
 
 impl FieldPath {
@@ -271,10 +271,19 @@ const SOURCED_RULES: &[&Rule] = &[
 ];
 
 /// The kind and canonical name of the artifact a finding concerns.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ArtifactRef {
     pub kind: ArtifactKind,
     pub name: String,
+}
+
+#[derive(PartialEq, Eq, Hash)]
+pub(crate) struct LeafIdentity<'a> {
+    source: &'a str,
+    artifact: &'a ArtifactRef,
+    host: &'a str,
+    plugin: Option<&'a str>,
+    path: &'a FieldPath,
 }
 
 /// A single lint finding. Collected into a `Vec` and reported together.
@@ -358,30 +367,40 @@ impl Diagnostic {
     /// Whether this is an error-level guard that names `advisory`'s leaf for the same source
     /// file, artifact, host and plugin (ADR-0032 D6).
     pub fn replaces(&self, advisory: &Diagnostic) -> bool {
-        let (Some((guarded, LeafRole::Guard)), Some((leaf, LeafRole::Advisory))) =
-            (&self.leaf, &advisory.leaf)
-        else {
-            return false;
+        self.guard_identity()
+            .is_some_and(|guard| Some(guard) == advisory.advisory_identity())
+    }
+
+    pub(crate) fn guard_identity(&self) -> Option<LeafIdentity<'_>> {
+        let (path, LeafRole::Guard) = self.leaf.as_ref()? else {
+            return None;
+        };
+        if !self.is_error() {
+            return None;
+        }
+        self.leaf_identity(path, self.host.as_deref()?)
+    }
+
+    pub(crate) fn advisory_identity(&self) -> Option<LeafIdentity<'_>> {
+        let (path, LeafRole::Advisory) = self.leaf.as_ref()? else {
+            return None;
         };
         // Top-level core advisories name their host only through the field.
-        let advisory_host = advisory
+        let host = self
             .host
             .as_deref()
-            .or_else(|| advisory.field.as_ref().and_then(|(host, _)| *host));
-        self.is_error()
-            && guarded == leaf
-            && self.source.is_some()
-            && self.source == advisory.source
-            && self
-                .host
-                .as_deref()
-                .is_some_and(|host| Some(host) == advisory_host)
-            && self.plugin == advisory.plugin
-            && self
-                .artifact
-                .as_ref()
-                .zip(advisory.artifact.as_ref())
-                .is_some_and(|(a, b)| a.kind == b.kind && a.name == b.name)
+            .or_else(|| self.field.as_ref().and_then(|(host, _)| *host))?;
+        self.leaf_identity(path, host)
+    }
+
+    fn leaf_identity<'a>(&'a self, path: &'a FieldPath, host: &'a str) -> Option<LeafIdentity<'a>> {
+        Some(LeafIdentity {
+            source: self.source.as_deref()?,
+            artifact: self.artifact.as_ref()?,
+            host,
+            plugin: self.plugin.as_deref(),
+            path,
+        })
     }
 
     pub fn field_covers(&self, host: Option<&str>, key: &str) -> bool {
@@ -479,7 +498,7 @@ impl Diagnostic {
 }
 
 /// `source` relative to `root` when possible, as diagnostics display it.
-fn project_relative(source: &Path, root: &Path) -> String {
+pub(crate) fn project_relative(source: &Path, root: &Path) -> String {
     let source = source.strip_prefix(root).unwrap_or(source);
     match source.to_str() {
         Some(path) if !path.starts_with('"') => path.to_owned(),

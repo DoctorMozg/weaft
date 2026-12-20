@@ -112,15 +112,20 @@ marketplace:
 | --- | --- | --- | --- | --- | --- |
 | `claude-code` | `.claude-plugin/plugin.json` | `.claude-plugin/marketplace.json` | `skill`, `subagent`, `mcp_server`, `hook` | `instruction`, `settings` | yes |
 | `cursor` | `.cursor-plugin/plugin.json` | `.cursor-plugin/marketplace.json` | `skill`, `subagent` | — | no |
-| `codex` | `.codex-plugin/plugin.json` | `.agents/plugins/marketplace.json` | `skill`, `hook` | `instruction`, `subagent` | yes (`$<plugin>:<skill>`) |
+| `codex` | `.codex-plugin/plugin.json` | `.agents/plugins/marketplace.json` | `skill`, `hook`, `subagent` (reference prompt) | `instruction` | yes (`$<plugin>:<skill>`) |
 | `agents-md` | — | — | — | `instruction`, `skill` | — |
 | `opencode` | `plugins/<plugin>/index.ts` (code plugin) | — | `skill`, `subagent` (`inline`, prefixed `<plugin>/<name>`) | — | yes (`<plugin>/<name>`) |
 | `antigravity` | — | — | — | — | — |
 | `pi` | — | — | — | — | — |
 
-A package is non-empty only when it contains at least one package-scoped or inlined artifact. A
-plugin that emits only project-scope files on a host (for example a Codex subagent-only plugin)
-gets no manifest, no index entry, and no host manifest metadata validation on that host.
+A package needs at least one package-scoped or inlined artifact. On Codex, a skill or an emitted
+hook qualifies a package. Codex role prompts can be added to such a package at `roles/<name>.md`.
+A role-only source unit can supply prompts to packages that dispatch them through declared local
+dependencies. It creates no standalone manifest or marketplace entry. Role copies keep their
+authored source in the sourcemap and resolve parameters in that source unit.
+
+Codex package installation has a 0.173.0 floor. Installed dispatch has a separate qualification
+gate for the specific client, tool schema and execution route. See [Codex roles](./subagents.md#codex).
 
 ## Hook packages
 

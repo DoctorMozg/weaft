@@ -14,13 +14,14 @@ pub mod unused;
 
 use crate::companions::SourceDiscovery;
 use crate::diag::{Diagnostic, Severity};
-use crate::ir::{Project, ProjectInfo, Targets, Unit};
+use crate::ir::{Artifact, Project, ProjectInfo, Targets, Unit};
 use crate::pipeline::map::mapped_value_findings;
 use crate::pipeline::resolve::{Placement, Scope, resolve};
 use crate::{overrides, params};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use weaft_hosts::capability::{self, FieldRule, FieldSource, HostCapabilities};
 use weaft_hosts::kind::ArtifactKind;
+use weaft_hosts::rules::{WLC003, WLC005};
 use yaml_serde::Value;
 
 /// Run the lint passes, apply strict escalation, apply the manifest lint configuration, and keep
@@ -33,7 +34,6 @@ pub fn run(
 ) -> Vec<Diagnostic> {
     let mut out = collect(project, strict, include, &SourceDiscovery::new(project));
     apply_config(project, &mut out);
-    out.retain(|d| include(d.plugin.as_deref()));
     out
 }
 
@@ -51,12 +51,25 @@ pub fn collect(
     out.extend(targets::check(project));
     out.extend(layout::check(project));
     out.extend(ask_user::check(project));
-    out.extend(represented::check(project));
-    out.extend(unknown_field::check(project));
-    out.extend(unused::check(project, sources));
+    out.retain(|d| include(d.plugin.as_deref()));
+    out.extend(field_findings(
+        project,
+        include,
+        represented::check_artifact,
+    ));
+    out.extend(field_findings(
+        project,
+        include,
+        unknown_field::check_artifact,
+    ));
     // Selected overrides and mapped values never render, so a broken body cannot hide them.
-    out.extend(effective_overrides(project, include));
-    out.extend(budget::check(project, include, sources));
+    out.extend(
+        unused::check(project, sources)
+            .into_iter()
+            .chain(effective_overrides(project, include))
+            .chain(budget::check(project, include, sources))
+            .filter(|d| include(d.plugin.as_deref())),
+    );
     if strict {
         for diagnostic in &mut out {
             if diagnostic.severity == Severity::Warning && diagnostic.rule().escalates() {
@@ -64,12 +77,69 @@ pub fn collect(
             }
         }
     }
-    out.retain(|d| include(d.plugin.as_deref()));
     out
 }
 
+/// Keep field findings from excluded plugins only where their artifact contributes to a merge.
+fn field_findings(
+    project: &Project,
+    include: &dyn Fn(Option<&str>) -> bool,
+    pass: impl Fn(Unit<'_>, &Artifact) -> Vec<Diagnostic>,
+) -> Vec<Diagnostic> {
+    let hosts = project_hosts(project);
+    per_unit(project, |unit| {
+        let included = include(unit.plugin_name());
+        let targets = &unit.info().targets;
+        unit.artifacts()
+            .iter()
+            .flat_map(|artifact| {
+                let mut findings = pass(unit, artifact);
+                if !included {
+                    findings.retain(|d| {
+                        unit.plugin.is_some()
+                            && [&WLC003, &WLC005].contains(&d.rule())
+                            && hosts.iter().any(|host| {
+                                if d.host.as_deref().is_some_and(|id| id != host.id)
+                                    || !targets.supports(host.id)
+                                    || !artifact.frontmatter.targets.supports(host.id)
+                                {
+                                    return false;
+                                }
+                                let resolved = resolve(artifact, host, Scope::for_unit(unit));
+                                resolved.writes_file() && resolved.layout.merge
+                            })
+                    });
+                }
+                findings
+            })
+            .collect()
+    })
+}
+
+/// Apply the authored-field passes to a dependency role on its beneficiary's host.
+pub fn reached_role_field_findings(
+    unit: Unit<'_>,
+    artifact: &Artifact,
+    host: &HostCapabilities,
+) -> Vec<Diagnostic> {
+    represented::check_artifact_for_hosts(unit, artifact, |candidate| candidate.id == host.id)
+        .into_iter()
+        .chain(unknown_field::check_artifact(unit, artifact))
+        .map(|finding| {
+            let finding = if finding.host.is_none() {
+                finding.with_host(host.id)
+            } else {
+                finding
+            };
+            finding
+                .with_plugin(unit.plugin_name())
+                .with_project_source(&artifact.source_path, &unit.project.root)
+        })
+        .collect()
+}
+
 /// Select each included artifact's override block for every host that compiles it, with the
-/// unit's declared defaults: WLC016 for invalid blocks, else WLC017 for rejected mapped values.
+/// unit's declared defaults, retaining WLC016 and independently known WLC017 findings.
 fn effective_overrides(
     project: &Project,
     include: &dyn Fn(Option<&str>) -> bool,
@@ -95,17 +165,24 @@ fn effective_overrides(
                 ) {
                     continue;
                 }
-                match overrides::select(artifact, host.id, declared, &params) {
-                    Ok(view) => out.extend(mapped_value_findings(
+                let (view, errors) = overrides::select_for_diagnostics(
+                    artifact,
+                    host.id,
+                    declared,
+                    &params,
+                    &BTreeSet::new(),
+                );
+                out.extend(errors.into_iter().map(|d| {
+                    d.with_plugin(plugin)
+                        .with_project_source(&artifact.source_path, &project.root)
+                }));
+                if let Some(view) = view {
+                    out.extend(mapped_value_findings(
                         &resolved,
                         artifact,
                         &view,
                         &project.root,
-                    )),
-                    Err(errors) => out.extend(errors.into_iter().map(|d| {
-                        d.with_plugin(plugin)
-                            .with_project_source(&artifact.source_path, &project.root)
-                    })),
+                    ));
                 }
             }
         }
@@ -228,6 +305,7 @@ const OVERRIDE_ONLY: &[&str] = &[
     "omit_claude_md",
     "memory",
     "isolation",
+    "model_reasoning_effort",
 ];
 
 /// The names a top-level key is checked against: [`known_fields`] without [`OVERRIDE_ONLY`].
@@ -240,12 +318,24 @@ fn top_level_known(kind: ArtifactKind) -> BTreeSet<&'static str> {
 /// Drop each per-key advisory whose leaf an error-level guard of the same source, artifact, host
 /// and plugin already names. Run it after rule configuration, which may relax a guard.
 pub fn drop_guarded_advisories(findings: &mut Vec<Diagnostic>) {
-    let guards: Vec<Diagnostic> = findings
+    let guards: HashSet<_> = findings
         .iter()
-        .filter(|finding| findings.iter().any(|other| finding.replaces(other)))
-        .cloned()
+        .filter_map(Diagnostic::guard_identity)
         .collect();
-    findings.retain(|finding| !guards.iter().any(|guard| guard.replaces(finding)));
+    if guards.is_empty() {
+        return;
+    }
+    // Compute the retained positions before mutating the findings borrowed by the index.
+    let keep: Vec<_> = findings
+        .iter()
+        .map(|finding| {
+            !finding
+                .advisory_identity()
+                .is_some_and(|identity| guards.contains(&identity))
+        })
+        .collect();
+    let mut keep = keep.into_iter();
+    findings.retain(|_| keep.next() == Some(true));
 }
 
 /// Empty values and false flags carry no intent for the field lint rules.

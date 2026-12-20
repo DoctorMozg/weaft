@@ -64,7 +64,7 @@ to Claude Code and Cursor.
 ## Plugin-scope disposition
 
 In collection mode (`plugins_dir:`), the table shows each `(host × kind)` cell as
-`package`, `project`, `inline`, `pending`, or `drop`. The `pending` label marks a
+`package`, `fold→reference-file`, `project`, `inline`, `pending`, or `drop`. The `pending` label marks a
 dropped cell whose host API is unavailable.
 Manifest, index and icon paths apply only to hosts with public packages.
 
@@ -72,7 +72,7 @@ Manifest, index and icon paths apply only to hosts with public packages.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `claude-code` | project | package *(namespaced)* | package *(namespaced)* | package *(namespaced)* | project | `.claude-plugin/plugin.json` · `.claude-plugin/marketplace.json` | `.claude-plugin/icon.{ext}` |
 | `cursor` | drop | package | package | drop | drop | `.cursor-plugin/plugin.json` · `.cursor-plugin/marketplace.json` | — |
-| `codex` | project | package *(namespaced)* | project | drop | drop | `.codex-plugin/plugin.json` · `.agents/plugins/marketplace.json` | — |
+| `codex` | project | package *(namespaced)* | fold→reference-file | drop | drop | `.codex-plugin/plugin.json` · `.agents/plugins/marketplace.json` | — |
 | `agents-md` | project | project | drop | drop | drop | — | — |
 | `opencode` | drop | inline | inline | drop | drop | `plugins/<plugin>/index.ts` | — |
 | `antigravity` | drop | drop | drop | drop | drop | — | — |
@@ -84,6 +84,8 @@ rejects the subdirectory, the signed fallback is package-root `icon.{ext}`.
 The isolated Antigravity package capability will use `assets/logo.{ext}` when enabled.
 
 See [Plugin packages](./plugin-packages.md) for layout and collision rules.
+The Codex package fold writes plain Markdown at `roles/<name>.md` only in eligible packages.
+The Codex project cell remains native TOML at `.codex/agents/<name>.toml`.
 
 ## Skill companion support
 

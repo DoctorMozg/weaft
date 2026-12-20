@@ -593,7 +593,7 @@ fn package_tree_paths() {
         "claude-code/plugins/alpha/agents/r.md",
         "codex/plugins/alpha/skills/s/SKILL.md",
         "codex/plugins/alpha/skills/s/a.txt",
-        "codex/.codex/agents/r.toml",
+        "codex/plugins/alpha/roles/r.md",
         "cursor/plugins/alpha/rules/s.mdc",
         "opencode/plugins/alpha/index.ts",
     ] {
@@ -653,7 +653,6 @@ fn outside_package_and_pending_warnings_build_and_lint() {
             "`.claude/settings.json`",
         ),
         ("[alpha]", "instruction `i`", "`codex`"),
-        ("[alpha]", "subagent `r`", "`.codex/agents/r.toml`"),
     ];
     for sub in ["build", "lint"] {
         let out = fx.cmd(sub).output().unwrap();
@@ -668,7 +667,7 @@ fn outside_package_and_pending_warnings_build_and_lint() {
             .lines()
             .filter(|l| l.starts_with("warning[WLP004 opencode-pending]:"))
             .collect();
-        assert_eq!(outside.len(), 4, "{sub}:\n{outside:#?}\nfull:\n{stderr}");
+        assert_eq!(outside.len(), 3, "{sub}:\n{outside:#?}\nfull:\n{stderr}");
         for (a, b, c) in expected_outside {
             assert_eq!(
                 outside
@@ -771,15 +770,12 @@ fn agent_only_plugin_has_no_codex_package() {
     assert!(out.status.success(), "build failed:\n{stderr}");
     assert!(!stderr.contains("error["), "unexpected error:\n{stderr}");
 
-    let outside: Vec<&str> = stderr
-        .lines()
-        .filter(|l| l.starts_with("warning[WLP001 outside-package]:"))
-        .collect();
-    assert_eq!(outside.len(), 1, "got:\n{stderr}");
-    assert!(outside[0].contains("subagent `r`"), "got:\n{outside:#?}");
+    assert!(!stderr.contains("WLP001"), "{stderr}");
+    assert!(!stderr.contains("WLP005"), "{stderr}");
+    assert!(!stderr.contains("WLP007"), "{stderr}");
 
     let files = tree(&fx.out());
-    assert!(files.contains_key("codex/.codex/agents/r.toml"));
+    assert!(!files.contains_key("codex/.codex/agents/r.toml"));
     assert!(
         !files.keys().any(|p| p.starts_with("codex/plugins/")),
         "agent-only plugin must have no codex package dir: {:?}",
@@ -868,12 +864,12 @@ const INSTALL_FIXTURE_PATHS: &[&str] = &[
     "claude-code/plugins/reviewer-kit/agents/code-reviewer.md",
     "claude-code/plugins/reviewer-kit/skills/review-checklist/SKILL.md",
     "codex/.agents/plugins/marketplace.json",
-    "codex/.codex/agents/code-reviewer.toml",
     "codex/AGENTS.md",
     "codex/plugins/greeter/.codex-plugin/plugin.json",
     "codex/plugins/greeter/skills/greet/SKILL.md",
     "codex/plugins/greeter/skills/greet/greeting.txt",
     "codex/plugins/reviewer-kit/.codex-plugin/plugin.json",
+    "codex/plugins/reviewer-kit/roles/code-reviewer.md",
     "codex/plugins/reviewer-kit/skills/review-checklist/SKILL.md",
     "cursor/.cursor-plugin/marketplace.json",
     "cursor/plugins/greeter/.cursor-plugin/plugin.json",
@@ -933,6 +929,10 @@ fn install_fixture_hand_goldens() {
     let files = tree(&out_dir);
     let actual_paths: Vec<&str> = files.keys().map(String::as_str).collect();
     assert_eq!(actual_paths, INSTALL_FIXTURE_PATHS);
+    assert_eq!(
+        files["codex/plugins/reviewer-kit/roles/code-reviewer.md"],
+        b"Review the diff with high strictness. Report each finding with its file and line.\n"
+    );
 
     let claude_market =
         fs::read_to_string(out_dir.join("claude-code/.claude-plugin/marketplace.json")).unwrap();
@@ -993,7 +993,6 @@ fn install_fixture_build_warnings() {
         "warning[WLP001 outside-package]: settings `settings` from weaft.yaml is written outside every `claude-code` package, at `.claude/settings.json` (settings)",
         "warning[WLP001 outside-package]: [reviewer-kit] instruction `review-rules` of plugin `reviewer-kit` is written outside its `claude-code` package, at `CLAUDE.md` (review-rules)",
         "warning[WLP001 outside-package]: [reviewer-kit] instruction `review-rules` of plugin `reviewer-kit` is written outside its `codex` package, at `AGENTS.md` (review-rules)",
-        "warning[WLP001 outside-package]: [reviewer-kit] subagent `code-reviewer` of plugin `reviewer-kit` is written outside its `codex` package, at `.codex/agents/code-reviewer.toml` (code-reviewer)",
         "warning[WLC001 dropped]: [reviewer-kit] instruction `review-rules` skipped: host `cursor` cannot represent its kind (review-rules)",
         "warning[WLC001 dropped]: [reviewer-kit] instruction `review-rules` skipped: host `opencode` cannot represent its kind (review-rules)",
         "warning[WLC001 dropped]: settings `settings` skipped: host `cursor` cannot represent its kind (settings)",
@@ -1033,7 +1032,6 @@ fn install_fixture_lint_warnings() {
         "warning[WLP001 outside-package]: settings `settings` from weaft.yaml is written outside every `claude-code` package, at `.claude/settings.json` (settings)",
         "warning[WLP001 outside-package]: [reviewer-kit] instruction `review-rules` of plugin `reviewer-kit` is written outside its `claude-code` package, at `CLAUDE.md` (review-rules)",
         "warning[WLP001 outside-package]: [reviewer-kit] instruction `review-rules` of plugin `reviewer-kit` is written outside its `codex` package, at `AGENTS.md` (review-rules)",
-        "warning[WLP001 outside-package]: [reviewer-kit] subagent `code-reviewer` of plugin `reviewer-kit` is written outside its `codex` package, at `.codex/agents/code-reviewer.toml` (code-reviewer)",
         "warning[WLC001 dropped]: [reviewer-kit] instruction `review-rules` targets `cursor`, which cannot represent its kind; it will be skipped (review-rules)",
         "warning[WLC001 dropped]: [reviewer-kit] instruction `review-rules` targets `opencode`, which cannot represent its kind; it will be skipped (review-rules)",
         "warning[WLC001 dropped]: settings `settings` targets `cursor`, which cannot represent its kind; it will be skipped (settings)",
@@ -1049,6 +1047,7 @@ fn install_fixture_lint_warnings() {
         "warning[WLC003 field-not-represented]: [reviewer-kit] weaft does not emit the authored `tools` field for `cursor` (code-reviewer)",
         "warning[WLC003 field-not-represented]: [reviewer-kit] weaft does not emit the authored `tools` field for `codex` (code-reviewer)",
         "warning[WLC003 field-not-represented]: [reviewer-kit] weaft does not emit the authored `model` field for `codex` (code-reviewer)",
+        "warning[WLC003 field-not-represented]: [reviewer-kit] weaft does not emit the authored `description` field for `codex` (code-reviewer)",
         "warning[WLC003 field-not-represented]: [reviewer-kit] weaft does not emit the authored `tools` field for `opencode` (code-reviewer)",
     ];
     expected.sort_unstable();
@@ -1448,9 +1447,9 @@ fn lint_config_applies_to_dry_run_index_skipped() {
 fn clash_fixture(tag: &str) -> Fixture {
     Fixture::new(tag, &["claude-code", "cursor", "codex"])
         .skill("alpha", "shared", "S.\n")
-        .agent("alpha", "reviewer", "R.\n")
+        .agent("alpha", "reviewer", "Alpha role.\n")
         .skill("beta", "shared", "S.\n")
-        .agent("beta", "reviewer", "R.\n")
+        .agent("beta", "reviewer", "Beta role.\n")
 }
 
 #[test]
@@ -1515,34 +1514,23 @@ fn clash_on_cursor() {
 }
 
 #[test]
-fn clash_on_codex_subagents_only_skills_namespaced() {
+fn same_names_clean_in_separate_codex_packages() {
     let fx = clash_fixture("clash-codex");
-
-    let build = fx
-        .cmd("build")
+    fx.cmd("build")
         .args(["--target", "codex"])
-        .output()
-        .unwrap();
-    let stderr = String::from_utf8(build.stderr).unwrap();
-    assert_eq!(build.status.code(), Some(1), "build:\n{stderr}");
-    let clash_lines: Vec<&str> = stderr
-        .lines()
-        .filter(|l| l.starts_with("error[WLP002 clash]:"))
-        .collect();
-    assert!(
-        !clash_lines.iter().any(|l| l.contains("skill `shared`")),
-        "codex skills are namespaced and must not clash:\n{stderr}"
-    );
-    assert!(
-        clash_lines
-            .iter()
-            .any(|l| l.contains(".codex/agents/reviewer.toml") && l.contains("codex")),
-        "missing codex subagent path clash (rule b):\n{stderr}"
-    );
-    assert!(
-        !fx.out().join("codex").exists(),
-        "withheld codex dir must not exist"
-    );
+        .assert()
+        .success();
+    for (plugin, prompt) in [("alpha", "Alpha role.\n"), ("beta", "Beta role.\n")] {
+        assert_eq!(
+            fs::read_to_string(
+                fx.out()
+                    .join(format!("codex/plugins/{plugin}/roles/reviewer.md"))
+            )
+            .unwrap(),
+            prompt
+        );
+    }
+    assert!(!fx.out().join("codex/.codex/agents/reviewer.toml").exists());
 }
 
 #[test]
@@ -1571,57 +1559,59 @@ fn same_names_clean_on_claude() {
 #[test]
 fn full_build_writes_only_clean_hosts() {
     let fx = clash_fixture("clash-full");
+    let prior = fx.out().join("cursor/prior.txt");
+    fs::create_dir_all(prior.parent().unwrap()).unwrap();
+    fs::write(&prior, "prior cursor build").unwrap();
 
-    let build = fx.cmd("build").output().unwrap();
-    let stderr = String::from_utf8(build.stderr).unwrap();
-    assert_eq!(build.status.code(), Some(1), "build:\n{stderr}");
+    fx.cmd("build").assert().code(1).stderr(
+        predicate::str::contains("error[WLP002 clash]:").and(predicate::str::contains("`cursor`")),
+    );
     assert!(fx.out().join("claude-code").is_dir());
-    assert!(!fx.out().join("cursor").exists());
-    assert!(!fx.out().join("codex").exists());
+    assert_eq!(
+        tree(&fx.out().join("cursor")),
+        BTreeMap::from([("prior.txt".to_owned(), b"prior cursor build".to_vec())])
+    );
+    assert!(
+        fx.out()
+            .join("codex/plugins/beta/roles/reviewer.md")
+            .is_file()
+    );
 }
 
 #[test]
 fn filtered_commands_keep_full_clash_inventory() {
-    let fx = clash_fixture("clash-filtered");
+    let fx = Fixture::new("clash-filtered", &["codex"])
+        .skill("alpha", "entry", "Selected prompt.\n")
+        .plugin_yaml(
+            "excluded",
+            "description: Excluded.\nversion: 1.0.0\ndependencies: [beta, gamma]\n",
+        )
+        .skill("excluded", "entry", "{{ must_not_render }}\n")
+        .agent("beta", "reviewer", "{{ must_not_render }}\n")
+        .agent("gamma", "reviewer", "{{ must_not_render }}\n");
 
-    let build = fx
-        .cmd("build")
-        .args(["--plugin", "alpha", "--target", "codex"])
-        .output()
-        .unwrap();
-    let build_stderr = String::from_utf8(build.stderr).unwrap();
-    assert_eq!(build.status.code(), Some(1), "build:\n{build_stderr}");
+    for sub in ["build", "preview", "lint"] {
+        let run = fx.cmd(sub).args(["--plugin", "alpha"]).output().unwrap();
+        let stderr = String::from_utf8(run.stderr).unwrap();
+        assert_eq!(run.status.code(), Some(1), "{sub}: {stderr}");
+        assert!(
+            stderr.lines().any(|line| {
+                line.starts_with("error[WLP015 duplicate]:")
+                    && line.contains("plugins/excluded/roles/reviewer.md")
+                    && line.contains("beta/agents/reviewer.md")
+                    && line.contains("gamma/agents/reviewer.md")
+            }),
+            "{sub}: {stderr}"
+        );
+        assert!(!stderr.contains("must_not_render"), "{sub}: {stderr}");
+        if sub == "preview" {
+            assert!(run.stdout.is_empty());
+        }
+    }
     assert!(
-        build_stderr.lines().any(|l| {
-            l.starts_with("error[WLP002 clash]:") && l.contains(".codex/agents/reviewer.toml")
-        }),
-        "filtered build missing codex clash:\n{build_stderr}"
-    );
-    assert!(!fx.out().join("codex").exists());
-
-    let preview = fx
-        .cmd("preview")
-        .args(["--plugin", "alpha", "--target", "codex"])
-        .output()
-        .unwrap();
-    let preview_stderr = String::from_utf8(preview.stderr).unwrap();
-    assert_eq!(preview.status.code(), Some(1), "preview:\n{preview_stderr}");
-    assert!(
-        preview_stderr.lines().any(|l| {
-            l.starts_with("error[WLP002 clash]:") && l.contains(".codex/agents/reviewer.toml")
-        }),
-        "filtered preview missing codex clash:\n{preview_stderr}"
-    );
-    assert!(preview.stdout.is_empty());
-
-    let lint = fx.cmd("lint").args(["--plugin", "alpha"]).output().unwrap();
-    let lint_stderr = String::from_utf8(lint.stderr).unwrap();
-    assert_eq!(lint.status.code(), Some(1), "lint:\n{lint_stderr}");
-    assert!(
-        lint_stderr.lines().any(|l| {
-            l.starts_with("error[WLP002 clash]:") && l.contains(".codex/agents/reviewer.toml")
-        }),
-        "filtered lint missing codex clash:\n{lint_stderr}"
+        !fx.out()
+            .join("codex/.agents/plugins/marketplace.json")
+            .exists()
     );
 }
 

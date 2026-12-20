@@ -1,0 +1,5 @@
+name: port-roles
+version: 0.1.0
+plugins_dir: plugins
+targets: {supported: [codex]}
+marketplace: {name: local-market, owner: {name: Test}}

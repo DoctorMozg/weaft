@@ -82,6 +82,7 @@
   - [missing-variant-fallback (WLP020)](./rules/wlp020.md)
   - [plugin-entry-skipped (WLP021)](./rules/wlp021.md)
   - [plugin-files-skipped (WLP022)](./rules/wlp022.md)
+  - [manifest-metadata-skipped (WLP023)](./rules/wlp023.md)
   - [portable-unknown-key (WLA001)](./rules/wla001.md)
   - [portable-required (WLA002)](./rules/wla002.md)
   - [portable-name-format (WLA003)](./rules/wla003.md)

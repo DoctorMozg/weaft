@@ -1,0 +1,10 @@
+name: manifest-fixture
+version: 0.1.0
+targets: {supported: [claude-code, codex]}
+plugins_dir: plugins
+lint: {profiles: [authoring]}
+marketplace:
+  name: fixture-market
+  owner: {name: Fixture}
+  description: Review and helper plugins.
+  version: 2.3.4

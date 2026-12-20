@@ -227,6 +227,107 @@ fn explicit_file_and_directory_work_with_strict() {
 }
 
 #[test]
+fn antigravity_probes_both_manifests_above_selected_agent_inputs() {
+    use serde_json::{Value, json};
+
+    let agent = "plugins/review/agents/review/agent.md";
+    for (manifest, data) in [
+        (".antigravity-plugin/plugin.json", r#"{"name":"review"}"#),
+        (
+            "plugin.json",
+            include_str!("fixtures/antigravity_packages/manifest.json"),
+        ),
+    ] {
+        let tree = Tree::new();
+        tree.git_dir(".");
+        tree.file(&format!("plugins/review/{manifest}"), data);
+        tree.file(agent, "---\nname: review\n---\nReview the files.\n");
+        tree.file("plugins/review/agents/unselected.md", "# Other agent\n");
+
+        for (input, kind) in [
+            ("plugins/review/agents/review", "antigravity-agent"),
+            (agent, "prompt"),
+        ] {
+            let result = tree
+                .cmd()
+                .args(["--format", "json", "--allow-empty", input])
+                .assert()
+                .success();
+            let report: Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
+            assert_eq!(
+                report["files_checked"],
+                json!([{"path": agent, "kind": kind}]),
+                "{manifest}, {input}: {report}"
+            );
+            let findings = report["findings"].as_array().unwrap();
+            assert_eq!(findings.len(), 1, "{manifest}, {input}: {report}");
+            assert_eq!(findings[0]["path"], agent, "{report}");
+            assert_eq!(findings[0]["host"], "antigravity", "{report}");
+            assert_eq!(findings[0]["rule"], "WLS011", "{report}");
+            assert!(
+                findings[0]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("description"),
+                "{report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn selecting_an_outer_manifest_leaves_nested_checkout_findings_unchanged() {
+    use serde_json::{Value, json};
+
+    let tree = Tree::new();
+    tree.git_dir(".");
+    tree.git_dir("agents/review");
+    let manifest = ".antigravity-plugin/plugin.json";
+    let agent = "agents/review/agent.md";
+    tree.file(manifest, r#"{"name":"outer"}"#);
+    tree.file(
+        agent,
+        "---\nname: review\nmodel: false\n---\nReview the files.\n",
+    );
+
+    for inputs in [vec![agent], vec![manifest, agent]] {
+        let result = tree
+            .cmd()
+            .args(["--format", "json"])
+            .args(inputs)
+            .assert()
+            .success();
+        let report: Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
+        assert!(
+            report["files_checked"]
+                .as_array()
+                .unwrap()
+                .contains(&json!({"path": agent, "kind": "prompt"})),
+            "{report}"
+        );
+        assert_eq!(report["findings"], json!([]), "{report}");
+    }
+
+    tree.file(
+        "agents/review/.antigravity-plugin/plugin.json",
+        r#"{"name":"local"}"#,
+    );
+    let local_agent = "agents/review/agents/local.md";
+    tree.file(local_agent, "---\nname: local\n---\nReview the files.\n");
+    let result = tree
+        .cmd()
+        .args(["--format", "json", manifest, agent, local_agent])
+        .assert()
+        .success();
+    let report: Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
+    let findings = report["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 1, "{report}");
+    assert_eq!(findings[0]["path"], local_agent, "{report}");
+    assert_eq!(findings[0]["host"], "antigravity", "{report}");
+    assert_eq!(findings[0]["rule"], "WLS011", "{report}");
+}
+
+#[test]
 fn invalid_inputs_are_reported_even_with_allow_empty() {
     let tree = Tree::new();
     tree.git_dir(".");

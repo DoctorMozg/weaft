@@ -11,7 +11,6 @@ use crate::config::AUTHORING;
 use crate::context::{CheckedFile, Context};
 use crate::discovery::{
     ANTIGRAVITY_AGENTS, ANTIGRAVITY_RULES, ANTIGRAVITY_SKILLS, FileKind, PI_AGENTS, PI_SKILLS,
-    additional_target_layout,
 };
 use crate::finding::{Finding, Severity};
 use crate::frontmatter::{self, Frontmatter};
@@ -395,7 +394,7 @@ impl Content<'_> {
         if authoring {
             self.check_prose_guidelines(host, out);
         }
-        self.check_host_requirements(out);
+        self.check_host_fields(authoring, out);
         let Some(frontmatter) = &file.frontmatter else {
             return;
         };
@@ -411,72 +410,65 @@ impl Content<'_> {
             }
             return;
         };
-        let check = FieldCheck {
-            path: &file.rel,
-            host,
-            frontmatter,
-            mapping,
-        };
         if authoring && (is_skill(file.kind) || is_agent(file.kind)) {
-            check.description_guidelines(is_skill(file.kind), out);
+            FieldCheck {
+                path: &file.rel,
+                host,
+                frontmatter,
+                mapping,
+            }
+            .description_guidelines(is_skill(file.kind), out);
         }
-        self.check_host_fields(&check, authoring, out);
     }
 
-    fn check_host_requirements(&self, out: &mut Vec<Finding>) {
+    fn check_host_fields(&self, authoring: bool, out: &mut Vec<Finding>) {
         let file = self.file;
-        if file
-            .frontmatter
-            .as_ref()
-            .is_some_and(|fm| fm.error.is_some())
-        {
-            return;
-        }
-        for host in [ANTIGRAVITY, PI] {
-            if self.ctx.host_reads(host, file) {
-                check_new_host_requirements(file, host, host_file_kind(host, file.kind), out);
+        let frontmatter = file.frontmatter.as_ref();
+        let alternates = self
+            .ctx
+            .discovery
+            .additional_target_layouts(&file.rel, file.kind);
+        for host in [CLAUDE, CURSOR, OPENCODE, ANTIGRAVITY, PI] {
+            let kind = alternates
+                .clone()
+                .find_map(|(reader, kind)| {
+                    (reader == host && self.ctx.hosts.contains(host)).then_some(kind)
+                })
+                .or_else(|| {
+                    self.ctx
+                        .host_reads(host, file)
+                        .then(|| host_file_kind(host, file.kind))
+                });
+            let Some(kind) = kind else {
+                continue;
+            };
+            if matches!(host, ANTIGRAVITY | PI) && frontmatter.is_none_or(|fm| fm.error.is_none()) {
+                check_new_host_requirements(file, host, kind, out);
             }
-        }
-        let alternate = (self.ctx.emitted.is_none() && self.ctx.virtual_assets.is_none())
-            .then(|| additional_target_layout(file))
-            .flatten()
-            .and_then(|entry| Some((entry.kind, entry.primary?)))
-            .filter(|(_, host)| self.ctx.hosts.contains(host));
-        if let Some((kind, host)) = alternate {
-            check_new_host_requirements(file, host, kind, out);
-            if let Some((frontmatter, mapping)) = file
-                .frontmatter
-                .as_ref()
-                .and_then(|fm| Some((fm, fm.mapping.as_ref()?)))
+            if let Some((frontmatter, mapping)) =
+                frontmatter.and_then(|fm| Some((fm, fm.mapping.as_ref()?)))
             {
-                FieldCheck {
+                let check = FieldCheck {
                     path: &file.rel,
                     host: Some(host),
                     frontmatter,
                     mapping,
-                }
-                .field_types(kind, out);
-            }
-        }
-    }
-
-    fn check_host_fields(&self, check: &FieldCheck<'_>, authoring: bool, out: &mut Vec<Finding>) {
-        for host in [CLAUDE, CURSOR, OPENCODE, ANTIGRAVITY, PI] {
-            if self.ctx.host_reads(host, self.file) {
-                let check = FieldCheck {
-                    host: Some(host),
-                    ..*check
                 };
-                self.check_fields(&check, out);
+                self.check_fields(&check, kind, out);
                 if host == CLAUDE {
-                    self.check_claude_fields(&check, authoring, out);
+                    self.check_claude_fields(&check, kind, authoring, out);
                 }
             }
         }
     }
 
-    fn check_claude_fields(&self, check: &FieldCheck<'_>, authoring: bool, out: &mut Vec<Finding>) {
-        let kind = self.file.kind;
+    fn check_claude_fields(
+        &self,
+        check: &FieldCheck<'_>,
+        kind: FileKind,
+        authoring: bool,
+        out: &mut Vec<Finding>,
+    ) {
         if kind == FileKind::ClaudeSubagent {
             if authoring {
                 let fields: &[&str] = if self.ctx.virtual_assets.is_some() {
@@ -496,9 +488,9 @@ impl Content<'_> {
         }
     }
 
-    fn check_fields(&self, check: &FieldCheck<'_>, out: &mut Vec<Finding>) {
+    fn check_fields(&self, check: &FieldCheck<'_>, kind: FileKind, out: &mut Vec<Finding>) {
         let file = self.file;
-        if file.kind == FileKind::ClaudeSubagent
+        if kind == FileKind::ClaudeSubagent
             && check.host == Some(CLAUDE)
             && self.ctx.discovery.plugin_root(CLAUDE, &file.rel).is_some()
         {
@@ -531,12 +523,9 @@ impl Content<'_> {
                 }
             }
         }
-        let kind = check
-            .host
-            .map_or(file.kind, |host| host_file_kind(host, file.kind));
         check.field_types(kind, out);
         if matches!(check.host, Some(CLAUDE | CURSOR))
-            && matches!(file.kind, FileKind::ClaudeSubagent | FileKind::CursorAgent)
+            && matches!(kind, FileKind::ClaudeSubagent | FileKind::CursorAgent)
         {
             check.agent_name(out);
         }
@@ -619,10 +608,10 @@ fn is_agent(kind: FileKind) -> bool {
 }
 
 fn host_file_kind(host: &str, kind: FileKind) -> FileKind {
-    if host == PI && kind == FileKind::AntigravityAgent {
-        FileKind::PiAgent
-    } else {
-        kind
+    match (host, kind) {
+        (ANTIGRAVITY, FileKind::ClaudeSkill) => FileKind::AgentSkill,
+        (PI, FileKind::AntigravityAgent) => FileKind::PiAgent,
+        _ => kind,
     }
 }
 

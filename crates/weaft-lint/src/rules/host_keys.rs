@@ -3,6 +3,7 @@
 use yaml_serde::{Mapping, Value};
 
 use crate::context::{CheckedFile, Context};
+use crate::discovery::FileKind;
 use crate::finding::{Finding, Severity};
 use crate::frontmatter::Frontmatter;
 use crate::hosts::rules::{WLC008, WLC009};
@@ -50,20 +51,23 @@ pub fn check(ctx: &Context, out: &mut Vec<Finding>) {
         let Some(mapping) = frontmatter.mapping.as_ref() else {
             continue;
         };
-        for host in ctx
-            .hosts
-            .iter()
-            .copied()
-            .filter(|host| ctx.host_reads(host, file))
-        {
-            check_keys(host, file, frontmatter, mapping, out);
+        for &host in &ctx.hosts {
+            let alternate = match host {
+                "claude-code" | "cursor" => ctx.discovery.native_alternate_kind(host, file),
+                _ => None,
+            };
+            if let Some(kind) =
+                alternate.or_else(|| ctx.host_reads(host, file).then_some(file.kind))
+            {
+                check_keys((host, kind), file, frontmatter, mapping, out);
+            }
         }
     }
 }
 
 /// Explicit key rows precede the documented wildcard for their native format.
 fn check_keys(
-    host: &str,
+    (host, kind): (&str, FileKind),
     file: &CheckedFile,
     frontmatter: &Frontmatter,
     mapping: &Mapping,
@@ -73,9 +77,9 @@ fn check_keys(
         let Some(key) = key.as_str() else {
             continue;
         };
-        let row = KEYS.iter().find(|row| {
-            row.host == host && row.kind == file.kind && (row.key == key || row.key == "*")
-        });
+        let row = KEYS
+            .iter()
+            .find(|row| row.host == host && row.kind == kind && (row.key == key || row.key == "*"));
         if let Some(finding) = row.and_then(|row| check_key(file, frontmatter, key, value, row)) {
             out.push(finding);
         }

@@ -6,6 +6,7 @@ use weaft_hosts::capability::{self, Tokenizer};
 use crate::discovery::FileKind;
 
 pub use weaft_hosts::capability::{Disposition, Tokenizer::Cl100kBase};
+pub(crate) use weaft_hosts::hooks::{HookDialect, HookGrouping};
 pub use weaft_hosts::kind::ArtifactKind;
 pub use weaft_hosts::rules;
 pub use weaft_hosts::serfmt::SerFormat;
@@ -27,11 +28,9 @@ pub fn resolve_host(id: &str) -> Option<&'static str> {
     capability::by_id(canonical.unwrap_or(id)).map(|host| host.id)
 }
 
-/// Whether the host's hook dialect runs handlers registered under this event.
-pub(crate) fn hook_event_known(host: &str, event: &str) -> bool {
-    capability::by_id(host)
-        .and_then(|host| host.hook_dialect)
-        .is_some_and(|dialect| dialect.event(event).is_some())
+/// Hook dialect data shared with the compiler.
+pub(crate) fn hook_dialect(host: &str) -> Option<&'static HookDialect> {
+    capability::by_id(host)?.hook_dialect
 }
 
 /// Read-side view of one compiler output layout.

@@ -1,4 +1,4 @@
-//! Static schema and script checks for Claude, Cursor and Codex hooks.
+//! Static schema and script checks for installed hooks.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -11,17 +11,19 @@ use super::extended_plugins::{excluded, plain_metadata};
 use crate::context::{CheckedFile, Context};
 use crate::discovery::{FileKind, normalize_from};
 use crate::finding::{Finding, Severity};
-use crate::hosts::hook_event_known;
 use crate::hosts::rules::{Rule, WLH001, WLH002, WLH003, WLH004};
+use crate::hosts::{HookGrouping, hook_dialect};
 use crate::spec::{Basis, Example, RuleSpec};
 
 const CLAUDE: &str = "claude-code";
 const CURSOR: &str = "cursor";
 const CODEX: &str = "codex";
+const ANTIGRAVITY: &str = "antigravity";
 const HOSTS: &[&str] = &[CLAUDE, CURSOR];
-const SCRIPT_HOSTS: &[&str] = &[CLAUDE, CURSOR, CODEX];
+const SCRIPT_HOSTS: &[&str] = &[CLAUDE, CURSOR, CODEX, ANTIGRAVITY];
 const SOURCE: &str = "https://code.claude.com/docs/en/hooks";
 const CHECKED: &str = "2026-12-13";
+const SCRIPT_EVIDENCE_CHECKED: &str = "2026-12-13 (Claude Code), 2026-12-18 (Antigravity)";
 const SETTINGS: &str = ".claude/settings.json";
 const SCRIPT: &str = ".claude/hooks/check.sh";
 const SAFE_SCRIPT: &str = "#!/usr/bin/env bash\nset -o pipefail\nyes | head -n 1 || true\n";
@@ -55,8 +57,8 @@ pub const SPECS: &[RuleSpec] = &[
         default: Severity::Warning,
         trigger: "A hook invokes a missing static script in a known runtime root, or directly invokes a file with no Unix execute bit.",
         hosts: SCRIPT_HOSTS,
-        source: "https://code.claude.com/docs/en/hooks#reference-scripts-by-path",
-        checked_on: CHECKED,
+        source: "[Claude Code hook paths](https://code.claude.com/docs/en/hooks#reference-scripts-by-path), [Antigravity plugin lifecycle hooks](https://antigravity.google/docs/build-plugins/#lifecycle-hooks)",
+        checked_on: SCRIPT_EVIDENCE_CHECKED,
         counterparts: &[],
         pass: Example {
             files: &[(SETTINGS, LITERAL), (SCRIPT, SAFE_SCRIPT)],
@@ -73,8 +75,8 @@ pub const SPECS: &[RuleSpec] = &[
         default: Severity::Warning,
         trigger: "A known shell expands an unquoted hook root, or uses a computed script path or inline interpreter code covered by the authoring profile.",
         hosts: SCRIPT_HOSTS,
-        source: "https://code.claude.com/docs/en/hooks#exec-form-and-shell-form",
-        checked_on: CHECKED,
+        source: "[Claude Code command forms](https://code.claude.com/docs/en/hooks#exec-form-and-shell-form), [Antigravity native hook schema](https://antigravity.google/docs/hooks/#schema-and-file-format)",
+        checked_on: SCRIPT_EVIDENCE_CHECKED,
         counterparts: &[],
         pass: Example {
             files: &[(SETTINGS, LITERAL), (SCRIPT, SAFE_SCRIPT)],
@@ -271,6 +273,10 @@ impl<'a> HookFile<'a> {
             self.marketplace_hooks(&data, findings);
             return;
         }
+        if self.host == ANTIGRAVITY {
+            self.plugin_groups(&data, findings);
+            return;
+        }
         if !data.is_object() {
             self.schema(findings, "Hook configuration", "expected a JSON object");
             return;
@@ -300,6 +306,15 @@ impl<'a> HookFile<'a> {
             return;
         }
         self.events(hooks, "", findings);
+    }
+
+    fn plugin_groups(&self, data: &Value, findings: &mut Vec<Finding>) {
+        let Some(groups) = data.as_object() else {
+            return;
+        };
+        for (plugin, events) in groups {
+            self.events(events, &format!("{plugin}."), findings);
+        }
     }
 
     fn frontmatter_hooks(&self, findings: &mut Vec<Finding>) {
@@ -354,24 +369,30 @@ impl<'a> HookFile<'a> {
             );
             return;
         };
-        let known = |event: &str| match self.host {
-            CLAUDE => CLAUDE_EVENTS.contains(&event),
-            CURSOR => CURSOR_EVENTS.contains(&event),
-            host => hook_event_known(host, event),
-        };
         for (event, groups) in events {
             let subject = format!("{prefix}{event}");
-            if !known(event) {
+            let grouping = match self.host {
+                CLAUDE => CLAUDE_EVENTS
+                    .contains(&event.as_str())
+                    .then_some(HookGrouping::Grouped),
+                CURSOR => CURSOR_EVENTS
+                    .contains(&event.as_str())
+                    .then_some(HookGrouping::Flat),
+                host => hook_dialect(host)
+                    .and_then(|dialect| dialect.event(event))
+                    .map(|rule| rule.grouping),
+            };
+            let Some(grouping) = grouping else {
                 self.schema(findings, &subject, "unrecognized hook event for this host");
                 continue;
-            }
+            };
             let Some(groups) = groups.as_array() else {
                 self.schema(findings, &subject, "expected an array");
                 continue;
             };
             for (index, group) in groups.iter().enumerate() {
                 let subject = format!("{prefix}{event}[{index}]");
-                if self.host == CURSOR {
+                if grouping == HookGrouping::Flat {
                     self.handler(group, event, &subject, findings);
                 } else {
                     let Some(group) = group.as_object() else {
@@ -415,12 +436,14 @@ impl<'a> HookFile<'a> {
             return;
         };
         let kind = match handler.get("type") {
-            Some(Value::String(name)) => name.as_str(),
-            None if self.host == CURSOR => "command",
-            _ => {
-                self.schema(findings, subject, "expected a string handler `type`");
-                return;
-            },
+            Some(Value::String(name)) => Some(name.as_str()),
+            None if self.host == CURSOR => Some("command"),
+            None => hook_dialect(self.host).and_then(|dialect| dialect.default_handler_type),
+            _ => None,
+        };
+        let Some(kind) = kind else {
+            self.schema(findings, subject, "expected a string handler `type`");
+            return;
         };
         let runner = Runner {
             file: self,
@@ -828,8 +851,8 @@ pub(crate) fn check(ctx: &Context, findings: &mut Vec<Finding>) {
             .copied()
             .filter(|host| ctx.host_reads(host, file))
         {
-            if host == CODEX {
-                codex_package_hooks(ctx, file, findings);
+            if matches!(host, CODEX | ANTIGRAVITY) {
+                package_script_checks(ctx, file, host, findings);
                 continue;
             }
             let applicable = matches!(file.kind, FileKind::HookConfig | FileKind::HostSettings)
@@ -848,15 +871,20 @@ pub(crate) fn check(ctx: &Context, findings: &mut Vec<Finding>) {
     }
 }
 
-/// Codex package hooks get script and command checks only; WLH001 keeps its Claude and Cursor scope.
-fn codex_package_hooks(ctx: &Context, file: &CheckedFile, findings: &mut Vec<Finding>) {
-    if file.kind != FileKind::HookConfig || ctx.discovery.plugin_root(CODEX, &file.rel).is_none() {
+/// Keep schema advisories on their existing hosts.
+fn package_script_checks(
+    ctx: &Context,
+    file: &CheckedFile,
+    host: &'static str,
+    findings: &mut Vec<Finding>,
+) {
+    if file.kind != FileKind::HookConfig || ctx.discovery.plugin_root(host, &file.rel).is_none() {
         return;
     }
-    let mut codex = Vec::new();
-    HookFile::new(ctx, file, CODEX).document(&mut codex);
+    let mut package = Vec::new();
+    HookFile::new(ctx, file, host).document(&mut package);
     findings.extend(
-        codex
+        package
             .into_iter()
             .filter(|finding| [&WLH002, &WLH003].contains(&finding.rule())),
     );
@@ -1054,6 +1082,9 @@ impl Runner<'_> {
     }
 
     fn cwd(&self) -> Option<(&str, bool)> {
+        if self.file.host == ANTIGRAVITY {
+            return self.file.plugin.map(|plugin| (plugin, true));
+        }
         if self.file.host == CURSOR {
             if let Some(plugin) = self.file.plugin {
                 if !matches!(self.event, "stop" | "subagentStop") {
@@ -1071,6 +1102,7 @@ impl Runner<'_> {
             CLAUDE => &["CLAUDE_PLUGIN_ROOT"],
             // Codex documents `PLUGIN_ROOT` and keeps the Claude spelling as an alias.
             CODEX => &["PLUGIN_ROOT", "CLAUDE_PLUGIN_ROOT"],
+            ANTIGRAVITY => &[],
             _ => &["CURSOR_PLUGIN_ROOT"],
         };
         let (base, bundled, tail) = if Path::new(path).is_absolute() {

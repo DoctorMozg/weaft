@@ -1,0 +1,208 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "path": ".claude-plugin/marketplace.json",
+      "fnv1a64": "8ac8e92ecb84b97f",
+      "sources": []
+    },
+    {
+      "path": "plugins/alpha/.claude-plugin/icon.png",
+      "fnv1a64": "47d66425ccedf4a4",
+      "sources": [
+        {
+          "artifact": "alpha",
+          "kind": "plugin-file",
+          "source_path": "plugins/alpha/icon.png"
+        }
+      ]
+    },
+    {
+      "path": "plugins/alpha/.claude-plugin/plugin.json",
+      "fnv1a64": "f87fe544881634ee",
+      "sources": []
+    },
+    {
+      "path": "plugins/alpha/README.md",
+      "fnv1a64": "ca678694a1665427",
+      "sources": [
+        {
+          "artifact": "alpha",
+          "kind": "plugin-file",
+          "source_path": "plugins/alpha/README.md"
+        }
+      ]
+    },
+    {
+      "path": "plugins/alpha/agents/auditor.md",
+      "fnv1a64": "cf7b4060b575f5a8",
+      "sources": [
+        {
+          "artifact": "auditor",
+          "kind": "subagent",
+          "source_path": "plugins/alpha/agents/auditor.md"
+        }
+      ]
+    },
+    {
+      "path": "plugins/alpha/hooks/hooks.json",
+      "fnv1a64": "98bacb427d53afdc",
+      "sources": [
+        {
+          "artifact": "hooks",
+          "kind": "hook",
+          "source_path": "plugins/alpha/hooks/hooks.json"
+        }
+      ]
+    },
+    {
+      "path": "plugins/alpha/scripts/record.sh",
+      "fnv1a64": "9fe9d2f8f7ab270d",
+      "sources": [
+        {
+          "artifact": "alpha",
+          "kind": "plugin-file",
+          "source_path": "plugins/alpha/scripts/record.sh"
+        }
+      ]
+    },
+    {
+      "path": "plugins/alpha/scripts/session.sh",
+      "fnv1a64": "63870a17c96b0822",
+      "sources": [
+        {
+          "artifact": "alpha",
+          "kind": "plugin-file",
+          "source_path": "plugins/alpha/scripts/session.sh"
+        }
+      ]
+    },
+    {
+      "path": "plugins/alpha/shared/guide.md",
+      "fnv1a64": "6702a2b2ceafee33",
+      "sources": [
+        {
+          "artifact": "alpha",
+          "kind": "plugin-file",
+          "source_path": "plugins/alpha/shared/guide.md"
+        }
+      ]
+    },
+    {
+      "path": "plugins/alpha/skills/check/SKILL.md",
+      "fnv1a64": "743a16cb7037025f",
+      "sources": [
+        {
+          "artifact": "check",
+          "kind": "skill",
+          "source_path": "plugins/alpha/skills/check/SKILL.md"
+        }
+      ]
+    },
+    {
+      "path": "plugins/alpha/skills/check/references/guide.md",
+      "fnv1a64": "0f6ce2cc1da15689",
+      "sources": [
+        {
+          "artifact": "check",
+          "kind": "companion",
+          "source_path": "plugins/alpha/skills/check/references/guide.md"
+        }
+      ]
+    },
+    {
+      "path": "plugins/alpha/skills/check/scripts/probe",
+      "fnv1a64": "2288a1ff457b5dfb",
+      "sources": [
+        {
+          "artifact": "check",
+          "kind": "companion",
+          "source_path": "plugins/alpha/skills/check/scripts/probe"
+        }
+      ]
+    },
+    {
+      "path": "plugins/alpha/skills/check/tools/literal.bin",
+      "fnv1a64": "495e5c79ab0a2f8c",
+      "sources": [
+        {
+          "artifact": "check",
+          "kind": "companion",
+          "source_path": "plugins/alpha/skills/check/tools/literal.bin"
+        }
+      ]
+    },
+    {
+      "path": "plugins/beta/.claude-plugin/icon.png",
+      "fnv1a64": "0d6f64eb23af921c",
+      "sources": [
+        {
+          "artifact": "beta",
+          "kind": "plugin-file",
+          "source_path": "plugins/beta/icon.png"
+        }
+      ]
+    },
+    {
+      "path": "plugins/beta/.claude-plugin/plugin.json",
+      "fnv1a64": "2d110bcdfed9d709",
+      "sources": []
+    },
+    {
+      "path": "plugins/beta/agents/reviewer.md",
+      "fnv1a64": "a3459c6e49aed34d",
+      "sources": [
+        {
+          "artifact": "reviewer",
+          "kind": "subagent",
+          "source_path": "plugins/beta/agents/reviewer.md"
+        }
+      ]
+    },
+    {
+      "path": "plugins/beta/hooks/hooks.json",
+      "fnv1a64": "e2aa2b5c932ac1a1",
+      "sources": [
+        {
+          "artifact": "hooks",
+          "kind": "hook",
+          "source_path": "plugins/beta/hooks/hooks.json"
+        }
+      ]
+    },
+    {
+      "path": "plugins/beta/scripts/session.sh",
+      "fnv1a64": "dd73104701bdd18e",
+      "sources": [
+        {
+          "artifact": "beta",
+          "kind": "plugin-file",
+          "source_path": "plugins/beta/scripts/session.sh"
+        }
+      ]
+    },
+    {
+      "path": "plugins/beta/skills/release/SKILL.md",
+      "fnv1a64": "f9ed6161d564862f",
+      "sources": [
+        {
+          "artifact": "release",
+          "kind": "skill",
+          "source_path": "plugins/beta/skills/release/SKILL.md"
+        }
+      ]
+    }
+  ],
+  "omitted": [
+    {
+      "path": "plugins/alpha/references/hidden.md",
+      "source_path": "plugins/alpha/references/hidden.md",
+      "when": "false"
+    },
+    {
+      "path": "plugins/alpha/skills/check/references/hidden.md",
+      "source_path": "plugins/alpha/skills/check/references/hidden.md",
+      "when": "false"
+    }
+  ]
+}

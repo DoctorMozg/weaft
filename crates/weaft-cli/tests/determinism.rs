@@ -804,3 +804,223 @@ fn assert_companion_selection(source: &Path, flag: &str, tree: &BTreeMap<String,
         );
     }
 }
+
+#[path = "fixtures/port_inventory/support.rs"]
+mod port_inventory;
+#[path = "fixtures/port_inventory/metadata.rs"]
+mod port_metadata;
+
+#[test]
+fn two_plugin_port_inventory_matches_the_cross_platform_baseline() {
+    const HOSTS: [&str; 7] = [
+        "claude-code",
+        "codex",
+        "cursor",
+        "opencode",
+        "agents-md",
+        "antigravity",
+        "pi",
+    ];
+
+    let baseline = port_inventory::fixture_root().join("expected/public");
+    for reverse_copy_order in [false, true] {
+        let fixture = port_inventory::Fixture::new(reverse_copy_order);
+        let build = || {
+            let mut command = weaft();
+            command
+                .args(["build", "--manifest-path"])
+                .arg(&fixture.project)
+                .arg("--out")
+                .arg(&fixture.out);
+            command
+        };
+        let directory = build().arg("--sourcemap").assert().success();
+        let stderr = String::from_utf8_lossy(&directory.get_output().stderr);
+        for host in HOSTS {
+            build().args(["--target", host, "--zip"]).assert().success();
+            let map = fixture.assert_inventory(host, &baseline.join(host));
+            match host {
+                "claude-code" | "codex" => {
+                    assert_port_package_content(&fixture, host, &map.unwrap());
+                },
+                _ => {
+                    for plugin in ["alpha", "beta"] {
+                        assert!(
+                            stderr.lines().any(|line| {
+                                line.contains(&format!("[{plugin}] hook"))
+                                    && line.contains(&format!("host `{host}`"))
+                                    && line.contains("WLC001 dropped")
+                            }),
+                            "{host} must report dropping the hook from {plugin}"
+                        );
+                    }
+                },
+            }
+        }
+        port_metadata::assert_native_metadata(&fixture);
+    }
+}
+
+fn assert_port_package_content(
+    fixture: &port_inventory::Fixture,
+    host: &str,
+    map: &weaft_hosts::sourcemap::SourceMap,
+) {
+    use std::fs::read;
+
+    let output = fixture.out.join(host);
+    let selected_script = if host == "codex" {
+        "plugins/alpha/scripts/session##codex.sh"
+    } else {
+        "plugins/alpha/scripts/session.sh"
+    };
+    for (emitted, authored) in [
+        ("plugins/alpha/scripts/session.sh", selected_script),
+        ("plugins/alpha/README.md", "plugins/alpha/README.md"),
+        (
+            "plugins/alpha/skills/check/tools/literal.bin",
+            "plugins/alpha/skills/check/tools/literal.bin",
+        ),
+    ] {
+        assert_eq!(
+            read(output.join(emitted)).unwrap(),
+            read(fixture.project.join(authored)).unwrap()
+        );
+    }
+
+    assert_port_omissions(&output, map);
+    assert_port_hooks(&output);
+    assert_port_sources(
+        map,
+        &[
+            (
+                "plugins/alpha/scripts/session.sh",
+                "alpha",
+                "plugin-file",
+                selected_script,
+            ),
+            (
+                "plugins/alpha/shared/guide.md",
+                "alpha",
+                "plugin-file",
+                "plugins/alpha/shared/guide.md",
+            ),
+            (
+                "plugins/alpha/skills/check/references/guide.md",
+                "check",
+                "companion",
+                "plugins/alpha/skills/check/references/guide.md",
+            ),
+            (
+                "plugins/alpha/hooks/hooks.json",
+                "hooks",
+                "hook",
+                "plugins/alpha/hooks/hooks.json",
+            ),
+        ],
+    );
+    if host == "codex" {
+        assert_codex_port_roles(&output, map);
+    }
+}
+
+fn assert_port_omissions(output: &Path, map: &weaft_hosts::sourcemap::SourceMap) {
+    use weaft_hosts::sourcemap::SourceMapOmitted;
+
+    let omitted = [
+        "plugins/alpha/references/hidden.md",
+        "plugins/alpha/skills/check/references/hidden.md",
+    ];
+    assert_eq!(
+        map.omitted,
+        omitted.map(|path| SourceMapOmitted {
+            path: path.to_owned(),
+            source_path: path.to_owned(),
+            when: "false".to_owned(),
+        })
+    );
+    for path in omitted {
+        assert!(
+            !output.join(path).exists(),
+            "{} emitted {path}",
+            output.display()
+        );
+    }
+}
+
+fn assert_codex_port_roles(output: &Path, map: &weaft_hosts::sourcemap::SourceMap) {
+    assert_port_sources(
+        map,
+        &[
+            (
+                "plugins/alpha/roles/auditor.md",
+                "auditor",
+                "subagent",
+                "plugins/alpha/agents/auditor.md",
+            ),
+            (
+                "plugins/alpha/roles/reviewer.md",
+                "reviewer",
+                "subagent",
+                "plugins/beta/agents/reviewer.md",
+            ),
+            (
+                "plugins/beta/roles/reviewer.md",
+                "reviewer",
+                "subagent",
+                "plugins/beta/agents/reviewer.md",
+            ),
+        ],
+    );
+    assert_eq!(
+        std::fs::read(output.join("plugins/alpha/roles/reviewer.md")).unwrap(),
+        b"Prepare releases for beta.\n",
+    );
+}
+
+fn assert_port_sources(
+    map: &weaft_hosts::sourcemap::SourceMap,
+    expected: &[(&str, &str, &str, &str)],
+) {
+    for &(path, artifact, kind, source_path) in expected {
+        let entry = map.files.iter().find(|entry| entry.path == path).unwrap();
+        assert_eq!(
+            entry.sources,
+            [weaft_hosts::sourcemap::SourceEntry {
+                artifact: artifact.to_owned(),
+                kind: kind.to_owned(),
+                source_path: source_path.to_owned(),
+            }],
+            "{path}"
+        );
+    }
+}
+
+fn assert_port_hooks(output: &Path) {
+    use serde_json::{Value, json};
+
+    let handler = |script, timeout| {
+        json!({
+            "command": format!(r#""${{CLAUDE_PLUGIN_ROOT}}"/scripts/{script}.sh"#),
+            "type": "command",
+            "timeout": timeout,
+        })
+    };
+    let session = handler("session", 5);
+    for (plugin, handlers) in [
+        (
+            "alpha",
+            vec![session.clone(), handler("record", 7), session.clone()],
+        ),
+        ("beta", vec![session]),
+    ] {
+        let path = output.join(format!("plugins/{plugin}/hooks/hooks.json"));
+        let native: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            native,
+            json!({"hooks": {"SessionStart": [{"hooks": handlers}]}}),
+            "{}",
+            path.display()
+        );
+    }
+}

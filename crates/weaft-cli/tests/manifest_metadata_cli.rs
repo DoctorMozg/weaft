@@ -1129,15 +1129,20 @@ fn codex_helper_metadata_warnings(diagnostics: &str) -> usize {
 #[cfg(unix)]
 fn assert_codex_inspection_error(diagnostics: &str, operation_and_path: &str) {
     assert!(
-        diagnostics.lines().any(|line| {
-            !line.contains("[WLP002 ")
-                && line
-                    .split_once(operation_and_path)
-                    .is_some_and(|(_, suffix)| {
-                        suffix.trim_end().is_empty() || suffix.starts_with([':', '`'])
-                    })
+        diagnostics.split("\n\n").any(|diagnostics| {
+            diagnostics
+                .to_ascii_lowercase()
+                .contains("too many levels of symbolic links")
+                && diagnostics.lines().any(|line| {
+                    !line.contains("[WLP002 ")
+                        && line
+                            .split_once(operation_and_path)
+                            .is_some_and(|(_, suffix)| {
+                                suffix.trim_end().is_empty() || suffix.starts_with([':', '`'])
+                            })
+                })
         }),
-        "missing {operation_and_path}: {diagnostics}"
+        "missing loop error at {operation_and_path}: {diagnostics}"
     );
 }
 
@@ -1225,88 +1230,304 @@ fn failed_codex_package_listing_preserves_warnings_and_other_hosts() {
 }
 
 #[cfg(unix)]
-fn codex_destination_inspection_reported(diagnostics: &str, path: &str) -> bool {
+fn codex_destination_inspection_reported(diagnostics: &str, path: &str, reason: &str) -> bool {
     let output_path = format!("out/{path}");
-    diagnostics.lines().any(|line| {
-        let line = line.trim_start();
-        let error = line
-            .strip_prefix("× ")
-            .or_else(|| line.strip_prefix("error: "));
-        let Some((operation, suffix)) = error.and_then(|message| message.split_once(&output_path))
-        else {
-            return false;
-        };
-        operation.ends_with([' ', '`'])
-            && ["checking ", "listing ", "inspecting ", "dangling "]
-                .iter()
-                .any(|&prefix| operation.starts_with(prefix))
-            && (suffix.trim_end().is_empty() || suffix.starts_with([':', '`']))
+    diagnostics.split("\n\n").any(|diagnostic| {
+        diagnostic.to_ascii_lowercase().contains(reason)
+            && diagnostic.lines().any(|line| {
+                let line = line.trim_start();
+                let error = line
+                    .strip_prefix("× ")
+                    .or_else(|| line.strip_prefix("error: "));
+                let Some((operation, suffix)) =
+                    error.and_then(|message| message.split_once(&output_path))
+                else {
+                    return false;
+                };
+                operation.ends_with([' ', '`'])
+                    && ["checking ", "listing ", "inspecting ", "dangling "]
+                        .iter()
+                        .any(|&prefix| operation.starts_with(prefix))
+                    && (suffix.trim_end().is_empty() || suffix.starts_with([':', '`']))
+            })
     })
 }
 
 #[cfg(unix)]
-fn assert_dangling_codex_destination_withholds_host(path: &str) {
-    use std::os::unix::fs::symlink;
+#[derive(Clone, Copy, Debug)]
+enum DirectoryBlocker {
+    DanglingLink,
+    LinkThroughFile,
+    LinkToFile,
+    File,
+}
 
+#[cfg(unix)]
+impl DirectoryBlocker {
+    fn plant(self, destination: &Path) -> Option<std::path::PathBuf> {
+        use std::io::ErrorKind;
+        use std::os::unix::fs::symlink;
+
+        const BLOCKER: &[u8] = b"do not overwrite";
+        if matches!(self, Self::File) {
+            fs::write(destination, BLOCKER).unwrap();
+            return None;
+        }
+        let parent = destination.parent().unwrap();
+        let target = match self {
+            Self::DanglingLink => "missing-directory",
+            Self::LinkThroughFile => "blocker/missing-directory",
+            Self::LinkToFile => "blocker",
+            Self::File => unreachable!(),
+        };
+        if !matches!(self, Self::DanglingLink) {
+            fs::write(parent.join("blocker"), BLOCKER).unwrap();
+        }
+        symlink(target, destination).unwrap();
+        match self {
+            Self::DanglingLink => {
+                assert_eq!(
+                    fs::metadata(destination).unwrap_err().kind(),
+                    ErrorKind::NotFound
+                );
+            },
+            Self::LinkThroughFile => {
+                assert_eq!(
+                    fs::metadata(destination).unwrap_err().kind(),
+                    ErrorKind::NotADirectory
+                );
+            },
+            Self::LinkToFile => assert!(fs::metadata(destination).unwrap().is_file()),
+            Self::File => unreachable!(),
+        }
+        Some(target.into())
+    }
+
+    fn check_and_remove(self, destination: &Path, target: Option<std::path::PathBuf>) {
+        let intact = match target {
+            Some(target) => {
+                assert_eq!(fs::read_link(destination).unwrap(), target);
+                if matches!(self, DirectoryBlocker::DanglingLink) {
+                    !destination.with_file_name(target).exists()
+                } else {
+                    fs::read(destination.with_file_name("blocker")).unwrap() == b"do not overwrite"
+                }
+            },
+            None => fs::read(destination).unwrap() == b"do not overwrite",
+        };
+        // Inventory reads file contents. Remove the checked blocker and its sentinel first.
+        fs::remove_file(destination).unwrap();
+        if matches!(
+            self,
+            DirectoryBlocker::LinkThroughFile | DirectoryBlocker::LinkToFile
+        ) {
+            fs::remove_file(destination.with_file_name("blocker")).unwrap();
+        }
+        assert!(intact, "{} was modified", destination.display());
+    }
+
+    fn reason(self) -> &'static str {
+        match self {
+            Self::DanglingLink => "no such file or directory",
+            _ => "not a directory",
+        }
+    }
+}
+
+#[cfg(unix)]
+fn assert_blocked_codex_destination(path: &str, blocker: DirectoryBlocker, filtered: bool) {
     let project = codex_rebuild_with_metadata_warning(|_| {});
     let destination = project.out(path);
     write(&destination.join("local-notes.txt"), b"retained output\n");
     let saved = project.0.0.join("retained-codex");
     let prior_saved = inventory(&destination);
-    fs::rename(&destination, &saved).unwrap();
-    let prior_inventory = inventory(&project.out("codex"));
     let prior_index = project.bytes(CODEX_INDEX);
     let prior_sourcemap = project.bytes(CODEX_SOURCEMAP);
-    let target = Path::new("missing-directory");
-    symlink(target, &destination).unwrap();
-    assert!(!destination.exists());
+    fs::rename(&destination, &saved).unwrap();
+    let codex = project.out("codex");
+    let codex_present = path != "codex";
+    let prior_inventory = codex_present.then(|| inventory(&codex));
+    let target = blocker.plant(&destination);
+    if filtered {
+        restrict_helper_to_claude(&project);
+    }
 
+    let args: &[&str] = if filtered {
+        &["--plugin", "helper"]
+    } else {
+        &["--sourcemap"]
+    };
+    let outcome = project.run("build", args);
+    let diagnostics = log(&outcome);
+    blocker.check_and_remove(&destination, target);
+    let index = if codex_present {
+        project.bytes(CODEX_INDEX)
+    } else {
+        fs::read(saved.join(CODEX_INDEX.strip_prefix("codex/").unwrap())).unwrap()
+    };
+    assert_eq!(outcome.status.code(), Some(1), "{diagnostics}");
+    assert_eq!(index, prior_index, "{diagnostics}");
+    assert_eq!(
+        codex_present.then(|| inventory(&codex)),
+        prior_inventory,
+        "{diagnostics}"
+    );
+    assert_eq!(inventory(&saved), prior_saved, "{diagnostics}");
+    assert!(
+        codex_manifest_conflicts(&diagnostics).is_empty(),
+        "{diagnostics}"
+    );
+    assert_eq!(
+        (
+            codex_destination_inspection_reported(&diagnostics, path, blocker.reason()),
+            codex_helper_metadata_warnings(&diagnostics),
+            fs::read(project.out(CODEX_SOURCEMAP)).ok() == Some(prior_sourcemap),
+            project.json(CLAUDE_HELPER_MANIFEST)["version"].as_str(),
+        ),
+        (true, usize::from(!filtered), true, Some("1.1.0")),
+        "{path} ({blocker:?}): inspection, WLP023 count, preserved sidecar, Claude version\n{diagnostics}"
+    );
+}
+
+#[cfg(unix)]
+macro_rules! blocked_codex_directory {
+    ($test:ident, $path:literal, $blocker:ident) => {
+        #[test]
+        fn $test() {
+            assert_blocked_codex_destination($path, DirectoryBlocker::$blocker, false);
+        }
+    };
+}
+
+#[cfg(unix)]
+mod blocked_codex_directories {
+    use super::*;
+
+    blocked_codex_directory!(dangling_host, "codex", DanglingLink);
+    blocked_codex_directory!(host_link_through_file, "codex", LinkThroughFile);
+    blocked_codex_directory!(dangling_plugins, "codex/plugins", DanglingLink);
+    blocked_codex_directory!(plugins_link_through_file, "codex/plugins", LinkThroughFile);
+    blocked_codex_directory!(dangling_package, "codex/plugins/helper", DanglingLink);
+    blocked_codex_directory!(
+        package_link_through_file,
+        "codex/plugins/helper",
+        LinkThroughFile
+    );
+    blocked_codex_directory!(package_link_to_file, "codex/plugins/helper", LinkToFile);
+    blocked_codex_directory!(package_file, "codex/plugins/helper", File);
+
+    #[test]
+    fn filtered_package_link_through_file_without_staged_members() {
+        assert_blocked_codex_destination(
+            "codex/plugins/helper",
+            DirectoryBlocker::LinkThroughFile,
+            true,
+        );
+    }
+}
+
+fn restrict_helper_to_claude(project: &Collection) {
+    project.write(
+        "plugins/helper/plugin.yaml",
+        format!(
+            "{}targets: {{supported: [claude-code]}}\n",
+            META.replace("1.0.0", "1.1.0")
+        ),
+    );
+}
+
+#[test]
+fn filtered_codex_package_without_staged_members_stays_absent() {
+    let project = codex_rebuild_with_metadata_warning(|_| {});
+    let destination = project.out("codex/plugins/helper");
+    let saved = project.0.0.join("retained-codex");
+    let prior_saved = inventory(&destination);
+    fs::rename(&destination, &saved).unwrap();
+    let prior = inventory(&project.out("codex"));
+    assert!(project.out(CODEX_SOURCEMAP).is_file());
+    restrict_helper_to_claude(&project);
+
+    approved(&project.run("build", &["--plugin", "helper"]));
+    assert_eq!(project.json(CLAUDE_HELPER_MANIFEST)["version"], "1.1.0");
+    assert!(!destination.exists());
+    assert_eq!(inventory(&project.out("codex")), prior);
+    assert_eq!(inventory(&saved), prior_saved);
+    assert_eq!(
+        fs::symlink_metadata(project.out(CODEX_SOURCEMAP))
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::NotFound,
+    );
+}
+
+fn empty_codex_stage() -> Collection {
+    let project = Collection::new("codex, claude-code", "");
+    project.plugin("helper", "", true);
+    approved(&project.run("build", &["--sourcemap"]));
+    fs::rename(project.out("codex"), project.0.0.join("retained-codex")).unwrap();
+    restrict_helper_to_claude(&project);
+    project
+}
+
+#[cfg(unix)]
+#[test]
+fn dangling_codex_host_with_empty_stage_preserves_sidecar_and_other_host() {
+    let project = empty_codex_stage();
+    let host = project.out("codex");
+    let blocker = DirectoryBlocker::DanglingLink;
+    let target = blocker.plant(&host).unwrap();
+    let saved = project.0.0.join("retained-codex");
+    let prior_saved = inventory(&saved);
+    assert!(
+        saved
+            .join(CODEX_INDEX.strip_prefix("codex/").unwrap())
+            .is_file()
+    );
+    let prior_sourcemap = project.bytes(CODEX_SOURCEMAP);
     let outcome = project.run("build", &["--sourcemap"]);
     let diagnostics = log(&outcome);
-    assert!(!outcome.status.success(), "{diagnostics}");
-    assert_eq!(fs::read_link(&destination).unwrap(), target);
-    assert!(!destination.exists(), "{diagnostics}");
-    // This fixture's inventory helper reads file bytes, so remove the checked link first.
-    fs::remove_file(&destination).unwrap();
+    assert_eq!(outcome.status.code(), Some(1), "{diagnostics}");
+    assert_eq!(fs::read_link(&host).unwrap(), target);
+    assert!(!host.with_file_name(target).exists());
+    assert_eq!(inventory(&saved), prior_saved, "{diagnostics}");
+    assert_eq!(
+        (
+            codex_destination_inspection_reported(&diagnostics, "codex", blocker.reason()),
+            fs::read(project.out(CODEX_SOURCEMAP)).ok(),
+            project.json(CLAUDE_HELPER_MANIFEST)["version"].as_str(),
+        ),
+        (true, Some(prior_sourcemap), Some("1.1.0")),
+        "{diagnostics}"
+    );
+}
 
-    let inspection_reported = codex_destination_inspection_reported(&diagnostics, path);
-    let warnings = codex_helper_metadata_warnings(&diagnostics);
-    let codex_inventory = inventory(&project.out("codex"));
-    let saved_inventory = inventory(&saved);
-    let index = project.bytes(CODEX_INDEX);
-    let sourcemap_preserved = fs::read(project.out(CODEX_SOURCEMAP)).ok() == Some(prior_sourcemap);
-    let claude = project.json(CLAUDE_HELPER_MANIFEST);
-    let failed: Vec<_> = [
-        ("Codex inspection error reported", inspection_reported),
-        ("Codex metadata warning reported", warnings == 1),
-        ("Codex index preserved", index == prior_index),
-        ("Codex sourcemap preserved", sourcemap_preserved),
-        (
-            "Codex inventory preserved",
-            codex_inventory == prior_inventory,
-        ),
-        (
-            "moved Codex subtree preserved",
-            saved_inventory == prior_saved,
-        ),
-        ("later Claude package updated", claude["version"] == "1.1.0"),
-    ]
-    .into_iter()
-    .filter_map(|(expectation, met)| (!met).then_some(expectation))
-    .collect();
-    assert!(failed.is_empty(), "{path}: {failed:?}\n{diagnostics}");
+#[test]
+fn absent_codex_host_is_created_with_empty_stage() {
+    let project = empty_codex_stage();
+    approved(&project.run("build", &["--sourcemap"]));
+    assert!(project.out("codex").is_dir());
+    assert!(!project.out("codex/plugins").exists());
+    assert_eq!(project.json(CLAUDE_HELPER_MANIFEST)["version"], "1.1.0");
 }
 
 #[cfg(unix)]
 #[test]
-fn dangling_codex_plugins_link_withholds_host_and_preserves_prior_generation() {
-    assert_dangling_codex_destination_withholds_host("codex/plugins");
-}
+fn hookless_codex_rebuild_uses_resolved_package_directory_link() {
+    use std::os::unix::fs::symlink;
 
-#[cfg(unix)]
-#[test]
-fn dangling_codex_package_link_withholds_host_and_preserves_prior_generation() {
-    assert_dangling_codex_destination_withholds_host("codex/plugins/helper");
+    let project = codex_rebuild_with_metadata_warning(|_| {});
+    let package = project.out("codex/plugins/helper");
+    let saved = project.0.0.join("retained-codex");
+    fs::rename(&package, &saved).unwrap();
+    symlink(&saved, &package).unwrap();
+    assert!(fs::metadata(&package).unwrap().is_dir());
+
+    assert_successful_codex_rebuild(&project);
+    assert_eq!(fs::read_link(&package).unwrap(), saved);
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(saved.join(".codex-plugin/plugin.json")).unwrap())
+            .unwrap();
+    assert_eq!(manifest["version"], "1.1.0");
 }
 
 fn assert_successful_codex_rebuild(project: &Collection) {
@@ -1347,7 +1568,7 @@ fn assert_successful_codex_rebuild(project: &Collection) {
 
 #[test]
 fn absent_codex_package_directories_allow_both_hosts_to_rebuild() {
-    for path in ["codex/plugins", "codex/plugins/helper"] {
+    for path in ["codex", "codex/plugins", "codex/plugins/helper"] {
         let project = codex_rebuild_with_metadata_warning(|_| {});
         let destination = project.out(path);
         fs::rename(&destination, project.0.0.join("retained-codex")).unwrap();
@@ -1365,11 +1586,36 @@ fn absent_codex_package_directories_allow_both_hosts_to_rebuild() {
 #[test]
 fn ordinary_retained_codex_packages_allow_both_hosts_to_rebuild() {
     let project = codex_rebuild_with_metadata_warning(|_| {});
+    project.write("out/codex/plugins/local-notes.txt", b"retained output\n");
     let retained = project.out("codex/plugins/review");
     let prior_retained = inventory(&retained);
 
     assert_successful_codex_rebuild(&project);
     assert_eq!(inventory(&retained), prior_retained);
+    assert_eq!(
+        project.bytes("codex/plugins/local-notes.txt"),
+        b"retained output\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn filtered_codex_build_and_zip_ignore_unrelated_unusable_retained_sibling() {
+    let project = codex_rebuild_with_metadata_warning(|_| {});
+    let sibling = project.out("codex/plugins/unrelated");
+    let target = DirectoryBlocker::LinkThroughFile.plant(&sibling).unwrap();
+
+    approved(&project.run("build", &["--target", "codex", "--plugin", "helper"]));
+    approved(&project.run("build", &["--target", "codex", "--zip"]));
+
+    assert_eq!(project.json(CODEX_HELPER_MANIFEST)["version"], "1.1.0");
+    assert_eq!(fs::read_link(&sibling).unwrap(), target);
+    assert_eq!(
+        fs::read(sibling.with_file_name("blocker")).unwrap(),
+        b"do not overwrite"
+    );
+    let zip = read_stored_zip(&project.out("codex.zip"));
+    assert!(!zip.keys().any(|path| path.starts_with("plugins/unrelated")));
 }
 
 #[test]

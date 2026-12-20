@@ -406,7 +406,7 @@ fn inspect_codex_package_parent(
     match codex_directory_exists(&packages, true) {
         Ok(exists) => Ok(exists.then_some(packages)),
         Err(error) => {
-            let operation = if full_scan && !directory_probe_error(&error) {
+            let operation = if full_scan && is_symlink_loop(&error) {
                 "listing retained Codex packages in"
             } else {
                 "inspecting Codex directory"
@@ -457,12 +457,12 @@ fn inspect_codex_package(
                 .wrap_err_with(checking_manifest),
         },
         Ok(_) => Ok(false),
-        Err(error) if directory_probe_error(&error) => Err(error)
-            .into_diagnostic()
-            .wrap_err_with(|| format!("inspecting Codex directory {}", package.display())),
-        Err(error) => Err(error)
+        Err(error) if is_symlink_loop(&error) => Err(error)
             .into_diagnostic()
             .wrap_err_with(checking_manifest),
+        Err(error) => Err(error)
+            .into_diagnostic()
+            .wrap_err_with(|| format!("inspecting Codex directory {}", package.display())),
     }
 }
 
@@ -486,11 +486,24 @@ fn codex_directory_exists(path: &Path, required: bool) -> std::io::Result<bool> 
     }
 }
 
-fn directory_probe_error(error: &std::io::Error) -> bool {
-    matches!(
-        error.kind(),
-        ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::PermissionDenied
-    )
+fn is_symlink_loop(error: &std::io::Error) -> bool {
+    let eloop = if cfg!(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )) {
+        40
+    } else if cfg!(any(
+        target_os = "macos",
+        target_os = "freebsd",
+        target_os = "dragonfly",
+        target_os = "netbsd",
+        target_os = "openbsd"
+    )) {
+        62
+    } else {
+        return false;
+    };
+    error.raw_os_error() == Some(eloop)
 }
 
 /// A package or hook error, an invalid `targets.<host>` block (WLC016) or a host guard error

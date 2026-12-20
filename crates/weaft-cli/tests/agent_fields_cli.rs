@@ -4467,7 +4467,7 @@ mod unread_overrides {
     }
 
     #[test]
-    fn structurally_invalid_override_block_keeps_only_its_shape_error() {
+    fn malformed_when_keeps_direct_unread_siblings() {
         let fixture = Fixture::new("unread-invalid-structure", MANIFEST);
         fixture.agent(
             "reviewer",
@@ -4481,11 +4481,84 @@ mod unread_overrides {
             "targets.claude-code.when",
             Some(&reviewer_context("claude-code")),
         );
-        assert!(
-            naming(&lint.stderr, "targets.claude-code.typo").is_empty(),
-            "{}",
-            lint.stderr
+        assert_one_finding(
+            &lint.stderr,
+            "warning[WLC005 ",
+            "targets.claude-code.typo",
+            Some(&reviewer_context("claude-code")),
         );
+    }
+
+    const MALFORMED_SIBLINGS: &str = "  claude-code:
+    maxTurns: 8
+    main_agent: false
+    1: false
+    when:
+      fast: {omit_claude_md: 'false', inactive_typo: null}
+      live: {true: false, numeric_typo: no}
+      nested: {when: {}, nested_typo: no}
+      bad: false
+      text: {text_typo: no}
+      missing: {missing_typo: no}
+      true: {selector_typo: no}
+  codex: false
+";
+
+    #[test]
+    fn rejected_branches_keep_independent_direct_and_inactive_unread_leaves() {
+        let fixture = Fixture::new(
+            "unread-sibling-branches",
+            &format!(
+                "{}  nested: {{type: bool, default: false}}\n  bad: {{type: bool, default: false}}\n  text: {{type: string, default: value}}\n",
+                MANIFEST.replace("claude-code, codex", "claude-code, codex, cursor")
+            ),
+        );
+        for (host, exit) in [("claude-code", 1), ("codex", 1), ("cursor", 0)] {
+            fixture.agent(
+                "reviewer",
+                &format!("targets:\n  supported: [{host}]\n{MALFORMED_SIBLINGS}"),
+            );
+            let lint = run(fixture.cmd("lint"));
+            assert_eq!(lint.code, Some(exit), "{}", lint.stderr);
+            for (rule, path) in [
+                ("WLC005", "targets.claude-code.maxTurns"),
+                ("WLC003", "targets.claude-code.main_agent"),
+                ("WLC005", "targets.claude-code.when.fast.inactive_typo"),
+            ] {
+                assert_one_finding(
+                    &lint.stderr,
+                    &format!("warning[{rule} "),
+                    path,
+                    Some(&reviewer_context("claude-code")),
+                );
+            }
+            assert!(help_for(&lint.stderr, "targets.claude-code.maxTurns").contains("max_turns"));
+            for key in [
+                "numeric_typo",
+                "nested_typo",
+                "text_typo",
+                "missing_typo",
+                "selector_typo",
+            ] {
+                assert!(!lint.stderr.contains(key), "{}", lint.stderr);
+            }
+            let errors = findings(&lint.stderr, "WLC016");
+            assert_eq!(
+                errors.len(),
+                match host {
+                    "claude-code" => 8,
+                    "codex" => 1,
+                    _ => 0,
+                },
+                "{errors:?}"
+            );
+            assert!(
+                errors
+                    .iter()
+                    .all(|line| line.contains(&reviewer_context(host))),
+                "{errors:?}"
+            );
+        }
     }
 
     #[test]

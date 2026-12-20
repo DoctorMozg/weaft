@@ -1,0 +1,20 @@
+{
+  "name": "inventory-market",
+  "owner": {
+    "name": "Inventory Team"
+  },
+  "plugins": [
+    {
+      "description": "Review changes in Alpha.",
+      "name": "alpha",
+      "source": "./plugins/alpha",
+      "version": "1.2.0"
+    },
+    {
+      "description": "Prepare releases in Beta.",
+      "name": "beta",
+      "source": "./plugins/beta",
+      "version": "2.1.0"
+    }
+  ]
+}

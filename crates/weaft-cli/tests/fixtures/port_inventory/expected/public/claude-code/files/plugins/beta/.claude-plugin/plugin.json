@@ -1,0 +1,14 @@
+{
+  "author": {
+    "name": "Beta Release Team"
+  },
+  "description": "Prepare releases in Beta.",
+  "displayName": "Beta Release",
+  "documentationUrl": "https://example.com/beta/docs",
+  "icon": "./.claude-plugin/icon.png",
+  "name": "beta",
+  "privacyPolicyUrl": "https://example.com/beta/privacy",
+  "supportUrl": "https://example.com/beta/support",
+  "termsOfServiceUrl": "https://example.com/beta/terms",
+  "version": "2.1.0"
+}

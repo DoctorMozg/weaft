@@ -1,0 +1,26 @@
+{
+  "metadata": {
+    "description": "Collection of review and release tools.",
+    "version": "3.4.0"
+  },
+  "name": "inventory-market",
+  "owner": {
+    "name": "Inventory Team"
+  },
+  "plugins": [
+    {
+      "category": "review",
+      "description": "Review changes in Alpha.",
+      "name": "alpha",
+      "source": "./plugins/alpha",
+      "version": "1.2.0"
+    },
+    {
+      "category": "release",
+      "description": "Prepare releases in Beta.",
+      "name": "beta",
+      "source": "./plugins/beta",
+      "version": "2.1.0"
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+0644 .cursor-plugin/marketplace.json
+0644 plugins/alpha/.cursor-plugin/plugin.json
+0644 plugins/alpha/agents/auditor.md
+0644 plugins/alpha/rules/check.mdc
+0644 plugins/beta/.cursor-plugin/plugin.json
+0644 plugins/beta/agents/reviewer.md
+0644 plugins/beta/rules/release.mdc

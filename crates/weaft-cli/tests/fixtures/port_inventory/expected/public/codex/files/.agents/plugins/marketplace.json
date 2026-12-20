@@ -1,0 +1,28 @@
+{
+  "name": "inventory-market",
+  "owner": {
+    "name": "Inventory Team"
+  },
+  "plugins": [
+    {
+      "category": "Developer Tools",
+      "description": "Review changes in Alpha.",
+      "name": "alpha",
+      "source": {
+        "path": "./plugins/alpha",
+        "source": "local"
+      },
+      "version": "1.2.0"
+    },
+    {
+      "category": "Productivity",
+      "description": "Prepare releases in Beta.",
+      "name": "beta",
+      "source": {
+        "path": "./plugins/beta",
+        "source": "local"
+      },
+      "version": "2.1.0"
+    }
+  ]
+}

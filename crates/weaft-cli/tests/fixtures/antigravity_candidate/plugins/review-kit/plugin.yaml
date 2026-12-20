@@ -1,0 +1,9 @@
+version: 1.2.3
+display_name: Review kit
+description: Review package.
+author: {name: Fixture, email: fixture@example.com, url: https://example.com/team}
+homepage: https://example.com/home
+repository: https://example.com/repo
+license: MIT
+keywords: [review, fixture]
+documentation_url: https://example.com/help

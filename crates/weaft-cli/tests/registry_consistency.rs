@@ -117,7 +117,7 @@ fn package_hosts_override_package_files() {
     for backend in all_targets() {
         let host = backend.capabilities();
         let files = backend
-            .package_files(std::slice::from_ref(&pkg), None)
+            .package_files(backend.capabilities(), std::slice::from_ref(&pkg), None)
             .unwrap_or_else(|diags| panic!("host `{}` rejected valid package: {diags:?}", host.id));
         if let Some(manifest_path) = host.package.and_then(|spec| spec.manifest_path) {
             let expected = PathBuf::from("plugins/p").join(manifest_path);
@@ -141,7 +141,7 @@ fn package_hosts_override_package_files() {
     for id in ["agents-md", "antigravity", "pi"] {
         let backend = target_by_id(id).unwrap();
         let files = backend
-            .package_files(std::slice::from_ref(&pkg), None)
+            .package_files(backend.capabilities(), std::slice::from_ref(&pkg), None)
             .unwrap();
         assert!(files.is_empty(), "host `{id}` must return Ok([])");
     }

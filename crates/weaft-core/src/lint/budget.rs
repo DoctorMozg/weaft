@@ -31,6 +31,15 @@ pub fn check(
     include: &dyn Fn(Option<&str>) -> bool,
     sources: &SourceDiscovery,
 ) -> Vec<Diagnostic> {
+    check_with_host_view(project, include, sources, &super::registered_host)
+}
+
+pub(super) fn check_with_host_view(
+    project: &Project,
+    include: &dyn Fn(Option<&str>) -> bool,
+    sources: &SourceDiscovery,
+    host_view: super::HostView<'_>,
+) -> Vec<Diagnostic> {
     // A bad project-level default is reported once, untagged, rather than again by every plugin
     // that inherits it; a plugin unit then reports only its own parameter errors.
     if let Err(e) = params::resolve(&project.info.parameters, &[]) {
@@ -41,7 +50,8 @@ pub fn check(
         .into_iter()
         .filter(|unit| include(unit.plugin_name()))
         .flat_map(|unit| {
-            check_unit(unit, sources, &super::unit_hosts(unit))
+            let hosts: Vec<_> = super::unit_hosts(unit).into_iter().map(host_view).collect();
+            check_unit(unit, sources, &hosts)
                 .into_iter()
                 .map(move |d| d.with_plugin(unit.plugin_name()))
         })

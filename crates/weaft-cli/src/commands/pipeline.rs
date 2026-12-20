@@ -2420,3 +2420,6 @@ mod tests {
         drop(std::fs::remove_dir_all(&root));
     }
 }
+
+#[cfg(test)]
+mod antigravity_candidate_tests;

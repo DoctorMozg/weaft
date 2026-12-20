@@ -27,9 +27,10 @@ impl Target for Cursor {
 
     fn package_files(
         &self,
+        host: &HostCapabilities,
         packages: &[PluginPackage<'_>],
         marketplace: Option<&Marketplace>,
     ) -> Result<Vec<EmittedFile>, Vec<Diagnostic>> {
-        manifest_and_index(self.capabilities(), packages, marketplace)
+        manifest_and_index(host, packages, marketplace)
     }
 }

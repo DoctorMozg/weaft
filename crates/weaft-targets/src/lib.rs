@@ -147,9 +147,10 @@ pub trait Target {
     fn post_emit(&self, _files: &mut Vec<ArtifactEmission>) {}
 
     /// Emit host-specific plugin package manifests and marketplace index files (ADR-0013).
-    /// Hosts without packages keep this default, which emits nothing.
+    /// Use the selected host view that resolved the package contents. The default emits nothing.
     fn package_files(
         &self,
+        _host: &HostCapabilities,
         _packages: &[PluginPackage<'_>],
         _marketplace: Option<&Marketplace>,
     ) -> Result<Vec<EmittedFile>, Vec<Diagnostic>> {

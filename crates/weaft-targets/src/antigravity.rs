@@ -4,12 +4,14 @@ use weaft_core::diag::{Diagnostic, FieldPath, WeftError};
 use weaft_core::ir::Artifact;
 use weaft_core::overrides::OverrideView;
 use weaft_core::pipeline::map::FieldTransformSet;
+use weaft_core::plugin::Marketplace;
 use weaft_hosts::capability::{self, HostCapabilities};
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::{WLC018, WLS015};
 use yaml_serde::Value;
 
-use crate::{Rejection, Target, agent_rejections};
+use crate::package::manifest_and_index;
+use crate::{EmittedFile, PluginPackage, Rejection, Target, agent_rejections};
 
 /// ADR-0029/0030: validated description and model metadata are not restrictions.
 const ADMITTED: &[&str] = &["description", "model"];
@@ -23,6 +25,15 @@ impl Target for Antigravity {
 
     fn capabilities(&self) -> &'static HostCapabilities {
         &capability::ANTIGRAVITY
+    }
+
+    fn package_files(
+        &self,
+        host: &HostCapabilities,
+        packages: &[PluginPackage<'_>],
+        marketplace: Option<&Marketplace>,
+    ) -> Result<Vec<EmittedFile>, Vec<Diagnostic>> {
+        manifest_and_index(host, packages, marketplace)
     }
 
     /// The first [`Target::preflight`] finding, for callers that validate one artifact alone.

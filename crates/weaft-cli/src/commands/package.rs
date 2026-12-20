@@ -84,7 +84,7 @@ pub(crate) fn package_stage(
     let has_non_empty = packages.iter().any(|pkg| !pkg.is_empty());
     let marketplace = select_marketplace(input, collection, host, has_non_empty, &mut out.diags);
 
-    match target.package_files(&packages, marketplace) {
+    match target.package_files(host, &packages, marketplace) {
         Ok(files) => {
             out.diags.extend(manifest_metadata_advisories(
                 host,
@@ -125,7 +125,7 @@ pub(super) fn token_role_package_gates(
     );
     let mut manifest_findings = Vec::new();
     for package in &packages {
-        match target.package_files(std::slice::from_ref(package), None) {
+        match target.package_files(out.host, std::slice::from_ref(package), None) {
             Ok(files) => append_package_files(out, files),
             Err(findings) => {
                 gates.block_package(package.name);
@@ -134,7 +134,7 @@ pub(super) fn token_role_package_gates(
         }
     }
     if let Some(marketplace) = marketplace.filter(|_| !packages.is_empty()) {
-        match target.package_files(&packages, Some(marketplace)) {
+        match target.package_files(out.host, &packages, Some(marketplace)) {
             Ok(mut files) => {
                 let index = out.host.package.and_then(|spec| spec.index_path);
                 files.retain(|file| {

@@ -2,7 +2,8 @@
 
 use super::unknown_field::edit_distance;
 use super::{
-    FieldPosition, artifact_hosts, authored_position, is_set, known_fields, top_level_known,
+    FieldPosition, HostView, artifact_hosts, authored_position, is_set, known_fields,
+    top_level_known,
 };
 use crate::diag::{Diagnostic, FieldPath};
 use crate::ir::{Artifact, Unit};
@@ -24,13 +25,18 @@ use yaml_serde::Value;
 const SCOPED_FIELDS: &[(ArtifactKind, &str)] = &[(ArtifactKind::Subagent, "main_agent")];
 
 /// Check the fields read by each effective host and the limits of Claude Code's denylist.
-pub(super) fn check_artifact(unit: Unit<'_>, artifact: &Artifact) -> Vec<Diagnostic> {
-    check_artifact_for_hosts(unit, artifact, |_| true)
+pub(super) fn check_artifact(
+    unit: Unit<'_>,
+    artifact: &Artifact,
+    host_view: HostView<'_>,
+) -> Vec<Diagnostic> {
+    check_artifact_for_hosts(unit, artifact, host_view, |_| true)
 }
 
 pub(super) fn check_artifact_for_hosts(
     unit: Unit<'_>,
     artifact: &Artifact,
+    host_view: HostView<'_>,
     includes: impl Fn(&HostCapabilities) -> bool,
 ) -> Vec<Diagnostic> {
     let mut findings = Vec::new();
@@ -40,6 +46,7 @@ pub(super) fn check_artifact_for_hosts(
         let top_level = top_level_known(artifact.kind);
         for host in artifact_hosts(unit, &artifact.frontmatter.targets)
             .into_iter()
+            .map(host_view)
             .filter(|host| includes(host))
         {
             let resolved = resolve(artifact, host, scope);
@@ -64,8 +71,8 @@ pub(super) fn check_artifact_for_hosts(
             }
         }
     }
-    check_override_leaves(unit, artifact, &known, &mut findings);
-    check_scoped_fields(unit, artifact, &mut findings);
+    check_override_leaves(unit, artifact, &known, &mut findings, host_view);
+    check_scoped_fields(unit, artifact, &mut findings, host_view);
     findings
 }
 
@@ -117,6 +124,7 @@ fn check_override_leaves(
     artifact: &Artifact,
     known: &BTreeSet<&str>,
     findings: &mut Vec<Diagnostic>,
+    host_view: HostView<'_>,
 ) {
     let scope = Scope::for_unit(unit);
     let declared = &unit.info().parameters;
@@ -124,6 +132,7 @@ fn check_override_leaves(
         let Some(host) = unit.info().targets.host(id) else {
             continue;
         };
+        let host = host_view(host);
         let resolved = resolve(artifact, host, scope);
         let field_mapped = matches!(
             resolved.placement,
@@ -256,7 +265,12 @@ fn reads_override(cell: &KindCapabilities, host: &str, key: &str) -> bool {
 
 /// A scoped field whose only readers are excluded everywhere the artifact could emit gets one
 /// WLC003 per reader; an eligible reader, even an unselected one, keeps it silent.
-fn check_scoped_fields(unit: Unit<'_>, artifact: &Artifact, findings: &mut Vec<Diagnostic>) {
+fn check_scoped_fields(
+    unit: Unit<'_>,
+    artifact: &Artifact,
+    findings: &mut Vec<Diagnostic>,
+    host_view: HostView<'_>,
+) {
     let scope = Scope::for_unit(unit);
     for &(kind, key) in SCOPED_FIELDS {
         if artifact.kind != kind || !artifact.frontmatter.fields.contains_key(key) {
@@ -269,6 +283,7 @@ fn check_scoped_fields(unit: Unit<'_>, artifact: &Artifact, findings: &mut Vec<D
             .collect();
         let eligible = artifact_hosts(unit, &artifact.frontmatter.targets)
             .into_iter()
+            .map(host_view)
             .any(|host| {
                 readers.contains(&host.id)
                     && matches!(
@@ -951,11 +966,15 @@ mod tests {
         for plugin in &mut project.collection.as_mut().unwrap().plugins {
             plugin.info.targets.supported = vec!["cursor".into()];
         }
-        let found: Vec<Diagnostic> =
-            super::super::field_findings(&project, &|_| true, super::check_artifact)
-                .into_iter()
-                .filter(|d| d.rule() == &WLC003)
-                .collect();
+        let found: Vec<Diagnostic> = super::super::field_findings(
+            &project,
+            &|_| true,
+            &super::super::registered_host,
+            |unit, artifact| super::check_artifact(unit, artifact, &super::super::registered_host),
+        )
+        .into_iter()
+        .filter(|d| d.rule() == &WLC003)
+        .collect();
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].plugin.as_deref(), Some("alpha"));
     }
@@ -972,11 +991,15 @@ mod tests {
         for plugin in &mut project.collection.as_mut().unwrap().plugins {
             plugin.info.targets.supported = vec!["codex".into(), "opencode".into()];
         }
-        let found: Vec<Diagnostic> =
-            super::super::field_findings(&project, &|_| true, super::check_artifact)
-                .into_iter()
-                .filter(|d| d.rule() == &WLC003)
-                .collect();
+        let found: Vec<Diagnostic> = super::super::field_findings(
+            &project,
+            &|_| true,
+            &super::super::registered_host,
+            |unit, artifact| super::check_artifact(unit, artifact, &super::super::registered_host),
+        )
+        .into_iter()
+        .filter(|d| d.rule() == &WLC003)
+        .collect();
         assert!(found.iter().all(|d| d.plugin.as_deref() == Some("alpha")));
         for (host, field) in [
             ("codex", "tools"),

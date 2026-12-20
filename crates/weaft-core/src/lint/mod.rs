@@ -45,21 +45,41 @@ pub fn collect(
     include: &dyn Fn(Option<&str>) -> bool,
     sources: &SourceDiscovery,
 ) -> Vec<Diagnostic> {
+    collect_with_host_view(project, strict, include, sources, &registered_host)
+}
+
+type HostView<'a> = &'a dyn Fn(&'static HostCapabilities) -> &'static HostCapabilities;
+
+fn registered_host(host: &'static HostCapabilities) -> &'static HostCapabilities {
+    host
+}
+
+/// Collect findings using the compiler's selected view of each declared host.
+/// The resolver receives the host after declaration and flavor selection.
+pub fn collect_with_host_view(
+    project: &Project,
+    strict: bool,
+    include: &dyn Fn(Option<&str>) -> bool,
+    sources: &SourceDiscovery,
+    host_view: HostView<'_>,
+) -> Vec<Diagnostic> {
     let mut out = project.warnings.clone();
     out.extend(plugin::check(project));
     out.extend(required::check(project));
-    out.extend(targets::check(project));
+    out.extend(targets::check_with_host_view(project, host_view));
     out.extend(layout::check(project));
     out.extend(ask_user::check(project));
     out.retain(|d| include(d.plugin.as_deref()));
     out.extend(field_findings(
         project,
         include,
-        represented::check_artifact,
+        host_view,
+        |unit, artifact| represented::check_artifact(unit, artifact, host_view),
     ));
     out.extend(field_findings(
         project,
         include,
+        host_view,
         unknown_field::check_artifact,
     ));
     // Selected overrides and mapped values never render, so a broken body cannot hide them.
@@ -67,9 +87,9 @@ pub fn collect(
         unused::check(project, sources)
             .into_iter()
             .filter(|d| include(d.plugin.as_deref()))
-            .chain(effective_overrides(project, include))
+            .chain(effective_overrides(project, include, host_view))
             .chain(
-                budget::check(project, include, sources)
+                budget::check_with_host_view(project, include, sources, host_view)
                     .into_iter()
                     .filter(|d| include(d.plugin.as_deref())),
             ),
@@ -88,6 +108,7 @@ pub fn collect(
 fn field_findings(
     project: &Project,
     include: &dyn Fn(Option<&str>) -> bool,
+    host_view: HostView<'_>,
     pass: impl Fn(Unit<'_>, &Artifact) -> Vec<Diagnostic>,
 ) -> Vec<Diagnostic> {
     per_unit(project, |unit| {
@@ -100,6 +121,7 @@ fn field_findings(
                 if !included && !findings.is_empty() {
                     let hosts: Vec<_> = artifact_hosts(unit, &artifact.frontmatter.targets)
                         .into_iter()
+                        .map(host_view)
                         .filter(|host| merged_contributor(unit, &resolve(artifact, host, scope)))
                         .collect();
                     findings.retain(|d| keep_merged_field(d, artifact, &hosts));
@@ -116,20 +138,22 @@ pub fn reached_role_field_findings(
     artifact: &Artifact,
     host: &HostCapabilities,
 ) -> Vec<Diagnostic> {
-    represented::check_artifact_for_hosts(unit, artifact, |candidate| candidate.id == host.id)
-        .into_iter()
-        .chain(unknown_field::check_artifact(unit, artifact))
-        .map(|finding| {
-            let finding = if finding.host.is_none() {
-                finding.with_host(host.id)
-            } else {
-                finding
-            };
+    represented::check_artifact_for_hosts(unit, artifact, &registered_host, |candidate| {
+        candidate.id == host.id
+    })
+    .into_iter()
+    .chain(unknown_field::check_artifact(unit, artifact))
+    .map(|finding| {
+        let finding = if finding.host.is_none() {
+            finding.with_host(host.id)
+        } else {
             finding
-                .with_plugin(unit.plugin_name())
-                .with_project_source(&artifact.source_path, &unit.project.root)
-        })
-        .collect()
+        };
+        finding
+            .with_plugin(unit.plugin_name())
+            .with_project_source(&artifact.source_path, &unit.project.root)
+    })
+    .collect()
 }
 
 /// The caller has already intersected unit and artifact hosts.
@@ -167,6 +191,7 @@ fn keep_merged_field(
 fn effective_overrides(
     project: &Project,
     include: &dyn Fn(Option<&str>) -> bool,
+    host_view: HostView<'_>,
 ) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for unit in project.units() {
@@ -179,7 +204,10 @@ fn effective_overrides(
         };
         let scope = Scope::for_unit(unit);
         for artifact in unit.artifacts() {
-            for host in artifact_hosts(unit, &artifact.frontmatter.targets) {
+            for host in artifact_hosts(unit, &artifact.frontmatter.targets)
+                .into_iter()
+                .map(host_view)
+            {
                 let resolved = resolve(artifact, host, scope);
                 if !included && !merged_contributor(unit, &resolved) {
                     continue;

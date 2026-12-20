@@ -87,6 +87,18 @@ fn all_dropped_target_leaves_an_empty_zip_at_the_default_output_path() {
 }
 
 #[test]
+fn antigravity_public_zip_keeps_eligible_collection_members_held() {
+    let output = Scratch::new();
+    let project =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/antigravity_candidate");
+    build(&project, &output.0, "antigravity")
+        .arg("--zip")
+        .assert()
+        .success();
+    assert!(read_stored_zip(&output.0.join("antigravity.zip")).is_empty());
+}
+
+#[test]
 fn zip_requires_an_explicit_target() {
     weaft()
         .args(["build", "--zip", "--manifest-path"])

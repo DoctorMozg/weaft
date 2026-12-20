@@ -28,7 +28,7 @@ use weaft_hosts::rules;
 use weaft_hosts::sourcemap::{
     SourceEntry, SourceMap, SourceMapFile, SourceMapOmitted, VERSION, fnv1a64_hex, sidecar_path,
 };
-use weaft_targets::{Target, target_for_host};
+use weaft_targets::Target;
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -52,6 +52,14 @@ pub struct Args {
 }
 
 pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
+    run_with_targets(manifest, args, weaft_targets::target_for_host)
+}
+
+pub(super) fn run_with_targets(
+    manifest: &Path,
+    args: &Args,
+    lookup: TargetLookup,
+) -> miette::Result<ExitCode> {
     if args.sourcemap && !args.plugins.names().is_empty() {
         // ADR-0014 §4: a filtered build would overwrite the map with a partial one.
         return Err(miette::miette!(
@@ -62,7 +70,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     let project = super::load(manifest)?;
     let filter = PluginFilter::from_names(&project, args.plugins.names())?;
     let overrides = parse_overrides(&args.params)?;
-    let targets = select_targets(&project, args.target.as_deref());
+    let targets = select_targets(&project, args.target.as_deref(), lookup);
     let mut input = CompileInput::new(&project, &overrides, args.target.is_some(), &filter);
     validate_flat_compile_params(&mut input, targets.iter().flatten().copied())?;
     let targets = targets?;
@@ -606,22 +614,25 @@ pub(super) fn validate_flat_compile_params(
     Ok(())
 }
 
+pub(super) type TargetLookup = fn(&capability::HostCapabilities) -> Option<&'static dyn Target>;
+
 /// Pick the target backends to build: one explicit `--target`, or all project hosts.
 ///
 /// With no explicit `--target`, an unknown id in the project's declared `supported` list is a hard
 /// error — otherwise a typo (`claud-code`) would silently select zero targets and let a build /
 /// preview / tokens run "succeed" having produced nothing. `lint` deliberately tolerates the same
 /// typo (it reports it through the core `targets` lint) and so uses [`project_targets`] directly.
-pub(crate) fn select_targets(
+pub(super) fn select_targets(
     project: &Project,
     explicit: Option<&str>,
+    lookup: TargetLookup,
 ) -> miette::Result<Vec<&'static dyn Target>> {
     if let Some(id) = explicit {
         let t = project
             .info
             .targets
             .host(id)
-            .and_then(target_for_host)
+            .and_then(lookup)
             .ok_or_else(|| WeftError::unknown_target(id))?;
         return Ok(vec![t]);
     }
@@ -634,12 +645,12 @@ pub(crate) fn select_targets(
     {
         return Err(WeftError::unknown_target(unknown.as_str()).into());
     }
-    Ok(declared_targets(project))
+    Ok(declared_targets(project, lookup))
 }
 
 /// Lint's dry run tolerates unknown hosts, which the core `targets` lint already reports.
-pub(crate) fn project_targets(project: &Project) -> Vec<&'static dyn Target> {
-    let mut targets = declared_targets(project);
+pub(super) fn project_targets(project: &Project, lookup: TargetLookup) -> Vec<&'static dyn Target> {
+    let mut targets = declared_targets(project, lookup);
     if project.is_collection() {
         targets.sort_unstable_by_key(|target| target.id());
         targets.dedup_by_key(|target| target.id());
@@ -647,10 +658,10 @@ pub(crate) fn project_targets(project: &Project) -> Vec<&'static dyn Target> {
     targets
 }
 
-fn declared_targets(project: &Project) -> Vec<&'static dyn Target> {
+fn declared_targets(project: &Project, lookup: TargetLookup) -> Vec<&'static dyn Target> {
     lint::project_hosts(project)
         .into_iter()
-        .filter_map(target_for_host)
+        .filter_map(lookup)
         .collect()
 }
 

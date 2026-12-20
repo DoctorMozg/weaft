@@ -1,8 +1,8 @@
 //! `weaft preview` — render artifacts for one target and print to stdout (no files).
 
 use super::build::{
-    Member, MemberKind, filesystem_member_path, report_logical_duplicates, report_param_errors,
-    select_targets, validate_flat_compile_params, withholds_target,
+    Member, MemberKind, TargetLookup, filesystem_member_path, report_logical_duplicates,
+    report_param_errors, select_targets, validate_flat_compile_params, withholds_target,
 };
 use super::pipeline::{CompileInput, compile_target, finish_target, parse_overrides};
 use super::plugin_filter::{PluginArgs, PluginFilter};
@@ -26,12 +26,20 @@ pub struct Args {
 }
 
 pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
+    run_with_targets(manifest, args, weaft_targets::target_for_host)
+}
+
+pub(super) fn run_with_targets(
+    manifest: &Path,
+    args: &Args,
+    lookup: TargetLookup,
+) -> miette::Result<ExitCode> {
     let project = super::load(manifest)?;
     let filter = PluginFilter::from_names(&project, args.plugins.names())?;
     let overrides = parse_overrides(&args.params)?;
 
     // Default to the first selected target rather than every one.
-    let targets = select_targets(&project, args.target.as_deref());
+    let targets = select_targets(&project, args.target.as_deref(), lookup);
     let mut input = CompileInput::new(&project, &overrides, args.target.is_some(), &filter);
     validate_flat_compile_params(&mut input, targets.iter().flatten().copied().take(1))?;
     let target = *targets?

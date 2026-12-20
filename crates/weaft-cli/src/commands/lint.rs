@@ -6,7 +6,7 @@
 //! enforced here by driving the real merge stage without writing any files. This guarantees `lint`
 //! and `build` agree on the byte cap because they exercise one code path, not two.
 
-use super::build::project_targets;
+use super::build::{TargetLookup, project_targets};
 use super::lint_embedded::{self, AuthoredEvidence};
 use super::package::logical_duplicates;
 use super::pipeline::{
@@ -21,6 +21,7 @@ use weaft_core::companions::SourceDiscovery;
 use weaft_core::diag::Diagnostic;
 use weaft_core::lint;
 use weaft_hosts::rules;
+use weaft_targets::{Target, target_for_host};
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -32,6 +33,14 @@ pub struct Args {
 }
 
 pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
+    run_with_targets(manifest, args, target_for_host).map(|(exit, _)| exit)
+}
+
+pub(super) fn run_with_targets(
+    manifest: &Path,
+    args: &Args,
+    lookup: TargetLookup,
+) -> miette::Result<(ExitCode, Vec<Diagnostic>)> {
     let mut authored = AuthoredEvidence::default();
     let project = weaft_core::parse::load_project_observing(manifest, &mut |artifact, text| {
         authored.observe(artifact, text);
@@ -39,14 +48,21 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     let filter = PluginFilter::from_names(&project, args.plugins.names())?;
 
     let sources = SourceDiscovery::new(&project);
-    let mut diags = lint::collect(&project, args.strict, &|p| filter.includes(p), &sources);
+    let targets = project_targets(&project, lookup);
+    let mut diags = lint::collect_with_host_view(
+        &project,
+        args.strict,
+        &|p| filter.includes(p),
+        &sources,
+        &|host| lookup(host).map_or(host, Target::capabilities),
+    );
     let profiles = lint::profiles(&project);
     if project.is_collection() {
         diags.extend(logical_duplicates(&project));
     }
     diags.extend(super::package::hooks::unread_routes(&project, &filter));
     let input = CompileInput::with_sources(&project, &[], false, &filter, sources);
-    let mut dry = dry_run(&input, &mut diags, &profiles);
+    let mut dry = dry_run(&input, &mut diags, &profiles, &targets);
     dry.extend(authored.findings(&project, &filter, &profiles));
 
     lint::apply_config(&project, &mut diags);
@@ -61,11 +77,12 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
         eprintln!("{} error(s), {} warning(s)", tally.errors, tally.warnings);
     }
 
-    Ok(if tally.has_errors() {
+    let exit = if tally.has_errors() {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
-    })
+    };
+    Ok((exit, diags))
 }
 
 /// Drive the build pipeline's finish stage for every target the project compiles for, returning
@@ -81,6 +98,7 @@ fn dry_run(
     input: &CompileInput<'_>,
     existing: &mut [Diagnostic],
     profiles: &[&'static str],
+    targets: &[&dyn Target],
 ) -> Vec<Diagnostic> {
     let (project, filter) = (input.project, input.filter);
     // Lint has no `--param`, so render with declared defaults (matches the core budget lint). A
@@ -91,7 +109,7 @@ fn dry_run(
 
     let mut out = Vec::new();
     let mut rendered_paths = BTreeSet::new();
-    for target in project_targets(project) {
+    for &target in targets {
         let target_diags = match compile_lint_target(input, target) {
             Ok(mut compiled) => {
                 let prepared = lint_embedded::TargetEvidence::new(project, &mut compiled, filter);

@@ -111,6 +111,8 @@ impl FieldMapping {
 /// Per-host rules for generating and accounting for package metadata.
 struct ManifestRules {
     required: &'static [&'static str],
+    schema: Option<&'static str>,
+    keys: Option<&'static [&'static str]>,
     author_url: bool,
     source: SourceStyle,
     hooks: bool,
@@ -121,6 +123,8 @@ struct ManifestRules {
 impl ManifestRules {
     const DEFAULT: Self = Self {
         required: &[],
+        schema: None,
+        keys: None,
         author_url: false,
         source: SourceStyle::RelativePath,
         hooks: false,
@@ -246,6 +250,31 @@ const OPENCODE: ManifestRules = ManifestRules {
     ..ManifestRules::DEFAULT
 };
 const ANTIGRAVITY: ManifestRules = ManifestRules {
+    required: &["version"],
+    schema: Some("https://antigravity.google/schemas/v1/plugin.json"),
+    keys: Some(&[
+        "$schema",
+        "name",
+        "displayName",
+        "display_name",
+        "description",
+        "version",
+        "disabled",
+        "logo",
+        "suggestedPrompts",
+        "suggested_prompts",
+        "skills",
+        "author",
+        "homepage",
+        "repository",
+        "license",
+        "keywords",
+        "extensions",
+        "source",
+        "sourcePath",
+        "source_path",
+    ]),
+    author_url: true,
     fields: &[
         Field::new("display_name", Manifest, "displayName"),
         Field::icon("logo", ""),
@@ -914,6 +943,12 @@ fn build_manifest_json(
         obj.insert("hooks".into(), Value::String(hooks));
     }
     obj.insert("name".into(), Value::String(pkg.name.to_owned()));
+    if let Some(schema) = manifest_rules.schema {
+        obj.insert("$schema".into(), Value::String(schema.to_owned()));
+    }
+    if let Some(keys) = manifest_rules.keys {
+        obj.retain(|key, _| keys.contains(&key.as_str()));
+    }
     Value::Object(obj)
 }
 
@@ -1056,7 +1091,11 @@ mod tests {
     fn claude_manifest_full_golden() {
         let manifest = reviewer_kit_manifest();
         let files = ClaudeCode
-            .package_files(&[pkg("reviewer-kit", &manifest)], None)
+            .package_files(
+                ClaudeCode.capabilities(),
+                &[pkg("reviewer-kit", &manifest)],
+                None,
+            )
             .unwrap();
         assert_eq!(files.len(), 1);
         assert_eq!(
@@ -1085,7 +1124,7 @@ mod tests {
     fn claude_manifest_minimal() {
         let manifest = PluginManifest::default();
         let files = ClaudeCode
-            .package_files(&[pkg("x", &manifest)], None)
+            .package_files(ClaudeCode.capabilities(), &[pkg("x", &manifest)], None)
             .unwrap();
         assert_eq!(files.len(), 1);
         assert_eq!(text(&files[0]), "{\n  \"name\": \"x\"\n}");
@@ -1095,7 +1134,11 @@ mod tests {
     fn cursor_manifest_drops_author_url() {
         let manifest = reviewer_kit_manifest();
         let files = Cursor
-            .package_files(&[pkg("reviewer-kit", &manifest)], None)
+            .package_files(
+                Cursor.capabilities(),
+                &[pkg("reviewer-kit", &manifest)],
+                None,
+            )
             .unwrap();
         assert_eq!(files.len(), 1);
         assert_eq!(
@@ -1121,7 +1164,7 @@ mod tests {
     fn codex_requires_version_description_author() {
         let manifest = PluginManifest::default();
         let diags = Codex
-            .package_files(&[pkg("alpha", &manifest)], None)
+            .package_files(Codex.capabilities(), &[pkg("alpha", &manifest)], None)
             .unwrap_err();
         assert_eq!(diags.len(), 3, "got: {diags:#?}");
         for field in ["version", "description", "author"] {
@@ -1146,7 +1189,9 @@ mod tests {
                 version: Some(bad_version.to_owned()),
                 ..PluginManifest::default()
             };
-            let diags = ClaudeCode.package_files(&[pkg("a", &m)], None).unwrap_err();
+            let diags = ClaudeCode
+                .package_files(ClaudeCode.capabilities(), &[pkg("a", &m)], None)
+                .unwrap_err();
             assert_eq!(diags.len(), 1, "version `{bad_version}`: {diags:#?}");
             assert_eq!(diags[0].rule(), &rules::WLP006);
             assert!(diags[0].message.contains("version"));
@@ -1167,7 +1212,7 @@ mod tests {
         };
         assert!(
             ClaudeCode
-                .package_files(&[pkg("a", &good_version)], None)
+                .package_files(ClaudeCode.capabilities(), &[pkg("a", &good_version)], None)
                 .is_ok()
         );
 
@@ -1176,7 +1221,7 @@ mod tests {
             ..PluginManifest::default()
         };
         let diags = ClaudeCode
-            .package_files(&[pkg("a", &bad_homepage)], None)
+            .package_files(ClaudeCode.capabilities(), &[pkg("a", &bad_homepage)], None)
             .unwrap_err();
         assert_eq!(diags.len(), 1);
         assert_eq!(diags[0].rule(), &rules::WLP006);
@@ -1185,7 +1230,11 @@ mod tests {
         let ok_manifest = PluginManifest::default();
         let bad_market = market("My Market");
         let diags = ClaudeCode
-            .package_files(&[pkg("a", &ok_manifest)], Some(&bad_market))
+            .package_files(
+                ClaudeCode.capabilities(),
+                &[pkg("a", &ok_manifest)],
+                Some(&bad_market),
+            )
             .unwrap_err();
         assert_eq!(diags.len(), 1);
         assert_eq!(diags[0].rule(), &rules::WLP006);
@@ -1208,7 +1257,9 @@ mod tests {
         let packages = [pkg("b", &valid), pkg("a", &valid), empty_pkg("e", &valid)];
         let m = market("weaft-examples");
 
-        let claude_files = ClaudeCode.package_files(&packages, Some(&m)).unwrap();
+        let claude_files = ClaudeCode
+            .package_files(ClaudeCode.capabilities(), &packages, Some(&m))
+            .unwrap();
         let paths: Vec<&Path> = claude_files
             .iter()
             .map(|f| f.relative_path.as_path())
@@ -1232,7 +1283,9 @@ mod tests {
         assert_eq!(names, vec!["a", "b"]);
         assert_eq!(claude_index["plugins"][0]["source"], "./plugins/a");
 
-        let codex_files = Codex.package_files(&packages, Some(&m)).unwrap();
+        let codex_files = Codex
+            .package_files(Codex.capabilities(), &packages, Some(&m))
+            .unwrap();
         let codex_index: Value = serde_json::from_str(text(codex_files.last().unwrap())).unwrap();
         assert_eq!(
             codex_index["plugins"][0]["source"],
@@ -1244,7 +1297,7 @@ mod tests {
     fn no_marketplace_no_index_and_all_empty_no_files() {
         let m_data = PluginManifest::default();
         let files = ClaudeCode
-            .package_files(&[pkg("a", &m_data)], None)
+            .package_files(ClaudeCode.capabilities(), &[pkg("a", &m_data)], None)
             .unwrap();
         assert_eq!(files.len(), 1);
         assert_eq!(
@@ -1254,7 +1307,11 @@ mod tests {
 
         let m = market("weaft-examples");
         let files = ClaudeCode
-            .package_files(&[empty_pkg("a", &m_data)], Some(&m))
+            .package_files(
+                ClaudeCode.capabilities(),
+                &[empty_pkg("a", &m_data)],
+                Some(&m),
+            )
             .unwrap();
         assert!(files.is_empty());
     }

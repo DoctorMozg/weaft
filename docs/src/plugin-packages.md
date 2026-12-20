@@ -151,6 +151,27 @@ omits the index, it omits warnings for unsupported marketplace fields.
 | `antigravity` | — | — | — | — | — |
 | `pi` | — | — | — | — | — |
 
+The isolated Antigravity candidate compiles unrestricted skills and agents and supported
+hooks into a package with root `plugin.json` and `hooks.json`. The manifest requires a
+version and references `assets/logo.{ext}` when an icon is selected. Its package writer
+produces no publisher index.
+
+Public activation requires two pieces of evidence.
+
+1. Run the [ADR-0026 confirmation checks](../decisions/0026-antigravity-plugin-packages.md#confirmation)
+   on `agy` **1.5.30**. Record the exact client version, strict JSON validation results for
+   generated packages, manifest selection and probe diagnostics, and isolated runtime
+   results for install, discovery, hooks and rollback.
+2. Record the results and the approval to activate in a signed ADR amendment. The related
+   restriction, hook and installed-port checks must qualify before release.
+
+### Rust package writer migration
+
+Callers and implementations of `Target::package_files` pass the selected
+`&HostCapabilities` immediately after `&self`. Use the same capability view that
+resolved the package files, which is normally `target.capabilities()`.
+The `PluginPackage`, optional marketplace input and diagnostic result keep their types.
+
 A package needs at least one package-scoped or inlined artifact. On Codex, a skill or an emitted
 hook qualifies a package. Codex role prompts can be added to such a package at `roles/<name>.md`.
 A role-only source unit can supply prompts to packages that dispatch them through declared local

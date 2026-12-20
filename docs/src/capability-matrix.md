@@ -81,7 +81,9 @@ Manifest, index and icon paths apply only to hosts with public packages.
 Icon extensions are lowercased. Claude Code's subdirectory placement requires strict
 validation and directory acceptance before the first package-shipping tag. If either
 rejects the subdirectory, the signed fallback is package-root `icon.{ext}`.
-The isolated Antigravity package capability will use `assets/logo.{ext}` when enabled.
+The Antigravity row stays deferred in the public registry. Its isolated candidate
+uses `assets/logo.{ext}`. [Activation requires pinned runtime evidence and a signed
+amendment](./plugin-packages.md#per-host-package-output).
 
 See [Plugin packages](./plugin-packages.md) for layout and collision rules.
 The Codex package fold writes plain Markdown at `roles/<name>.md` only in eligible packages.

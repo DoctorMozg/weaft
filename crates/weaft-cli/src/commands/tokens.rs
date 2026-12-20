@@ -11,7 +11,9 @@
 //! taken from the resolved cell, so byte budgets are labeled distinctly from token budgets.
 //! Package roles use the final output inventory and are counted once per authored source.
 
-use super::build::{Member, filesystem_member_path, select_targets, validate_flat_params};
+use super::build::{
+    Member, TargetLookup, filesystem_member_path, select_targets, validate_flat_params,
+};
 use super::pipeline::{
     CompileInput, TokenInventory, admit_overrides, artifact_token_render_error,
     compile_token_roles, dependency_role_findings, finish_target_with_collisions,
@@ -53,10 +55,18 @@ pub struct Args {
 }
 
 pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
+    run_with_targets(manifest, args, weaft_targets::target_for_host)
+}
+
+pub(super) fn run_with_targets(
+    manifest: &Path,
+    args: &Args,
+    lookup: TargetLookup,
+) -> miette::Result<ExitCode> {
     let project = super::load(manifest)?;
     let filter = PluginFilter::from_names(&project, args.plugins.names())?;
     let overrides = parse_overrides(&args.params)?;
-    let targets = select_targets(&project, args.target.as_deref());
+    let targets = select_targets(&project, args.target.as_deref(), lookup);
     if targets.is_err() {
         // A bad flat override still fails before an unknown target, as it always has.
         validate_flat_params(&project, &overrides)?;

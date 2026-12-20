@@ -386,9 +386,18 @@ fn inspect_codex_package_parent(
     full_scan: bool,
     has_candidates: bool,
 ) -> miette::Result<Option<PathBuf>> {
-    let host_exists = codex_directory_exists(host, true)
-        .into_diagnostic()
-        .wrap_err_with(|| format!("inspecting Codex directory {}", host.display()))?;
+    let host_exists = match codex_directory_exists(host, true) {
+        // Leave a regular-file --out to the shared destination check.
+        Err(error)
+            if error.kind() == ErrorKind::NotADirectory
+                && host.parent().is_some_and(Path::is_file) =>
+        {
+            return Ok(None);
+        },
+        result => result
+            .into_diagnostic()
+            .wrap_err_with(|| format!("inspecting Codex directory {}", host.display()))?,
+    };
     if !host_exists || !(full_scan || has_candidates) {
         return Ok(None);
     }

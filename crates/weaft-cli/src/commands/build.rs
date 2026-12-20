@@ -311,9 +311,21 @@ fn inspect_codex_package_manifests(
     }
 
     let mut errors = Vec::new();
-    // Directory builds retain untouched package trees, including withdrawn packages.
-    if let Some((host_output, PluginFilter::All)) = retained {
-        collect_retained_codex_packages(&host_output.join("plugins"), &mut candidates, &mut errors);
+    if let Some((host_output, filter)) =
+        retained.filter(|(_, filter)| matches!(filter, PluginFilter::All) || !candidates.is_empty())
+    {
+        let packages = host_output.join("plugins");
+        if let Some(error) = dangling_codex_directory_error(&packages) {
+            errors.push(error);
+        } else {
+            for plugin in candidates.keys() {
+                errors.extend(dangling_codex_directory_error(&packages.join(plugin)));
+            }
+            // Directory builds retain untouched package trees, including withdrawn packages.
+            if matches!(filter, PluginFilter::All) {
+                collect_retained_codex_packages(&packages, &mut candidates, &mut errors);
+            }
+        }
     }
 
     let mut conflicts = Vec::new();
@@ -344,6 +356,20 @@ fn inspect_codex_package_manifests(
         }
     }
     CodexManifestInspection { conflicts, errors }
+}
+
+fn dangling_codex_directory_error(path: &Path) -> Option<miette::Report> {
+    if !std::fs::symlink_metadata(path).is_ok_and(|entry| entry.is_symlink()) {
+        return None;
+    }
+    // The existing listing and manifest probes report other errors with their own context.
+    let error = std::fs::metadata(path).err()?;
+    (error.kind() == ErrorKind::NotFound).then(|| {
+        miette::Report::from_err(error).wrap_err(format!(
+            "checking dangling Codex directory {}",
+            path.display()
+        ))
+    })
 }
 
 fn collect_retained_codex_packages(

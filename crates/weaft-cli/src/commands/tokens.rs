@@ -22,7 +22,6 @@ use super::report;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use weaft_core::companions::SourceDiscovery;
 use weaft_core::compile::{self, RenderCtx};
 use weaft_core::diag::{Diagnostic, WeftError};
 use weaft_core::dispatch::{DependencyParameterError, RoleLookup};
@@ -138,7 +137,7 @@ fn print_ordinary_rows(
             &mut rows.findings,
         )?);
     }
-    print_rows(&admitted, host, input.sources(), input.overrides, &mut rows)?;
+    print_rows(&admitted, host, input, &mut rows)?;
     Ok(rows)
 }
 
@@ -184,18 +183,14 @@ fn admit_unit<'a>(
         {
             continue;
         }
-        // Gate on placement: only report budgets for artifacts that write a file on this host and
-        // scope (Drop, Pending and Inline produce no standalone file).
+        // Reference roles resolve parameters through the package inventory.
         let resolved = resolve(artifact, host, scope);
-        if !resolved.writes_file() {
+        if !resolved.writes_file() || resolved.is_reference_file() {
             continue;
         }
         let params = selection.get_or_insert_with(|| {
             params::resolve_for_selection(&unit.info().parameters, overrides)
         });
-        if resolved.is_reference_file() {
-            continue;
-        }
         if admit((unit, artifact), (target, &resolved), params, findings)? {
             rows.push((artifact, resolved));
         }
@@ -218,10 +213,11 @@ struct TokenRowReport {
 fn print_rows(
     admitted: &[UnitRows<'_>],
     host: &HostCapabilities,
-    sources: &SourceDiscovery,
-    overrides: &[(String, String)],
+    input: &CompileInput<'_>,
     pending: &mut TokenRowReport,
 ) -> miette::Result<()> {
+    let sources = input.sources();
+    let overrides = input.overrides;
     for (unit, params, rows) in admitted {
         let ctx = RenderCtx::with_sources(*unit, host, params, sources);
         let token_accounting = unit.plugin.is_some() && has_reference_roles(host);
@@ -235,10 +231,13 @@ fn print_rows(
                 Ok(body) => body,
                 Err(error @ (WeftError::Render { .. } | WeftError::Read { .. })) => {
                     if let Some(cause) = DependencyParameterError::from_render(&error) {
-                        pending
-                            .parameter_errors
-                            .entry(cause.owner)
-                            .or_insert_with(|| error.into());
+                        let entry = pending.parameter_errors.entry(cause.owner);
+                        // Selected source units keep the ordinary parameter diagnostic.
+                        if input.filter.includes(Some(&cause.plugin)) {
+                            entry.or_insert_with(|| cause.diagnostic().into());
+                        } else {
+                            entry.or_insert_with(|| error.into());
+                        }
                         continue;
                     }
                     if token_accounting && compile::is_raw_variant_include(&error) {

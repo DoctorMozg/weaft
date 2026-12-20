@@ -1580,7 +1580,9 @@ fn full_build_writes_only_clean_hosts() {
 
 #[test]
 fn filtered_commands_keep_full_clash_inventory() {
+    let selected_role = "plugins/alpha/roles/local.md";
     let fx = Fixture::new("clash-filtered", &["codex"])
+        .agent("alpha", "local", "Local role.\n")
         .skill("alpha", "entry", "Selected prompt.\n")
         .plugin_yaml(
             "excluded",
@@ -1593,26 +1595,45 @@ fn filtered_commands_keep_full_clash_inventory() {
     for sub in ["build", "preview", "lint"] {
         let run = fx.cmd(sub).args(["--plugin", "alpha"]).output().unwrap();
         let stderr = String::from_utf8(run.stderr).unwrap();
-        assert_eq!(run.status.code(), Some(1), "{sub}: {stderr}");
-        assert!(
-            stderr.lines().any(|line| {
-                line.starts_with("error[WLP015 duplicate]:")
-                    && line.contains("plugins/excluded/roles/reviewer.md")
-                    && line.contains("beta/agents/reviewer.md")
-                    && line.contains("gamma/agents/reviewer.md")
-            }),
-            "{sub}: {stderr}"
-        );
+        assert!(!stderr.contains("WLP015"), "{sub}: {stderr}");
         assert!(!stderr.contains("must_not_render"), "{sub}: {stderr}");
+        assert!(run.status.success(), "{sub}: {stderr}");
         if sub == "preview" {
-            assert!(run.stdout.is_empty());
+            let preview = String::from_utf8(run.stdout).unwrap();
+            assert!(preview.contains(selected_role), "{preview}");
+            for path in [
+                "plugins/excluded/",
+                "plugins/beta/",
+                "plugins/gamma/",
+                "marketplace.json",
+            ] {
+                assert!(!preview.contains(path), "{preview}");
+            }
+        }
+        if sub == "lint" {
+            assert!(
+                stderr.lines().any(|line| {
+                    line.starts_with("warning[WLC003 field-not-represented]: [alpha] ")
+                        && line.contains("authored `description` field for `codex` (local")
+                }),
+                "{stderr}"
+            );
         }
     }
-    assert!(
-        !fx.out()
-            .join("codex/.agents/plugins/marketplace.json")
-            .exists()
+
+    let codex = fx.out().join("codex");
+    assert_eq!(
+        fs::read_to_string(codex.join(selected_role)).unwrap(),
+        "Local role.\n"
     );
+    for path in [
+        "plugins/excluded",
+        "plugins/beta",
+        "plugins/gamma",
+        ".agents/plugins/marketplace.json",
+    ] {
+        assert!(!codex.join(path).exists(), "unexpected {path}");
+    }
 }
 
 #[test]

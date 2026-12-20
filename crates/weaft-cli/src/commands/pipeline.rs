@@ -413,11 +413,13 @@ fn compile_token_unit(
         roles: Rc::new(RoleLookup::for_tokens(unit, host, &params, input.overrides)),
     };
     let hook_only_root = placement.anchor == AnchorPlacement::HookWithRootDependency;
-    if placement.own_role || hook_only_root {
+    let role_relevant = placement.own_role || hook_only_root;
+    if role_relevant {
         acc.token_relevance.insert(name.to_owned());
     }
     if let Some(error) = acc.param_errors.remove(&index) {
-        if (placement.own_role && placement.anchor != AnchorPlacement::None) || hook_only_root {
+        // An eligible own role can surface coercion errors before a package is admitted.
+        if role_relevant {
             acc.token_parameter_errors
                 .entry(index)
                 .or_insert_with(|| error.wrap_err(format!("[{name}] {}", host.id)));
@@ -904,12 +906,18 @@ impl TargetAcc {
         }
         let params = ParamValues::new();
         let lookup = RoleLookup::new(unit, host, &params, &[]);
+        let mut reserved = BTreeSet::new();
         for role in lookup.claims() {
             let (_, artifact) = role_source(unit.project, role);
             let resolved = resolve(artifact, host, Scope::for_unit(unit));
+            let path = output_path(&resolved, role.name);
+            // Several unreached sources can supply the same package reference file.
+            if !reserved.insert(PathBuf::from(normalize_separators(&path))) {
+                continue;
+            }
             self.unrendered.push(Unrendered {
                 plugin: unit.plugin_name().map(str::to_owned),
-                path: output_path(&resolved, role.name),
+                path,
                 source: Some(source_entry(artifact, &unit.project.root)?),
             });
         }

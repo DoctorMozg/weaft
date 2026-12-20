@@ -14,15 +14,17 @@ mod unknown_field;
 pub mod unused;
 
 use crate::companions::SourceDiscovery;
-use crate::diag::{Diagnostic, FieldPath, Severity};
+use crate::compile::artifact_enabled_for;
+use crate::diag::{Diagnostic, FieldPath, Severity, project_relative};
 use crate::ir::{Artifact, Project, ProjectInfo, Targets, Unit};
 use crate::pipeline::map::mapped_value_findings;
 use crate::pipeline::resolve::{Placement, Resolved, Scope, resolve};
 use crate::{overrides, params};
 use std::collections::{BTreeSet, HashSet};
+use std::path::Path;
 use weaft_hosts::capability::{self, FieldRule, FieldSource, HostCapabilities};
 use weaft_hosts::kind::ArtifactKind;
-use weaft_hosts::rules::{WLC003, WLC005};
+use weaft_hosts::rules::{WLC003, WLC005, WLT001};
 use yaml_serde::Value;
 
 /// Run the lint passes, apply strict escalation, apply the manifest lint configuration, and keep
@@ -55,6 +57,71 @@ fn registered_host(host: &'static HostCapabilities) -> &'static HostCapabilities
     host
 }
 
+#[derive(Default)]
+struct Conditions<'a> {
+    disabled: HashSet<(&'a Path, &'static str)>,
+    errors: Vec<Diagnostic>,
+}
+
+impl<'a> Conditions<'a> {
+    fn evaluate(
+        project: &'a Project,
+        host_view: HostView<'_>,
+        include: &dyn Fn(Option<&str>) -> bool,
+    ) -> Self {
+        let mut conditions = Self::default();
+        for unit in project.units() {
+            let Ok(values) = params::resolve(&unit.info().parameters, &[]) else {
+                continue;
+            };
+            let scope = Scope::for_unit(unit);
+            for artifact in unit.artifacts() {
+                if artifact.frontmatter.when.is_none() {
+                    continue;
+                }
+                for host in artifact_hosts(unit, &artifact.frontmatter.targets)
+                    .into_iter()
+                    .map(host_view)
+                {
+                    match artifact_enabled_for(artifact, host, &values) {
+                        Ok(true) => continue,
+                        Ok(false) => {},
+                        Err(error) => {
+                            if include(unit.plugin_name())
+                                || merged_contributor(unit, &resolve(artifact, host, scope))
+                            {
+                                let message = match &error {
+                                    crate::diag::WeftError::Render { source, .. } => {
+                                        format!("{error}: {source}")
+                                    },
+                                    _ => error.to_string(),
+                                };
+                                conditions.errors.push(
+                                    Diagnostic::error(&WLT001, message)
+                                        .with_host(host.id)
+                                        .with_plugin(unit.plugin_name())
+                                        .with_location(project_relative(
+                                            &artifact.source_path,
+                                            &project.root,
+                                        )),
+                                );
+                            }
+                        },
+                    }
+                    conditions.disabled.insert((&artifact.source_path, host.id));
+                }
+            }
+        }
+        conditions
+    }
+
+    fn includes(&self, artifact: &Artifact, host: &HostCapabilities) -> bool {
+        !self
+            .disabled
+            .contains(&(artifact.source_path.as_path(), host.id))
+    }
+}
+
 /// Collect findings using the compiler's selected view of each declared host.
 /// The resolver receives the host after declaration and flavor selection.
 pub fn collect_with_host_view(
@@ -64,34 +131,49 @@ pub fn collect_with_host_view(
     sources: &SourceDiscovery,
     host_view: HostView<'_>,
 ) -> Vec<Diagnostic> {
+    let mut conditions = Conditions::evaluate(project, host_view, include);
     let mut out = project.warnings.clone();
     out.extend(plugin::check(project));
     out.extend(required::check(project));
-    out.extend(targets::check_with_host_view(project, host_view));
+    out.extend(targets::check_with_host_view(
+        project,
+        host_view,
+        &conditions,
+    ));
     out.extend(layout::check(project));
     out.extend(ask_user::check(project));
     out.extend(portable::check(project));
     out.retain(|d| include(d.plugin.as_deref()));
+    out.append(&mut conditions.errors);
     out.extend(field_findings(
         project,
         include,
-        host_view,
-        |unit, artifact| represented::check_artifact(unit, artifact, host_view),
+        (host_view, &conditions),
+        |unit, artifact| {
+            represented::check_artifact_for_hosts(unit, artifact, (host_view, &conditions), |_| {
+                true
+            })
+        },
     ));
     out.extend(field_findings(
         project,
         include,
-        host_view,
+        (host_view, &conditions),
         unknown_field::check_artifact,
     ));
     // Selected overrides and mapped values never render, so a broken body cannot hide them.
     out.extend(
-        unused::check(project, sources)
+        unused::check_with_conditions(project, sources, host_view, &conditions)
             .into_iter()
             .filter(|d| include(d.plugin.as_deref()))
-            .chain(effective_overrides(project, include, host_view))
+            .chain(effective_overrides(
+                project,
+                include,
+                host_view,
+                &conditions,
+            ))
             .chain(
-                budget::check_with_host_view(project, include, sources, host_view)
+                budget::check_with_host_view(project, include, sources, host_view, &conditions)
                     .into_iter()
                     .filter(|d| include(d.plugin.as_deref())),
             ),
@@ -110,7 +192,7 @@ pub fn collect_with_host_view(
 fn field_findings(
     project: &Project,
     include: &dyn Fn(Option<&str>) -> bool,
-    host_view: HostView<'_>,
+    (host_view, conditions): (HostView<'_>, &Conditions<'_>),
     pass: impl Fn(Unit<'_>, &Artifact) -> Vec<Diagnostic>,
 ) -> Vec<Diagnostic> {
     per_unit(project, |unit| {
@@ -124,6 +206,7 @@ fn field_findings(
                     let hosts: Vec<_> = artifact_hosts(unit, &artifact.frontmatter.targets)
                         .into_iter()
                         .map(host_view)
+                        .filter(|host| conditions.includes(artifact, host))
                         .filter(|host| merged_contributor(unit, &resolve(artifact, host, scope)))
                         .collect();
                     findings.retain(|d| keep_merged_field(d, artifact, &hosts));
@@ -140,9 +223,12 @@ pub fn reached_role_field_findings(
     artifact: &Artifact,
     host: &HostCapabilities,
 ) -> Vec<Diagnostic> {
-    represented::check_artifact_for_hosts(unit, artifact, &registered_host, |candidate| {
-        candidate.id == host.id
-    })
+    represented::check_artifact_for_hosts(
+        unit,
+        artifact,
+        (&registered_host, &Conditions::default()),
+        |candidate| candidate.id == host.id,
+    )
     .into_iter()
     .chain(unknown_field::check_artifact(unit, artifact))
     .map(|finding| {
@@ -194,6 +280,7 @@ fn effective_overrides(
     project: &Project,
     include: &dyn Fn(Option<&str>) -> bool,
     host_view: HostView<'_>,
+    conditions: &Conditions<'_>,
 ) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for unit in project.units() {
@@ -209,6 +296,7 @@ fn effective_overrides(
             for host in artifact_hosts(unit, &artifact.frontmatter.targets)
                 .into_iter()
                 .map(host_view)
+                .filter(|host| conditions.includes(artifact, host))
             {
                 let resolved = resolve(artifact, host, scope);
                 if !included && !merged_contributor(unit, &resolved) {

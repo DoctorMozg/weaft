@@ -36,34 +36,67 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
 /// Prose and duplicate checks for one unit: a name may repeat across plugins, not within one.
 fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
     let mut out = Vec::new();
-    let mut seen: HashMap<(ArtifactKind, &str), &str> = HashMap::new();
+
     for artifact in unit.artifacts() {
         if is_prose(artifact.kind) {
             check_prose(artifact, &mut out);
             check_name_format(artifact, &mut out);
         }
-        // Duplicate (kind, name) check applies to all artifact kinds: the pipeline uses name as
-        // the primary key for a kind (e.g. two skills named "greet" would overwrite each other).
-        let key = (artifact.kind, artifact.frontmatter.name.as_str());
-        if let Some(first_path) = seen.get(&key) {
-            out.push(
-                Diagnostic::error(
-                    &rules::WLX001,
-                    format!(
-                        "{} `{}` is declared more than once",
-                        artifact.kind.serde_name(),
-                        artifact.frontmatter.name,
-                    ),
-                )
-                .with_artifact(artifact.kind, &artifact.frontmatter.name)
-                .with_help(format!("first declaration at {first_path}")),
-            );
-        } else {
-            seen.insert(key, artifact.source_path.to_str().unwrap_or("<unknown>"));
-        }
+    }
+    for (first, artifact) in duplicates(unit, &super::unit_hosts(unit), &[]) {
+        let first_path = first.source_path.display();
+        out.push(
+            Diagnostic::error(
+                &rules::WLX001,
+                format!(
+                    "{} `{}` is declared more than once",
+                    artifact.kind.serde_name(),
+                    artifact.frontmatter.name,
+                ),
+            )
+            .with_artifact(artifact.kind, &artifact.frontmatter.name)
+            .with_help(format!("first declaration at {first_path}")),
+        );
     }
 
     out
+}
+
+/// Two conditional declarations conflict only if a selected host can see both.
+pub fn duplicates<'a>(
+    unit: Unit<'a>,
+    hosts: &[&weaft_hosts::capability::HostCapabilities],
+    overrides: &[(String, String)],
+) -> Vec<(&'a Artifact, &'a Artifact)> {
+    let mut seen: HashMap<_, Vec<&Artifact>> = HashMap::new();
+    let mut conflicts = Vec::new();
+    let params = std::cell::OnceCell::new();
+    for artifact in unit.artifacts() {
+        let key = (artifact.kind, &artifact.frontmatter.name);
+        let previous = seen.entry(key).or_default();
+        if let Some(&first) = previous.iter().find(|first| {
+            if first.frontmatter.when.is_none() && artifact.frontmatter.when.is_none() {
+                return true;
+            }
+            let values = params.get_or_init(|| {
+                crate::params::resolve_for_selection(&unit.info().parameters, overrides)
+            });
+            // Invalid conditions have their own diagnostics.
+            hosts.iter().any(|host| {
+                unit.info().targets.supports(host.id)
+                    && [*first, artifact].iter().all(|item| {
+                        matches!(
+                            crate::compile::artifact_enabled_for(item, host, &values.values),
+                            Ok(true)
+                        )
+                    })
+            })
+        }) {
+            conflicts.push((first, artifact));
+        }
+        previous.push(artifact);
+    }
+    conflicts
 }
 
 /// Does this kind carry author-facing prose metadata that hosts route on? The four Markdown kinds
@@ -151,6 +184,7 @@ mod kind_aware_required_tests {
                 name: name.into(),
                 description: description.into(),
                 targets: Targets::default(),
+                when: None,
                 kind_override: None,
                 fields: BTreeMap::new(),
             },
@@ -254,6 +288,7 @@ mod duplicate_name_tests {
                 name: name.into(),
                 description: "d".into(),
                 targets: Targets::default(),
+                when: None,
                 kind_override: None,
                 fields: BTreeMap::new(),
             },
@@ -348,6 +383,7 @@ mod name_format_tests {
                 name: name.into(),
                 description: "d".into(),
                 targets: Targets::default(),
+                when: None,
                 kind_override: None,
                 fields: BTreeMap::new(),
             },

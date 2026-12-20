@@ -323,3 +323,26 @@ fn tokens_rejects_a_required_asset_missing_from_a_companion() {
         .failure()
         .stderr(predicate::str::contains("missing.json"));
 }
+
+#[test]
+fn availability_tracks_artifact_conditions_and_invocation_overrides() {
+    let root = project(
+        "codex",
+        r#"{% from "weaft/ops.j2" import available %}
+Skill={{ available("skill", "inspect") | lower }} Role={{ available("subagent", "reviewer") | lower }}"#,
+    );
+    fs::write(root.path().join("weaft.yaml"), "name: portable-ops\nversion: 0.1.0\ntargets: {supported: [codex]}\nparameters:\n  enabled: {type: bool, default: false}\n").unwrap();
+    fs::create_dir(root.path().join("agents")).unwrap();
+    for (folder, name) in [("skills", "inspect"), ("agents", "reviewer")] {
+        fs::write(root.path().join(format!("{folder}/{name}.md")),format!("---\nname: {name}\ndescription: Inspect the change.\nwhen: params.enabled\n---\nInspect.")).unwrap();
+    }
+    for enabled in [false, true] {
+        weaft(&root, "preview")
+            .args(["--param", &format!("enabled={enabled}")])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains(format!(
+                "Skill={enabled} Role={enabled}"
+            )));
+    }
+}

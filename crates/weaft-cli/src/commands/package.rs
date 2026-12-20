@@ -23,17 +23,24 @@ pub(crate) fn withholds_host(diags: &[Diagnostic]) -> bool {
 /// Within-plugin logical duplicates checked once per command before the host loop, collections
 /// only (decision 16): two artifacts sharing `(kind, frontmatter name)`, or a flat `skills/x.md`
 /// shadowed by `skills/x/SKILL.md`. Untagged errors so `--plugin` never hides them.
-pub(crate) fn logical_duplicates(project: &Project) -> Vec<Diagnostic> {
+pub(crate) fn logical_duplicates(
+    project: &Project,
+    targets: &[&dyn Target],
+    overrides: &[(String, String)],
+) -> Vec<Diagnostic> {
     let Some(collection) = &project.collection else {
         return Vec::new();
     };
     let mut diags = Vec::new();
+    let hosts: Vec<_> = targets.iter().map(|t| t.capabilities()).collect();
     for plugin in &collection.plugins {
-        let mut seen: BTreeSet<(usize, &str)> = BTreeSet::new();
-        let mut reported: BTreeSet<(usize, &str)> = BTreeSet::new();
-        for artifact in &plugin.artifacts {
-            let key = (artifact.kind.index(), artifact.frontmatter.name.as_str());
-            if !seen.insert(key) && reported.insert(key) {
+        let unit = weaft_core::ir::Unit {
+            project,
+            plugin: Some(plugin),
+        };
+        let mut reported = BTreeSet::new();
+        for (_, artifact) in weaft_core::lint::required::duplicates(unit, &hosts, overrides) {
+            if reported.insert((artifact.kind.index(), &artifact.frontmatter.name)) {
                 diags.push(Diagnostic::error(
                     &rules::WLP015,
                     format!(
@@ -451,6 +458,9 @@ pub(crate) mod hooks {
                 let Some(doc) = HookDocument::from_artifact(artifact) else {
                     continue;
                 };
+                let Ok(values) = weaft_core::params::resolve(&unit.info().parameters, &[]) else {
+                    continue;
+                };
                 let source = artifact.source_path.as_path();
                 let path =
                     filesystem_member_path(source.strip_prefix(&project.root).unwrap_or(source));
@@ -459,6 +469,13 @@ pub(crate) mod hooks {
                         let Some(host) = capability::by_id(host_id) else {
                             continue;
                         };
+                        // Core lint owns invalid condition diagnostics.
+                        if !matches!(
+                            weaft_core::compile::artifact_enabled_for(artifact, host, &values),
+                            Ok(true)
+                        ) {
+                            continue;
+                        }
                         let placement = resolve(artifact, host, Scope::for_unit(unit)).placement;
                         if !matches!(placement, Placement::Drop | Placement::Pending) {
                             continue;

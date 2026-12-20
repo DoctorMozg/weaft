@@ -182,7 +182,7 @@ pub(super) fn report_logical_duplicates(input: &CompileInput<'_>, targets: &[&dy
     if !input.project.is_collection() {
         return false;
     }
-    let duplicates = logical_duplicates(input.project);
+    let duplicates = logical_duplicates(input.project, targets, input.overrides);
     if duplicates.is_empty() {
         return false;
     }
@@ -1207,6 +1207,7 @@ mod asset_path_tests {
                 name: name.to_string(),
                 description: "d".to_string(),
                 targets: Targets::default(),
+                when: None,
                 kind_override: None,
                 fields: BTreeMap::new(),
             },

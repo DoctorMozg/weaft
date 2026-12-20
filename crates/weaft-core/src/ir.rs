@@ -443,6 +443,7 @@ impl Artifact {
                 description: String::new(),
                 targets: Targets::default(),
                 kind_override: None,
+                when: None,
                 fields,
             },
             body: String::new(),
@@ -483,10 +484,29 @@ pub struct ArtifactMeta {
     /// one folder declare a different kind. Read from the `kind` key, kept out of `fields`.
     #[serde(default, rename = "kind")]
     pub kind_override: Option<ArtifactKind>,
+    /// Compiler-only host and parameter condition.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_when",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub when: Option<String>,
     /// Every top-level frontmatter key that is not structural (`name`/`description`/`targets`/
-    /// `kind`). This is the `FieldSource::TopLevel` read site for the `map` stage.
+    /// `kind`/`when`). This is the `FieldSource::TopLevel` read site for the `map` stage.
     #[serde(flatten)]
     pub fields: BTreeMap<String, yaml_serde::Value>,
+}
+
+fn deserialize_when<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    match yaml_serde::Value::deserialize(deserializer)? {
+        yaml_serde::Value::String(expression) => Ok(Some(expression)),
+        _ => Err(serde::de::Error::custom(
+            "`when` must be a YAML string containing an expression",
+        )),
+    }
 }
 
 impl ArtifactMeta {
@@ -499,6 +519,7 @@ impl ArtifactMeta {
             description: meta.description,
             targets: meta.targets,
             kind_override: None,
+            when: None,
             fields: BTreeMap::new(),
         }
     }
@@ -517,6 +538,7 @@ impl ArtifactMeta {
             description: meta.description,
             targets: meta.targets,
             kind_override: None,
+            when: None,
             fields,
         }
     }
@@ -847,6 +869,7 @@ plugin:
                 description: format!("{name} description"),
                 targets: Targets::default(),
                 kind_override: None,
+                when: None,
                 fields: BTreeMap::new(),
             },
             body: String::new(),

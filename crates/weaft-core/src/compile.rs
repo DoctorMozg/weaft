@@ -358,8 +358,7 @@ fn render_environment(
     let project_root = ctx.project_root;
     let enforce_containment = ctx.project.plugins_dir.is_some();
     let host = ctx.host.id;
-    let mut env = Environment::new();
-    env.set_undefined_behavior(UndefinedBehavior::Strict);
+    let mut env = expression_environment(host);
     env.set_keep_trailing_newline(true);
     // A parse error here is a weaft bug, not user input — fail loudly at first render.
     env.add_template(ASK_NAME, ASK_J2)
@@ -413,8 +412,14 @@ fn render_environment(
         INCLUDE_GUARD,
         move |state: &State<'_, '_>, argument: Value| check_include(state, argument, &annotations),
     );
-    env.add_function("host_is", move |ids: Rest<String>| host_matches(host, &ids));
     Ok(env)
+}
+
+fn expression_environment(host: &'static str) -> Environment<'static> {
+    let mut env = Environment::new();
+    env.set_undefined_behavior(UndefinedBehavior::Strict);
+    env.add_function("host_is", move |ids: Rest<String>| host_matches(host, &ids));
+    env
 }
 
 fn host_matches(host: &str, ids: &[String]) -> Result<bool, Error> {
@@ -932,7 +937,7 @@ fn render_file_markdown(
         },
     };
     if let Some(when) = when {
-        if !eval_when(&env, label, &when, ctx)? {
+        if !eval_when(&env, label, &when, ctx.host, ctx.params)? {
             return Ok(CompanionRender::Omitted { when });
         }
     }
@@ -1041,21 +1046,39 @@ pub(crate) fn companion_header<'a>(
     Ok((when, body))
 }
 
+/// Check target support and evaluate the artifact condition without reading its body.
+pub fn artifact_enabled_for(
+    artifact: &Artifact,
+    host: &HostCapabilities,
+    params: &ParamValues,
+) -> Result<bool, WeftError> {
+    if !artifact.frontmatter.targets.supports(host.id) {
+        return Ok(false);
+    }
+    let Some(when) = artifact.frontmatter.when.as_deref() else {
+        return Ok(true);
+    };
+    let env = expression_environment(host.id);
+    let label = artifact.source_path.display().to_string();
+    eval_when(&env, &label, when, host, params)
+}
+
 fn eval_when(
     env: &Environment<'static>,
     label: &str,
     when: &str,
-    ctx: &RenderCtx<'_>,
+    host: &HostCapabilities,
+    params: &ParamValues,
 ) -> Result<bool, WeftError> {
     let value = env
         .compile_expression_owned(when.to_owned())
-        .and_then(|expr| expr.eval(context! { host => ctx.host, params => ctx.params }))
-        .map_err(|source| render_error(ctx.host.id, label, source))?;
+        .and_then(|expr| expr.eval(context! { host, params }))
+        .map_err(|source| render_error(host.id, label, source))?;
     if value.kind() == ValueKind::Bool {
         Ok(value.is_true())
     } else {
         Err(render_error(
-            ctx.host.id,
+            host.id,
             label,
             Error::new(
                 ErrorKind::InvalidOperation,

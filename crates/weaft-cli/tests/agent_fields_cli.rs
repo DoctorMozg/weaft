@@ -2999,6 +2999,7 @@ mod selected_scope {
     fn lint_keeps_an_excluded_contributor_error_beside_a_fatal_dry_run_read() {
         let fixture = excluded_contributor_fixture("excluded-merged-read");
         fixture.write("fragments/broken.md", b"\xff\xfe\n");
+        let broken_fragment = Path::new("fragments").join("broken.md");
 
         for plugin in [Some("demo"), None] {
             let lint = match plugin {
@@ -3011,7 +3012,7 @@ mod selected_scope {
                 !failed.is_empty()
                     && failed
                         .iter()
-                        .all(|line| line.contains("fragments/broken.md")),
+                        .all(|line| line.contains(broken_fragment.to_str().unwrap())),
                 "{plugin:?}: {}",
                 lint.stderr
             );
@@ -3207,6 +3208,129 @@ mod selected_scope {
             "{stderr}"
         );
         shape[0]
+    }
+
+    fn assert_nested_condition_rejected(command: &str, failed: &Run) {
+        assert_eq!(failed.code, Some(1), "{command}: {}", failed.stderr);
+        let shape = shape_line(&failed.stderr, "when.fast.when", "codex");
+        assert!(
+            shape.starts_with("error[")
+                && shape.contains("branches cannot nest")
+                && shape.replace('\\', "/").contains(AGENT),
+            "{command}: {}",
+            failed.stderr
+        );
+        assert!(!failed.stdout.contains("NESTED-BODY"), "{command}");
+        assert!(!failed.stdout.contains("reviewer (subagent)"), "{command}");
+    }
+
+    fn write_nested_condition(fixture: &Fixture, payload: &str) {
+        fixture.source(
+            AGENT,
+            "Reviews files.",
+            &format!(
+                "targets:\n  codex:\n    model_reasoning_effort: ultra\n    when: {{fast: {{when: {{fast: {{{payload}}}}}}}}}\n"
+            ),
+            "NESTED-BODY",
+        );
+    }
+
+    #[test]
+    fn an_inactive_nested_condition_keeps_the_direct_held_effort() {
+        let fixture = Fixture::new(
+            "inactive-nested-effort",
+            &format!("targets: {{supported: [codex]}}\n{FAST_PARAM}"),
+        );
+        let commands = || {
+            codex_commands(&fixture, fixture.build("dist"))
+                .into_iter()
+                .chain([
+                    ("lint", fixture.cmd("lint")),
+                    ("tokens", fixture.cmd("tokens")),
+                ])
+        };
+        fixture.agent(
+            "reviewer",
+            "targets:\n  codex:\n    model_reasoning_effort: ultra\n    when: {fast: {description: Other.}}\n",
+        );
+        let expected_warnings: Vec<_> = commands()
+            .map(|(command, invocation)| {
+                let control = run(invocation);
+                assert!(control.success, "{command}: {}", control.stderr);
+                assert!(
+                    !control.stderr.contains("WLC016"),
+                    "{command}: {}",
+                    control.stderr
+                );
+                let stderr = control.stderr.replace('\\', "/");
+                let warning = effort_line(&stderr, "model_reasoning_effort", AGENT);
+                assert!(warning.starts_with("warning["), "{command}: {warning}");
+                (command, vec![warning.to_owned()])
+            })
+            .collect();
+        let agent_path = format!("dist/{CODEX_AGENT}");
+        let agent_before = fixture.bytes(&agent_path);
+        let zip_before = fixture.bytes("out/codex.zip");
+
+        let payloads = ["description: Other.", "model_reasoning_effort: low"];
+        let warnings_by_payload = payloads.map(|payload| {
+            write_nested_condition(&fixture, payload);
+            let warnings: Vec<_> = commands()
+                .map(|(command, invocation)| {
+                    let failed = run(invocation);
+                    assert_nested_condition_rejected(command, &failed);
+                    let warnings: Vec<_> = lines_with(&failed.stderr, "WLC017")
+                        .into_iter()
+                        .map(|line| line.replace('\\', "/"))
+                        .collect();
+                    (command, warnings)
+                })
+                .collect();
+            assert_eq!(fixture.bytes(&agent_path), agent_before, "{payload}");
+            assert_eq!(fixture.bytes("out/codex.zip"), zip_before, "{payload}");
+            (payload, warnings)
+        });
+        assert_eq!(
+            warnings_by_payload,
+            payloads.map(|payload| (payload, expected_warnings.clone()))
+        );
+    }
+
+    #[test]
+    fn a_nested_condition_with_a_possible_effort_writer_suppresses_the_held_effort() {
+        for (tag, default, param) in [
+            ("active-nested-effort", true, None),
+            ("unresolved-nested-effort", false, Some("fast=maybe")),
+        ] {
+            let fixture = Fixture::new(
+                tag,
+                &format!(
+                    "targets: {{supported: [codex]}}\nparameters:\n  fast: {{type: bool, default: {default}}}\n"
+                ),
+            );
+            write_nested_condition(&fixture, "model_reasoning_effort: low");
+            let commands = codex_commands(&fixture, fixture.build("dist"))
+                .into_iter()
+                .chain([("tokens", fixture.cmd("tokens"))])
+                .chain(param.is_none().then(|| ("lint", fixture.cmd("lint"))));
+            for (command, mut invocation) in commands {
+                if let Some(param) = param {
+                    invocation.args(["--param", param]);
+                }
+                let failed = run(invocation);
+                assert_nested_condition_rejected(command, &failed);
+                if param.is_some() {
+                    assert_fast_error(command, &failed.stderr);
+                }
+                assert!(
+                    !failed.stderr.contains("WLC017"),
+                    "{command}: {}",
+                    failed.stderr
+                );
+            }
+            assert!(!fixture.0.join("dist/codex").exists());
+            assert!(!fixture.0.join("out/codex.zip").exists());
+        }
     }
 
     /// ADR-0030 D6: `a`'s malformed root variant must not hide `c`'s parameter error. The lookup

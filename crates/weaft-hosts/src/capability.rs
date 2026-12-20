@@ -24,6 +24,7 @@ pub use plugin_scope::{PackageSpec, PluginCell, PluginDisposition};
 use serde::Serialize;
 
 use crate::budget::{Budget, BudgetSeverity, BudgetUnit};
+use crate::hooks::{ANTIGRAVITY_HOOKS, CLAUDE_CODE_HOOKS, CODEX_HOOKS, HookDialect};
 use crate::kind::ArtifactKind;
 use crate::serfmt::SerFormat;
 
@@ -105,6 +106,11 @@ pub struct HostCapabilities {
     /// Skipped from `Serialize` so the `{{ host.* }}` template context stays byte-identical.
     #[serde(skip)]
     pub package: Option<PackageSpec>,
+
+    /// Hook dialect for structured `hooks/hooks.json` translation (ADR-0027 D6); `None` when the
+    /// host has no hook support. Skipped from `Serialize` like `kinds`.
+    #[serde(skip)]
+    pub hook_dialect: Option<&'static HookDialect>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -275,6 +281,45 @@ const CLAUDE_SKILL_FIELDS: &[FieldRule] = &[
     },
 ];
 
+/// ADR-0032: the Claude Code skill cell forks the shared map and appends its native fields.
+const CLAUDE_CODE_SKILL_FIELDS: &[FieldRule] = &[
+    FieldRule {
+        canonical: FieldSource::TopLevel("name"),
+        emitted: Some("name"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::TopLevel("description"),
+        emitted: Some("description"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::TargetOverride("allowed_tools"),
+        emitted: Some("allowed-tools"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::TargetOverride("model"),
+        emitted: Some("model"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::TargetOverride("argument_hint"),
+        emitted: Some("argument-hint"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::TargetOverride("disable_model_invocation"),
+        emitted: Some("disable-model-invocation"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::TargetOverride("user_invocable"),
+        emitted: Some("user-invocable"),
+        transform: false,
+    },
+];
+
 const CLAUDE_SUBAGENT_FIELDS: &[FieldRule] = &[
     FieldRule {
         canonical: FieldSource::TopLevel("name"),
@@ -311,6 +356,37 @@ const CLAUDE_SUBAGENT_FIELDS: &[FieldRule] = &[
             emit: FlagEmit::Bool(true),
         },
         emitted: Some("background"),
+        transform: false,
+    },
+    // ADR-0032 §3: the effective `targets.claude-code.effort` wins over the top-level `effort`.
+    FieldRule {
+        canonical: FieldSource::TopLevel("effort"),
+        emitted: Some("effort"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::TargetOverride("max_turns"),
+        emitted: Some("maxTurns"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::TargetOverride("color"),
+        emitted: Some("color"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::TargetOverride("omit_claude_md"),
+        emitted: Some("omitClaudeMd"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::TargetOverride("memory"),
+        emitted: Some("memory"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::TargetOverride("isolation"),
+        emitted: Some("isolation"),
         transform: false,
     },
 ];
@@ -351,6 +427,16 @@ const fn json_singleton_cell(
     }
 }
 
+/// A hook cell that ships only inside a plugin package as the singleton `hooks/hooks.json`; the
+/// project cell stays `Drop` (ADR-0027 D6).
+const fn package_hook_cell() -> KindCapabilities {
+    KindCapabilities {
+        format: SerFormat::Json,
+        plugin: PluginCell::native("hooks/hooks.json", true),
+        ..drop_cell(ArtifactKind::Hook)
+    }
+}
+
 const fn claude_code_kinds() -> KindCapabilitiesTable {
     KindCapabilitiesTable([
         // 0 Instruction
@@ -365,7 +451,7 @@ const fn claude_code_kinds() -> KindCapabilitiesTable {
             },
             format: SerFormat::YamlFrontmatterMarkdown,
             frontmatter_dialect: Some(FrontmatterDialect::YamlDashes),
-            field_map: FieldMap(CLAUDE_SKILL_FIELDS),
+            field_map: FieldMap(CLAUDE_CODE_SKILL_FIELDS),
             budget: Some(skill_token_budget(8000)),
             omitted_on_purpose: &[],
             plugin: PluginCell::native("skills/{name}/SKILL.md", true),
@@ -406,7 +492,7 @@ const fn claude_code_kinds() -> KindCapabilitiesTable {
         // 6 Plugin
         drop_cell(ArtifactKind::Plugin),
         // 7 Hook
-        drop_cell(ArtifactKind::Hook),
+        package_hook_cell(),
         // 8 Ignore
         drop_cell(ArtifactKind::Ignore),
     ])
@@ -605,6 +691,17 @@ const CODEX_SUBAGENT_FIELDS: &[FieldRule] = &[
         emitted: Some("description"),
         transform: false,
     },
+    // ADR-0030: native pins come only from the effective `targets.codex` block.
+    FieldRule {
+        canonical: FieldSource::TargetOverride("model"),
+        emitted: Some("model"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::TargetOverride("model_reasoning_effort"),
+        emitted: Some("model_reasoning_effort"),
+        transform: false,
+    },
     FieldRule {
         canonical: FieldSource::TopLevel("developer_instructions"),
         emitted: Some("developer_instructions"),
@@ -661,13 +758,13 @@ const fn codex_kinds() -> KindCapabilitiesTable {
             field_map: FieldMap(CODEX_SUBAGENT_FIELDS),
             budget: None,
             omitted_on_purpose: CODEX_SUBAGENT_OMITTED,
-            plugin: PluginCell::PROJECT,
+            plugin: PluginCell::reference_file("roles/{name}.md"),
         },
         drop_cell(ArtifactKind::Command),
         drop_cell(ArtifactKind::McpServer),
         drop_cell(ArtifactKind::Settings),
         drop_cell(ArtifactKind::Plugin),
-        drop_cell(ArtifactKind::Hook),
+        package_hook_cell(),
         drop_cell(ArtifactKind::Ignore),
     ])
 }
@@ -695,6 +792,12 @@ const ANTIGRAVITY_RULE_FIELDS: &[FieldRule] = &[FieldRule {
 const ANTIGRAVITY_AGENT_FIELDS: &[FieldRule] = &[
     HOST_NAME,
     HOST_DESCRIPTION,
+    // ADR-0030: the canonical alias maps through `model_aliases` unless a native override exists.
+    FieldRule {
+        canonical: FieldSource::TopLevel("model"),
+        emitted: Some("model"),
+        transform: false,
+    },
     FieldRule {
         canonical: FieldSource::Const {
             field: "subagent",
@@ -703,13 +806,11 @@ const ANTIGRAVITY_AGENT_FIELDS: &[FieldRule] = &[
         emitted: Some("subagent"),
         transform: true,
     },
+    // ADR-0035: the optional Boolean `main_agent` flag; its registry default is `false`.
     FieldRule {
-        canonical: FieldSource::Const {
-            field: "mainAgent",
-            value: "false",
-        },
+        canonical: FieldSource::TopLevel("main_agent"),
         emitted: Some("mainAgent"),
-        transform: true,
+        transform: false,
     },
 ];
 
@@ -845,7 +946,10 @@ pub const CLAUDE_CODE: HostCapabilities = HostCapabilities {
     package: Some(PackageSpec::new(
         Some(".claude-plugin/plugin.json"),
         Some(".claude-plugin/marketplace.json"),
+        Some(".claude-plugin/icon.{ext}"),
+        true,
     )),
+    hook_dialect: Some(&CLAUDE_CODE_HOOKS),
 };
 
 pub const CURSOR: HostCapabilities = HostCapabilities {
@@ -878,7 +982,10 @@ pub const CURSOR: HostCapabilities = HostCapabilities {
     package: Some(PackageSpec::new(
         Some(".cursor-plugin/plugin.json"),
         Some(".cursor-plugin/marketplace.json"),
+        None,
+        false,
     )),
+    hook_dialect: None,
 };
 
 pub const AGENTS_MD: HostCapabilities = HostCapabilities {
@@ -906,6 +1013,7 @@ pub const AGENTS_MD: HostCapabilities = HostCapabilities {
     frontmatter_dialect: FrontmatterDialect::None,
     kinds: agents_md_kinds(),
     package: None,
+    hook_dialect: None,
 };
 
 pub const OPENCODE: HostCapabilities = HostCapabilities {
@@ -936,7 +1044,8 @@ pub const OPENCODE: HostCapabilities = HostCapabilities {
     skill_layout: SkillLayout::OpencodeSkill,
     frontmatter_dialect: FrontmatterDialect::YamlDashes,
     kinds: opencode_kinds(),
-    package: Some(PackageSpec::new(None, None)),
+    package: Some(PackageSpec::new(None, None, None, false)),
+    hook_dialect: None,
 };
 
 pub const CODEX: HostCapabilities = HostCapabilities {
@@ -973,7 +1082,10 @@ pub const CODEX: HostCapabilities = HostCapabilities {
     package: Some(PackageSpec::new(
         Some(".codex-plugin/plugin.json"),
         Some(".agents/plugins/marketplace.json"),
+        None,
+        true,
     )),
+    hook_dialect: Some(&CODEX_HOOKS),
 };
 
 /// Antigravity workspace customizations (ADR 0019).
@@ -1002,6 +1114,7 @@ pub const ANTIGRAVITY: HostCapabilities = HostCapabilities {
     frontmatter_dialect: FrontmatterDialect::YamlDashes,
     kinds: antigravity_kinds(),
     package: None,
+    hook_dialect: Some(&ANTIGRAVITY_HOOKS),
 };
 
 /// Pi's built-in project skill layout (ADR 0019).
@@ -1030,6 +1143,7 @@ pub const PI: HostCapabilities = HostCapabilities {
     frontmatter_dialect: FrontmatterDialect::YamlDashes,
     kinds: pi_kinds(false),
     package: None,
+    hook_dialect: None,
 };
 
 /// Manifest value for the pinned unscoped nicobailon/pi-subagents extension.
@@ -1219,6 +1333,87 @@ impl FieldSource {
             | FieldSource::TopLevelFlag { key: k, .. } => k,
         }
     }
+}
+
+/// A top-level row that reads the effective `targets.<host>` value first (ADR-0031 §3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OverrideFirst {
+    pub host: &'static str,
+    pub kind: ArtifactKind,
+    pub field: &'static str,
+}
+
+/// Rows whose host reads its own override before the base value; other rows keep their source.
+pub const OVERRIDE_FIRST: &[OverrideFirst] = &[
+    OverrideFirst {
+        host: "codex",
+        kind: ArtifactKind::Skill,
+        field: "description",
+    },
+    OverrideFirst {
+        host: "codex",
+        kind: ArtifactKind::Subagent,
+        field: "description",
+    },
+    OverrideFirst {
+        host: "antigravity",
+        kind: ArtifactKind::Skill,
+        field: "description",
+    },
+    OverrideFirst {
+        host: "antigravity",
+        kind: ArtifactKind::Subagent,
+        field: "description",
+    },
+    OverrideFirst {
+        host: "antigravity",
+        kind: ArtifactKind::Subagent,
+        field: "model",
+    },
+    OverrideFirst {
+        host: "claude-code",
+        kind: ArtifactKind::Subagent,
+        field: "tools",
+    },
+    OverrideFirst {
+        host: "claude-code",
+        kind: ArtifactKind::Subagent,
+        field: "effort",
+    },
+];
+
+/// Whether `host` reads `field` of `kind` from its effective override before the base value.
+#[must_use]
+pub fn reads_override_first(host: &str, kind: ArtifactKind, field: &str) -> bool {
+    OVERRIDE_FIRST
+        .iter()
+        .any(|row| row.host == host && row.kind == kind && row.field == field)
+}
+
+/// The value a top-level row emits when its source field is absent (ADR-0035).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FieldDefault {
+    pub host: &'static str,
+    pub kind: ArtifactKind,
+    pub field: &'static str,
+    pub value: FlagEmit,
+}
+
+/// Rows that emit a registry default for an absent source field; other rows omit the field.
+pub const FIELD_DEFAULTS: &[FieldDefault] = &[FieldDefault {
+    host: "antigravity",
+    kind: ArtifactKind::Subagent,
+    field: "main_agent",
+    value: FlagEmit::Bool(false),
+}];
+
+/// The default `host` emits for an absent top-level `field` of `kind`, if it has one.
+#[must_use]
+pub fn field_default(host: &str, kind: ArtifactKind, field: &str) -> Option<FlagEmit> {
+    FIELD_DEFAULTS
+        .iter()
+        .find(|row| row.host == host && row.kind == kind && row.field == field)
+        .map(|row| row.value)
 }
 
 /// One declarative field-mapping rule: where to read the canonical value, the key to emit it

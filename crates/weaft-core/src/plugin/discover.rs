@@ -3,10 +3,11 @@
 use super::merge::effective_info;
 use super::{Collection, Marketplace, Plugin, PluginManifest};
 use crate::diag::{Diagnostic, WeftError};
+use crate::hooks::HookAdvisory;
 use crate::ir::ProjectInfo;
 use crate::parse::{
-    ArtifactObserver, load_artifacts_with_shadowed, parse_yaml, plugin_singletons, read,
-    subdirectories, yaml_label, yaml_span,
+    ArtifactObserver, LoadedArtifacts, load_artifacts_with_shadowed, parse_yaml, plugin_singletons,
+    read, subdirectories, yaml_label, yaml_span,
 };
 use std::path::{Component, Path, PathBuf};
 use weaft_hosts::kind::ArtifactKind;
@@ -104,14 +105,7 @@ pub(crate) fn load_collection(
 ) -> Result<(Collection, Vec<Diagnostic>), WeftError> {
     let raw = info.plugins_dir.as_ref().unwrap_or(&Value::Null);
     let plugins_dir = resolve_plugins_dir(root, raw)?;
-    if let Some(folder) = ROOT_SOURCES
-        .into_iter()
-        .find(|folder| root.join(folder).is_dir())
-    {
-        return Err(WeftError::RootSources {
-            folder: folder.to_owned(),
-        });
-    }
+    check_project_root(root)?;
     let marketplace = info
         .marketplace
         .as_ref()
@@ -140,12 +134,20 @@ pub(crate) fn load_collection(
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
         validate_plugin_name(&name)?;
-        plugins.push(load_plugin(
+        let root_files = super::files::discover(root, &name, &dir, &mut warnings)?;
+        let (mut plugin, hook_advisories) = load_plugin(
             (name, dir),
             info,
             (canonical_root.as_path(), marketplace.as_ref()),
             observe,
-        )?);
+        )?;
+        warnings.extend(
+            hook_advisories
+                .iter()
+                .map(|a| a.to_diagnostic().with_plugin(Some(&plugin.name))),
+        );
+        plugin.root_files = root_files;
+        plugins.push(plugin);
     }
     if plugins.is_empty() {
         return Err(WeftError::PluginsDir {
@@ -161,6 +163,18 @@ pub(crate) fn load_collection(
         },
         warnings,
     ))
+}
+
+fn check_project_root(root: &Path) -> Result<(), WeftError> {
+    if let Some(folder) = ROOT_SOURCES
+        .into_iter()
+        .find(|folder| root.join(folder).is_dir())
+    {
+        return Err(WeftError::RootSources {
+            folder: folder.to_owned(),
+        });
+    }
+    Ok(())
 }
 
 /// Validate the raw `plugins_dir:` value; it must name a strict descendant of `root`.
@@ -219,18 +233,21 @@ pub(crate) fn is_plugin_dir(dir: &Path) -> bool {
 }
 
 /// Load one plugin: its `plugin.yaml`, its effective info, its file-backed artifacts and its
-/// `McpServer` singleton.
+/// `McpServer` singleton, plus the advisories raised while reading its `hooks/`.
 fn load_plugin(
     (name, dir): (String, PathBuf),
     project: &ProjectInfo,
     (canonical_root, marketplace): (&Path, Option<&Marketplace>),
     observe: &mut ArtifactObserver<'_>,
-) -> Result<Plugin, WeftError> {
+) -> Result<(Plugin, Vec<HookAdvisory>), WeftError> {
     check_plugin_symlinks(&name, &dir, canonical_root)?;
     let manifest = read_manifest(&name, &dir, marketplace.map(|market| market.name.as_str()))?;
     let info = effective_info(project, &name, &manifest)?;
-    let (mut artifacts, shadowed) =
-        load_artifacts_with_shadowed(&dir, Some((&name, canonical_root)), observe)?;
+    let LoadedArtifacts {
+        mut artifacts,
+        shadowed,
+        hook_advisories,
+    } = load_artifacts_with_shadowed(&dir, Some((&name, canonical_root)), observe)?;
     // Plan decision 17: a manifest-only kind (reachable through a `kind:` override) belongs in
     // weaft.yaml, never in a plugin's Markdown.
     if let Some(artifact) = artifacts
@@ -251,14 +268,18 @@ fn load_plugin(
         .iter()
         .map(|path| path.strip_prefix(&dir).unwrap_or(path).to_path_buf())
         .collect();
-    Ok(Plugin {
-        name,
-        dir,
-        manifest,
-        info,
-        artifacts,
-        shadowed_skills,
-    })
+    Ok((
+        Plugin {
+            name,
+            dir,
+            manifest,
+            info,
+            artifacts,
+            shadowed_skills,
+            root_files: Default::default(),
+        },
+        hook_advisories,
+    ))
 }
 
 /// Parse `plugin.yaml`; an absent or empty file means all defaults.

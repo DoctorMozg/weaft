@@ -18,6 +18,7 @@ pub mod antigravity;
 pub mod claude_code;
 pub mod codex;
 pub mod cursor;
+pub mod hooks;
 pub mod opencode;
 pub mod opencode_plugin;
 pub mod package;
@@ -26,8 +27,9 @@ pub mod serialize;
 
 pub use package::{InlineArtifact, PluginPackage};
 
-use weaft_core::diag::{Diagnostic, WeftError};
+use weaft_core::diag::{Diagnostic, FieldPath, WeftError};
 use weaft_core::ir::Artifact;
+use weaft_core::overrides::OverrideView;
 use weaft_core::pipeline::emit::emit;
 use weaft_core::pipeline::map::{FieldTransformSet, MappedFields, NoTransforms};
 use weaft_core::pipeline::resolve::Resolved;
@@ -89,9 +91,20 @@ pub trait Target {
     fn id(&self) -> &'static str;
     fn capabilities(&self) -> &'static HostCapabilities;
 
-    /// Reject declarations the selected host cannot represent before rendering.
-    fn validate_artifact(&self, _artifact: &Artifact) -> Result<(), WeftError> {
+    /// Reject declarations the selected host cannot represent before rendering. `view` is the
+    /// artifact's validated, selected `targets.<host>` block with its authored leaves.
+    fn validate_artifact(
+        &self,
+        _artifact: &Artifact,
+        _view: &OverrideView,
+    ) -> Result<(), WeftError> {
         Ok(())
+    }
+
+    /// Compile-owned errors that withhold `artifact` on this host, collected for every selected
+    /// artifact before any render (ADR-0029, ADR-0035). The caller adds the plugin and source.
+    fn preflight(&self, _artifact: &Artifact, _view: &OverrideView) -> Vec<Diagnostic> {
+        Vec::new()
     }
 
     /// The host's field-value transform set (ADR-0002's first seam). The default is a shared
@@ -103,7 +116,12 @@ pub trait Target {
 
     /// Frame mapped fields and a rendered body for the host's reader.
     fn frame_artifact(&self, resolved: &Resolved<'_>, fields: MappedFields, body: &str) -> String {
-        serialize::frame(resolved.cell.format, &fields, body)
+        let format = if resolved.is_reference_file() {
+            weaft_hosts::serfmt::SerFormat::PlainMarkdown
+        } else {
+            resolved.cell.format
+        };
+        serialize::frame(format, &fields, body)
     }
 
     /// Emit one resolved artifact into an [`EmittedFile`] from its already-framed body.
@@ -129,9 +147,10 @@ pub trait Target {
     fn post_emit(&self, _files: &mut Vec<ArtifactEmission>) {}
 
     /// Emit host-specific plugin package manifests and marketplace index files (ADR-0013).
-    /// Hosts without packages keep this default, which emits nothing.
+    /// Use the selected host view that resolved the package contents. The default emits nothing.
     fn package_files(
         &self,
+        _host: &HostCapabilities,
         _packages: &[PluginPackage<'_>],
         _marketplace: Option<&Marketplace>,
     ) -> Result<Vec<EmittedFile>, Vec<Diagnostic>> {
@@ -139,54 +158,185 @@ pub trait Target {
     }
 }
 
-/// Reject unsupported configuration that can alter an agent's callable tool boundary.
-fn reject_agent_overrides(host: &'static str, artifact: &Artifact) -> Result<(), WeftError> {
-    let overrides = artifact.frontmatter.targets.override_for(host);
-    let extra_key = [
-        "allowedTools",
-        "allowed_tools",
-        "allowed-tools",
-        "disabledTools",
-        "disallowedTools",
-        "disallowed_tools",
-        "disallowed-tools",
-        "inheritMcp",
-        "inheritCustomizations",
-        "mcpServers",
-        "mcp_servers",
-        "mcpDirectTools",
-        "excludeTools",
-        "allowNestedSubagents",
-        "allowedAgents",
-        "maxSubagentDepth",
-        "permission",
-        "permissions",
-        "toolBudget",
-        "mutationTools",
-        "disabled",
-        "commandExecutionPolicy",
-        "extensions",
-        "subagentOnlyExtensions",
-    ]
-    .into_iter()
-    .find(|key| artifact.frontmatter.fields.contains_key(*key));
-    let reason = match extra_key {
-        Some(key) => format!("cannot represent the authored `{key}` restriction"),
-        None if overrides.is_some_and(|value| {
-            !value
-                .as_mapping()
-                .is_some_and(yaml_serde::Mapping::is_empty)
-        }) =>
-        {
-            format!("cannot represent authored `targets.{host}` subagent overrides")
-        },
-        None => return Ok(()),
+/// Top-level keys that configure a subagent's callable tool boundary.
+const RESTRICTION_KEYS: &[&str] = &[
+    "allowedTools",
+    "allowed_tools",
+    "allowed-tools",
+    "disabledTools",
+    "disallowedTools",
+    "disallowed_tools",
+    "disallowed-tools",
+    "inheritMcp",
+    "inheritCustomizations",
+    "mcpServers",
+    "mcp_servers",
+    "mcpDirectTools",
+    "excludeTools",
+    "allowNestedSubagents",
+    "allowedAgents",
+    "maxSubagentDepth",
+    "permission",
+    "permissions",
+    "toolBudget",
+    "mutationTools",
+    "disabled",
+    "commandExecutionPolicy",
+    "extensions",
+    "subagentOnlyExtensions",
+];
+
+/// One authored subagent position a host cannot represent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Rejection {
+    pub(crate) path: FieldPath,
+    pub(crate) reason: String,
+}
+
+/// Every top-level restriction key and every `targets.<host>` leaf outside `admitted`, direct or
+/// conditional, active or not, in authored order. `view` must be the artifact's view for `host`;
+/// a raw key the view does not account for stays rejected, so an unselected block stays closed.
+pub(crate) fn agent_rejections(
+    host: &str,
+    artifact: &Artifact,
+    view: &OverrideView,
+    admitted: &[&str],
+) -> Vec<Rejection> {
+    let rejection = |path: FieldPath, what: &str| {
+        let reason = format!("cannot represent the authored `{path}` {what}");
+        Rejection { path, reason }
     };
-    Err(WeftError::SubagentRestriction {
-        host,
-        artifact: artifact.frontmatter.name.clone(),
-        reason,
-    })
+    let mut out: Vec<Rejection> = RESTRICTION_KEYS
+        .iter()
+        .filter(|key| artifact.frontmatter.fields.contains_key(**key))
+        .map(|key| rejection(FieldPath::top_level(key), "restriction"))
+        .collect();
+    let Some(block) = artifact.frontmatter.targets.override_for(host) else {
+        return out;
+    };
+    let Some(mapping) = block.as_mapping() else {
+        out.push(rejection(FieldPath::block(host), "block"));
+        return out;
+    };
+    if !admitted.is_empty() {
+        out.extend(metadata_rejections(host, mapping, view, admitted));
+        return out;
+    }
+    if mapping.is_empty() {
+        return out;
+    }
+    for key in mapping.keys() {
+        match key.as_str() {
+            Some("when") => {},
+            Some(key)
+                if view
+                    .leaves()
+                    .iter()
+                    .any(|leaf| leaf.param.is_none() && leaf.key == key) => {},
+            Some(key) => out.push(rejection(
+                FieldPath::override_leaf(host, None, key),
+                "subagent override",
+            )),
+            None => out.push(rejection(FieldPath::block(host), "block key")),
+        }
+    }
+    out.extend(
+        view.leaves()
+            .iter()
+            .map(|leaf| rejection(leaf.field_path(), "subagent override")),
+    );
+    // A host that admits nothing keeps even an empty `when` mapping closed.
+    if out.is_empty() && mapping.contains_key("when") {
+        out.push(rejection(
+            FieldPath::when_container(host),
+            "subagent override",
+        ));
+    }
+    out
+}
+
+/// Reconcile raw positions against the view, including branches that have no effective writes.
+fn metadata_rejections(
+    host: &str,
+    mapping: &yaml_serde::Mapping,
+    view: &OverrideView,
+    admitted: &[&str],
+) -> Vec<Rejection> {
+    let mut out = Vec::new();
+    let mut reported = std::collections::BTreeSet::new();
+    let mut reject = |path: FieldPath, what: &str| {
+        if reported.insert(path.clone()) {
+            let reason = format!("cannot represent the authored `{path}` {what}");
+            out.push(Rejection { path, reason });
+        }
+    };
+    let matches = |path: &FieldPath, key: &str, value: &yaml_serde::Value| {
+        admitted.contains(&key)
+            && view
+                .leaves()
+                .iter()
+                .any(|leaf| leaf.host == host && leaf.field_path() == *path && leaf.value == *value)
+    };
+    for (key, value) in mapping {
+        match key.as_str() {
+            Some("when") => {
+                let Some(branches) = value.as_mapping() else {
+                    reject(FieldPath::when_container(host), "conditional container");
+                    continue;
+                };
+                for (name, branch) in branches {
+                    let Some(name) = name.as_str() else {
+                        reject(FieldPath::when_container(host), "conditional container");
+                        continue;
+                    };
+                    let Some(fields) = branch.as_mapping() else {
+                        reject(FieldPath::when_branch(host, name), "conditional branch");
+                        continue;
+                    };
+                    for (key, value) in fields {
+                        let Some(key) = key.as_str() else {
+                            reject(FieldPath::when_branch(host, name), "conditional branch");
+                            continue;
+                        };
+                        let path = FieldPath::override_leaf(host, Some(name), key);
+                        if key == "when" || !matches(&path, key, value) {
+                            reject(path, "subagent override");
+                        }
+                    }
+                }
+            },
+            Some(key) => {
+                let path = FieldPath::override_leaf(host, None, key);
+                if !matches(&path, key, value) {
+                    reject(path, "subagent override");
+                }
+            },
+            None => reject(FieldPath::block(host), "block key"),
+        }
+    }
+    out
+}
+
+/// Reject the first unsupported configuration that can alter an agent's callable tool boundary,
+/// keeping its authored position typed.
+fn reject_agent_overrides(
+    host: &'static str,
+    artifact: &Artifact,
+    view: &OverrideView,
+    admitted: &[&str],
+) -> Result<(), WeftError> {
+    match agent_rejections(host, artifact, view, admitted)
+        .into_iter()
+        .next()
+    {
+        Some(Rejection { path, reason }) => Err(WeftError::AgentOverride {
+            host,
+            artifact: artifact.frontmatter.name.clone(),
+            path,
+            reason,
+        }),
+        None => Ok(()),
+    }
 }
 
 static CLAUDE_CODE: claude_code::ClaudeCode = claude_code::ClaudeCode;
@@ -253,6 +403,7 @@ mod new_backend_tests {
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
     use weaft_core::ir::{Artifact, ArtifactMeta, Targets};
+    use weaft_core::overrides::OverrideView;
     use weaft_core::pipeline::map::map_fields;
     use weaft_core::pipeline::resolve::{Scope, resolve};
     use weaft_hosts::capability;
@@ -285,7 +436,12 @@ mod new_backend_tests {
             .unwrap_or_else(|| panic!("target_by_id({id:?}) must resolve to a backend"));
         let host = backend.capabilities();
         let resolved = resolve(art, host, Scope::Project);
-        let mapped = map_fields(&resolved, art, backend.field_transforms());
+        let mapped = map_fields(
+            &resolved,
+            art,
+            &OverrideView::empty(),
+            backend.field_transforms(),
+        );
         let framed = backend.frame_artifact(&resolved, mapped, &art.body);
         backend.emit_artifact(&resolved, &art.frontmatter.name, framed)
     }
@@ -395,6 +551,60 @@ mod new_backend_tests {
             Some("code-reviewer"),
             "codex subagent TOML must carry the structural `name` field",
         );
+    }
+
+    #[test]
+    fn reference_role_emits_package_markdown_and_keeps_project_toml() {
+        use weaft_core::pipeline::resolve::Placement;
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/quickstart");
+        let project = weaft_core::parse::load_project(&root).unwrap();
+        let agent = project
+            .artifacts
+            .iter()
+            .find(|a| a.kind == ArtifactKind::Subagent && a.frontmatter.name == "code-reviewer")
+            .unwrap();
+        let target = target_by_id("codex").unwrap();
+        let host = target.capabilities();
+        let declared = &project.info.parameters;
+        let params = weaft_core::params::resolve(declared, &[]).unwrap();
+        let view = weaft_core::overrides::select(agent, host.id, declared, &params).unwrap();
+        let role_body = "A rendered role prompt.\n";
+        let emit = |scope| {
+            let resolved = resolve(agent, host, scope);
+            let mapped = map_fields(&resolved, agent, &view, target.field_transforms());
+            let framed = target.frame_artifact(&resolved, mapped, role_body);
+            (
+                resolved.placement,
+                target.emit_artifact(&resolved, "code-reviewer", framed),
+            )
+        };
+        for scope in [Scope::Project, Scope::Package { plugin: None }] {
+            let (placement, file) = emit(scope);
+            assert_eq!(placement, Placement::Project);
+            assert_eq!(
+                file.relative_path,
+                Path::new(".codex/agents/code-reviewer.toml")
+            );
+            let text = String::from_utf8(file.contents).unwrap();
+            let parsed: toml::Table = toml::from_str(&text).unwrap();
+            assert_eq!(parsed["developer_instructions"].as_str(), Some(role_body));
+        }
+
+        let packaged = Scope::Package {
+            plugin: Some("alpha"),
+        };
+        let resolved = resolve(agent, host, packaged);
+        assert_eq!(resolved.layout.path_template, "roles/{name}.md");
+        let (placement, file) = emit(packaged);
+        assert_eq!(placement, Placement::Package);
+        assert_eq!(file.plugin.as_deref(), Some("alpha"));
+        assert_eq!(
+            file.relative_path,
+            Path::new("plugins/alpha/roles/code-reviewer.md")
+        );
+        assert!(!file.concatenate);
+        assert_eq!(file.contents, role_body.as_bytes());
     }
 
     #[test]

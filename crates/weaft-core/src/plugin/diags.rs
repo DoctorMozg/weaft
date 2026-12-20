@@ -69,3 +69,46 @@ pub fn inline_assets(artifact: &Artifact, host_id: &str, plugin: &str) -> Diagno
     .with_artifact(artifact.kind, name)
     .with_plugin(Some(plugin))
 }
+
+pub fn malformed_variant(
+    host: Option<&'static str>,
+    plugin: Option<&str>,
+    source: &Path,
+    reason: &str,
+) -> Diagnostic {
+    let message = format!("malformed variant `{}`: {reason}", posix(source));
+    let diag = match host {
+        Some(host) => {
+            Diagnostic::error(&rules::WLP019, format!("`{host}`: {message}")).with_host(host)
+        },
+        None => Diagnostic::error(&rules::WLP019, message),
+    };
+    diag.with_plugin(plugin)
+}
+
+pub fn missing_variant(host: &'static str, plugin: Option<&str>, logical: &Path) -> Diagnostic {
+    Diagnostic::warning(
+        &rules::WLP020,
+        format!("`{host}`: no variant or fallback for `{}`", posix(logical)),
+    )
+    .with_host(host)
+    .with_plugin(plugin)
+}
+
+pub fn plugin_files_skipped(host: &'static str, plugin: &str, mut paths: Vec<&Path>) -> Diagnostic {
+    paths.sort_by_cached_key(|path| posix(path));
+    let names = paths
+        .iter()
+        .map(|path| format!("`{}`", posix(path)))
+        .collect::<Vec<_>>();
+    Diagnostic::warning(
+        &rules::WLP022,
+        format!("plugin `{plugin}`: `{host}` skips {}", names.join(", ")),
+    )
+    .with_host(host)
+    .with_plugin(Some(plugin))
+}
+
+fn posix(path: &Path) -> String {
+    crate::compile::relative_display(Path::new(""), path)
+}

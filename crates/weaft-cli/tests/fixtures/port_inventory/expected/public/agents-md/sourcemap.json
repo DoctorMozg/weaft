@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "path": "AGENTS.md",
+      "fnv1a64": "e4497566fee2fd4e",
+      "sources": [
+        {
+          "artifact": "check",
+          "kind": "skill",
+          "source_path": "plugins/alpha/skills/check/SKILL.md"
+        },
+        {
+          "artifact": "release",
+          "kind": "skill",
+          "source_path": "plugins/beta/skills/release/SKILL.md"
+        }
+      ]
+    }
+  ]
+}

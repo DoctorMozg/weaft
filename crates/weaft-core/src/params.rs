@@ -8,7 +8,7 @@
 use crate::diag::WeftError;
 use crate::ir::Parameter;
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A resolved parameter value, serialized to templates as its native type.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -41,23 +41,66 @@ pub fn resolve(
     declared: &BTreeMap<String, Parameter>,
     overrides: &[(String, String)],
 ) -> Result<ParamValues, WeftError> {
-    let mut out = ParamValues::new();
+    let mut out = defaults(declared);
+    for (name, value) in coerced_overrides(declared, overrides) {
+        out.insert(name.clone(), value?);
+    }
+    Ok(out)
+}
 
-    for (name, param) in declared {
-        if let Some(default) = default_value(param) {
-            out.insert(name.clone(), default);
+/// Values available for diagnostic selection, alongside the first fatal error.
+pub struct SelectionParams {
+    pub values: ParamValues,
+    pub unresolved: BTreeSet<String>,
+    pub error: Option<WeftError>,
+}
+
+/// Retain independent values for diagnostics when an override fails to coerce.
+pub fn resolve_for_selection(
+    declared: &BTreeMap<String, Parameter>,
+    overrides: &[(String, String)],
+) -> SelectionParams {
+    let mut selection = SelectionParams {
+        values: defaults(declared),
+        unresolved: BTreeSet::new(),
+        error: None,
+    };
+    for (name, value) in coerced_overrides(declared, overrides) {
+        match value {
+            Ok(value) => {
+                selection.values.insert(name.clone(), value);
+            },
+            Err(error) => {
+                selection.unresolved.insert(name.clone());
+                selection.error.get_or_insert(error);
+            },
         }
     }
-
-    for (name, raw) in overrides {
-        let value = match declared.get(name) {
-            Some(param) => coerce(name, param, raw)?,
-            None => ParamValue::String(raw.clone()),
-        };
-        out.insert(name.clone(), value);
+    // An invalid flag is fatal even if a later flag names the same parameter.
+    for name in &selection.unresolved {
+        selection.values.remove(name);
     }
+    selection
+}
 
-    Ok(out)
+fn defaults(declared: &BTreeMap<String, Parameter>) -> ParamValues {
+    declared
+        .iter()
+        .filter_map(|(name, param)| default_value(param).map(|value| (name.clone(), value)))
+        .collect()
+}
+
+fn coerced_overrides<'a>(
+    declared: &'a BTreeMap<String, Parameter>,
+    overrides: &'a [(String, String)],
+) -> impl Iterator<Item = (&'a String, Result<ParamValue, WeftError>)> {
+    overrides.iter().map(|(name, raw)| {
+        let value = match declared.get(name) {
+            Some(param) => coerce(name, param, raw),
+            None => Ok(ParamValue::String(raw.clone())),
+        };
+        (name, value)
+    })
 }
 
 fn default_value(param: &Parameter) -> Option<ParamValue> {

@@ -1,0 +1,21 @@
+description: Review changes in Alpha.
+version: 1.2.0
+author: {name: Alpha Review Team}
+dependencies: [beta]
+display_name: Alpha Review
+category: review
+documentation_url: https://example.com/alpha/docs
+support_url: https://example.com/alpha/support
+privacy_policy_url: https://example.com/alpha/privacy
+terms_of_service_url: https://example.com/alpha/terms
+targets:
+  codex:
+    interface:
+      short_description: Review changes.
+      long_description: Review changes with Alpha Review.
+      developer_name: Alpha Review Studio
+      category: Developer Tools
+      capabilities: [Read]
+      default_prompt: ["Review changes.", "Summarize alpha results."]
+      website_url: https://example.com/alpha
+      brand_color: '#A14E20'

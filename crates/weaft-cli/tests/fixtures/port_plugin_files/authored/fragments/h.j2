@@ -1,0 +1,40 @@
+{#- Host vocabulary. tools/port.py reads the non-Claude columns back, so keep one row per line. -#}
+{%- set user_instructions = {"claude-code": "~/.claude/CLAUDE.md", "codex": "~/.codex/AGENTS.md", "antigravity": "~/.gemini/config/AGENTS.md"}[host.id] -%}
+{%- set project_dot_instructions = {"claude-code": ".claude/CLAUDE.md", "codex": "AGENTS.md", "antigravity": ".agents/AGENTS.md"}[host.id] -%}
+{%- set agent_memory = {"claude-code": ".claude/agent-memory", "codex": ".mz/agent-memory", "antigravity": ".mz/agent-memory"}[host.id] -%}
+{%- set rules_dir = {"claude-code": ".claude/rules", "codex": ".codex/rules", "antigravity": ".agents/rules"}[host.id] -%}
+{%- set skills_dir = {"claude-code": ".claude/skills", "codex": ".agents/skills", "antigravity": ".agents/skills"}[host.id] -%}
+{%- set plugin_manifest = {"claude-code": ".claude-plugin/plugin.json", "codex": "plugin.json", "antigravity": "plugin.json"}[host.id] -%}
+{%- set instructions = {"claude-code": "CLAUDE.md", "codex": "AGENTS.md", "antigravity": "AGENTS.md"}[host.id] -%}
+{%- set plugin_root = {"claude-code": "${CLAUDE_PLUGIN_ROOT}", "codex": "${PLUGIN_ROOT}", "antigravity": "${PLUGIN_ROOT}"}[host.id] -%}
+{%- set skill_dir = {"claude-code": "${CLAUDE_SKILL_DIR}", "codex": "<directory containing this SKILL.md>", "antigravity": "<directory containing this SKILL.md>"}[host.id] -%}
+{%- set args = {"claude-code": "$ARGUMENTS", "codex": "the user's request", "antigravity": "the user's request"}[host.id] -%}
+{%- set ask = {"claude-code": "AskUserQuestion", "codex": "ask the user directly", "antigravity": "ask_question"}[host.id] -%}
+{%- set task_create = {"claude-code": "TaskCreate", "codex": "record the task in the active goal", "antigravity": "update_steps"}[host.id] -%}
+{%- set task_update = {"claude-code": "TaskUpdate", "codex": "update the active goal", "antigravity": "update_steps"}[host.id] -%}
+{%- set task_get = {"claude-code": "TaskGet", "codex": "the active goal", "antigravity": "the active step checklist"}[host.id] -%}
+{%- set task_list = {"claude-code": "TaskList", "codex": "the active goal", "antigravity": "the active step checklist"}[host.id] -%}
+{%- set task_stop = {"claude-code": "TaskStop", "codex": "stop the active task", "antigravity": "stop the active task"}[host.id] -%}
+{%- set web_search = {"claude-code": "WebSearch", "codex": "web search", "antigravity": "search_web"}[host.id] -%}
+{%- set web_fetch = {"claude-code": "WebFetch", "codex": "web fetch", "antigravity": "web fetch"}[host.id] -%}
+{%- set tool_search = {"claude-code": "ToolSearch", "codex": "tool search", "antigravity": "tool_search"}[host.id] -%}
+{%- set send_message = {"claude-code": "SendMessage", "codex": "send_input", "antigravity": "send_message"}[host.id] -%}
+{%- set bg_wait = {"claude-code": "run_in_background: false", "codex": "wait for each subagent to finish before ending the turn", "antigravity": "wait for each subagent to complete before ending the turn"}[host.id] -%}
+{%- set bg_async = {"claude-code": "run_in_background: true", "codex": "run subagents concurrently", "antigravity": "run subagents concurrently in the background"}[host.id] -%}
+{%- set worktree_quoted = {"claude-code": "isolation: \"worktree\"", "codex": "isolation: \"worktree\"", "antigravity": "Workspace: \"branch\""}[host.id] -%}
+{%- set worktree = {"claude-code": "isolation: worktree", "codex": "isolation: worktree", "antigravity": "Workspace: \"branch\""}[host.id] -%}
+{%- set subagents_word = {"claude-code": "Agent(s)", "codex": "Codex subagent(s)", "antigravity": "Antigravity subagent(s)"}[host.id] -%}
+{%- macro t3(tool) -%}{{ "mcp__t3-code__" ~ tool if host.id == "claude-code" else tool }}{%- endmacro -%}
+{%- macro model(pin) -%}{{ {"claude-code": {"fable": "fable", "opus": "opus", "sonnet": "sonnet", "haiku": "haiku"}, "codex": {"fable": "gpt-6.2-astra", "opus": "gpt-6.2-sol", "sonnet": "gpt-6.1-terra", "haiku": "gpt-6-luna"}, "antigravity": {"fable": "gemini-4-carbon", "opus": "gemini-4-neon", "sonnet": "gemini-4-hydrogen", "haiku": "gemini-4-hydrogen"}}[host.id][pin] }}{%- endmacro -%}
+{%- macro agent(role) -%}
+{%- if host.id == "claude-code" -%}Agent({{ role }})
+{%- elif host.id == "codex" -%}delegate to a Codex subagent using the {{ role }} role prompt; read that prompt before spawning a new instance with fork_turns="none", and follow its required input boundary
+{%- else -%}invoke_subagent(TypeName="{{ role }}") using the plugin's native {{ role }} agent; pass only the role's explicitly allowed inputs
+{%- endif -%}
+{%- endmacro -%}
+{%- macro dep_agent(role, deps) -%}
+{%- if host.id == "claude-code" -%}Agent({{ role }})
+{%- elif host.id == "codex" -%}delegate to a Codex subagent for the {{ role }} task; consult the relevant installed skills from {{ deps }}, as declared in the plugin dependencies; read the role prompt before spawning a new instance with fork_turns="none", and follow its required input boundary
+{%- else -%}invoke_subagent(TypeName="{{ role }}") using the {{ role }} agent from installed dependency plugin(s) {{ deps }}; pass only the role's explicitly allowed inputs
+{%- endif -%}
+{%- endmacro -%}

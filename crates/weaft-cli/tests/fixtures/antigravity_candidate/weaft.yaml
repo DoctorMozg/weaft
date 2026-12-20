@@ -1,0 +1,9 @@
+name: antigravity-candidate
+version: 1.0.0
+plugins_dir: plugins
+targets: {supported: [antigravity, claude-code]}
+marketplace: {name: candidate-fixtures, owner: {name: Fixture}}
+parameters:
+  fast: {type: bool, default: false}
+lint:
+  rules: {WLC001: error}

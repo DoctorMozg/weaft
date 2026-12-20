@@ -33,7 +33,8 @@ actually do — different instructions and different frontmatter, not a renamed 
 > **Status:** v0.1. Targets include `claude-code`, `cursor`, `agents-md`,
 > `opencode`, `codex`, `antigravity`, and `pi`. Antigravity emits project rules,
 > skills, and unrestricted subagents. Pi emits skills and supports subagents
-> through an explicit manifest opt-in.
+> through an explicit manifest opt-in. Antigravity package support is pending
+> pinned live qualification and sign-off.
 
 ## Why weaft
 
@@ -367,6 +368,7 @@ The full guide is an [mdBook](https://rust-lang.github.io/mdBook/) under
   targets differ.
 - [Subagents](docs/src/subagents.md) — the tool-allowlist vs. read-only dialects.
 - [Plugin packages](docs/src/plugin-packages.md) — multi-plugin collections and per-host packages.
+- [Port migration](docs/src/port-migration.md) — build, install and restore a matched generation.
 - [Lint configuration](docs/src/lint-config.md) — `lint:` blocks, rule selectors, and suppressions.
 - [Lint rules](docs/src/lint-rules.md) — look up a diagnostic ID and see an example for that rule.
 - [Linter comparison (agnix)](docs/src/lint-agnix-comparison.md) — how `weaft-lint` compares with agnix.

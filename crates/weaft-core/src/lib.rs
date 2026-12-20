@@ -6,11 +6,15 @@
 //! plus a Jinja2 body that is rendered against a host [`weaft_hosts::capability`] matrix, so a single
 //! source compiles to meaningfully different output per target.
 
+pub mod companions;
 pub mod compile;
 pub mod diag;
+pub mod dispatch;
 pub mod fs;
+pub mod hooks;
 pub mod ir;
 pub mod lint;
+pub mod overrides;
 pub mod params;
 pub mod parse;
 pub mod pipeline;

@@ -1,0 +1,17 @@
+{
+  "author": {
+    "name": "Alpha Review Team"
+  },
+  "dependencies": [
+    "beta"
+  ],
+  "description": "Review changes in Alpha.",
+  "displayName": "Alpha Review",
+  "documentationUrl": "https://example.com/alpha/docs",
+  "icon": "./.claude-plugin/icon.png",
+  "name": "alpha",
+  "privacyPolicyUrl": "https://example.com/alpha/privacy",
+  "supportUrl": "https://example.com/alpha/support",
+  "termsOfServiceUrl": "https://example.com/alpha/terms",
+  "version": "1.2.0"
+}

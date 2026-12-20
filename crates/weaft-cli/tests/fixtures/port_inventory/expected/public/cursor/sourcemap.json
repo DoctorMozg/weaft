@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "path": ".cursor-plugin/marketplace.json",
+      "fnv1a64": "ccb9b66b1be1cb1a",
+      "sources": []
+    },
+    {
+      "path": "plugins/alpha/.cursor-plugin/plugin.json",
+      "fnv1a64": "ade5f00df649fb90",
+      "sources": []
+    },
+    {
+      "path": "plugins/alpha/agents/auditor.md",
+      "fnv1a64": "cf7b4060b575f5a8",
+      "sources": [
+        {
+          "artifact": "auditor",
+          "kind": "subagent",
+          "source_path": "plugins/alpha/agents/auditor.md"
+        }
+      ]
+    },
+    {
+      "path": "plugins/alpha/rules/check.mdc",
+      "fnv1a64": "8c0e29030d1eae12",
+      "sources": [
+        {
+          "artifact": "check",
+          "kind": "skill",
+          "source_path": "plugins/alpha/skills/check/SKILL.md"
+        }
+      ]
+    },
+    {
+      "path": "plugins/beta/.cursor-plugin/plugin.json",
+      "fnv1a64": "5feac25f578f980b",
+      "sources": []
+    },
+    {
+      "path": "plugins/beta/agents/reviewer.md",
+      "fnv1a64": "a3459c6e49aed34d",
+      "sources": [
+        {
+          "artifact": "reviewer",
+          "kind": "subagent",
+          "source_path": "plugins/beta/agents/reviewer.md"
+        }
+      ]
+    },
+    {
+      "path": "plugins/beta/rules/release.mdc",
+      "fnv1a64": "db57c1dc13b2c123",
+      "sources": [
+        {
+          "artifact": "release",
+          "kind": "skill",
+          "source_path": "plugins/beta/skills/release/SKILL.md"
+        }
+      ]
+    }
+  ]
+}

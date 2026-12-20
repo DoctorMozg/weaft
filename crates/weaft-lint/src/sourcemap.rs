@@ -28,27 +28,16 @@ pub struct Summary {
     stale: usize,
 }
 
-impl Summary {
-    /// Unavailable maps cannot contribute stale entries.
-    const fn unavailable(status: Status) -> Self {
-        Self { status, stale: 0 }
-    }
-}
-
 /// Attach verified provenance after rules run so sidecar failures never affect severity.
-pub fn attach(root: &Path, sidecar: Option<&Path>, findings: &mut Vec<Finding>) -> Summary {
-    let Some(sidecar) = sidecar else {
-        return Summary::unavailable(Status::None);
-    };
-    let map = match read(sidecar) {
-        Ok(map) => map,
-        Err(SourceMapError::Unreadable) => return Summary::unavailable(Status::Unreadable),
-        Err(SourceMapError::UnsupportedVersion(_)) => {
-            return Summary::unavailable(Status::Unsupported);
-        },
+pub fn attach(root: &Path, sidecar: Option<&Path>, findings: &mut [Finding]) -> Summary {
+    let (status, files) = match sidecar.map(read) {
+        None => (Status::None, Vec::new()),
+        Some(Ok(map)) => (Status::Used, map.files),
+        Some(Err(SourceMapError::Unreadable)) => (Status::Unreadable, Vec::new()),
+        Some(Err(SourceMapError::UnsupportedVersion(_))) => (Status::Unsupported, Vec::new()),
     };
     let mut by_path = BTreeMap::new();
-    for file in map.files {
+    for file in files {
         let Some(bytes) = emitted_bytes(root, &file.path) else {
             continue;
         };
@@ -69,17 +58,23 @@ pub fn attach(root: &Path, sidecar: Option<&Path>, findings: &mut Vec<Finding>) 
             )
         });
     }
-    *findings = std::mem::take(findings)
-        .into_iter()
-        .map(
-            |finding| match by_path.get(&finding.path).and_then(Option::as_ref) {
-                Some(sources) => finding.with_sources(sources.clone()),
-                None => finding,
-            },
-        )
-        .collect();
+    for finding in findings {
+        if let Some(sources) = by_path.get(&finding.path).and_then(Option::as_ref) {
+            finding.sources.clone_from(sources);
+        }
+        let authored = finding
+            .related_path
+            .as_ref()
+            .and_then(|related| by_path.get(related))
+            .and_then(Option::as_deref)
+            .and_then(|sources| match sources {
+                [source] => Some(source.source_path.as_str()),
+                _ => None,
+            });
+        finding.explain_related(authored);
+    }
     Summary {
-        status: Status::Used,
+        status,
         stale: by_path.values().filter(|sources| sources.is_none()).count(),
     }
 }
@@ -94,7 +89,7 @@ fn read(path: &Path) -> Result<SourceMap, SourceMapError> {
 /// Sidecar entries may only name files under the canonical emitted root.
 fn emitted_bytes(root: &Path, relative: &str) -> Option<Vec<u8>> {
     let path = Path::new(relative);
-    if relative.contains('\\')
+    if (cfg!(windows) && relative.contains('\\'))
         || relative
             .split('/')
             .any(|part| matches!(part, "" | "." | ".."))

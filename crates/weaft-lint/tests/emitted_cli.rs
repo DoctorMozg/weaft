@@ -102,6 +102,210 @@ fn cursor_and_agents_md_classify_their_own_output() {
     );
 }
 
+#[test]
+fn emitted_antigravity_uses_manifest_paths_without_a_valid_schema() {
+    let tree = Tree::new();
+    tree.file(
+        "out/.agents/rules/review.md",
+        "---\ntrigger: always_on\n---\nReview the files.\n",
+    );
+    let manifests = [
+        ("bare/plugin.json", "bare"),
+        ("vendor/.antigravity-plugin/plugin.json", "vendor"),
+    ];
+    for (manifest, name) in manifests {
+        tree.file(
+            &format!("out/plugins/{manifest}"),
+            json!({"$schema": "https://example.invalid/plugin.json", "name": name}).to_string(),
+        );
+    }
+    for path in [
+        "bare/agents/review.md",
+        "bare/agents/second/agent.md",
+        "bare/skills/review/SKILL.md",
+        "vendor/agents/review.md",
+        "unrelated/agents/review.md",
+        "bare/examples/agents/review.md",
+    ] {
+        tree.file(&format!("out/plugins/{path}"), AGENT);
+    }
+    for path in [
+        "bare/hooks.json",
+        "vendor/hooks.json",
+        "unrelated/hooks.json",
+        "bare/examples/hooks.json",
+        "bare/hooks/hooks.json",
+    ] {
+        tree.file(&format!("out/plugins/{path}"), "{}");
+    }
+
+    let result = scan(&tree, "antigravity", 0);
+    assert_eq!(
+        result["files_checked"],
+        json!([
+            {"path": ".agents/rules/review.md", "kind": "antigravity-rule"},
+            {"path": "plugins/bare/agents/review.md", "kind": "antigravity-agent"},
+            {"path": "plugins/bare/agents/second/agent.md", "kind": "antigravity-agent"},
+            {"path": "plugins/bare/hooks.json", "kind": "hook-config"},
+            {"path": "plugins/bare/plugin.json", "kind": "plugin-manifest"},
+            {"path": "plugins/bare/skills/review/SKILL.md", "kind": "agent-skill"},
+            {"path": "plugins/vendor/.antigravity-plugin/plugin.json", "kind": "plugin-manifest"},
+            {"path": "plugins/vendor/agents/review.md", "kind": "antigravity-agent"},
+            {"path": "plugins/vendor/hooks.json", "kind": "hook-config"}
+        ]),
+        "{result}"
+    );
+    assert_eq!(
+        skipped_paths(&result),
+        [
+            "plugins/bare/examples/agents/review.md",
+            "plugins/bare/examples/hooks.json",
+            "plugins/bare/hooks/hooks.json",
+            "plugins/unrelated/agents/review.md",
+            "plugins/unrelated/hooks.json"
+        ]
+    );
+}
+
+#[test]
+fn emitted_antigravity_ignores_nested_manifest_samples() {
+    let tree = Tree::new();
+    for manifest in [
+        "plugins/review/plugin.json",
+        "plugins/review/skills/review/.antigravity-plugin/plugin.json",
+        "plugins/review/skills/review/plugin.json",
+        "plugins/unrelated/examples/plugin.json",
+    ] {
+        tree.file(&format!("out/{manifest}"), r#"{"name":"review"}"#);
+    }
+    tree.file("out/plugins/review/skills/review/SKILL.md", AGENT);
+    tree.file("out/plugins/unrelated/examples/agents/review.md", AGENT);
+    tree.file("out/plugins/unrelated/examples/hooks.json", "{}");
+
+    let result = scan(&tree, "antigravity", 0);
+    assert_eq!(
+        result["files_checked"],
+        json!([
+            {"path": "plugins/review/plugin.json", "kind": "plugin-manifest"},
+            {"path": "plugins/review/skills/review/SKILL.md", "kind": "agent-skill"},
+        ]),
+        "{result}"
+    );
+    assert_eq!(
+        skipped_paths(&result),
+        [
+            "plugins/review/skills/review/.antigravity-plugin/plugin.json",
+            "plugins/review/skills/review/plugin.json",
+            "plugins/unrelated/examples/agents/review.md",
+            "plugins/unrelated/examples/hooks.json",
+            "plugins/unrelated/examples/plugin.json",
+        ]
+    );
+}
+
+#[test]
+fn emitted_antigravity_hooks_check_package_relative_scripts_on_disk() {
+    let tree = Tree::new();
+    let hook = "plugins/review/hooks.json";
+    tree.file(
+        "out/.agents/rules/review.md",
+        "---\ntrigger: always_on\n---\nReview the files.\n",
+    );
+    tree.file("out/plugins/review/plugin.json", r#"{"name":"review"}"#);
+    tree.file(
+        "out/plugins/review/scripts/existing.sh",
+        "#!/bin/sh\nexit 0\n",
+    );
+    tree.file(
+        &format!("out/{hook}"),
+        json!({"review": {"SessionStart": [
+            {"type": "command", "command": "bash ./scripts/existing.sh"},
+            {"type": "command", "command": "bash ./scripts/missing.sh"}
+        ]}})
+        .to_string(),
+    );
+
+    let result = scan(&tree, "antigravity", 0);
+    let scripts: Vec<_> = result["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["rule"] == "WLH002")
+        .collect();
+    assert_eq!(scripts.len(), 1, "{result}");
+    assert_eq!(scripts[0]["path"], hook, "{result}");
+    assert_eq!(scripts[0]["host"], "antigravity", "{result}");
+    let reason = scripts[0]["message"].as_str().unwrap();
+    assert!(
+        reason.contains("plugins/review/scripts/missing.sh") && reason.contains("is missing"),
+        "{result}"
+    );
+}
+
+#[test]
+fn emitted_claude_codex_and_cursor_keep_nested_package_hooks() {
+    let tree = Tree::new();
+    let hooks = "plugins/review/hooks/hooks.json";
+    tree.file(&format!("out/{hooks}"), r#"{"hooks":{}}"#);
+    tree.file("out/plugins/review/hooks.json", r#"{"hooks":{}}"#);
+    let hosts = [
+        ("claude-code", ".claude-plugin", r#"{"name":"review"}"#),
+        (
+            "codex",
+            ".codex-plugin",
+            r#"{"name":"review","hooks":"./hooks/hooks.json"}"#,
+        ),
+        ("cursor", ".cursor-plugin", r#"{"name":"review"}"#),
+    ];
+    for (_, vendor, contents) in hosts {
+        tree.file(
+            &format!("out/plugins/review/{vendor}/plugin.json"),
+            contents,
+        );
+    }
+    for (host, vendor, _) in hosts {
+        let result = scan(&tree, host, 0);
+        assert_eq!(
+            result["files_checked"],
+            json!([
+                {"path": format!("plugins/review/{vendor}/plugin.json"), "kind": "plugin-manifest"},
+                {"path": hooks, "kind": "hook-config"}
+            ]),
+            "{host}: {result}"
+        );
+        assert!(
+            skipped_paths(&result).contains(&"plugins/review/hooks.json"),
+            "{result}"
+        );
+    }
+}
+
+#[test]
+fn emitted_codex_respects_its_custom_hook_manifest_pointer() {
+    let tree = Tree::new();
+    let manifest = "plugins/review/.codex-plugin/plugin.json";
+    let custom = "plugins/review/custom/lifecycle.json";
+    let default = "plugins/review/hooks/hooks.json";
+    tree.file(
+        &format!("out/{manifest}"),
+        r#"{"name":"review","hooks":"./custom/lifecycle.json"}"#,
+    );
+    for path in [custom, default] {
+        tree.file(&format!("out/{path}"), r#"{"hooks":{}}"#);
+    }
+
+    let result = scan(&tree, "codex", 0);
+    assert_eq!(
+        result["files_checked"],
+        json!([
+            {"path": manifest, "kind": "plugin-manifest"},
+            {"path": custom, "kind": "hook-config"}
+        ]),
+        "{result}"
+    );
+    assert_eq!(skipped_paths(&result), [default]);
+}
+
 // APFS rejects non-UTF-8 file names with EILSEQ, so the tree cannot be built on macOS.
 #[cfg(all(unix, not(target_os = "macos")))]
 #[test]

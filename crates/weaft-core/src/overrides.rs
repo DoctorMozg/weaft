@@ -118,13 +118,15 @@ pub fn select_for_diagnostics(
     params: &ParamValues,
     unresolved: &BTreeSet<String>,
 ) -> (Option<OverrideView>, Vec<Diagnostic>) {
-    let selected_bool = |name: &str| match (declared.get(name), params.get(name)) {
-        (Some(Parameter::Bool { .. }), Some(ParamValue::Bool(value)))
-            if !unresolved.contains(name) =>
-        {
-            Some(*value)
-        },
-        _ => None,
+    let selected_bool = |name: &str| {
+        if unresolved.contains(name) {
+            return None;
+        }
+        match (declared.get(name), params.get(name)) {
+            (Some(Parameter::Bool { .. }), Some(ParamValue::Bool(value))) => Some(*value),
+            (Some(Parameter::Bool { default: None, .. }), None) => Some(false),
+            _ => None,
+        }
     };
     let Some(mut selection) = Selection::read_block(artifact, host_id, declared, &selected_bool)
     else {

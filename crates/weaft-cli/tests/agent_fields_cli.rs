@@ -3072,7 +3072,10 @@ mod selected_scope {
         );
     }
 
-    fn codex_commands(fixture: &Fixture, build: Command) -> [(&'static str, Command); 3] {
+    pub(super) fn codex_commands(
+        fixture: &Fixture,
+        build: Command,
+    ) -> [(&'static str, Command); 3] {
         [
             ("build", build),
             ("zip", fixture.codex_zip()),
@@ -3093,7 +3096,7 @@ mod selected_scope {
             })
     }
 
-    fn assert_fast_error(command: &str, stderr: &str) {
+    pub(super) fn assert_fast_error(command: &str, stderr: &str) {
         assert_eq!(
             lines_with(stderr, FAST_ERROR).len(),
             1,
@@ -5490,6 +5493,7 @@ mod guard_rule_registry {
 
 mod shipment_regressions {
     use super::field_lint_support::{context, findings, plugin_fixture};
+    use super::selected_scope::{assert_fast_error, codex_commands};
     use super::*;
     use weaft_core::{Severity, lint};
 
@@ -5598,6 +5602,182 @@ mod shipment_regressions {
     #[test]
     fn fx3_held_effort_stays_silent_when_malformed_selector_may_replace_it() {
         check_malformed_effort_branch("model_reasoning_effort: low", false);
+    }
+
+    const UNSET_BOOL_BRANCHES: [(&str, &str, &str); 3] = [
+        (
+            "{when: {fast: {model_reasoning_effort: low}}}",
+            "targets.codex.when.fast.when",
+            "branches cannot nest",
+        ),
+        (
+            "invalid",
+            "targets.codex.when.fast",
+            "must be a mapping of fields",
+        ),
+        (
+            "{1: x, model_reasoning_effort: low}",
+            "targets.codex.when.fast",
+            "has a field name that is not a string",
+        ),
+    ];
+
+    fn unset_bool_fixture(tag: &str) -> Fixture {
+        Fixture::new(
+            tag,
+            "targets: {supported: [codex]}\nparameters:\n  fast: {type: bool}\n",
+        )
+    }
+
+    fn unset_bool_commands(
+        fixture: &Fixture,
+        param: Option<&str>,
+    ) -> impl Iterator<Item = (&'static str, Run)> {
+        codex_commands(fixture, fixture.build("dist"))
+            .into_iter()
+            .chain([("tokens", fixture.cmd("tokens"))])
+            .chain(param.is_none().then(|| ("lint", fixture.cmd("lint"))))
+            .map(move |(label, mut command)| {
+                if let Some(param) = param {
+                    command.args(["--param", param]);
+                }
+                (label, run(command))
+            })
+    }
+
+    fn check_unset_bool_branches(tag: &str, param: Option<&str>, branches: &[(&str, &str, &str)]) {
+        let fixture = unset_bool_fixture(tag);
+        fixture.agent(
+            "reviewer",
+            "targets: {codex: {model_reasoning_effort: low}}\n",
+        );
+        fixture.build("dist").assert().success();
+        fixture.codex_zip().assert().success();
+        let agent = format!("dist/{CODEX_AGENT}");
+        let before = fixture.bytes(&agent);
+        let archive = fixture.bytes("out/codex.zip");
+
+        let mut counts = Vec::new();
+        for &(branch, path, problem) in branches {
+            fixture.source(
+                AGENT,
+                "Reviews files.",
+                &format!("{HELD}    when: {{fast: {branch}}}\n"),
+                "REJECTED-ROLE-BODY",
+            );
+            for (label, result) in unset_bool_commands(&fixture, param) {
+                assert_eq!(result.code, Some(1), "{branch} {label}: {}", result.stderr);
+                let errors = findings(&result.stderr, "WLC016");
+                assert_eq!(errors.len(), 1, "{branch} {label}: {}", result.stderr);
+                assert!(
+                    errors[0].starts_with("error[WLC016 ")
+                        && errors[0].contains(&format!("`{path}`"))
+                        && errors[0].contains(problem)
+                        && errors[0].contains(&context("reviewer", "codex", AGENT)),
+                    "{branch} {label}: {}",
+                    result.stderr
+                );
+                if param == Some("fast=maybe") {
+                    assert_fast_error(label, &result.stderr);
+                }
+                if label == "preview" {
+                    assert!(result.stdout.is_empty(), "{branch}: {}", result.stdout);
+                }
+                if label == "tokens" {
+                    assert!(
+                        !result.stdout.contains("reviewer (subagent)"),
+                        "{branch}: {}",
+                        result.stdout
+                    );
+                }
+                let warnings = findings(&result.stderr, "WLC017");
+                for warning in &warnings {
+                    assert_held_effort(warning);
+                }
+                counts.push((branch, label, warnings.len()));
+            }
+            assert_eq!(fixture.bytes(&agent), before, "{branch}");
+            assert_eq!(fixture.bytes("out/codex.zip"), archive, "{branch}");
+        }
+        let expected = usize::from(matches!(param, None | Some("fast=false")));
+        assert!(
+            counts.iter().all(|(_, _, count)| *count == expected),
+            "{param:?}: expected {expected} WLC017 per command, got {counts:?}"
+        );
+    }
+
+    #[test]
+    fn unset_bool_malformed_branches_keep_the_direct_effort_warning() {
+        check_unset_bool_branches("unset-bool", None, &UNSET_BOOL_BRANCHES);
+    }
+
+    #[test]
+    fn unset_bool_malformed_branches_match_explicit_false() {
+        check_unset_bool_branches(
+            "unset-bool-explicit-false",
+            Some("fast=false"),
+            &UNSET_BOOL_BRANCHES,
+        );
+    }
+
+    #[test]
+    fn unset_bool_nonstring_key_alone_keeps_the_direct_effort_warning() {
+        check_unset_bool_branches(
+            "unset-bool-nonstring",
+            None,
+            &[(
+                "{1: x}",
+                "targets.codex.when.fast",
+                "has a field name that is not a string",
+            )],
+        );
+    }
+
+    #[test]
+    fn unset_bool_malformed_branches_with_active_or_rejected_input_keep_winners_uncertain() {
+        for (tag, param) in [("active", "fast=true"), ("rejected", "fast=maybe")] {
+            check_unset_bool_branches(
+                &format!("unset-bool-{tag}"),
+                Some(param),
+                &UNSET_BOOL_BRANCHES,
+            );
+        }
+    }
+
+    #[test]
+    fn unset_bool_valid_branch_only_replaces_the_direct_effort_when_true() {
+        let fixture = unset_bool_fixture("unset-bool-valid");
+        fixture.agent(
+            "reviewer",
+            &format!("{HELD}    when: {{fast: {{model_reasoning_effort: low}}}}\n"),
+        );
+
+        for param in [None, Some("fast=false"), Some("fast=true")] {
+            let active = param == Some("fast=true");
+            for (label, result) in unset_bool_commands(&fixture, param) {
+                assert!(result.success, "{param:?} {label}: {}", result.stderr);
+                assert!(
+                    findings(&result.stderr, "WLC016").is_empty(),
+                    "{param:?} {label}: {}",
+                    result.stderr
+                );
+                let warnings = findings(&result.stderr, "WLC017");
+                assert_eq!(
+                    warnings.len(),
+                    usize::from(!active),
+                    "{param:?} {label}: {}",
+                    result.stderr
+                );
+                if !active {
+                    assert_held_effort(warnings[0]);
+                }
+            }
+            let agent = fixture.read(&format!("dist/{CODEX_AGENT}"));
+            assert_eq!(
+                toml_value(&agent, "model_reasoning_effort"),
+                active.then_some("low")
+            );
+        }
     }
 
     #[test]

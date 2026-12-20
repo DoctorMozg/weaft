@@ -486,6 +486,13 @@ pub(crate) mod containment {
             host: &str,
             members: impl IntoIterator<Item = &'a PathBuf>,
         ) -> miette::Result<Option<Diagnostic>> {
+            // Windows can report a missing child when the output root is a file.
+            if !self.units.is_empty() && out.is_file() {
+                miette::bail!(
+                    "inspecting output destination {}: expected a directory",
+                    out.display()
+                );
+            }
             let carries_hooks = self.carries_hooks();
             for unit in self.units.iter().filter(|unit| !unit.emits_hook) {
                 let hook = Path::new(host).join(&unit.hook);

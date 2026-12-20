@@ -3743,7 +3743,7 @@ mod selected_scope {
             (&flat, "creating blocked", AGENT),
             (
                 &collection,
-                "inspecting output destination blocked",
+                "inspecting output destination blocked: expected a directory",
                 "plugins/b/agents/reviewer.md",
             ),
         ] {

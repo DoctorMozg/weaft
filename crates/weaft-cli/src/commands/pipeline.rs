@@ -110,6 +110,94 @@ impl<'a> CompileInput<'a> {
         }
     }
 
+    // Select before package planning so dispatch, collisions and emission see the same inventory.
+    pub(super) fn selected_project(
+        &self,
+        host: &HostCapabilities,
+        findings: &mut Vec<Diagnostic>,
+    ) -> Option<Project> {
+        let mut omitted = BTreeSet::new();
+        for unit in self.project.units() {
+            if !unit_supports_host(unit, host.id) {
+                continue;
+            }
+            let mut guarded = unit
+                .artifacts()
+                .iter()
+                .filter(|a| a.frontmatter.when.is_some() && a.frontmatter.targets.supports(host.id))
+                .peekable();
+            if guarded.peek().is_none() {
+                continue;
+            }
+            let values = params::resolve_for_selection(&unit.info().parameters, self.overrides);
+            if let Some(error) = &values.error {
+                if self.filter.includes(unit.plugin_name()) {
+                    findings.push(
+                        Diagnostic::error(&rules::WLT001, error.to_string())
+                            .with_host(host.id)
+                            .with_plugin(unit.plugin_name()),
+                    );
+                }
+            }
+            for artifact in guarded {
+                match compile::artifact_enabled_for(artifact, host, &values.values) {
+                    Ok(true) => continue,
+                    Ok(false) => (),
+                    Err(error) => {
+                        let included = self.filter.includes(unit.plugin_name());
+                        let cell = resolve(artifact, host, Scope::for_unit(unit));
+                        // Unselected dependency roles report their errors only on lookup.
+                        if !included && cell.is_reference_file() {
+                            continue;
+                        }
+                        if included || (cell.layout.merge && cell.writes_file()) {
+                            let path = artifact
+                                .source_path
+                                .strip_prefix(&self.project.root)
+                                .unwrap_or(&artifact.source_path);
+                            findings.push(
+                                Diagnostic::error(&rules::WLT001, artifact_render_message(&error))
+                                    .with_host(host.id)
+                                    .with_plugin(unit.plugin_name().filter(|_| included))
+                                    .with_location(filesystem_member_path(path)),
+                            );
+                        }
+                    },
+                }
+                omitted.insert(&artifact.source_path);
+            }
+        }
+        self.without_artifacts(&omitted)
+    }
+
+    fn without_artifacts(&self, omitted: &BTreeSet<&PathBuf>) -> Option<Project> {
+        if omitted.is_empty() {
+            return None;
+        }
+        let mut project = self.project.clone();
+        let keep = |artifact: &Artifact| !omitted.contains(&artifact.source_path);
+        project.artifacts.retain(keep);
+        if let Some(collection) = &mut project.collection {
+            for plugin in &mut collection.plugins {
+                plugin.artifacts.retain(keep);
+            }
+        }
+        Some(project)
+    }
+
+    pub(super) fn for_project<'b>(&'b self, project: &'b Project) -> CompileInput<'b> {
+        CompileInput {
+            flat_params: self.flat_params.clone(),
+            ..CompileInput::with_sources(
+                project,
+                self.overrides,
+                self.explicit_target,
+                self.filter,
+                self.sources().clone(),
+            )
+        }
+    }
+
     pub(super) fn sources(&self) -> &SourceDiscovery {
         self.sources
             .get_or_init(|| SourceDiscovery::new(self.project))
@@ -479,10 +567,20 @@ fn compile(
         ..TargetAcc::default()
     };
 
+    let selected = input.selected_project(target.capabilities(), &mut acc.diags);
+    let scoped = selected.as_ref().map(|project| input.for_project(project));
+    let input = scoped.as_ref().unwrap_or(input);
+    let invalid_condition = mode != CompileMode::Lint && !acc.diags.is_empty();
     // Queue selected plugins' root name errors before any build render can hide them.
     acc.diags.extend(root_name_findings(input, target));
     let named = !mode.collects_render_errors() && acc.diags.iter().any(Diagnostic::is_error);
     compile_units(input, target, &mut acc, named)?;
+    if invalid_condition {
+        return Err(acc.failure(
+            input.filter,
+            miette::miette!("invalid artifact condition on {}", target.id()),
+        ));
+    }
     Ok(compile_output(input, target, acc, named))
 }
 
@@ -619,6 +717,9 @@ pub(super) fn selection_findings(
     flat_params_failed: bool,
 ) -> (Vec<Diagnostic>, Vec<miette::Report>) {
     let mut acc = TargetAcc::default();
+    let selected = input.selected_project(target.capabilities(), &mut acc.diags);
+    let scoped = selected.as_ref().map(|project| input.for_project(project));
+    let input = scoped.as_ref().unwrap_or(input);
     acc.preselect(input, target, false);
     acc.diags.retain(|d| retains(input.filter, d));
     // A flat failure is already known even if no artifact needed parameters during selection.

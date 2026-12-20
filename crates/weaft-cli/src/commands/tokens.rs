@@ -93,15 +93,20 @@ pub(super) fn run_with_targets(
         let host = target.capabilities();
         println!("{} ({}):", host.display_name, host.id);
 
-        let mut rows = print_ordinary_rows(&input, target, &units, &mut selections)?;
+        let mut findings = Vec::new();
+        let selected = input.selected_project(host, &mut findings);
+        let scoped = selected.as_ref().map(|project| input.for_project(project));
+        let input = scoped.as_ref().unwrap_or(&input);
+        rejected |= report(&findings).has_errors();
+        let mut rows = print_ordinary_rows(input, target, &input.project.units(), &mut selections)?;
         rejected |= rows.rejected;
         for (owner, error) in std::mem::take(&mut rows.parameter_errors) {
             render_parameter_errors.entry(owner).or_insert(error);
         }
         if project.is_collection() && has_reference_roles(host) {
-            let mut inventory = compile_token_roles(&input, target);
+            let mut inventory = compile_token_roles(input, target);
             inventory_parameter_errors.append(&mut inventory.parameter_errors);
-            rejected |= print_reference_roles(&input, target, inventory, rows);
+            rejected |= print_reference_roles(input, target, inventory, rows);
         } else {
             rejected |= report(&rows.findings).has_errors();
         }

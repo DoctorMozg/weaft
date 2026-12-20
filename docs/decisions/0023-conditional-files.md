@@ -18,6 +18,8 @@ status: accepted
 human_signoff: drmozg@2026-12-14T11:01:39Z
 <!-- mz-gov:agdr end -->
 
+Amended by [ADR-0041](0041-conditional-artifacts.md), which extends `when` to whole Markdown artifacts and hook documents.
+
 ## Context and Problem Statement
 
 [ADR-0021](0021-skill-companion-package-files.md) ships every non-included file under `skills/<name>/` as a child file of its skill. [ADR-0025](0025-plugin-level-files.md) ships plugin-root `scripts/`, `shared/`, `references/`, `README.md` and the icon. [ADR-0022](0022-render-markdown-companions.md) renders skill companions ending in `.md`. [ADR-0025](0025-plugin-level-files.md) renders plugin-level Markdown in `shared/` and `references/` and copies the other recognized files as raw bytes. [ADR-0025](0025-plugin-level-files.md) determination 8 hands per-host absence to this ADR, and [ADR-0022](0022-render-markdown-companions.md) determination 3 leaves open whether a companion may carry a `when:` in frontmatter. Today no mechanism exists: whether a file is present is decided by the walker alone (research: research.md, "Code: G10 Conditional files" (a)).

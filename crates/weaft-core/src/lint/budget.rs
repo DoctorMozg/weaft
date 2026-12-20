@@ -31,7 +31,16 @@ pub fn check(
     include: &dyn Fn(Option<&str>) -> bool,
     sources: &SourceDiscovery,
 ) -> Vec<Diagnostic> {
-    check_with_host_view(project, include, sources, &super::registered_host)
+    let conditions = super::Conditions::evaluate(project, &super::registered_host, include);
+    let mut out = check_with_host_view(
+        project,
+        include,
+        sources,
+        &super::registered_host,
+        &conditions,
+    );
+    out.extend(conditions.errors);
+    out
 }
 
 pub(super) fn check_with_host_view(
@@ -39,6 +48,7 @@ pub(super) fn check_with_host_view(
     include: &dyn Fn(Option<&str>) -> bool,
     sources: &SourceDiscovery,
     host_view: super::HostView<'_>,
+    conditions: &super::Conditions<'_>,
 ) -> Vec<Diagnostic> {
     // A bad project-level default is reported once, untagged, rather than again by every plugin
     // that inherits it; a plugin unit then reports only its own parameter errors.
@@ -51,7 +61,7 @@ pub(super) fn check_with_host_view(
         .filter(|unit| include(unit.plugin_name()))
         .flat_map(|unit| {
             let hosts: Vec<_> = super::unit_hosts(unit).into_iter().map(host_view).collect();
-            check_unit(unit, sources, &hosts)
+            check_unit(unit, sources, &hosts, conditions)
                 .into_iter()
                 .map(move |d| d.with_plugin(unit.plugin_name()))
         })
@@ -63,6 +73,7 @@ fn check_unit(
     unit: Unit<'_>,
     sources: &SourceDiscovery,
     hosts: &[&HostCapabilities],
+    conditions: &super::Conditions<'_>,
 ) -> Vec<Diagnostic> {
     let mut out = Vec::new();
 
@@ -82,7 +93,9 @@ fn check_unit(
         .collect();
     for artifact in unit.artifacts() {
         for (host, lookup) in &lookups {
-            if !artifact.frontmatter.targets.supports(host.id) {
+            if !artifact.frontmatter.targets.supports(host.id)
+                || !conditions.includes(artifact, host)
+            {
                 continue;
             }
             let cell = resolve(artifact, host, scope);
@@ -261,6 +274,7 @@ mod soft_token_tests {
                 name: "reviewer".into(),
                 description: "Budget test role.".into(),
                 targets: Targets::default(),
+                when: None,
                 kind_override: None,
                 fields: Default::default(),
             },
@@ -289,7 +303,7 @@ mod soft_token_tests {
                 severity: BudgetSeverity::Soft,
                 source: "synthetic Codex skill budget",
             });
-            let diagnostics = super::check_unit(unit, &sources, &[&host]);
+            let diagnostics = super::check_unit(unit, &sources, &[&host], &Default::default());
             let [diag] = diagnostics.as_slice() else {
                 panic!("expected one budget diagnostic, got {diagnostics:?}");
             };

@@ -88,6 +88,7 @@ mod tests {
                 name: name.to_string(),
                 description: format!("{name} description"),
                 targets: Targets::default(),
+                when: None,
                 kind_override: None,
                 fields: BTreeMap::new(),
             },

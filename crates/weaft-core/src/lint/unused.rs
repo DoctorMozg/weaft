@@ -1,6 +1,7 @@
 //! Heuristic lint over the raw template source: parameters that are declared but never
 //! referenced. A warning.
 
+use super::{Conditions, HostView, registered_host};
 use crate::companions::SourceDiscovery;
 use crate::compile::companion_header;
 use crate::diag::Diagnostic;
@@ -13,6 +14,16 @@ use std::collections::BTreeSet;
 use weaft_hosts::rules;
 
 pub fn check(project: &Project, sources: &SourceDiscovery) -> Vec<Diagnostic> {
+    let conditions = Conditions::evaluate(project, &registered_host, &|_| true);
+    check_with_conditions(project, sources, &registered_host, &conditions)
+}
+
+pub(super) fn check_with_conditions(
+    project: &Project,
+    sources: &SourceDiscovery,
+    host_view: HostView<'_>,
+    conditions: &Conditions<'_>,
+) -> Vec<Diagnostic> {
     let mut out = Vec::new();
 
     // Concatenate every artifact body once; parameter references are project-wide. Singleton
@@ -23,12 +34,16 @@ pub fn check(project: &Project, sources: &SourceDiscovery) -> Vec<Diagnostic> {
     let units = project.units();
     let mut all_bodies = String::new();
     for artifact in units.iter().flat_map(|unit| unit.artifacts()) {
+        if let Some(when) = artifact.frontmatter.when.as_deref() {
+            all_bodies.push_str(when);
+            all_bodies.push('\n');
+        }
         all_bodies.push_str(&artifact.body);
         all_bodies.push('\n');
     }
     for unit in &units {
-        add_companion_sources(*unit, sources, &mut all_bodies);
-        add_plugin_sources(*unit, sources, &mut all_bodies);
+        add_companion_sources(*unit, sources, (host_view, conditions), &mut all_bodies);
+        add_plugin_sources(*unit, sources, (host_view, conditions), &mut all_bodies);
     }
     let declared: BTreeSet<&str> = units
         .iter()
@@ -64,14 +79,21 @@ pub fn check(project: &Project, sources: &SourceDiscovery) -> Vec<Diagnostic> {
     out
 }
 
-fn add_companion_sources(unit: Unit<'_>, sources: &SourceDiscovery, bodies: &mut String) {
+fn add_companion_sources(
+    unit: Unit<'_>,
+    sources: &SourceDiscovery,
+    (host_view, conditions): (HostView<'_>, &Conditions<'_>),
+    bodies: &mut String,
+) {
     let scope = Scope::for_unit(unit);
     for skill in unit.skills() {
         let Some(host) = artifact_hosts(unit, &skill.frontmatter.targets)
             .into_iter()
+            .map(host_view)
             .find(|host| {
                 let resolved = resolve(skill, host, scope);
-                host.supports_assets
+                conditions.includes(skill, host)
+                    && host.supports_assets
                     && resolved.writes_file()
                     && !resolved.layout.merge
                     && resolved.layout.path_template.ends_with("/{name}/SKILL.md")
@@ -98,15 +120,21 @@ fn add_companion_sources(unit: Unit<'_>, sources: &SourceDiscovery, bodies: &mut
     }
 }
 
-fn add_plugin_sources(unit: Unit<'_>, sources: &SourceDiscovery, bodies: &mut String) {
+fn add_plugin_sources(
+    unit: Unit<'_>,
+    sources: &SourceDiscovery,
+    (host_view, conditions): (HostView<'_>, &Conditions<'_>),
+    bodies: &mut String,
+) {
     let Some(plugin) = unit.plugin else {
         return;
     };
-    let host = unit_hosts(unit).into_iter().find(|host| {
+    let host = unit_hosts(unit).into_iter().map(host_view).find(|host| {
         host.package.is_some_and(|spec| spec.plugin_files)
             && unit.artifacts().iter().any(|artifact| {
                 let resolved = resolve(artifact, host, Scope::for_unit(unit));
                 artifact.frontmatter.targets.supports(host.id)
+                    && conditions.includes(artifact, host)
                     && !resolved.is_reference_file()
                     && matches!(resolved.placement, Placement::Package | Placement::Inline)
             })

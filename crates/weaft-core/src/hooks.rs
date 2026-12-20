@@ -2,7 +2,7 @@
 //!
 //! A root's `hooks/hooks.json` is decoded in source order, validated against Claude Code's
 //! documented shape plus the closed `targets` route grammar, and packed into one Hook artifact.
-//! Hooks never pass through Jinja; the translator in `weaft-targets` reads [`HookDocument`].
+//! The translator in `weaft-targets` reads [`HookDocument`] without rendering its payload.
 
 use crate::diag::{Diagnostic, WeftError};
 use crate::ir::{Artifact, SINGLETON_KEY};
@@ -173,6 +173,11 @@ impl HookDocument {
         path: &Path,
         src: &str,
     ) -> Result<(HookDocument, Vec<HookAdvisory>), HookSourceError> {
+        let parsed = Self::parse_source(path, src)?;
+        Ok((parsed.document, parsed.advisories))
+    }
+
+    fn parse_source(path: &Path, src: &str) -> Result<ParsedHookSource, HookSourceError> {
         let value = decode_json(src).map_err(|e| HookSourceError {
             path: path.to_path_buf(),
             pointer: e.pointer,
@@ -181,9 +186,14 @@ impl HookDocument {
         let mut parser = Parser {
             path,
             advisories: Vec::new(),
+            when: None,
         };
         let document = parser.document(&value)?;
-        Ok((document, parser.advisories))
+        Ok(ParsedHookSource {
+            document,
+            advisories: parser.advisories,
+            when: parser.when,
+        })
     }
 
     /// Rebuild the typed document from a Hook artifact's packed payload (None for other kinds).
@@ -202,9 +212,16 @@ impl HookDocument {
     }
 }
 
+struct ParsedHookSource {
+    document: HookDocument,
+    advisories: Vec<HookAdvisory>,
+    when: Option<String>,
+}
+
 struct Parser<'a> {
     path: &'a Path,
     advisories: Vec<HookAdvisory>,
+    when: Option<String>,
 }
 
 type Members = [(String, JsonValue)];
@@ -269,6 +286,10 @@ impl Parser<'_> {
                 "description" => {
                     document.description =
                         Some(self.string(member, &pointer, "`description`")?.to_owned());
+                },
+                "when" => {
+                    self.when = Some(self.string(member, &pointer, "`when`")?.to_owned());
+                    continue;
                 },
                 "hooks" => hooks = Some(self.object(member, &pointer, "`hooks`")?),
                 "targets" => return Err(self.misplaced_targets(&pointer)),
@@ -573,14 +594,15 @@ pub(crate) fn load_hooks_dir(
         },
         None => crate::parse::read(&json)?,
     };
-    let (_, advisories) = HookDocument::parse(&json, &src)?;
-    scan.advisories.extend(advisories);
-    let artifact = Artifact::from_file_singleton(
+    let parsed = HookDocument::parse_source(&json, &src)?;
+    scan.advisories.extend(parsed.advisories);
+    let mut artifact = Artifact::from_file_singleton(
         ArtifactKind::Hook,
         "hooks",
         yaml_serde::Value::String(src),
         json,
     );
+    artifact.frontmatter.when = parsed.when;
     Ok((Some(artifact), scan.advisories))
 }
 

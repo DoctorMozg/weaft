@@ -5,7 +5,8 @@
 //! struct with a [`Severity`].
 
 use miette::SourceSpan;
-use std::path::PathBuf;
+use std::fmt;
+use std::path::{Path, PathBuf};
 use thiserror::Error;
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::{Owner, Rule};
@@ -64,9 +65,10 @@ pub enum WeftError {
     )]
     NoFrontmatter { path: PathBuf },
 
-    #[error("template render failed for {artifact}")]
+    #[error("template render failed for {host}: {artifact}")]
     #[diagnostic(code(weaft::compile::render))]
     Render {
+        host: &'static str,
         artifact: String,
         #[source]
         source: Box<minijinja::Error>,
@@ -77,6 +79,16 @@ pub enum WeftError {
     SubagentRestriction {
         host: &'static str,
         artifact: String,
+        reason: String,
+    },
+
+    /// A subagent restriction at one authored position, kept typed so lint can match its leaf.
+    #[error("{host} subagent `{artifact}`: {reason}")]
+    #[diagnostic(code(weaft::target::subagent))]
+    AgentOverride {
+        host: &'static str,
+        artifact: String,
+        path: FieldPath,
         reason: String,
     },
 
@@ -152,6 +164,10 @@ pub enum WeftError {
     #[error("plugin `{plugin}`: {message}")]
     #[diagnostic(code(weaft::plugin::config))]
     PluginConfig { plugin: String, message: String },
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    HookSource(#[from] crate::hooks::HookSourceError),
 }
 
 impl WeftError {
@@ -186,11 +202,101 @@ impl Severity {
     }
 }
 
+/// An authored frontmatter position as typed components, such as `targets.codex.when.fast.model`.
+///
+/// Two paths are equal only when their components are; a literal key that contains a dot displays
+/// quoted (`targets.codex."when.fast.model"`), so it never reads as the nested position.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FieldPath(Vec<String>);
+
+impl FieldPath {
+    /// A top-level frontmatter key.
+    #[must_use]
+    pub fn top_level(key: &str) -> Self {
+        Self(vec![key.to_owned()])
+    }
+
+    /// The whole `targets.<host>` block.
+    #[must_use]
+    pub fn block(host: &str) -> Self {
+        Self(vec!["targets".to_owned(), host.to_owned()])
+    }
+
+    /// The `targets.<host>.when` container.
+    #[must_use]
+    pub fn when_container(host: &str) -> Self {
+        Self::override_leaf(host, None, "when")
+    }
+
+    /// The `targets.<host>.when.<param>` branch.
+    #[must_use]
+    pub fn when_branch(host: &str, param: &str) -> Self {
+        let mut path = Self::when_container(host);
+        path.0.push(param.to_owned());
+        path
+    }
+
+    /// A direct `targets.<host>.<key>` leaf, or `targets.<host>.when.<param>.<key>` under `param`.
+    #[must_use]
+    pub fn override_leaf(host: &str, param: Option<&str>, key: &str) -> Self {
+        let mut path =
+            param.map_or_else(|| Self::block(host), |param| Self::when_branch(host, param));
+        path.0.push(key.to_owned());
+        path
+    }
+}
+
+impl fmt::Display for FieldPath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (index, segment) in self.0.iter().enumerate() {
+            if index > 0 {
+                f.write_str(".")?;
+            }
+            if segment.is_empty() || segment.contains(['.', '"', '`']) {
+                write!(f, "{segment:?}")?;
+            } else {
+                f.write_str(segment)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// How a finding relates to the authored leaf it names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LeafRole {
+    /// A per-key advisory that a guard error for the same leaf replaces.
+    Advisory,
+    /// An error that withholds the artifact because of this leaf.
+    Guard,
+}
+
+/// Compiler rules whose artifact findings name the project source they came from.
+const SOURCED_RULES: &[&Rule] = &[
+    &weaft_hosts::rules::WLC003,
+    &weaft_hosts::rules::WLC004,
+    &weaft_hosts::rules::WLC005,
+    &weaft_hosts::rules::WLC016,
+    &weaft_hosts::rules::WLC017,
+    &weaft_hosts::rules::WLC018,
+    &weaft_hosts::rules::WLS001,
+    &weaft_hosts::rules::WLS015,
+];
+
 /// The kind and canonical name of the artifact a finding concerns.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ArtifactRef {
     pub kind: ArtifactKind,
     pub name: String,
+}
+
+#[derive(PartialEq, Eq, Hash)]
+pub(crate) struct LeafIdentity<'a> {
+    source: &'a str,
+    artifact: &'a ArtifactRef,
+    host: &'a str,
+    plugin: Option<&'a str>,
+    path: &'a FieldPath,
 }
 
 /// A single lint finding. Collected into a `Vec` and reported together.
@@ -198,6 +304,7 @@ pub struct ArtifactRef {
 pub struct Diagnostic {
     rule: &'static Rule,
     field: Option<(Option<&'static str>, String)>,
+    leaf: Option<(FieldPath, LeafRole)>,
     pub severity: Severity,
     pub message: String,
     pub help: Option<String>,
@@ -205,6 +312,8 @@ pub struct Diagnostic {
     pub host: Option<String>,
     /// File path for a finding whose displayed context is a location.
     pub location: Option<String>,
+    /// The project source the finding concerns, even when its displayed context omits it.
+    source: Option<String>,
     /// The plugin whose unit raised the finding; `None` for flat and project-level findings.
     pub plugin: Option<String>,
 }
@@ -236,12 +345,14 @@ impl Diagnostic {
         Self {
             rule,
             field: None,
+            leaf: None,
             severity,
             message,
             help: None,
             artifact: None,
             host: None,
             location: None,
+            source: None,
             plugin: None,
         }
     }
@@ -250,6 +361,59 @@ impl Diagnostic {
     pub(crate) fn with_field(mut self, host: Option<&'static str>, key: &str) -> Self {
         self.field = Some((host, key.to_owned()));
         self
+    }
+
+    /// Mark a per-key advisory for an authored leaf.
+    #[must_use]
+    pub fn with_leaf(mut self, path: FieldPath) -> Self {
+        self.leaf = Some((path, LeafRole::Advisory));
+        self
+    }
+
+    /// Mark an error that withholds the artifact because of an authored leaf.
+    #[must_use]
+    pub fn guarding(mut self, path: FieldPath) -> Self {
+        self.leaf = Some((path, LeafRole::Guard));
+        self
+    }
+
+    /// Whether this is an error-level guard that names `advisory`'s leaf for the same source
+    /// file, artifact, host and plugin (ADR-0032 D6).
+    pub fn replaces(&self, advisory: &Diagnostic) -> bool {
+        self.guard_identity()
+            .is_some_and(|guard| Some(guard) == advisory.advisory_identity())
+    }
+
+    pub(crate) fn guard_identity(&self) -> Option<LeafIdentity<'_>> {
+        let (path, LeafRole::Guard) = self.leaf.as_ref()? else {
+            return None;
+        };
+        if !self.is_error() {
+            return None;
+        }
+        self.leaf_identity(path, self.host.as_deref()?)
+    }
+
+    pub(crate) fn advisory_identity(&self) -> Option<LeafIdentity<'_>> {
+        let (path, LeafRole::Advisory) = self.leaf.as_ref()? else {
+            return None;
+        };
+        // Top-level core advisories name their host only through the field.
+        let host = self
+            .host
+            .as_deref()
+            .or_else(|| self.field.as_ref().and_then(|(host, _)| *host))?;
+        self.leaf_identity(path, host)
+    }
+
+    fn leaf_identity<'a>(&'a self, path: &'a FieldPath, host: &'a str) -> Option<LeafIdentity<'a>> {
+        Some(LeafIdentity {
+            source: self.source.as_deref()?,
+            artifact: self.artifact.as_ref()?,
+            host,
+            plugin: self.plugin.as_deref(),
+            path,
+        })
     }
 
     pub fn field_covers(&self, host: Option<&str>, key: &str) -> bool {
@@ -298,11 +462,26 @@ impl Diagnostic {
         self
     }
 
-    /// Preserve source attribution for both display and artifact allowances.
+    /// Preserve source attribution for display and artifact allowances.
     #[must_use]
     pub fn with_source_location(mut self, location: impl Into<String>) -> Self {
-        debug_assert!(self.rule.owner() == Owner::WeaftLint);
+        debug_assert!(self.rule.owner() == Owner::WeaftLint || SOURCED_RULES.contains(&self.rule));
         self.location = Some(location.into());
+        self
+    }
+
+    /// Attach a source file relative to the project root when possible.
+    #[must_use]
+    pub fn with_project_source(mut self, source: &Path, root: &Path) -> Self {
+        let source = project_relative(source, root);
+        self.source = Some(source.clone());
+        self.with_source_location(source)
+    }
+
+    /// Record the project source for guard matching without showing it in the context.
+    #[must_use]
+    pub fn with_source_identity(mut self, source: &Path, root: &Path) -> Self {
+        self.source = Some(project_relative(source, root));
         self
     }
 
@@ -313,7 +492,10 @@ impl Diagnostic {
                 format!(" ({} → {host}, {location})", artifact.name)
             },
             (Some(artifact), None, Some(location)) => format!(" ({}, {location})", artifact.name),
-            (None, Some(host), Some(location)) if self.rule.owner() == Owner::WeaftLint => {
+            (None, Some(host), Some(location))
+                if self.rule.owner() == Owner::WeaftLint
+                    || self.rule == &weaft_hosts::rules::WLT001 =>
+            {
                 format!(" ({location} → {host})")
             },
             (Some(artifact), Some(host), _) => format!(" ({} → {host})", artifact.name),
@@ -325,6 +507,16 @@ impl Diagnostic {
 
     pub fn is_error(&self) -> bool {
         self.severity == Severity::Error
+    }
+}
+
+/// `source` relative to `root` when possible, as diagnostics display it.
+pub(crate) fn project_relative(source: &Path, root: &Path) -> String {
+    let source = source.strip_prefix(root).unwrap_or(source);
+    match source.to_str() {
+        Some(path) if !path.starts_with('"') => path.to_owned(),
+        // Reserve the quoted form so a literal UTF-8 path cannot match it.
+        _ => format!("{:?}", source.as_os_str()),
     }
 }
 

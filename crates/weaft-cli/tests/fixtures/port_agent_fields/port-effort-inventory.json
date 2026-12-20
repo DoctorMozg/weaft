@@ -1,0 +1,9 @@
+{
+  "commit": "4c2c86b27a7968af8ea7fef66eab043b53bd6fc9",
+  "model_reasoning_effort": {
+    "high": 18,
+    "low": 11,
+    "medium": 78
+  },
+  "repo": "mozg-pipelines-weaft"
+}

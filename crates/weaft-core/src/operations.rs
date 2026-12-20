@@ -1,6 +1,7 @@
 //! Per-target inventory and checked functions behind the opt-in template library.
 use crate::compile::RenderCtx;
-use crate::ir::{Artifact, Project};
+use crate::dispatch::DispatchRun;
+use crate::ir::Project;
 use crate::pipeline::emit::output_path;
 use crate::pipeline::resolve::{Scope, resolve};
 use crate::{Diagnostic, WeftError, fs, lint};
@@ -18,15 +19,12 @@ type Entries = BTreeMap<String, BTreeMap<String, Vec<String>>>;
 struct Package {
     entries: Entries,
     assets: BTreeMap<String, PathBuf>,
-    dependencies: Vec<String>,
-    profiles: BTreeMap<String, Result<crate::profiles::Profile, String>>,
 }
 
 #[derive(Default)]
 struct Graph {
     edges: BTreeMap<String, BTreeSet<String>>,
     warnings: Vec<Diagnostic>,
-    roles: BTreeSet<(String, String, String)>,
 }
 
 impl Graph {
@@ -56,7 +54,6 @@ pub struct Inventory {
     host: &'static str,
     packages: Arc<BTreeMap<String, Package>>,
     graph: Arc<Mutex<Graph>>,
-    beneficiary: Option<String>,
 }
 
 impl Inventory {
@@ -67,11 +64,6 @@ impl Inventory {
                 continue;
             }
             let mut package = Package::default();
-            if let Some(plugin) = unit.plugin {
-                package
-                    .dependencies
-                    .clone_from(&plugin.manifest.dependencies);
-            }
             for artifact in unit.artifacts() {
                 if !artifact.frontmatter.targets.supports(host.id) {
                     continue;
@@ -85,12 +77,6 @@ impl Inventory {
                 let path = output_path(&resolved, name)
                     .to_string_lossy()
                     .replace('\\', "/");
-                if artifact.kind == ArtifactKind::Subagent {
-                    package.profiles.insert(
-                        name.clone(),
-                        crate::profiles::for_reference(artifact, unit.info(), host),
-                    );
-                }
                 let entries = package.entries.entry(kind.into()).or_default();
                 entries.entry(name.clone()).or_default().push(path);
                 if artifact.kind == ArtifactKind::McpServer {
@@ -117,24 +103,7 @@ impl Inventory {
             host: host.id,
             packages: Arc::new(packages),
             graph: Arc::default(),
-            beneficiary: None,
         })
-    }
-
-    /// Render reached dependencies in their own source context for the selected package.
-    #[must_use]
-    pub fn for_beneficiary(&self, beneficiary: &str) -> Self {
-        Self {
-            beneficiary: Some(beneficiary.to_owned()),
-            ..self.clone()
-        }
-    }
-
-    /// Drain reached role requests in stable beneficiary, source, role order.
-    pub fn take_roles(&self) -> Vec<(String, String, String)> {
-        std::mem::take(&mut self.graph.lock().expect("operation graph poisoned").roles)
-            .into_iter()
-            .collect()
     }
 
     pub fn take_warnings(&self) -> Vec<Diagnostic> {
@@ -168,13 +137,6 @@ impl Inventory {
             .into_iter()
             .map(|p| (owner.to_owned(), p))
             .collect();
-        if matches.is_empty() && kind == "subagent" {
-            for dep in &package.dependencies {
-                if let Some(other) = self.packages.get(dep) {
-                    matches.extend(paths(other).into_iter().map(|p| (dep.clone(), p)));
-                }
-            }
-        }
         if matches.len() > 1 {
             return Err(invalid(format!(
                 "ambiguous {kind} {name} for {}",
@@ -185,8 +147,12 @@ impl Inventory {
     }
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("portable operation failed")]
+pub(crate) struct OperationFailure;
+
 fn invalid(message: impl Into<String>) -> Error {
-    Error::new(ErrorKind::InvalidOperation, message.into())
+    Error::new(ErrorKind::InvalidOperation, message.into()).with_source(OperationFailure)
 }
 
 fn check_name(kind: &str, name: &str) -> Result<(), Error> {
@@ -205,13 +171,14 @@ struct Site {
     owner: Option<String>,
     name: String,
     kind: ArtifactKind,
-    inventory: Option<Inventory>,
+    dispatch: Option<DispatchRun>,
 }
 
 impl Site {
     fn inventory(&self) -> Result<&Inventory, Error> {
-        self.inventory
+        self.dispatch
             .as_ref()
+            .map(|run| &run.inventory)
             .filter(|i| i.host == self.host.id)
             .ok_or_else(|| invalid(format!("missing operation inventory for {}", self.host.id)))
     }
@@ -233,7 +200,11 @@ impl Site {
 
     fn warn(&self, message: String) -> Result<String, Error> {
         let inv = self.inventory()?;
-        let plugin = inv.beneficiary.as_deref().or(self.owner.as_deref());
+        let plugin = self
+            .dispatch
+            .as_ref()
+            .and_then(DispatchRun::beneficiary)
+            .or(self.owner.as_deref());
         let message = if plugin == self.owner.as_deref() {
             message
         } else {
@@ -244,7 +215,7 @@ impl Site {
             .expect("operation graph poisoned")
             .warnings
             .push(
-                Diagnostic::warning(&rules::WLT004, message)
+                Diagnostic::warning(&rules::WLT006, message)
                     .with_host(self.host.id)
                     .with_artifact(self.kind, &self.name)
                     .with_plugin(plugin),
@@ -253,17 +224,14 @@ impl Site {
     }
 
     fn profile(&self, role: Option<&str>) -> Result<Value, Error> {
-        let inv = self.inventory()?;
         let key = role
             .or_else(|| (self.kind == ArtifactKind::Subagent).then_some(self.name.as_str()))
             .ok_or_else(|| invalid("expected a subagent name"))?;
-        let (owner, _) = inv
-            .lookup(self.owner(), "subagent", key)?
-            .ok_or_else(|| invalid(format!("unknown role {key}")))?;
-        let profile = inv.packages[&owner].profiles[key]
+        self.dispatch
             .as_ref()
-            .map_err(|e| invalid(e.clone()))?;
-        Ok(Value::from_serialize(profile))
+            .ok_or_else(|| invalid("missing operation inventory"))?
+            .profile(key)
+            .map_err(invalid)
     }
 
     fn location(&self, name: &str, scope: &str) -> Result<String, Error> {
@@ -314,19 +282,33 @@ impl Site {
     }
 
     fn lookup(&self, reference: &str, key: &str, mode: &str) -> Result<Value, Error> {
+        if reference == "subagent" {
+            let run = self
+                .dispatch
+                .as_ref()
+                .ok_or_else(|| invalid("missing role lookup context"))?;
+            let path = run.role_path(key).map_err(invalid)?;
+            return if mode == "query" {
+                Ok(path.is_some().into())
+            } else {
+                path.map(Value::from)
+                    .ok_or_else(|| invalid(format!("unavailable role {key}")))
+            };
+        }
         check_name(reference, key)?;
         let owner = self.owner();
         let mut destination = owner.to_owned();
         let path = match reference {
             "tool" => self.tool(key)?.map(str::to_owned),
             "asset" => self.asset(key, mode)?,
-            "skill" | "subagent" | "command" | "mcp" => self
-                .inventory()?
-                .lookup(owner, reference, key)?
-                .map(|(resolved, path)| {
-                    destination = resolved;
-                    path
-                }),
+            "skill" | "command" | "mcp" => {
+                self.inventory()?
+                    .lookup(owner, reference, key)?
+                    .map(|(resolved, path)| {
+                        destination = resolved;
+                        path
+                    })
+            },
             _ => return Err(invalid(format!("unknown reference kind {reference}"))),
         };
         if mode == "query" {
@@ -346,17 +328,6 @@ impl Site {
             let inv = self.inventory()?;
             let mut graph = inv.graph.lock().expect("operation graph poisoned");
             graph.connect(&source, &format!("{destination}/{reference}/{key}"))?;
-            if inv.host == "codex" && !owner.is_empty() && reference == "subagent" {
-                // Codex also emits native project agents outside the plugin package.
-                if self.kind == ArtifactKind::Subagent && inv.beneficiary.is_none() {
-                    return Ok(path.into());
-                }
-                let beneficiary = inv.beneficiary.as_deref().unwrap_or(owner);
-                graph
-                    .roles
-                    .insert((beneficiary.to_owned(), destination, key.to_owned()));
-                return Ok(format!("roles/{key}.md").into());
-            }
         }
         Ok(path.into())
     }
@@ -365,16 +336,16 @@ impl Site {
 pub(crate) fn register(
     env: &mut Environment<'static>,
     ctx: &RenderCtx<'_>,
-    artifact: &Artifact,
-    inventory: Option<&Inventory>,
+    (kind, name): (ArtifactKind, &str),
+    dispatch: Option<&DispatchRun>,
 ) {
     let id = ctx.host.id;
     let site = Arc::new(Site {
         host: ctx.host.clone(),
         owner: ctx.plugin.map(|p| p.name.to_owned()),
-        name: artifact.frontmatter.name.clone(),
-        kind: artifact.kind,
-        inventory: inventory.cloned(),
+        name: name.to_owned(),
+        kind,
+        dispatch: dispatch.cloned(),
     });
     let s = site.clone();
     env.add_function("_ops_supports", move |op: &str| s.supports(op));

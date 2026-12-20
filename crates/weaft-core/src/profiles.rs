@@ -1,12 +1,15 @@
 //! Resolve opt-in model profiles for a subagent's selected host.
 
+use crate::dispatch::{RolePin, RolePins};
 use crate::ir::{Artifact, ProjectInfo};
+use crate::overrides::OverrideView;
 use crate::pipeline::map::{MappedFields, NoTransforms, map_fields};
 use crate::pipeline::resolve::{Scope, resolve as resolve_placement};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 use weaft_hosts::capability::HostCapabilities;
 use weaft_hosts::kind::ArtifactKind;
+use weaft_hosts::model_aliases::{self, MappedValue};
 use yaml_serde::Value;
 
 /// Host-specific metadata under an explicitly selected project tier.
@@ -79,6 +82,24 @@ impl Profile {
             set(fields, key, self.effort.as_deref());
         }
     }
+
+    /// Supply the selected launch fields to a reference-role dispatch call.
+    pub fn apply_pins(&self, pins: &mut RolePins, host: &HostCapabilities, view: &OverrideView) {
+        let pin = |key: &str, value: Option<&str>| {
+            let value = value?;
+            let authored = view
+                .leaf(key)
+                .filter(|leaf| leaf.value.as_str() == Some(value))
+                .cloned();
+            Some(RolePin {
+                value: value.to_owned(),
+                authored,
+            })
+        };
+        pins.flagship = self.tier == "flagship";
+        pins.model = pin("model", self.model.as_deref());
+        pins.effort = effort_field(host.id).and_then(|key| pin(key, self.effort.as_deref()));
+    }
 }
 
 pub(crate) const PROFILE_FIELDS: [&str; 2] = ["model_tier", "reasoning_effort"];
@@ -102,6 +123,7 @@ pub fn resolve(
     artifact: &Artifact,
     info: &ProjectInfo,
     host: &HostCapabilities,
+    view: &OverrideView,
 ) -> Result<Option<Profile>, String> {
     let fields = &artifact.frontmatter.fields;
     if !opted_in(artifact) {
@@ -130,6 +152,7 @@ pub fn resolve(
         host: host_id,
         tier,
         selection,
+        view,
     };
     let model = resolve_model(&request, info).map_err(|message| error(&message))?;
     let effort = resolve_effort(&request).map_err(|message| error(&message))?;
@@ -147,6 +170,8 @@ pub fn for_reference(
     artifact: &Artifact,
     info: &ProjectInfo,
     host: &HostCapabilities,
+    scope: Scope<'_>,
+    view: &OverrideView,
 ) -> Result<Profile, String> {
     if artifact.kind != ArtifactKind::Subagent {
         return Err(format!(
@@ -155,11 +180,11 @@ pub fn for_reference(
             artifact.kind.as_str()
         ));
     }
-    if let Some(profile) = resolve(artifact, info, host)? {
+    if let Some(profile) = resolve(artifact, info, host, view)? {
         return Ok(profile);
     }
-    let placement = resolve_placement(artifact, host, Scope::Project);
-    let fields = map_fields(&placement, artifact, &NoTransforms);
+    let placement = resolve_placement(artifact, host, scope);
+    let fields = map_fields(&placement, artifact, view, &NoTransforms);
     let value = |key: &str| {
         fields.iter().find_map(
             |(name, value)| {
@@ -168,7 +193,9 @@ pub fn for_reference(
         )
     };
     let model = value("model").filter(|model| {
-        host.id != "opencode" || info.plugins_dir.is_none() || valid_model(host.id, model)
+        host.id != "opencode"
+            || placement.placement != crate::pipeline::resolve::Placement::Inline
+            || valid_model(host.id, model)
     });
     let effort = effort_field(host.id).and_then(value);
     Ok(Profile {
@@ -178,7 +205,7 @@ pub fn for_reference(
     })
 }
 
-fn native_tier(info: &ProjectInfo, host: &str, model: Option<&str>) -> &'static str {
+pub(crate) fn native_tier(info: &ProjectInfo, host: &str, model: Option<&str>) -> &'static str {
     let Some(model) = model.filter(|model| *model != "inherit") else {
         return "inherit";
     };
@@ -199,15 +226,12 @@ struct ProfileRequest<'a> {
     host: &'a str,
     tier: Option<ModelTier>,
     selection: Option<&'a ModelSelection>,
+    view: &'a OverrideView,
 }
 
 impl<'a> ProfileRequest<'a> {
     fn native(&self, key: &str) -> Option<&'a Value> {
-        self.artifact
-            .frontmatter
-            .targets
-            .override_for(self.host)?
-            .get(key)
+        self.view.get(key)
     }
 }
 
@@ -308,8 +332,13 @@ fn valid_effort(host: &str, effort: &str) -> bool {
     match host {
         "claude-code" => matches!(effort, "low" | "medium" | "high" | "xhigh" | "max"),
         "codex" => matches!(
-            effort,
-            "none" | "minimal" | "low" | "medium" | "high" | "xhigh"
+            model_aliases::lookup_override(
+                host,
+                ArtifactKind::Subagent,
+                "model_reasoning_effort",
+                Some(effort),
+            ),
+            MappedValue::Mapped(_)
         ),
         _ => false,
     }
@@ -322,7 +351,10 @@ fn valid_model(host: &str, model: &str) -> bool {
     match host {
         "claude-code" | "cursor" => true,
         "codex" => model != "inherit",
-        "antigravity" => matches!(model, "inherit" | "flash" | "pro"),
+        "antigravity" => matches!(
+            model_aliases::lookup_override(host, ArtifactKind::Subagent, "model", Some(model)),
+            MappedValue::Mapped(_)
+        ),
         "opencode" => model.split_once('/').is_some_and(|(provider, id)| {
             !provider.is_empty()
                 && !provider.contains('#')

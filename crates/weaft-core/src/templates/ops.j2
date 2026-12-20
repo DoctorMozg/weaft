@@ -1,3 +1,4 @@
+{% from "weaft/dispatch.j2" import dispatch %}
 {% set supports = _ops_supports %}
 {% set tool = _ops_tool %}
 {% set available = _ops_available %}
@@ -17,19 +18,14 @@
 {%- if effort and effort != pin.effort %}{{ _ops_error("effort conflict for " ~ role ~ ": " ~ effort) }}{% endif -%}
 Compare any later user request against installed pins, inherited constraints and the actual launch schema before spawning. Stop on a conflict or an unverifiable requirement.
 {% if host.id == "codex" -%}
-{% if plugin is defined -%}
-Read `{{ path }}` from the verified installation and use its complete contents as the role prompt. Pass the verified package root for relative resources.
-{% else -%}
-Select the native role with `agent_type="{{ role }}"`.
-{% endif -%}
-Use `fork_turns="none"` with a unique task name, or `fork_context=false` on a launcher with that schema. Stop if neither is available.
+{{ dispatch(role) }}
 {% endif -%}
 {% if agent is defined and plugin is defined and host.id == "codex" -%}
 Stop unless the live runtime confirms nested delegation depth, child tool availability and fresh context. Use the verified nested launcher to start
 {%- else -%}
 Use `{{ tool("subagent") }}` to start
 {%- endif %} a fresh {% if independent %}independent {% endif %}`{{ role }}` subagent ({{ path }}). Verify the launch schema, effective permissions and role before dispatch. Stop if the requested context or selection cannot be honored.
-{% if pin.model %}Requested model: {{ pin.model }}. {% endif %}{% if pin.effort %}Reasoning effort: {{ pin.effort }}. {% endif %}{% if pin.tier == "flagship" %}Require explicit user selection of the flagship tier before dispatch. {% endif %}
+{% if pin.model %}Requested model: {{ pin.model }}. {% endif %}{% if pin.effort %}Reasoning effort: {{ pin.effort }}. {% endif %}{% if host.id != "codex" and pin.tier == "flagship" %}Require explicit user selection of the flagship tier before dispatch. {% endif %}
 {% if inputs is not none %}Pass only these inputs: {{ inputs | join(", ") }}.
 {% endif %}Task: {{ body }}
 Require a completed result. Missing or partial results leave this task incomplete.

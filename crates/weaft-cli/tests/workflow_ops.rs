@@ -100,7 +100,7 @@ fn structured_questions_can_allow_chat_or_require_a_tool() {
                 .assert()
                 .success()
                 .stdout(predicate::str::contains("Pick a scope"))
-                .stderr(predicate::str::contains("WLT004"));
+                .stderr(predicate::str::contains("WLT006"));
         } else {
             command
                 .assert()

@@ -10,7 +10,7 @@ import { Plugin } from "@opencode/plugin";
 export default Plugin.define({
   id: "weaft.reviewer-kit",
   async setup(ctx) {
-    await ctx.skill.transform((e) => e.add({ id: "reviewer-kit/review-checklist", name: "review-checklist", description: "Checklist to run before approving a pull request.", path: "skill://reviewer-kit/review-checklist", content: "# Review checklist\n\n- Tests cover the change.\n- Names say what things do.\n\n_Built by weaft for opencode._\n" }));
-    await ctx.agent.transform((e) => e.update("reviewer-kit/code-reviewer", (a) => Object.assign(a, { system: "Review the diff with high strictness. Report each finding with its file and line.", description: "Reviews a diff for correctness and style.", mode: "subagent" })));
+    await ctx.skill.transform((e) => e.add({ id: "reviewer-kit/review-checklist", name: "review-checklist", description: "Checklist to run before approving a pull request.", path: "skill://reviewer-kit/review-checklist", content: "# Review checklist\n\n- Tests cover the change.\n- Names say what things do.\n\n_Built by weaft for opencode._\n\n" }));
+    await ctx.agent.transform((e) => e.update("reviewer-kit/code-reviewer", (a) => Object.assign(a, { system: "Review the diff with high strictness. Report each finding with its file and line.\n", description: "Reviews a diff for correctness and style.", mode: "subagent" })));
   },
 });

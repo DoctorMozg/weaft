@@ -1,0 +1,197 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "path": ".agents/plugins/marketplace.json",
+      "fnv1a64": "a2d21a7c58cc7bf1",
+      "sources": []
+    },
+    {
+      "path": "plugins/alpha/.codex-plugin/plugin.json",
+      "fnv1a64": "61be2420c6db1edc",
+      "sources": []
+    },
+    {
+      "path": "plugins/alpha/README.md",
+      "fnv1a64": "ca678694a1665427",
+      "sources": [
+        {
+          "artifact": "alpha",
+          "kind": "plugin-file",
+          "source_path": "plugins/alpha/README.md"
+        }
+      ]
+    },
+    {
+      "path": "plugins/alpha/hooks/hooks.json",
+      "fnv1a64": "98bacb427d53afdc",
+      "sources": [
+        {
+          "artifact": "hooks",
+          "kind": "hook",
+          "source_path": "plugins/alpha/hooks/hooks.json"
+        }
+      ]
+    },
+    {
+      "path": "plugins/alpha/roles/auditor.md",
+      "fnv1a64": "5ba5cf8a8acd9153",
+      "sources": [
+        {
+          "artifact": "auditor",
+          "kind": "subagent",
+          "source_path": "plugins/alpha/agents/auditor.md"
+        }
+      ]
+    },
+    {
+      "path": "plugins/alpha/roles/reviewer.md",
+      "fnv1a64": "3f0d69811a1f8005",
+      "sources": [
+        {
+          "artifact": "reviewer",
+          "kind": "subagent",
+          "source_path": "plugins/beta/agents/reviewer.md"
+        }
+      ]
+    },
+    {
+      "path": "plugins/alpha/scripts/record.sh",
+      "fnv1a64": "9fe9d2f8f7ab270d",
+      "sources": [
+        {
+          "artifact": "alpha",
+          "kind": "plugin-file",
+          "source_path": "plugins/alpha/scripts/record.sh"
+        }
+      ]
+    },
+    {
+      "path": "plugins/alpha/scripts/session.sh",
+      "fnv1a64": "07651952e1697c81",
+      "sources": [
+        {
+          "artifact": "alpha",
+          "kind": "plugin-file",
+          "source_path": "plugins/alpha/scripts/session##codex.sh"
+        }
+      ]
+    },
+    {
+      "path": "plugins/alpha/shared/guide.md",
+      "fnv1a64": "c1aab67f698328e0",
+      "sources": [
+        {
+          "artifact": "alpha",
+          "kind": "plugin-file",
+          "source_path": "plugins/alpha/shared/guide.md"
+        }
+      ]
+    },
+    {
+      "path": "plugins/alpha/skills/check/SKILL.md",
+      "fnv1a64": "77b573a649e373cb",
+      "sources": [
+        {
+          "artifact": "check",
+          "kind": "skill",
+          "source_path": "plugins/alpha/skills/check/SKILL.md"
+        }
+      ]
+    },
+    {
+      "path": "plugins/alpha/skills/check/references/guide.md",
+      "fnv1a64": "100ff5d98ee6cdf2",
+      "sources": [
+        {
+          "artifact": "check",
+          "kind": "companion",
+          "source_path": "plugins/alpha/skills/check/references/guide.md"
+        }
+      ]
+    },
+    {
+      "path": "plugins/alpha/skills/check/scripts/probe",
+      "fnv1a64": "2288a1ff457b5dfb",
+      "sources": [
+        {
+          "artifact": "check",
+          "kind": "companion",
+          "source_path": "plugins/alpha/skills/check/scripts/probe"
+        }
+      ]
+    },
+    {
+      "path": "plugins/alpha/skills/check/tools/literal.bin",
+      "fnv1a64": "495e5c79ab0a2f8c",
+      "sources": [
+        {
+          "artifact": "check",
+          "kind": "companion",
+          "source_path": "plugins/alpha/skills/check/tools/literal.bin"
+        }
+      ]
+    },
+    {
+      "path": "plugins/beta/.codex-plugin/plugin.json",
+      "fnv1a64": "f003229670e8b3a4",
+      "sources": []
+    },
+    {
+      "path": "plugins/beta/hooks/hooks.json",
+      "fnv1a64": "e2aa2b5c932ac1a1",
+      "sources": [
+        {
+          "artifact": "hooks",
+          "kind": "hook",
+          "source_path": "plugins/beta/hooks/hooks.json"
+        }
+      ]
+    },
+    {
+      "path": "plugins/beta/roles/reviewer.md",
+      "fnv1a64": "3f0d69811a1f8005",
+      "sources": [
+        {
+          "artifact": "reviewer",
+          "kind": "subagent",
+          "source_path": "plugins/beta/agents/reviewer.md"
+        }
+      ]
+    },
+    {
+      "path": "plugins/beta/scripts/session.sh",
+      "fnv1a64": "dd73104701bdd18e",
+      "sources": [
+        {
+          "artifact": "beta",
+          "kind": "plugin-file",
+          "source_path": "plugins/beta/scripts/session.sh"
+        }
+      ]
+    },
+    {
+      "path": "plugins/beta/skills/release/SKILL.md",
+      "fnv1a64": "4b714a8f59882e44",
+      "sources": [
+        {
+          "artifact": "release",
+          "kind": "skill",
+          "source_path": "plugins/beta/skills/release/SKILL.md"
+        }
+      ]
+    }
+  ],
+  "omitted": [
+    {
+      "path": "plugins/alpha/references/hidden.md",
+      "source_path": "plugins/alpha/references/hidden.md",
+      "when": "false"
+    },
+    {
+      "path": "plugins/alpha/skills/check/references/hidden.md",
+      "source_path": "plugins/alpha/skills/check/references/hidden.md",
+      "when": "false"
+    }
+  ]
+}

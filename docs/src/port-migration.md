@@ -1,0 +1,148 @@
+# Port migration
+
+Pin a weaft build and the source revision it compiles before changing your port.
+Keep the previous source and compiler (or legacy renderer) together with the last
+verified installable generation. Use fresh output directories for the migration.
+
+## Check the directory and archive together
+
+Build the same fixture, host and parameters twice, once as a directory and once
+as a host ZIP. Compare the extracted relative paths, file bytes and executable
+modes, including hidden manifests and indexes. Raw files keep their bytes,
+including binary data and CRLF. On Unix, a companion or plugin-level file with a
+`scripts` component in its relative path or a `.sh` suffix ships with mode 0755.
+Other files in these classes ship with mode 0644.
+
+```sh
+weaft build --manifest-path . --target claude-code --out "$STAGE/tree"
+weaft build --manifest-path . --target claude-code --out "$STAGE/zip" --zip
+unzip "$STAGE/zip/claude-code.zip" -d "$STAGE/extracted"
+```
+
+Use a mode-preserving extractor such as Info-ZIP `unzip` on supported Unix and
+invoke an extracted helper directly by path. A source ZIP made with
+`weaft bundle-source . --out "$STAGE/source.zip"` holds authored files, including
+condition headers, script variants and hook route declarations. Keep `STAGE`
+outside the source directory and compile the extracted source with the matching
+weaft executable. Directory and ZIP results describe the candidate. A host's
+installed copy needs its own checks. See the [ZIP runtime example](../../examples/zip-runtime/README.md)
+and [release checklist](../release-checklist.md).
+
+## Update the source
+
+Review every directory skill before building. Eligible files that used to be
+inert now ship as companions on hosts with per-skill directory and asset support.
+Move private files out of the skill directory. Dot-files and dot-directories
+are skipped. For source bundles, materialize symlinked inputs in the curated
+source first. [ADR-0021](../decisions/0021-skill-companion-package-files.md)
+
+- For a Markdown skill companion or plugin-level Markdown in `shared/` or
+  `references/`, put a Boolean expression in an optional leading header:
+
+  ```markdown
+  ---
+  when: params.t3
+  ---
+  T3-only procedure.
+  ```
+
+  The compiler strips the header and omits the file when the condition is false.
+  An empty render still ships. If the leading fence is part of the document,
+  prepend an empty fenced header (`---` followed by `---` on the next line).
+  Move a condition on an included file to the caller's Jinja `if` and remove
+  the included file's `when` header. A literal skill-local include is source
+  content and is withheld from the companion inventory even when the caller is
+  conditionally omitted. Eligible plugin-level Markdown can ship and be included.
+  An older compiler can render the header as text and ship files meant to be
+  absent. [ADR-0023](../decisions/0023-conditional-files.md)
+- Assert physical absence of T3-only files in the port's fresh default tree and
+  ZIP when the deferred port source migration is tested. A source map's
+  `omitted` entries record the current build. Reusing an output directory can
+  leave old files on disk, and an installed copy needs owner-controlled removal.
+- Reserve `targets.<host>.when.<param>` for conditional artifact metadata. Move
+  template-only data out of that position. Replace additive `t3_tools` with the
+  complete list in `when.t3.tools` where that host and artifact support it.
+  Active overrides replace whole values, including lists. Recheck authored
+  description overrides where the host now reads them.
+  [ADR-0031](../decisions/0031-conditional-frontmatter.md)
+- Give a raw script variant the `##host` marker before the extension, for example
+  `scripts/run##codex.sh` beside `scripts/run.sh`. The selected script ships as
+  `scripts/run.sh`. Keep its bytes and executable mode and qualify the exact
+  installed command and receiving event. Keep port hook route actions and script
+  variants together across default and T3.
+  [ADR-0024](../decisions/0024-per-host-script-variants.md),
+  [ADR-0028](../decisions/0028-hook-routes-and-release-publication.md)
+
+## Stage package and installer changes together
+
+| Surface | Candidate and cutover |
+| --- | --- |
+| Codex manifest | Use Legacy `.codex-plugin/plugin.json` with no `$schema`. Stage with no root `plugin.json` entry. Codex 0.173.0 is the package install floor. Live dispatch is qualified separately under C78. |
+| Codex roles | Collection roles ship as plain Markdown under `roles/<name>.md` in the package. Update default and T3 dispatch sites, including prose and shared references, to resolve the installed package root explicitly and pass the complete role prompt without `agent_type`. Flat projects continue to use `.codex/agents/<name>.toml` and native role selection. |
+| Codex installer | Remove reliance on external role TOMLs and legacy dependency side files. When the current profile has legacy bridge registrations, stage native install in a clean profile and retain the old one. Use the verified repository version-bump or local reinstall procedure under the install owner. Verify active origin and hook trust after replacement and restoration. |
+| Claude Code | Keep native package agents. Verify the actual cached install, including namespacing, packaged scripts and icon, and retain a verified owner reinstall route. |
+| Antigravity | Public package support stays disabled. The isolated D8 layout has a versioned root `plugin.json`, optional `assets/logo.<ext>` and eligible skill, agent and hook files. Live validation, permissions and questions have separate holds. Qualify a local native install in an isolated profile or the pinned same-owner Python bridge for a managed profile before replacing anything. |
+
+For Codex, migrate to `dispatch(role)` at the staged call sites and carry the
+required package-relative files with the workflow. Install the beneficiary alone
+for C78, with no source checkout, native role TOMLs or separate dependency
+installation. Record the exposed spawn schema, authenticated surface, reliable
+depth and capacity, selected prompt and effective pins. Map v1 to
+`fork_context: false` and v2 to `fork_turns: "none"` and `task_name`. Verify
+fresh history and any stronger isolation the workflow requires. Hold affected
+review, scanner and worker cutovers while a required route or qualification is
+missing. [ADR-0033](../decisions/0033-codex-subagent-packaging.md),
+[ADR-0034](../decisions/0034-manifest-and-marketplace-metadata.md)
+
+For an Antigravity managed profile, resolve the profile once using
+`--antigravity-home`, `ANTIGRAVITY_CONFIG_DIR`, then the installer's default.
+Confirm the exact staged manifest passes both parsers and attribute all affected
+raw registrations by origin, including excluded identities. Stop on unresolved
+ownership or remaining affected registrations. Retain the verified prior bundle
+and registry snapshot and rehearse recovery through the same owner.
+[ADR-0026](../decisions/0026-antigravity-plugin-packages.md)
+
+## Publish or restore a complete generation
+
+The port release wrapper stages default and T3 separately, checks both outcomes
+and all configured hosts and indexes, then exposes them together under
+`dist/releases/<generation>/`. Readers resolve the active generation once for
+the pair. Update installer, marketplace and README consumers of the legacy
+`dist/default` and `dist/t3` paths. Direct, filtered, ZIP and one-variant builds
+use scratch destinations. A held host in either variant keeps the previous
+generation active. Vendor Marketplace publication has independent gates.
+
+To roll back, restore the complete previous pair with its matching source and
+compiler and reinstall through the active owner. Verify the active cache,
+manifest, paths, permissions, trust and execution, and confirm withdrawn hooks,
+external role paths and stale side files are absent. Restore previously changed
+user files separately from history or backup.
+[ADR-0027](../decisions/0027-structured-hooks.md),
+[ADR-0028](../decisions/0028-hook-routes-and-release-publication.md)
+
+## Rust callers
+
+Use the applicable workspace minor release for changed public Rust inputs.
+A `SourceMap` literal needs `omitted: Vec::new()` when there are no omissions.
+Update exhaustive patterns with `omitted` or `..`. The JSON format remains v1
+and omits the empty field. Strict readers must accept the additive key.
+
+Resolve the artifact's effective `OverrideView` through `weaft_core::overrides::select`.
+Pass that view to `map_fields`, `Target::preflight` and
+`Target::validate_artifact`. Use `render_scoped`, `render_companion_scoped` or
+`render_plugin_markdown_scoped` with a `RoleLookup` for sources that use
+`dispatch(role)`. Handle `PluginDisposition::ReferenceFile` in exhaustive matches. Update literals for the typed fields in `PluginManifest`,
+`PluginTargets` and `Marketplace`. When constructing `PluginPackage`, pass the
+resolved host-relative `icon_path` from its final inventory, or `None` when
+there is no icon.
+
+Update implementations and callers of `Target::package_files` to pass the
+selected `&HostCapabilities` before the package slice and marketplace.
+Use that same host view when writing the manifest and index. The return type
+is unchanged. Callers using the registered hosts can keep using `lint::collect`.
+For a custom capability view, pass the same resolver to `lint::collect_with_host_view`
+so source diagnostics and package output agree.
+[ADR-0023](../decisions/0023-conditional-files.md),
+[ADR-0031](../decisions/0031-conditional-frontmatter.md),
+[ADR-0033](../decisions/0033-codex-subagent-packaging.md),
+[ADR-0034](../decisions/0034-manifest-and-marketplace-metadata.md)

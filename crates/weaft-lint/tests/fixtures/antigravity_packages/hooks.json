@@ -1,0 +1,18 @@
+{
+  "review": {
+    "SessionStart": [
+      { "type": "command", "command": "./scripts/executable.sh" },
+      { "type": "command", "command": "./scripts/nonexec.sh" },
+      { "type": "command", "command": "bash ./scripts/interpreted.sh" }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "write_file",
+        "hooks": [
+          { "type": "command", "command": "./scripts/missing.sh" },
+          { "type": "command", "command": "bash \"$(dirname \"$0\")/scripts/computed.sh\"" }
+        ]
+      }
+    ]
+  }
+}

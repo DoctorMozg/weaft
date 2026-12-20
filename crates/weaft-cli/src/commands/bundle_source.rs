@@ -1,6 +1,6 @@
 //! Pack a curated project as a source ZIP for runtime compilation.
 
-use super::archive::{ArchiveEntry, EntryKind, publish_archive, validate_inventory};
+use super::archive::{ArchiveEntry, EntryKind, file_mode, publish_archive, validate_inventory};
 use miette::{IntoDiagnostic, Result, WrapErr, bail, miette};
 #[cfg(unix)]
 use std::collections::HashSet;
@@ -9,6 +9,9 @@ use std::io::ErrorKind;
 use std::path::{self, Path, PathBuf};
 use std::process::ExitCode;
 use walkdir::WalkDir;
+use weaft_core::companions::{SourceDiscovery, directory_root};
+use weaft_core::diag::Diagnostic;
+use weaft_core::ir::Project;
 
 const MANIFEST: &str = "weaft.yaml";
 
@@ -33,17 +36,32 @@ pub fn run(args: &Args) -> Result<ExitCode> {
     )?;
 
     let project = super::load(&source.join(MANIFEST))?;
-    if super::report(&project.warnings).has_errors() {
+    let sources = SourceDiscovery::new(&project);
+    if super::report(&source_diagnostics(&project, &sources)?).has_errors() {
         return Ok(ExitCode::FAILURE);
     }
 
+    let assets: Vec<_> = project
+        .units()
+        .iter()
+        .map(|unit| unit.source_dir().join("assets"))
+        .collect();
     let entries: Vec<_> = inventory
         .members
         .into_iter()
         .map(|(name, kind)| match kind {
             EntryKind::File => {
                 let input = source.join(&name);
-                ArchiveEntry::file(name, input)
+                let mode = sources.logical_path(&input).map_or_else(
+                    || {
+                        assets
+                            .iter()
+                            .find_map(|root| input.strip_prefix(root).ok())
+                            .map_or(0o644, file_mode)
+                    },
+                    |logical| file_mode(&logical),
+                );
+                ArchiveEntry::file(name, input).with_mode(mode)
             },
             EntryKind::Directory => ArchiveEntry::directory(name),
         })
@@ -51,6 +69,22 @@ pub fn run(args: &Args) -> Result<ExitCode> {
     publish_archive(&output, &entries)?;
     eprintln!("bundled source project → {}", args.out.display());
     Ok(ExitCode::SUCCESS)
+}
+
+fn source_diagnostics(project: &Project, sources: &SourceDiscovery) -> Result<Vec<Diagnostic>> {
+    let mut diagnostics = project.warnings.clone();
+    for unit in project.units() {
+        if let Some(plugin) = unit.plugin {
+            diagnostics.extend(plugin.root_files.files.diagnostics(unit, &plugin.dir, None));
+        }
+        for owner in unit.skills() {
+            if let Some(root) = directory_root(unit, owner) {
+                let discovered = sources.companions(owner, unit, false)?;
+                diagnostics.extend(discovered.variants.diagnostics(unit, root, None));
+            }
+        }
+    }
+    Ok(diagnostics)
 }
 
 fn canonical_source(path: &Path) -> Result<PathBuf> {

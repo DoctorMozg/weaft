@@ -2,8 +2,91 @@
 
 Run before tagging a weaft release. CI (`.github/workflows/ci.yml`) covers formatting, lint,
 docs, MSRV, tests on Linux, macOS and Windows, crate packaging with an install of both commands
-from the packaged crates, and the npm and PyPI packaging scripts. The host installs below are still manual. Record the date, the weaft commit and each
-host version in the release notes.
+from the packaged crates, and the npm and PyPI packaging scripts. The host installs below
+are manual qualification gates. Record the date, exact weaft commit, source revision, host
+version, platform, profile and install route. Keep scratch compiler results and live installed
+observations as separate evidence. An unchecked gate remains pending.
+
+## Release authorization and chronology
+
+Before any tag, compare the exact candidate commit with the GitHub releases and tags
+(including prereleases) and published versions on crates.io, npm and PyPI. Inspect the
+prior public revisions, release notes and artifacts to determine whether any earlier
+public version shipped package scope and which shapes it shipped. Record the sources
+and conclusion. Local tags and a compiler feature present in source alone cannot establish
+public shipment.
+
+Apply [ADR-0013 §12](decisions/0013-plugin-packages.md) if an earlier public
+package-shipping release makes the candidate a post-release shape change. Identify each
+affected host and kind, add the changed package-format release and migration notes, and ship
+the `WLP008` host/kind notice for one release. When package scope first ships with the shape
+in question, the initial shape needs no one-release notice. Include clean output, plugin
+version bumps or reinstalls, and the owner recovery procedure in the migration notes.
+Call out newly required manifest fields and any resulting build failures.
+
+Use the applicable workspace minor version for changes to public Rust inputs and include
+downstream migration notes for the final signatures. The
+[port migration guide](src/port-migration.md) lists the affected surfaces. Reconcile
+package-writer inputs against the integrated D8 candidate before preparing release notes.
+Keep the MIT license and prior changelog entries. Version and lockfile updates, the
+package-format notice, dated changelog with PR links, workflow dispatch and all tags belong
+to the separately authorized release process after chronology and exact-candidate review.
+
+### First distribution approval
+
+[ADR-0020 determination 6](decisions/0020-release-distribution.md) closes the prebuilt-binary
+item only. Before first publication or bootstrap on any channel, verify or obtain closure
+under the owning record for the remaining ADR-0011 D15 items. Keep RFD-0002 and RFD-0004
+sign-off, Claude authenticated live turns, human sign-off on the D15 amendment, and the
+packaged-crate install smoke for both executables. Apply ADR-0018's first-shipment conditions.
+The rule IDs, selectors and compiler schema freeze when either command first ships. The
+compiler `dependencies` field separately needs the signed ADR-0013 collection amendment and
+its live Claude dependency install fixtures. Record the exact tagged commit's evidence and
+explicit decider approval in ADR-0020's provenance before bootstrap or publication. The
+first prerelease carries these same gates.
+
+### First package-shipping tag
+
+Before the first package tag, check D1 companion inventory, D2 Markdown rendering and D3
+file conditions together on the exact candidate. D1/D2 land together on `master` and D2/D3
+co-land as signed. Require D4 raw host-variant support and D5 package-root placement.
+Run the port verification at the exact tagged commit with its pinned source in fresh
+default and T3 roots. Compare both against the pinned legacy renderer and source, recording
+intentional differences. Review example and port skill inventories for formerly inert files
+that must stay private. Verify exact-commit directory/ZIP parity, extraction modes and direct
+helper execution separately from the installed checks below. Run the source ZIP through
+the paired compiler. [ADR-0021 Confirmation](decisions/0021-skill-companion-package-files.md),
+[ADR-0023](decisions/0023-conditional-files.md),
+[ADR-0024](decisions/0024-per-host-script-variants.md)
+
+D5 icon qualification blocks the first package tag. Verify the emitted Claude manifest's
+`icon` resolves to the source bytes, run `claude plugin validate --strict` on 2.1.281 or
+later, and obtain acceptance of the path by Anthropic's directory. If either validation
+rejects the signed `.claude-plugin/icon.<ext>` placement, follow the fallback in
+[ADR-0025 determination 4](decisions/0025-plugin-level-files.md) and requalify the exact
+candidate. Use an independent mode-preserving extractor for the ZIP checks. Record emitted file counts and check the directory's 512-file and 5 MiB per-file
+review limits. Verify Codex omits the icon and pointer. For isolated Antigravity evidence,
+verify the `logo` pointer resolves to byte-identical `assets/logo.<ext>`, square dimensions
+and the required minimum size, then qualify with strict validation on the pinned CLI.
+An iconless local validation does not qualify Marketplace publication.
+
+### Pinned source comparisons
+
+Follow ADR-0025 Confirmation using the clean legacy baseline identified in ADR-0024
+(upstream v0.84.0 at `8f47844e8a2a459ddc1941a0ab7610e1bb2d9d8a`). Confirm the port
+import uses that revision. For each applicable host compare substantive T3 output for:
+
+- `mz-gov/shared/approval-gate.md`
+- `mz-base/shared/host-t3.md`
+- `mz-dev-git/references/branch_review_report.md`
+- `mz-dev-git/references/branch_review_wave_b.md`
+
+Keep independently reviewed expectations and list approved wording and workflow differences
+by path. For the default configuration, compare surviving approval-gate and reference text
+against those expectations with the intended T3-only sections removed. Require physical
+omission of declared T3-only files in fresh default output as an assertion in the deferred
+port source migration. An empty file, missing passage or wrong host command fails parity.
+Installed byte equality is checked separately.
 
 ## Cutting a release
 
@@ -15,7 +98,8 @@ version` in `Cargo.toml`.
    `[workspace.dependencies]` and on `weaft-hosts` in `crates/weaft-lint/Cargo.toml`. Exact pins
    keep a published crate from resolving a sibling of a later patch release. CI fails when npm and Cargo disagree, and
    cargo refuses to resolve a stale pin. Run `cargo check` to refresh `Cargo.lock`.
-2. Rename `## [Unreleased]` in `CHANGELOG.md` to `## [X.Y.Z] - YYYY-MM-DD`. The release workflow
+2. Rename `## [Unreleased]` in `CHANGELOG.md` to `## [X.Y.Z] - YYYY-MM-DD`. Use one
+   line per change with a PR link and a task link when one exists. The release workflow
    refuses a stable tag without that heading.
 3. Merge to `master` with CI green, then push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
    A `-suffix` tag (for example `v0.3.0-rc.1`) is a prerelease. It skips the changelog check,
@@ -126,7 +210,9 @@ npm (the scope is the `doctormozg` org shared with orno) and the five crates on 
      Note: `claude 2.1.345` was verified by local-path install only; the pushed-repository
      marketplace install from ADR-0013's signed Confirmation remains required unless a human
      explicitly approves a waiver.
-   - **Codex:** `.agents/plugins/marketplace.json` requires no extra `policy` or `category`
+   - **Codex (install floor 0.173.0):** Verify the Legacy `.codex-plugin/plugin.json`
+     has no `$schema`, with no root `plugin.json` entry in the clean stage.
+     `.agents/plugins/marketplace.json` requires no extra `policy` or `category`
      fields (confirmed on `codex 0.173.0`; defaults to `installPolicy: "AVAILABLE"`,
      `authPolicy: "ON_INSTALL"`). After `codex plugin marketplace add` and installing both
      plugins, every fixture skill is listed under `<plugin>:<skill>` (`$<plugin>:<skill>`).
@@ -138,6 +224,95 @@ npm (the scope is the `doctormozg` org shared with orno) and the five crates on 
    - **opencode:** both fixture plugins load from `.opencode/plugins/`, skills and subagents are
      listed as `<p>/<name>`.
 3. The end-to-end demo diffs in `CLAUDE.md` still show meaningful per-host differences.
+
+## Installed-tree hold for every package claim
+
+For every claimed host, version and install route, install the tested candidate in the
+pinned clean or isolated profile appropriate to that route. Identify the active installed
+root. Under [ADR-0025 determination 12 and Confirmation](decisions/0025-plugin-level-files.md),
+compare representative installed `shared/` and `references/` bytes against the exact
+candidate. Check executable modes and invoke representative helpers directly by installed
+path in both `scripts/` and `shared/`. Resolve the installed manifest's icon or logo
+pointer inside the installed root and compare the pointer and file bytes where claimed.
+Use fixtures that exercise every claimed member class. For hosts with intentionally
+unsupported classes, confirm the documented absence and keep the claim scoped accordingly.
+
+A missing path, byte drift or lost executable mode blocks the host/route package claim,
+independently of scratch build, ZIP extraction, hook route qualification and body-parity
+checks. On Claude, exercise the installed cache using a hook that calls its script directly
+via `${CLAUDE_PLUGIN_ROOT}`. On Codex, verify the actual pinned cache and mode after the
+supported install. Record body reference resolution separately.
+
+### Hooks, roles and active install owner
+
+- For each claimed hook route, confirm installed origin, ordinary trust, expected event,
+  matcher, command and declaration position. Run event-specific input, response, failure
+  and workspace-effect probes. Bind evidence to the exact packaged command, script and
+  invoked helper bytes, receiving event, runtime and installed origin. Requalify if any
+  input changes. Keep unresolved routes held and account for deliberate drops. Codex
+  manual installs and trust review are required for hook claims. The Codex public directory
+  does not accept hook-bearing packages.
+  [ADR-0027](decisions/0027-structured-hooks.md), [ADR-0028](decisions/0028-hook-routes-and-release-publication.md)
+- For Codex, the install floor covers Legacy manifest loading. Require C78 separately on
+  each claimed pinned version, schema, authenticated surface and worker route. In a
+  beneficiary-only marketplace install, exercise branch review, PR review, the batched
+  scanner, direct and T3 finish workers, and the folded design-question flow. Verify
+  installed prompts and file reads, independent freshness, exposed tools, depth, capacity
+  and requested versus effective pins. Verify complete BLOCKED report transport and
+  coverage/retry behavior. Absent coverage or a required unavailable route holds cutover.
+  Stay on the prior verified generation until installed dispatch and restoration pass.
+  [ADR-0033 Confirmation](decisions/0033-codex-subagent-packaging.md)
+- Record the existing owner and retain the verified prior bundle and matching source and
+  compiler (or renderer). For Codex with legacy bridge registrations use a clean native
+  profile, retaining the original profile for fallback. Rehearse reinstall or version bump
+  through the verified owner. Check active origin, expected package paths, execution and
+  trust. Confirm old role TOMLs, stale manifests, dependency side files and withdrawn hook
+  registrations are absent as applicable. Include hookless, all-filtered and hooks-only
+  cases. Preserve unrelated registrations and recover a previous generation through its
+  owner after interruption. Withdrawing output requires withdrawing the installed
+  registration too.
+
+### Antigravity holds
+
+Public package support stays disabled. The isolated D8 candidate is compiler evidence
+only. Before package turn-on, require pinned `agy` 1.5.30 live strict validation,
+local install and unrestricted packaged launch, manifest precedence, unknown-key and
+missing-version probes, plus a signed amendment recording the verified runtime and outcomes. Qualify
+every claimed route separately. Compare installed and built default/T3 candidates to
+the pinned imported port baseline `4c2c86b27a7968af8ea7fef66eab043b53bd6fc9` and
+D4 legacy baseline. Confirm exactly the 12 eligible packages for those revisions and
+verify `mz-rules` and `mz-orchestrate` are absent in both variants. For an existing managed profile, resolve the pinned
+Python owner's effective profile, check the exact manifest with both parsers, and audit
+raw registration origins, including excluded `mz-rules` and `mz-orchestrate`. Require
+zero affected raw registrations and hold unresolved ownership. Compare saved and active
+tree path/byte/mode digests and registry identity. Rehearse same-owner restoration, including
+after interrupted or partial replacement. For a clean native profile, retain the old profile
+as fallback. [ADR-0026](decisions/0026-antigravity-plugin-packages.md)
+
+Keep permission support held until ADR-0029's live workspace and installed-package probes
+qualify each admitted restriction and origin, including primary and child launches where
+applicable under ADR-0035. Keep structured questions held pending ADR-0036 M6's main-agent
+answer delivery and separate child `ask_question` probe. Real-port activation also needs
+qualified adjacent hooks, agent fields and dependency handling. Vendor Marketplace has
+separate publisher and live acceptance gates.
+[ADR-0029](decisions/0029-antigravity-readonly-restrictions.md),
+[ADR-0035](decisions/0035-antigravity-main-agent.md),
+[ADR-0036](decisions/0036-minor-port-decisions.md)
+
+### Synchronized D7 port generation
+
+Use the pinned release wrapper to stage default and T3 in fresh, separate roots and
+record both outcomes, even when the first fails. Check the complete configured host,
+package and index inventory and bind installed route evidence to both exact candidates.
+Verify expected overrides and drops, including the explicit Antigravity handoff Stop
+drop. Keep scoped Antigravity SessionStart and conditional writes held until an
+explicit replacement or drop qualifies. A held host, missing drop or variant, or
+mismatched evidence keeps the entire
+previous pair and indexes active. Exercise the migrated legacy reader paths, interrupted
+promotion and restoration of a complete generation. Only the release wrapper exposes the
+new pair under one active generation. Filtered, one-variant and ZIP invocations use scratch
+destinations. A D7 port generation carries no vendor Marketplace qualification.
+[ADR-0028 Confirmation](decisions/0028-hook-routes-and-release-publication.md)
 
 ## Host ZIPs and source bundles
 

@@ -76,19 +76,32 @@ runs in the standalone command produces a notice in `weaft lint`.
 | `WLB002` | Token budget nearly reached |
 | `WLC001` | Target drops the artifact |
 | `WLC002` | Artifact and project targets do not overlap |
-| `WLC003` | Target drops the field |
+| `WLC003` | Target drops the field, or does not read an override key some host reads |
 | `WLC004` | Target represents only part of the field |
-| `WLC005` | Unknown field |
+| `WLC005` | Unknown field, at the top level or an override position |
 | `WLC006` | Target has no structured question tool |
 | `WLC007` | Target's question tool is unavailable to subagents |
+| `WLC015` | Host skips a surviving skill's companions |
 | `WLT002` | Unused parameter |
+| `WLT003` | Nonblank Markdown companion rendered to whitespace |
+| `WLT004` | Dynamic template include |
+| `WLT005` | Conditionally included file withheld from the package |
+
+Set `lint.rules.empty_render: off` (or `WLT003: off`) to silence the empty-render warning
+in `weaft lint`. Build and preview still report it.
 
 The plugin IDs `WLP001`, `WLP003`, `WLP004`, `WLP008`, `WLP009`, `WLP010`,
 `WLP011`, `WLP012`, `WLP013`, and `WLP014` are configurable in `lint:` blocks.
 
-The hard byte cap (`WLB003`), schema checks (`WLS001`–`WLS003`), conflicts
+`WLC003` and `WLC005` also cover unread direct `targets.<host>.<key>` and conditional
+`targets.<host>.when.<param>.<key>` leaves, including inactive branches, blocks for unselected
+hosts and present `false`, `null` or empty values. A key some host reads is `WLC003`; any other
+key is `WLC005`. Top-level coverage and its set-value check are unchanged. Levels and
+allowances apply to each rule separately.
+
+The hard byte cap (`WLB003`), schema checks (`WLS001`–`WLS003`, `WLS015`), conflicts
 (`WLX001`, `WLX002`), render errors (`WLT001`), config diagnostics (`WLF001`,
-`WLF002`, `WLF004`), and fixed plugin errors (`WLP002`, `WLP005`, `WLP006`,
+`WLF002`, `WLF004`), Antigravity restrictions (`WLC018`) and fixed plugin errors (`WLP002`, `WLP005`, `WLP006`,
 `WLP007`, `WLP015`) have fixed behavior. Selecting one by ID produces a
 `WLF001` error.
 

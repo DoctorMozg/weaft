@@ -10,7 +10,7 @@
 //! default no-op [`crate::Target::field_transforms`].
 
 use crate::opencode_plugin::render_index_ts;
-use crate::package::validate_manifest_values;
+use crate::package::{opencode_packages, validate_manifest_values};
 use crate::{EmittedFile, PluginPackage, Target};
 use weaft_core::diag::Diagnostic;
 use weaft_core::plugin::{Marketplace, package_root};
@@ -29,14 +29,11 @@ impl Target for Opencode {
 
     fn package_files(
         &self,
+        _host: &HostCapabilities,
         packages: &[PluginPackage<'_>],
         _marketplace: Option<&Marketplace>,
     ) -> Result<Vec<EmittedFile>, Vec<Diagnostic>> {
-        let mut active: Vec<&PluginPackage<'_>> = packages
-            .iter()
-            .filter(|pkg| !pkg.inline.is_empty())
-            .collect();
-        active.sort_by(|a, b| a.name.cmp(b.name));
+        let active = opencode_packages(packages);
 
         let mut errors = Vec::new();
         for pkg in &active {
@@ -64,6 +61,7 @@ mod tests {
     use super::Opencode;
     use crate::{InlineArtifact, PluginPackage, Target};
     use weaft_core::plugin::PluginManifest;
+    use weaft_hosts::capability;
     use weaft_hosts::kind::ArtifactKind;
     use weaft_hosts::rules;
 
@@ -86,10 +84,13 @@ mod tests {
         let bad_pkg = PluginPackage {
             name: "alpha",
             manifest: &bad_manifest,
+            icon_path: None,
             files: Vec::new(),
             inline: vec![inline_skill("s")],
         };
-        let err = Opencode.package_files(&[bad_pkg], None).unwrap_err();
+        let err = Opencode
+            .package_files(&capability::OPENCODE, &[bad_pkg], None)
+            .unwrap_err();
         assert_eq!(err.len(), 1, "expected WLP006; got: {err:#?}");
         assert_eq!(err[0].rule(), &rules::WLP006);
 
@@ -98,17 +99,21 @@ mod tests {
             PluginPackage {
                 name: "zeta",
                 manifest: &good_manifest,
+                icon_path: None,
                 files: Vec::new(),
                 inline: vec![inline_skill("z")],
             },
             PluginPackage {
                 name: "alpha",
                 manifest: &good_manifest,
+                icon_path: None,
                 files: Vec::new(),
                 inline: vec![inline_skill("a")],
             },
         ];
-        let files = Opencode.package_files(&pkgs, None).unwrap();
+        let files = Opencode
+            .package_files(&capability::OPENCODE, &pkgs, None)
+            .unwrap();
         let names: Vec<_> = files.iter().map(|f| f.plugin.as_deref()).collect();
         assert_eq!(names, [Some("alpha"), Some("zeta")]);
     }

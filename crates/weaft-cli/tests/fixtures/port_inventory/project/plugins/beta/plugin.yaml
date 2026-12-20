@@ -1,0 +1,20 @@
+description: Prepare releases in Beta.
+version: 2.1.0
+author: {name: Beta Release Team}
+display_name: Beta Release
+category: release
+documentation_url: https://example.com/beta/docs
+support_url: https://example.com/beta/support
+privacy_policy_url: https://example.com/beta/privacy
+terms_of_service_url: https://example.com/beta/terms
+targets:
+  codex:
+    interface:
+      short_description: Prepare releases.
+      long_description: Prepare releases with Beta Release.
+      developer_name: Beta Release Studio
+      category: Productivity
+      capabilities: [Write]
+      default_prompt: ["Prepare releases.", "Summarize beta results."]
+      website_url: https://example.com/beta
+      brand_color: '#2477C0'

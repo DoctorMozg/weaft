@@ -11,12 +11,13 @@ mod lint_embedded;
 mod package;
 pub mod pipeline;
 pub mod plugin_filter;
-mod portable_roles;
 pub mod preview;
 pub mod targets;
 pub mod tokens;
 
 use miette::IntoDiagnostic;
+#[cfg(unix)]
+use miette::WrapErr;
 use std::path::Path;
 use weaft_core::diag::{Diagnostic, Severity};
 use weaft_core::ir::Project;
@@ -78,6 +79,16 @@ pub(crate) fn render_line(d: &Diagnostic) -> String {
 /// never produce such paths, but this guards against a capability-matrix or backend bug that
 /// would otherwise silently write files outside the dist directory.
 pub fn write_file(base: &Path, relative: &Path, contents: &[u8]) -> miette::Result<()> {
+    check_relative(relative)?;
+    let path = base.join(relative);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).into_diagnostic()?;
+    }
+    std::fs::write(&path, contents).into_diagnostic()
+}
+
+/// Refuse an output path that is absolute or climbs out of its base with `..`.
+fn check_relative(relative: &Path) -> miette::Result<()> {
     use std::path::Component;
     for c in relative.components() {
         match c {
@@ -96,11 +107,26 @@ pub fn write_file(base: &Path, relative: &Path, contents: &[u8]) -> miette::Resu
             Component::CurDir | Component::Normal(_) => {},
         }
     }
-    let path = base.join(relative);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).into_diagnostic()?;
+    Ok(())
+}
+
+pub(super) fn write_member(
+    base: &Path,
+    relative: &Path,
+    contents: &[u8],
+    mode: u32,
+) -> miette::Result<()> {
+    write_file(base, relative, contents)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let path = base.join(relative);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode))
+            .into_diagnostic()
+            .wrap_err_with(|| format!("setting mode {mode:o} on {}", path.display()))?;
     }
-    std::fs::write(&path, contents).into_diagnostic()?;
+    #[cfg(not(unix))]
+    let _ = mode;
     Ok(())
 }
 

@@ -7,18 +7,11 @@
 //! (hyphen)/`model` frontmatter; subagents → `agents/<name>.md` with
 //! `name`/`description`/`tools`/`model`. Assets are copied by the build layer.
 
-use crate::package::{ManifestRules, SourceStyle, manifest_and_index};
+use crate::package::manifest_and_index;
 use crate::{EmittedFile, PluginPackage, Target};
 use weaft_core::diag::Diagnostic;
 use weaft_core::plugin::Marketplace;
 use weaft_hosts::capability::{self, HostCapabilities};
-
-const MANIFEST_RULES: ManifestRules = ManifestRules {
-    required: &[],
-    author_url: true,
-    dependencies: true,
-    source: SourceStyle::RelativePath,
-};
 
 pub struct ClaudeCode;
 
@@ -33,9 +26,10 @@ impl Target for ClaudeCode {
 
     fn package_files(
         &self,
+        host: &HostCapabilities,
         packages: &[PluginPackage<'_>],
         marketplace: Option<&Marketplace>,
     ) -> Result<Vec<EmittedFile>, Vec<Diagnostic>> {
-        manifest_and_index(self.capabilities(), &MANIFEST_RULES, packages, marketplace)
+        manifest_and_index(host, packages, marketplace)
     }
 }

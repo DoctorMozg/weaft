@@ -66,8 +66,8 @@ fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
     out
 }
 
-/// Does this kind carry author-facing prose metadata that hosts route on? The five folder-backed
-/// kinds do; the four manifest-only singleton kinds (their payload *is* the document) do not.
+/// Does this kind carry author-facing prose metadata that hosts route on? The four Markdown kinds
+/// do; hooks.json and the manifest-only singletons (their payload *is* the document) do not.
 fn is_prose(kind: ArtifactKind) -> bool {
     matches!(
         kind,
@@ -75,7 +75,6 @@ fn is_prose(kind: ArtifactKind) -> bool {
             | ArtifactKind::Skill
             | ArtifactKind::Subagent
             | ArtifactKind::Command
-            | ArtifactKind::Hook
     )
 }
 
@@ -114,7 +113,7 @@ fn check_name_format(artifact: &Artifact, out: &mut Vec<Diagnostic>) {
 
 /// Require a non-empty `name`/`description` on one prose artifact. The diagnostic names the kind
 /// (`skill`/`subagent`/…) so the existing skill/subagent messages are preserved verbatim.
-fn check_prose(artifact: &Artifact, out: &mut Vec<Diagnostic>) {
+pub fn check_prose(artifact: &Artifact, out: &mut Vec<Diagnostic>) {
     let kind = artifact.kind.serde_name();
     if artifact.frontmatter.name.trim().is_empty() {
         out.push(

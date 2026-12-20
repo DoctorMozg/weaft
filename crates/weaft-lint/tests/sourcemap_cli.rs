@@ -344,6 +344,15 @@ fn weaft_config_notice_keeps_its_own_origin() {
 struct Sidecar {
     version: u32,
     files: Vec<MappedFile>,
+    omitted: Option<Vec<OmissionV1>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OmissionV1 {
+    path: String,
+    source_path: String,
+    when: String,
 }
 
 /// Each writer output carries its own exact-byte digest.
@@ -374,6 +383,7 @@ fn compiler_sidecars_match_the_strict_v1_shape_and_fixture_bytes() {
         assert_eq!(strict.version, 1);
         assert_eq!(strict.version, shared.version);
         assert_eq!(strict.files.len(), 2);
+        assert!(strict.omitted.is_none());
         assert_eq!(strict.files.len(), shared.files.len());
         for file in strict.files {
             let bytes = std::fs::read(fixture.join(host).join(&file.path)).unwrap();
@@ -402,4 +412,28 @@ fn compiler_sidecars_match_the_strict_v1_shape_and_fixture_bytes() {
             }
         }
     }
+}
+
+#[test]
+fn strict_reader_accepts_optional_omission_evidence_without_changing_mappings() {
+    let mut sidecar: Value = serde_json::from_str(CODEX_MAP).unwrap();
+    sidecar["omitted"] = json!([{
+        "path": ".agents/skills/s/guide.md",
+        "source_path": "skills/s/guide.md",
+        "when": "params.flag",
+    }]);
+    let strict: Sidecar = serde_json::from_value(sidecar.clone()).unwrap();
+    let omissions = strict.omitted.unwrap();
+    let [omission] = omissions.as_slice() else {
+        panic!("expected one omission")
+    };
+    assert_eq!(omission.path, ".agents/skills/s/guide.md");
+    assert_eq!(omission.source_path, "skills/s/guide.md");
+    assert_eq!(omission.when, "params.flag");
+
+    let tree = codex_tree();
+    tree.file(CODEX_MAP_PATH, sidecar.to_string());
+    let result = scan(&tree, "codex", Some(CODEX_MAP_PATH), 1);
+    assert_eq!(result["findings"][0]["sources"], codex_sources());
+    assert_summary(&result, "used", 0);
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replay the sibling mozg-pipelines native Claude handlers on synthetic data."""
+"""Build and replay trusted Mozg Claude hook packages on synthetic data."""
 
 import argparse
 import json
@@ -14,7 +14,7 @@ from typing import TypedDict
 class HookInput(TypedDict, total=False):
     source: str
     tool_name: str
-    tool_input: dict[str, list[dict[str, str]]]
+    tool_input: dict[str, str | list[dict[str, str]]]
     tool_response: dict[str, str]
     prompt: str
     reason: str
@@ -34,7 +34,9 @@ class HookOutput(TypedDict, total=False):
 
 
 PATH = "/usr/bin:/bin"
-DEFAULT_PLUGINS = Path(__file__).resolve().parents[2] / "mozg-pipelines-weaft/plugins"
+PLUGINS = ("mz-memory", "mz-handoff", "mz-knowledge")
+REPO = Path(__file__).resolve().parents[1]
+DEFAULT_PLUGINS = REPO.parent / "mozg-pipelines-weaft/plugins"
 
 
 def require(condition: bool, message: str) -> None:
@@ -45,7 +47,7 @@ def require(condition: bool, message: str) -> None:
 class Replay:
     def __init__(self, sandbox: Path, plugins: Path) -> None:
         self.root = sandbox / "project"
-        self.root.mkdir()
+        self.root.mkdir(parents=True)
         for name in ("home", "tmp"):
             (sandbox / name).mkdir()
         self.transcript = sandbox / "transcript.jsonl"
@@ -62,10 +64,7 @@ class Replay:
             "MZ_MEMORY_COMPRESS": "0",
             "MZ_HANDOFF_AFTER": "1",
         }
-        self.packages = sandbox / "plugins"
-        for name in ("mz-memory", "mz-handoff"):
-            for directory in ("hooks", "scripts"):
-                shutil.copytree(plugins / name / directory, self.packages / name / directory)
+        self.packages = plugins
 
     def dispatch(
         self, plugin: str, event: str, fields: HookInput
@@ -98,6 +97,8 @@ class Replay:
                         "journal-capture.sh",
                         "handoff-session.sh",
                         "handoff-stop.sh",
+                        "vault-context.sh",
+                        "frontmatter-normalize.sh",
                     },
                     f"Unexpected native registration in {plugin} {event}: {command}",
                 )
@@ -237,18 +238,125 @@ def replay_session_end(replay: Replay) -> None:
     print("PASS SessionEnd captures the task and lesson separately from Stop and answer journaling")
 
 
+def prepare_collection(project: Path, sources: Path) -> None:
+    plugins = project / "plugins"
+    plugins.mkdir(parents=True)
+    (project / "weaft.yaml").write_text(
+        "name: mozg-hook-replay\nversion: 0.1.0\n"
+        "targets: {supported: [claude-code]}\nplugins_dir: plugins\n"
+        "marketplace: {name: mozg-hook-replay, owner: {name: Replay}}\n"
+    )
+    for name in PLUGINS:
+        destination = plugins / name
+        destination.mkdir()
+        shutil.copy2(sources / name / "plugin.yaml", destination)
+        for directory in ("hooks", "scripts"):
+            shutil.copytree(sources / name / directory, destination / directory)
+    control = plugins / "unselected"
+    (control / "skills").mkdir(parents=True)
+    (control / "plugin.yaml").write_text("description: Filter control\nversion: 0.1.0\n")
+    (control / "skills/control.md").write_text(
+        "---\nname: control\ndescription: Filter control\n---\nFilter control.\n"
+    )
+
+
+def verify_packages(packages: Path, sources: Path, filtered: bool) -> None:
+    expected = set(PLUGINS)
+    if not filtered:
+        expected.add("unselected")
+    require({path.name for path in packages.iterdir()} == expected, f"Expected {expected}, found {sorted(path.name for path in packages.iterdir())}")
+    for name in PLUGINS:
+        source = sources / name
+        package = packages / name
+        manifest = json.loads((package / ".claude-plugin/plugin.json").read_text())
+        require(manifest["name"] == name, f"Wrong plugin manifest for {name}")
+        relative = "hooks/hooks.json"
+        require(
+            json.loads((package / relative).read_text()) == json.loads((source / relative).read_text()),
+            f"Native hook registrations changed for {name}",
+        )
+        for script in (source / "scripts").rglob("*"):
+            if script.is_file():
+                installed = package / script.relative_to(source)
+                require(installed.read_bytes() == script.read_bytes(), f"Script changed: {installed}")
+                require(
+                    installed.stat().st_mode & 0o777 == 0o755,
+                    f"Wrong permissions on {installed}",
+                )
+
+
+def replay_knowledge(replay: Replay) -> None:
+    vault = replay.root / "vault"
+    (vault / ".obsidian").mkdir(parents=True)
+    (vault / ".mz").mkdir()
+    (vault / ".mz/vault-schema.yml").write_text(
+        "conventions:\n  tag_case: lower\n  key_order: schema\n"
+        "note_types:\n  article:\n    required: [type, created, tags, source]\n"
+    )
+    note = vault / "New note.md"
+    note.write_text("---\ntag: '#AI Ethics'\ntype: article\ncreated: 2025/01/02\n---\nBody\n")
+    replay.env["OBSIDIAN_VAULT_PATH"] = str(vault)
+    result = replay.dispatch("mz-knowledge", "SessionStart", {"source": "startup"})
+    require("New note" in context(result, "SessionStart"), "Vault context omitted the note")
+    fields: HookInput = {"tool_name": "Write", "tool_input": {"file_path": str(note)}}
+    result = replay.dispatch("mz-knowledge", "PostToolUse", fields)
+    require("New note.md" in context(result, "PostToolUse"), "Missing normalization context")
+    require(
+        note.read_text() == "---\ntype: article\ncreated: 2025-01-02\ntags:\n  - ai-ethics\nsource:\n---\nBody\n",
+        "Knowledge hook did not normalize the note",
+    )
+    fields["tool_name"] = "Edit"
+    require(
+        replay.dispatch("mz-knowledge", "PostToolUse", fields) == [None],
+        "Knowledge hook was not idempotent",
+    )
+    print("PASS knowledge injects vault context and normalizes a note once")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--plugins", type=Path, default=DEFAULT_PLUGINS)
+    parser.add_argument(
+        "--weaft", type=Path, default=REPO / "target/debug/weaft", help="Path to the built weaft CLI"
+    )
+    parser.add_argument("--plugins", type=Path, default=DEFAULT_PLUGINS, help="Trusted Mozg plugin sources")
     args = parser.parse_args()
-    for binary in ("bash", "git", "jq"):
+    if not args.weaft.is_file() or not os.access(args.weaft, os.X_OK):
+        parser.error(f"Build weaft with cargo build -p weaft-cli or pass its path with --weaft: {args.weaft}")
+    for binary in ("bash", "git", "jq", "unzip"):
         if shutil.which(binary, path=PATH) is None:
             parser.error(f"Native handlers require {binary} in {PATH}")
     with tempfile.TemporaryDirectory(prefix="weaft-hook-replay-") as temp:
-        replay = Replay(Path(temp), args.plugins)
-        replay_memory(replay)
-        replay_handoff(replay)
-        replay_session_end(replay)
+        sandbox = Path(temp)
+        project = sandbox / "collection"
+        prepare_collection(project, args.plugins)
+        for variant, options in (
+            ("directory", []),
+            ("filtered", [arg for name in PLUGINS for arg in ("--plugin", name)]),
+            ("zip", ["--zip"]),
+        ):
+            out = sandbox / variant
+            command = [
+                args.weaft.resolve(), "build", "--manifest-path", project,
+                "--out", out, "--target", "claude-code", *options,
+            ]
+            subprocess.run(command, cwd=project, check=True, timeout=30)
+            if variant == "zip":
+                installed = sandbox / "extracted"
+                subprocess.run(
+                    ["unzip", "-q", out / "claude-code.zip", "-d", installed],
+                    check=True, timeout=10,
+                )
+            else:
+                installed = out / "claude-code"
+            packages = installed / "plugins"
+            verify_packages(packages, args.plugins, filtered=variant == "filtered")
+            print(f"PASS {variant} package registrations, scripts, and permissions")
+            replay = Replay(sandbox / f"replay-{variant}", packages)
+            replay_memory(replay)
+            replay_handoff(replay)
+            replay_session_end(replay)
+            replay_knowledge(replay)
+            require(not any((replay.root.parent / "home").iterdir()), "Replay wrote to HOME")
 
 
 if __name__ == "__main__":

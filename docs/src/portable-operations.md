@@ -32,8 +32,8 @@ routing such as T3, retries and memory policy in your own templates.
 
 Run `weaft targets --operations` to compare top-level and subagent support.
 Preview each target you publish, run `weaft lint`, and inspect the rendered
-fallback branches. [WLT005](rules/wlt005.md) suggests equivalent replacements
-for some literal switches in opted-in templates. [WLT004](rules/wlt004.md)
+fallback branches. [WLT007](rules/wlt007.md) suggests equivalent replacements
+for some literal switches in opted-in templates. [WLT006](rules/wlt006.md)
 identifies the source and host when an explicit fallback is used.
 
 ```sh
@@ -59,8 +59,11 @@ portable route exists for that profile. `unverified` means the compiler lacks
 evidence for the required behavior. All three return false from `supports`.
 Inventory queries leave package reachability unchanged. Reached invocations
 register references and can fail on missing or ambiguous targets or cycles.
-Library callers can pass an `Inventory` to `render_with_inventory` for helpers
-that resolve references.
+Library callers pass a `RoleLookup` to `render_scoped`. Reuse it across the
+unit's templates and collect fallback diagnostics with `take_warnings()`.
+On Codex, `delegate` uses the same launch schema and package graph as
+`dispatch`. A qualified role such as `review:checker` selects a direct
+dependency. Both calls share its prompt and selected model and effort.
 
 ## Operation reference
 
@@ -201,20 +204,23 @@ Run these from the repository root on Linux with a trusted checkout of
 `mozg-pipelines-weaft` next to this repository. The commands execute its
 scripts under your account. They use temporary directories and synthetic
 notes, tasks and transcripts. They need Python 3.10+, Bash, Git, jq, awk
-and GNU coreutils. The checked Mozg revision was `4c2c86b`.
+unzip and GNU coreutils. The checked Mozg revision was `4c2c86b`.
 
 ```sh
+cargo build -p weaft-cli
 cargo test -p weaft-targets --test portable_hooks
 cargo run -p weaft-targets --example replay_knowledge -- ../mozg-pipelines-weaft/plugins/mz-knowledge
-python3 scripts/replay-mozg-hooks.py --plugins ../mozg-pipelines-weaft/plugins
+python3 scripts/replay-mozg-hooks.py --weaft target/debug/weaft --plugins ../mozg-pipelines-weaft/plugins
 ```
 
 - The knowledge example copies the normalizer and its AWK helper, runs the
   local command and checks the changed bytes and combined context. Disposable
   stand-ins exercise nonzero exit and timeout handling.
-- The Python check copies the native memory and handoff registrations and
-  scripts. It checks prompt injection, answer journaling, recursive Stop,
-  compaction and session-end capture. It disables memory compression.
+- The Python check compiles the three native Claude plugins into directory,
+  filtered and ZIP outputs. It verifies registrations, script bytes and
+  executable modes, then supplies synthetic events to the installed scripts.
+  It checks note normalization, prompt injection, answer journaling, recursive
+  Stop, compaction and session-end capture with memory compression disabled.
 - `render_after_file_change_routes` coalesces equivalent matcher aliases per
   handler in declaration order. Overlapping registrations for one handler
   with conflicting deadlines fail before replay.
@@ -231,3 +237,11 @@ successful response and a matching list of actions and paths. It preserves
 patch order for dispatch. Use `replay` for synthetic outcomes. Neither check
 establishes normal plugin trust, installation from compiler output or
 equivalence on another CLI version.
+
+A separate Linux check used Codex CLI 0.179.0 and a disposable profile.
+Codex installed the compiler-built `mz-handoff` 0.84.0 plugin from a local
+marketplace. Both native hooks started untrusted. After individual approval
+through `/hooks`, a scripted turn received the synthetic open handoff in its
+startup context and Stop consumed the session's pending marker. This checks
+native hook installation and execution only. Codex transcript compaction
+and generated file-change adapters remain unverified in that test.

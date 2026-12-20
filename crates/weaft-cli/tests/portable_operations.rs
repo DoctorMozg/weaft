@@ -251,3 +251,75 @@ fn codex_lifecycle_requires_completed_receipts() {
         .stdout(predicate::str::contains("Check the diff"))
         .stdout(predicate::str::contains("incomplete"));
 }
+
+#[test]
+fn instructions_import_the_same_portable_library_as_skills() {
+    let root = project("codex", "Inspect.");
+    fs::create_dir(root.path().join("instructions")).unwrap();
+    fs::write(
+        root.path().join("instructions/policy.md"),
+        r#"---
+name: policy
+description: Approval policy.
+---
+{% from "weaft/ops.j2" import confirm %}
+{{ confirm("Continue with deployment?") }}"#,
+    )
+    .unwrap();
+    weaft(&root, "preview")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Continue with deployment?"));
+}
+
+#[test]
+fn companion_assets_resolve_against_the_owning_skill() {
+    let root = project("codex", "Inspect.");
+    let skill = root.path().join("skills/source");
+    fs::create_dir_all(skill.join("phases")).unwrap();
+    fs::rename(
+        root.path().join("skills/portable-ops.md"),
+        skill.join("SKILL.md"),
+    )
+    .unwrap();
+    fs::create_dir(root.path().join("assets")).unwrap();
+    fs::write(root.path().join("assets/schema.json"), "{}").unwrap();
+    fs::write(
+        skill.join("phases/step.md"),
+        r#"{% from "weaft/ops.j2" import asset_path %}
+{{ asset_path("schema.json") }}"#,
+    )
+    .unwrap();
+    weaft(&root, "build").assert().success();
+    let step = fs::read_to_string(
+        root.path()
+            .join("dist/codex/.agents/skills/portable-ops/phases/step.md"),
+    )
+    .unwrap();
+    assert!(
+        step.contains(".agents/skills/portable-ops/schema.json"),
+        "{step}"
+    );
+}
+
+#[test]
+fn tokens_rejects_a_required_asset_missing_from_a_companion() {
+    let root = project("codex", "Inspect.");
+    let skill = root.path().join("skills/source");
+    fs::create_dir_all(skill.join("phases")).unwrap();
+    fs::rename(
+        root.path().join("skills/portable-ops.md"),
+        skill.join("SKILL.md"),
+    )
+    .unwrap();
+    fs::write(
+        skill.join("phases/step.md"),
+        r#"{% from "weaft/ops.j2" import asset_path %}
+{{ asset_path("missing.json") }}"#,
+    )
+    .unwrap();
+    weaft(&root, "tokens")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("missing.json"));
+}

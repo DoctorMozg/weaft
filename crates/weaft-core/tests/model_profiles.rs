@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 use weaft_core::ir::{Artifact, ProjectInfo};
-use weaft_core::profiles::{for_reference, resolve};
+use weaft_core::pipeline::resolve::Scope;
+use weaft_core::{overrides, params, profiles};
+use weaft_hosts::capability::HostCapabilities;
 use weaft_hosts::capability::{ANTIGRAVITY, CLAUDE_CODE, CODEX};
 use weaft_hosts::kind::ArtifactKind;
 use yaml_serde::Value;
@@ -28,6 +30,24 @@ fn role(fields: &str) -> Artifact {
         source_path: PathBuf::from("agents/reviewer.md"),
         body: String::new(),
     }
+}
+
+fn resolve(
+    artifact: &Artifact,
+    info: &ProjectInfo,
+    host: &HostCapabilities,
+) -> Result<Option<profiles::Profile>, String> {
+    let view = selected(artifact, info, host);
+    profiles::resolve(artifact, info, host, &view)
+}
+
+fn selected(
+    artifact: &Artifact,
+    info: &ProjectInfo,
+    host: &HostCapabilities,
+) -> overrides::OverrideView {
+    let values = params::resolve(&info.parameters, &[]).unwrap();
+    overrides::select(artifact, host.id, &info.parameters, &values).unwrap()
 }
 
 #[test]
@@ -75,11 +95,25 @@ fn preserves_legacy_roles_and_requires_an_explicit_flagship_tier() {
 fn role_references_report_the_pin_emitted_by_legacy_mapping() {
     let role = role("model: sonnet");
     let project = project(MAPPINGS);
-    let claude = for_reference(&role, &project, &CLAUDE_CODE).unwrap();
+    let claude = profiles::for_reference(
+        &role,
+        &project,
+        &CLAUDE_CODE,
+        Scope::Project,
+        &selected(&role, &project, &CLAUDE_CODE),
+    )
+    .unwrap();
     assert_eq!(claude.model.as_deref(), Some("sonnet"));
     assert_eq!(claude.tier, "native");
 
-    let codex = for_reference(&role, &project, &CODEX).unwrap();
+    let codex = profiles::for_reference(
+        &role,
+        &project,
+        &CODEX,
+        Scope::Project,
+        &selected(&role, &project, &CODEX),
+    )
+    .unwrap();
     assert!(codex.model.is_none());
     assert_eq!(codex.tier, "inherit");
 }
@@ -140,4 +174,34 @@ fn native_effort_overrides_the_role_without_replacing_the_project_model() {
     let profile = resolve(&role, &project(MAPPINGS), &CODEX).unwrap().unwrap();
     assert_eq!(profile.model.as_deref(), Some("project-pin"));
     assert_eq!(profile.effort.as_deref(), Some("low"));
+}
+
+#[test]
+fn resolves_conditional_native_model_and_effort_for_the_same_profile() {
+    let project = project(&format!(
+        "{MAPPINGS}\nparameters:\n  fast: {{type: bool, default: false}}"
+    ));
+    let role = role(
+        "model_tier: standard\ntargets:\n  codex:\n    model: direct-pin\n    when:\n      fast: {model: selected-pin, model_reasoning_effort: low}",
+    );
+    let profile = resolve(&role, &project, &CODEX).unwrap().unwrap();
+    assert_eq!(profile.model.as_deref(), Some("direct-pin"));
+    assert_eq!(profile.effort.as_deref(), Some("medium"));
+
+    let params = params::resolve(&project.parameters, &[("fast".into(), "true".into())]).unwrap();
+    let view = overrides::select(&role, CODEX.id, &project.parameters, &params).unwrap();
+    let profile = profiles::resolve(&role, &project, &CODEX, &view)
+        .unwrap()
+        .unwrap();
+    assert_eq!(profile.model.as_deref(), Some("selected-pin"));
+    assert_eq!(profile.effort.as_deref(), Some("low"));
+}
+
+#[test]
+fn portable_effort_obeys_the_codex_admission_table() {
+    for effort in ["none", "minimal", "max"] {
+        let role = role(&format!("reasoning_effort: {effort}"));
+        let error = resolve(&role, &project(MAPPINGS), &CODEX).unwrap_err();
+        assert!(error.contains(effort), "{error}");
+    }
 }

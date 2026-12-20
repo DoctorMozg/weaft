@@ -40,10 +40,24 @@ All notable changes to this project are documented here. The format is based on
 - Add `WLC003` for fields a target cannot represent, `WLC004` for partial representation, and `WLC005` for unknown fields. All three stay warnings under `--strict` by default ([#9](https://github.com/DoctorMozg/weaft/pull/9))
 - Add a `lint:` block in `weaft.yaml` to set rule levels or suppress findings for specific artifacts in `weaft lint` ([#10](https://github.com/DoctorMozg/weaft/pull/10))
 - Add `weaft build --sourcemap` to write per-host sidecars at `<out>/.weaft/<host>.sourcemap.json` ([#11](https://github.com/DoctorMozg/weaft/pull/11))
+- Add `when:` headers on Markdown skill companions and on `.md` files under a plugin's `shared/` and `references/` folders; a file whose condition is false is not emitted for that host, while plugin `scripts/` and `README.md` stay raw and keep the header as text (PR pending)
+- Add `##host` file variants (such as `run##codex.sh`) that replace the plain file on one host (PR pending)
+- Ship plugin-root `scripts/`, `shared/`, `references/` and `README.md` in plugin packages on hosts whose package spec enables plugin files (Claude Code and Codex) (PR pending)
+- Place the plugin icon at `.claude-plugin/icon.<ext>` for Claude Code; Codex, Cursor and OpenCode get no icon (PR pending)
+- Add rules `WLC015` (companion-skipped), `WLT003` (empty-render, configurable as `empty_render`), `WLT004` (dynamic-include) and `WLT005` (conditional-include) (PR pending)
+- Add rules `WLP019` (malformed-variant-name), `WLP020` (missing-variant-fallback), `WLP021` (plugin-entry-skipped) and `WLP022` (plugin-files-skipped) (PR pending)
+- Add rules `WLC016` (conditional-override), `WLC017` (model-value-unmapped), `WLC018` (antigravity-restriction) and `WLS015` (main-agent-type) (PR pending)
+- Add artifact overrides under `targets.<host>.when.<param>` for declared Boolean parameters (PR pending)
+- Emit Antigravity `mainAgent` from the optional Boolean subagent field `main_agent`, defaulting to `false` (PR pending)
+- Emit native Claude Code skill fields `argument-hint`, `disable-model-invocation` and `user-invocable` and subagent fields `effort`, `maxTurns`, `color`, `omitClaudeMd`, `memory` and `isolation` from canonical source keys (PR pending)
 
 #### Changes
 
 - Stabilize `weaft build --sourcemap` CLI help and documentation ([#19](https://github.com/DoctorMozg/weaft/pull/19))
+- Ship directory-skill companion files, which ADR-0007 left unemitted, next to `SKILL.md` on hosts that support skill assets: `.md` companions render as templates and other files are copied as is (PR pending)
+- Set an explicit mode on every host file `weaft build` writes: companion, plugin and skill asset files get 0755 for a `scripts` path component or `.sh` suffix and 0644 otherwise, compiled artifacts get 0644; ZIP archives always record the mode, directory builds apply it on Unix only, and source-map sidecars and `weaft init` files keep the default mode (PR pending)
+- Show skill `assets/`, skill companion and plugin files in `weaft preview`, print binary files as a byte count, and add a row for each file a `when:` header omitted (PR pending)
+- Admit Codex `model_reasoning_effort` values `low`, `medium`, `high` and `xhigh` (`xhigh` added), the efforts every bundled model advertises from Codex 0.173.0 to 0.177.4; other values are omitted with `WLC017` (PR pending)
 
 #### Breaking changes
 
@@ -51,6 +65,13 @@ All notable changes to this project are documented here. The format is based on
 - Emit `disallowedTools: [Write, Edit, NotebookEdit]` for Claude Code subagents with `readonly: true`, restricting those tools at runtime ([#9](https://github.com/DoctorMozg/weaft/pull/9))
 - Emit `background: true` for Claude Code subagents with `is_background: true`, running those subagents in the background ([#9](https://github.com/DoctorMozg/weaft/pull/9))
 - Move the `capability`, `kind`, `budget`, `tokens`, and `serfmt` imports from `weaft_core` to `weaft_hosts` ([#7](https://github.com/DoctorMozg/weaft/pull/7))
+- Reserve `when` under every artifact `targets.<host>` block ([override migration](docs/decisions/0031-conditional-frontmatter.md#compatibility-and-migration)) (PR pending)
+- Reject subagent `model` values other than YAML strings or null at parse time ([subagent source](docs/src/subagents.md#one-source), [model migration](docs/decisions/0030-model-aliases-and-codex-pins.md#consequences)) (PR pending)
+- Withhold the host with `WLC016` for subagent `targets.claude-code.tools: []` or whitespace-only descriptions in supported override positions ([override validation](docs/src/rules/wlc016.md#what-it-checks)) (PR pending)
+- Reject Antigravity subagent override fields other than `description` and `model` with `WLC018`, including fields in inactive `when` branches ([restriction migration](docs/src/rules/wlc018.md#example)) (PR pending)
+- Emit previously ignored overrides for Codex and Antigravity descriptions and Claude Code subagent tools ([override migration](docs/decisions/0031-conditional-frontmatter.md#compatibility-and-migration)) (PR pending)
+- Exit with status 1 from `weaft tokens` when validation rejects an agent ([rejected agent behavior](docs/src/rules/wlc018.md#why-it-matters)) (PR pending)
+- Require a selected `&OverrideView` in `map_fields` and `Target::validate_artifact` ([Rust caller migration](crates/weaft-core/src/pipeline/map.rs#L86)) (PR pending)
 
 | Old diagnostic code | New rule ID | PR |
 | --- | --- | --- |
@@ -84,6 +105,7 @@ All notable changes to this project are documented here. The format is based on
 #### Changes
 
 - Document compiler plugin diagnostics `WLP001`–`WLP015` ([#19](https://github.com/DoctorMozg/weaft/pull/19))
+- Add an optional sorted `omitted` array (`path`, `source_path`, `when`) to version 1 source maps; maps without omissions are byte-identical to before (PR pending)
 
 ### weaft-lint
 

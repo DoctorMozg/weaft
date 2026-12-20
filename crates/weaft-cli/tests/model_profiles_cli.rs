@@ -99,7 +99,7 @@ fn antigravity_accepts_the_profile_pin_but_keeps_its_restriction_guard() {
         .args(["preview", "--target", "antigravity"])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("restricted tools"));
+        .stderr(predicate::str::contains("read-only mode requires"));
 }
 
 #[test]
@@ -183,4 +183,32 @@ description: Inspect changes.
         .stdout(predicate::str::contains(
             "Require explicit user selection of the flagship tier",
         ));
+}
+
+#[test]
+fn codex_dispatch_requires_explicit_flagship_selection() {
+    let root = project(
+        "codex",
+        "model_profiles:\n  flagship:\n    codex: {model: flagship-pin}",
+        "model_tier: flagship",
+        "Inspect.",
+    );
+    fs::create_dir(root.path().join("skills")).unwrap();
+    fs::write(
+        root.path().join("skills/inspect.md"),
+        r#"---
+name: inspect
+description: Inspect the changes.
+---
+{{ dispatch("reviewer") }}"#,
+    )
+    .unwrap();
+    weaft(root.path())
+        .arg("preview")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Require explicit user selection of the flagship tier",
+        ))
+        .stdout(predicate::str::contains("flagship-pin"));
 }

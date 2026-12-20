@@ -76,7 +76,11 @@ fn filtered_build_copies_the_reached_role_from_its_own_unit_once() {
     let role = fs::read_to_string(package.join("roles/reviewer.md")).unwrap();
     assert_eq!(role.trim(), "Review in formal style.");
     let skill = fs::read_to_string(package.join("skills/entry/SKILL.md")).unwrap();
-    assert!(skill.contains("Read `roles/reviewer.md`"), "{skill}");
+    assert!(
+        skill.contains("Read the complete role prompt from `roles/reviewer.md` under that root"),
+        "{skill}"
+    );
+    assert!(!skill.contains("plugins/beta/roles/"));
     assert!(!dist.join("codex/plugins/beta").exists());
     assert!(!dist.join("codex/.codex/agents/reviewer.toml").exists());
 }
@@ -113,7 +117,10 @@ fn nested_delegation_copies_roles_to_the_original_beneficiary() {
     build(&root).assert().success();
     let roles = root.path().join("dist/codex/plugins/alpha/roles");
     let reviewer = fs::read_to_string(roles.join("reviewer.md")).unwrap();
-    assert!(reviewer.contains("Read `roles/grader.md`"), "{reviewer}");
+    assert!(
+        reviewer.contains("Read the complete role prompt from `roles/grader.md` under that root"),
+        "{reviewer}"
+    );
     assert!(roles.join("grader.md").is_file());
 
     Command::cargo_bin("weaft")
@@ -140,7 +147,7 @@ fn nested_cycles_fail_with_source_and_beneficiary() {
     build(&root)
         .assert()
         .failure()
-        .stderr(predicate::str::contains("cyclic operation"))
+        .stderr(predicate::str::contains("role dispatch cycle"))
         .stderr(predicate::str::contains("reviewer"))
         .stderr(predicate::str::contains("beta"))
         .stderr(predicate::str::contains("alpha"));
@@ -221,6 +228,39 @@ fn two_sources_cannot_claim_the_same_beneficiary_path() {
         .assert()
         .failure()
         .stderr(predicate::str::contains("plugins/alpha/roles/grader.md"))
-        .stderr(predicate::str::contains("by plugins alpha and beta"));
+        .stderr(predicate::str::contains("WLP015"))
+        .stderr(predicate::str::contains("plugins/alpha/agents/grader.md"))
+        .stderr(predicate::str::contains("plugins/beta/agents/grader.md"));
     assert!(!root.path().join("dist/codex/plugins/alpha").exists());
+}
+
+#[test]
+fn dispatch_and_delegate_share_one_dependency_prompt_and_profile() {
+    let root = fixture(
+        r#"{{ dispatch("beta:reviewer") }}
+{{ delegate("beta:reviewer", "Review the patch") }}"#,
+        "Inspect.",
+    );
+    let manifest = root.path().join("weaft.yaml");
+    fs::write(&manifest, fs::read_to_string(&manifest).unwrap() +
+        "model_profiles:\n  advanced:\n    codex: {model: review-pin, reasoning_effort: high}\n").unwrap();
+    write(
+        root.path(),
+        "plugins/beta/agents/reviewer.md",
+        "---\nname: reviewer\ndescription: Review code.\nmodel_tier: advanced\n---\nInspect.",
+    );
+    build(&root).assert().success();
+    let package = root.path().join("dist/codex/plugins/alpha");
+    let skill = fs::read_to_string(package.join("skills/entry/SKILL.md")).unwrap();
+    assert_eq!(
+        skill.matches(r#""model": "review-pin""#).count(),
+        4,
+        "{skill}"
+    );
+    assert_eq!(
+        skill.matches(r#""reasoning_effort": "high""#).count(),
+        4,
+        "{skill}"
+    );
+    assert_eq!(fs::read_dir(package.join("roles")).unwrap().count(), 1);
 }

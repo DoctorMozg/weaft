@@ -22,16 +22,23 @@ use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules;
 
 pub fn check(project: &Project) -> Vec<Diagnostic> {
+    check_with_host_view(project, &super::registered_host)
+}
+
+pub(super) fn check_with_host_view(
+    project: &Project,
+    host_view: super::HostView<'_>,
+) -> Vec<Diagnostic> {
     let mut out = Vec::new();
 
     // Unknown target ids — hard errors — across the project and every artifact.
     check_ids(&project.info.targets, None, &mut out);
-    out.extend(super::per_unit(project, check_unit));
+    out.extend(super::per_unit(project, |unit| check_unit(unit, host_view)));
     out
 }
 
 /// Artifact ids, drops and empty intersections for one unit, against its effective hosts.
-fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
+fn check_unit(unit: Unit<'_>, host_view: super::HostView<'_>) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for artifact in unit.artifacts() {
         check_ids(&artifact.frontmatter.targets, Some(artifact), &mut out);
@@ -41,7 +48,7 @@ fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
     // scoped to present artifacts.
     for artifact in unit.artifacts() {
         for host in super::artifact_hosts(unit, &artifact.frontmatter.targets) {
-            out.extend(placement_warnings(unit, artifact, host));
+            out.extend(placement_warnings(unit, artifact, host_view(host)));
         }
     }
 

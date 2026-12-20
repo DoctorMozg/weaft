@@ -1,0 +1,2 @@
+0644 plugins/alpha/index.ts
+0644 plugins/beta/index.ts

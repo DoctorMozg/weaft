@@ -33,6 +33,10 @@ See [Lint configuration](lint-config.md) for source project settings.
 | [`WLC012`](rules/wlc012.md) | unknown-or-stripped-tool | `weaft-lint` | `WLC` | true | true | false | live |
 | [`WLC013`](rules/wlc013.md) | ungranted-tool-reference | `weaft-lint` | `WLC` | true | true | false | live |
 | [`WLC014`](rules/wlc014.md) | unscoped-bash-grant | `weaft-lint` | `WLC` | true | true | false | live |
+| [`WLC015`](rules/wlc015.md) | companion-skipped | `weaft` | `WLC` | true | true | false | live |
+| [`WLC016`](rules/wlc016.md) | conditional-override | `weaft` | `WLC` | true | false | false | live |
+| [`WLC017`](rules/wlc017.md) | model-value-unmapped | `weaft` | `WLC` | true | true | false | live |
+| [`WLC018`](rules/wlc018.md) | antigravity-restriction | `weaft` | `WLC` | true | false | false | live |
 | [`WLS001`](rules/wls001.md) | required-field | `weaft` | `WLS` | true | false | false | live |
 | [`WLS002`](rules/wls002.md) | invalid-name | `weaft` | `WLS` | true | false | false | live |
 | [`WLS003`](rules/wls003.md) | missing-skill-md | `weaft` | `WLS` | true | false | false | live |
@@ -46,6 +50,7 @@ See [Lint configuration](lint-config.md) for source project settings.
 | [`WLS011`](rules/wls011.md) | invalid-field-type | `weaft-lint` | `WLS` | true | true | false | live |
 | [`WLS012`](rules/wls012.md) | agent-name-filename-mismatch | `weaft-lint` | `WLS` | true | true | false | live |
 | [`WLS014`](rules/wls014.md) | unclosed-code-fence | `weaft-lint` | `WLS` | true | true | false | live |
+| [`WLS015`](rules/wls015.md) | main-agent-type | `weaft` | `WLS` | true | false | false | live |
 | [`WLX001`](rules/wlx001.md) | duplicate-name | `weaft` | `WLX` | true | false | false | live |
 | [`WLX002`](rules/wlx002.md) | duplicate-skill | `weaft` | `WLX` | true | false | true | live |
 | [`WLX003`](rules/wlx003.md) | same-name-subagent | `weaft-lint` | `WLX` | false | true | true | live |
@@ -55,8 +60,11 @@ See [Lint configuration](lint-config.md) for source project settings.
 | [`WLX007`](rules/wlx007.md) | unknown-dispatched-agent | `weaft-lint` | `WLX` | true | true | false | live |
 | [`WLT001`](rules/wlt001.md) | render | `weaft` | `WLT` | true | false | false | live |
 | [`WLT002`](rules/wlt002.md) | unused-parameter | `weaft` | `WLT` | true | true | false | live |
-| [`WLT004`](rules/wlt004.md) | operation-fallback | `weaft` | `WLT` | true | true | false | live |
-| [`WLT005`](rules/wlt005.md) | prefer-portable-operation | `weaft` | `WLT` | true | true | false | live |
+| [`WLT003`](rules/wlt003.md) | empty-render | `weaft` | `WLT` | true | true | false | live |
+| [`WLT004`](rules/wlt004.md) | dynamic-include | `weaft` | `WLT` | true | true | false | live |
+| [`WLT005`](rules/wlt005.md) | conditional-include | `weaft` | `WLT` | true | true | false | live |
+| [`WLT006`](rules/wlt006.md) | operation-fallback | `weaft` | `WLT` | true | true | false | live |
+| [`WLT007`](rules/wlt007.md) | prefer-portable-operation | `weaft` | `WLT` | true | true | false | live |
 | [`WLF001`](rules/wlf001.md) | lint-config | `weaft` | `WLF` | true | false | false | live |
 | [`WLF002`](rules/wlf002.md) | invalid-target-id | `weaft` | `WLF` | true | false | false | live |
 | [`WLF003`](rules/wlf003.md) | config-notice | `weaft-lint` | `WLF` | false | false | false | live |
@@ -79,6 +87,11 @@ See [Lint configuration](lint-config.md) for source project settings.
 | [`WLP016`](rules/wlp016.md) | undeclared-plugin-dependency | `weaft-lint` | `WLP` | true | true | false | live |
 | [`WLP017`](rules/wlp017.md) | plugin-symlink | `weaft-lint` | `WLP` | true | true | false | live |
 | [`WLP018`](rules/wlp018.md) | version-drift | `weaft-lint` | `WLP` | true | true | false | live |
+| [`WLP019`](rules/wlp019.md) | malformed-variant-name | `weaft` | `WLP` | true | false | false | live |
+| [`WLP020`](rules/wlp020.md) | missing-variant-fallback | `weaft` | `WLP` | true | true | false | live |
+| [`WLP021`](rules/wlp021.md) | plugin-entry-skipped | `weaft` | `WLP` | true | true | false | live |
+| [`WLP022`](rules/wlp022.md) | plugin-files-skipped | `weaft` | `WLP` | true | true | false | live |
+| [`WLP023`](rules/wlp023.md) | manifest-metadata-skipped | `weaft` | `WLP` | true | true | false | live |
 | [`WLA001`](rules/wla001.md) | portable-unknown-key | `weaft-lint` | `WLA` | true | true | true | live |
 | [`WLA002`](rules/wla002.md) | portable-required | `weaft-lint` | `WLA` | true | true | true | live |
 | [`WLA003`](rules/wla003.md) | portable-name-format | `weaft-lint` | `WLA` | true | true | true | live |
@@ -92,6 +105,10 @@ See [Lint configuration](lint-config.md) for source project settings.
 | [`WLH002`](rules/wlh002.md) | hook-script-missing-or-not-exec | `weaft-lint` | `WLH` | true | true | false | live |
 | [`WLH003`](rules/wlh003.md) | hook-computed-or-inline-command | `weaft-lint` | `WLH` | true | true | false | live |
 | [`WLH004`](rules/wlh004.md) | hook-shell-safety | `weaft-lint` | `WLH` | true | true | false | live |
+| [`WLH005`](rules/wlh005.md) | hook-route | `weaft` | `WLH` | true | false | false | live |
+| [`WLH006`](rules/wlh006.md) | hook-translation-failed | `weaft` | `WLH` | true | false | false | live |
+| [`WLH007`](rules/wlh007.md) | hook-empty | `weaft` | `WLH` | true | true | false | live |
+| [`WLH008`](rules/wlh008.md) | hook-output-unsafe | `weaft` | `WLH` | true | false | false | live |
 | [`WLG001`](rules/wlg001.md) | all-caps-emphasis | `weaft-lint` | `WLG` | true | true | false | live |
 | [`WLG002`](rules/wlg002.md) | explicit-agent-contract | `weaft-lint` | `WLG` | true | true | false | live |
 | [`WLG003`](rules/wlg003.md) | description-hygiene | `weaft-lint` | `WLG` | true | true | false | live |
@@ -140,8 +157,8 @@ See [Lint configuration](lint-config.md) for source project settings.
 | `WLM001` | recommendation | warning |  | An explicit prompt file has a leading YAML frontmatter block that fails to parse. | docs/decisions/0011-standalone-weaft-lint-cli.md (D4, D8) | 2026-12-12 |  |
 | `WLM002` | heuristic | warning |  | An explicit prompt body exceeds 5,000 tokens using cl100k_base as an approximation. | https://agentskills.io/specification#progressive-disclosure | 2026-12-12 |  |
 | `WLH001` | hard | warning | claude-code, cursor | An evidenced Claude or Cursor hook configuration has malformed JSON, a verifiably invalid field or matcher, or an unrecognized event. | https://code.claude.com/docs/en/hooks | 2026-12-13 |  |
-| `WLH002` | hard | warning | claude-code, cursor | A hook invokes a missing static script in a known runtime root, or directly invokes a file with no Unix execute bit. | https://code.claude.com/docs/en/hooks#reference-scripts-by-path | 2026-12-13 |  |
-| `WLH003` | recommendation | warning | claude-code, cursor | A known shell expands an unquoted hook root, or uses a computed script path or inline interpreter code covered by the authoring profile. | https://code.claude.com/docs/en/hooks#exec-form-and-shell-form | 2026-12-13 |  |
+| `WLH002` | hard | warning | claude-code, cursor, codex, antigravity | A hook invokes a missing static script in a known runtime root, or directly invokes a file with no Unix execute bit. | [Claude Code hook paths](https://code.claude.com/docs/en/hooks#reference-scripts-by-path), [Antigravity plugin lifecycle hooks](https://antigravity.google/docs/build-plugins/#lifecycle-hooks) | 2026-12-13 (Claude Code), 2026-12-18 (Antigravity) |  |
+| `WLH003` | recommendation | warning | claude-code, cursor, codex, antigravity | A known shell expands an unquoted hook root, or uses a computed script path or inline interpreter code covered by the authoring profile. | [Claude Code command forms](https://code.claude.com/docs/en/hooks#exec-form-and-shell-form), [Antigravity native hook schema](https://antigravity.google/docs/hooks/#schema-and-file-format) | 2026-12-13 (Claude Code), 2026-12-18 (Antigravity) |  |
 | `WLH004` | recommendation | warning | claude-code, cursor | A hook uses a provable unsafe shell idiom or returns compaction context the event does not apply. | https://code.claude.com/docs/en/hooks | 2026-12-13 |  |
 | `WLG001` | convention | warning |  | Prompt prose uses all-caps emphasis outside quotations or code. | https://github.com/doctormozg/claude-mozg-pipelines/blob/8f47844/guidelines/AGENTS_GUIDELINES.md | 2026-12-13 |  |
 | `WLG002` | convention | warning | claude-code | A Claude agent relies on an implicit or broad tool, model, effort or turn contract. | https://github.com/doctormozg/claude-mozg-pipelines/blob/8f47844/guidelines/AGENTS_GUIDELINES.md | 2026-12-13 |  |

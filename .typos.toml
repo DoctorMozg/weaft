@@ -19,7 +19,12 @@ locale = "en-us"
 check-filename = true
 check-file = true
 # Unicode code points in @font-face unicode-range.
-extend-ignore-re = [ 'U\+[0-9A-F]{4}(-[0-9A-F]{4})?' ]
+extend-ignore-re = [
+  # Generated sourcemap digests and deliberately misspelled override in WLC005 tests.
+  '"fnv1a64": "[0-9a-f]{16}"',
+  '\ballowd_tools\b',
+  'U\+[0-9A-F]{4}(-[0-9A-F]{4})?',
+]
 
 [default.extend-words]
 # Project domain terms that typos-cli would otherwise flag.

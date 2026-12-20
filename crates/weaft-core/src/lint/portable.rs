@@ -4,6 +4,7 @@ use crate::diag::Diagnostic;
 use crate::ir::{Artifact, Project, Unit};
 use crate::pipeline::resolve::{Placement, Scope, resolve};
 use crate::profiles;
+use crate::{overrides, params};
 use std::collections::BTreeSet;
 use weaft_hosts::capability::{self, HostCapabilities};
 use weaft_hosts::kind::ArtifactKind;
@@ -174,7 +175,7 @@ fn check_artifact(unit: Unit<'_>, artifact: &Artifact) -> Vec<Diagnostic> {
     suggestions
         .into_iter()
         .map(|(message, help)| {
-            Diagnostic::warning(&rules::WLT005, message)
+            Diagnostic::warning(&rules::WLT007, message)
                 .with_artifact(artifact.kind, &artifact.frontmatter.name)
                 .with_help(help)
         })
@@ -187,6 +188,8 @@ fn switch_suggestions(
     hosts: &[&HostCapabilities],
     parts: &[Part<'_>],
 ) -> BTreeSet<(String, String)> {
+    let declared = &unit.info().parameters;
+    let defaults = params::resolve_for_selection(declared, &[]).values;
     let in_agent = artifact.kind == ArtifactKind::Subagent;
     let mut suggestions = BTreeSet::new();
     let switches = parts
@@ -208,7 +211,17 @@ fn switch_suggestions(
             suggestions.insert(tool_suggestion(switch.yes, operation));
         } else if profiles::opted_in(artifact)
             && hosts.iter().all(|host| {
-                profiles::resolve(artifact, unit.info(), host)
+                let Ok(view) = overrides::select(artifact, host.id, declared, &defaults) else {
+                    return false;
+                };
+                if view
+                    .leaves()
+                    .iter()
+                    .any(|leaf| leaf.param.is_some() && leaf.key == "model")
+                {
+                    return false;
+                }
+                profiles::resolve(artifact, unit.info(), host, &view)
                     .ok()
                     .flatten()
                     .is_some_and(|profile| profile.model.as_deref() == Some(switch.value(host)))
@@ -293,7 +306,7 @@ mod tests {
             project.artifacts[0].body = format!("{IMPORT}\n{body}");
             let findings: Vec<_> = run(&project, true, &|_| true)
                 .into_iter()
-                .filter(|finding| finding.rule() == &rules::WLT005)
+                .filter(|finding| finding.rule() == &rules::WLT007)
                 .collect();
             assert_eq!(findings.len(), 1, "{body}");
             assert_eq!(findings[0].severity, Severity::Warning);

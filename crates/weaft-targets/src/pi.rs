@@ -2,6 +2,7 @@
 
 use weaft_core::diag::WeftError;
 use weaft_core::ir::Artifact;
+use weaft_core::overrides::OverrideView;
 use weaft_core::pipeline::map::{FieldTransformSet, MappedFields};
 use weaft_core::pipeline::resolve::Resolved;
 use weaft_hosts::capability::{self, HostCapabilities};
@@ -33,12 +34,12 @@ impl Target for Pi {
         }
     }
 
-    fn validate_artifact(&self, artifact: &Artifact) -> Result<(), WeftError> {
+    fn validate_artifact(&self, artifact: &Artifact, view: &OverrideView) -> Result<(), WeftError> {
         if !self.subagents || artifact.kind != ArtifactKind::Subagent {
             return Ok(());
         }
 
-        reject_agent_overrides(self.id(), artifact)?;
+        reject_agent_overrides(self.id(), artifact, view, &[])?;
         validate_definition(artifact).map_err(|reason| WeftError::SubagentRestriction {
             host: self.id(),
             artifact: artifact.frontmatter.name.clone(),
@@ -164,7 +165,7 @@ impl FieldTransformSet for AgentTools {
 
 #[cfg(test)]
 mod tests {
-    use super::{Artifact, ArtifactKind, Pi, Target, WeftError};
+    use super::{Artifact, ArtifactKind, OverrideView, Pi, Target, WeftError};
     use weaft_core::pipeline::map::map_fields;
     use weaft_core::pipeline::resolve::{Scope, resolve};
 
@@ -183,7 +184,7 @@ mod tests {
     #[test]
     fn nonempty_allowlist_without_read_is_rejected_before_lazy_loading_can_widen_it() {
         let error = Pi::new(true)
-            .validate_artifact(&subagent("tools: [Grep, Ls]"))
+            .validate_artifact(&subagent("tools: [Grep, Ls]"), &OverrideView::empty())
             .expect_err("the pinned Pi extension can add read to a nonempty allowlist");
         assert!(matches!(
             error,
@@ -198,10 +199,15 @@ mod tests {
         for (fields, expected) in [("", false), ("tools: []", true)] {
             let agent = subagent(fields);
             target
-                .validate_artifact(&agent)
+                .validate_artifact(&agent, &OverrideView::empty())
                 .expect("supported tool selection");
             let resolved = resolve(&agent, target.capabilities(), Scope::Project);
-            let mapped = map_fields(&resolved, &agent, target.field_transforms());
+            let mapped = map_fields(
+                &resolved,
+                &agent,
+                &OverrideView::empty(),
+                target.field_transforms(),
+            );
             let framed = target.frame_artifact(&resolved, mapped, &agent.body);
             for key in ["tools", "extensions", "subagentOnlyExtensions"] {
                 let empty = framed.lines().any(|line| {

@@ -1,0 +1,27 @@
+{
+  "author": {
+    "name": "Alpha Review Team"
+  },
+  "description": "Review changes in Alpha.",
+  "hooks": "./hooks/hooks.json",
+  "interface": {
+    "brandColor": "#A14E20",
+    "capabilities": [
+      "Read"
+    ],
+    "category": "Developer Tools",
+    "defaultPrompt": [
+      "Review changes.",
+      "Summarize alpha results."
+    ],
+    "developerName": "Alpha Review Studio",
+    "displayName": "Alpha Review",
+    "longDescription": "Review changes with Alpha Review.",
+    "privacyPolicyURL": "https://example.com/alpha/privacy",
+    "shortDescription": "Review changes.",
+    "termsOfServiceURL": "https://example.com/alpha/terms",
+    "websiteURL": "https://example.com/alpha"
+  },
+  "name": "alpha",
+  "version": "1.2.0"
+}

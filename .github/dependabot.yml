@@ -11,6 +11,10 @@ updates:
         update-types:
           - "minor"
           - "patch"
+    ignore:
+      # MSRV 1.85 (ADR-0017): icu_casemap >= 2.2.0 requires Rust > 1.85
+      - dependency-name: "icu_casemap"
+        versions: [">= 2.2.0"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

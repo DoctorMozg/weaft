@@ -885,11 +885,15 @@ fn malformed_main_agent_preserves_the_existing_antigravity_archive() {
 }
 
 #[test]
-fn antigravity_restriction_preserves_the_existing_archive() {
+fn fr4_guard_preserves_the_existing_antigravity_archive() {
     let source = antigravity_source();
     let fixture = BuildFixture::new("antigravity", &source.0);
     for (fields, leaf) in [
         ("tools: [Read]\n", "tools"),
+        (
+            "targets: {antigravity: {when: false}}\n",
+            "targets.antigravity.when",
+        ),
         (
             "targets:\n  antigravity:\n    inherit_mcp: false\n",
             "targets.antigravity.inherit_mcp",

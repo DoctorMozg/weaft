@@ -232,15 +232,21 @@ fn select_for_consumer(
     )
 }
 
-/// Authored positions in a structurally valid block, even when a receiving row rejects a value.
+/// Direct leaves and structurally valid branches, even when a receiving row rejects a value.
 pub(crate) fn structurally_valid_leaves(
     artifact: &Artifact,
     host_id: &str,
     declared: &BTreeMap<String, Parameter>,
 ) -> Vec<AuthoredLeaf> {
-    Selection::read_block(artifact, host_id, declared, &|_| None)
-        .filter(|selection| selection.errors.is_empty())
-        .map_or_else(Vec::new, |selection| selection.leaves)
+    let Some(mut selection) = Selection::read_block(artifact, host_id, declared, &|_| None) else {
+        return Vec::new();
+    };
+    selection.leaves.retain(|leaf| {
+        leaf.param
+            .as_ref()
+            .is_none_or(|param| !selection.rejected.contains(param))
+    });
+    selection.leaves
 }
 
 /// The authored leaves of `artifact`'s `targets.<host_id>` block whose selection failed, so checks

@@ -118,7 +118,7 @@ fn check_host_fields(
 }
 
 /// Report every authored override leaf, active or not, that its host's scoped cell does not read
-/// at the override position (ADR-0032 D6). Unknown hosts and malformed blocks have their own rules.
+/// at the override position (ADR-0032 D6). Malformed branches leave sibling advisories intact.
 fn check_override_leaves(
     unit: Unit<'_>,
     artifact: &Artifact,

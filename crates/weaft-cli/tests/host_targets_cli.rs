@@ -1350,6 +1350,10 @@ fn assert_restriction_withholds_antigravity(fixture: &Fixture, lint: &str) {
     for (index, (fields, leaf)) in [
         ("tools: [Read]\n", "tools"),
         (
+            "targets: {antigravity: {when: false}}\n",
+            "targets.antigravity.when",
+        ),
+        (
             "targets:\n  antigravity:\n    when:\n      slow:\n        inherit_mcp: false\n",
             "targets.antigravity.when.slow.inherit_mcp",
         ),
@@ -1530,4 +1534,194 @@ fn targets_keeps_antigravity_agent_tools_unsupported_and_packaged_agents_dropped
         "drop",
         "{stdout}"
     );
+}
+
+#[test]
+fn fr4_guard_requires_matching_host_path_and_value_for_metadata() {
+    use weaft_core::{overrides, params};
+
+    let fixture = Fixture::new(
+        "metadata-view-identity",
+        &format!("{CLAUDE_AND_ANTIGRAVITY}{PARAMS}"),
+    );
+    fixture.agent(
+        "alpha",
+        "A.",
+        "targets:\n  antigravity: {model: gemini-3-flash, when: {fast: {description: Conditional.}}}\n  claude-code: {model: gemini-3-flash, when: {fast: {description: Conditional.}}}\n",
+        "Alpha.",
+    );
+    fixture.agent("beta", "B.", "", "Beta.");
+    fixture.agent(
+        "gamma",
+        "G.",
+        "targets:\n  antigravity: {model: gemini-3-flash, when: {fast: {description: Stale.}, slow: {description: Conditional.}}}\n",
+        "Gamma.",
+    );
+    let project = weaft_core::parse::load_project(&fixture.0).unwrap();
+    let agent = &project.artifacts[0];
+    let clean = &project.artifacts[1];
+    assert_eq!(agent.frontmatter.name, "alpha");
+    let target = weaft_targets::target_by_id("antigravity").unwrap();
+    for selector in ["false", "true"] {
+        let declared = &project.info.parameters;
+        let params = params::resolve(declared, &[("fast".into(), selector.into())]).unwrap();
+        let matching = overrides::select(agent, "antigravity", declared, &params).unwrap();
+        assert!(target.preflight(agent, &matching).is_empty());
+        assert!(target.validate_artifact(agent, &matching).is_ok());
+        let foreign = overrides::select(agent, "claude-code", declared, &params).unwrap();
+        assert!(target.preflight(clean, &foreign).is_empty());
+        assert!(target.validate_artifact(clean, &foreign).is_ok());
+        for view in [overrides::OverrideView::empty(), foreign] {
+            assert_metadata_guard_paths(
+                target,
+                agent,
+                &view,
+                &[
+                    "targets.antigravity.model",
+                    "targets.antigravity.when.fast.description",
+                ],
+            );
+        }
+        let stale =
+            overrides::select(&project.artifacts[2], "antigravity", declared, &params).unwrap();
+        assert_metadata_guard_paths(
+            target,
+            agent,
+            &stale,
+            &["targets.antigravity.when.fast.description"],
+        );
+    }
+}
+
+fn assert_metadata_guard_paths(
+    target: &dyn weaft_targets::Target,
+    agent: &weaft_core::ir::Artifact,
+    view: &weaft_core::overrides::OverrideView,
+    paths: &[&str],
+) {
+    let findings = target.preflight(agent, view);
+    assert_eq!(findings.len(), paths.len(), "{findings:?}");
+    for path in paths {
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|finding| {
+                    finding.rule().code() == "WLC018"
+                        && finding.message.contains(&format!("`{path}`"))
+                })
+                .count(),
+            1,
+            "{findings:?}"
+        );
+    }
+    assert!(target.validate_artifact(agent, view).is_err());
+}
+
+const MALFORMED_GUARD_PATHS: [&str; 6] = [
+    "targets.antigravity",
+    "targets.antigravity.when",
+    "targets.antigravity.when.fast",
+    "targets.antigravity.when.fast.when",
+    "targets.antigravity.when.fast.tools",
+    "targets.antigravity.when.slow",
+];
+
+#[test]
+fn fr4_guard_coalesces_malformed_positions_across_commands() {
+    let fixture = Fixture::new(
+        "malformed-conditional-guard",
+        &format!("{CLAUDE_AND_ANTIGRAVITY}{PARAMS}lint: {{rules: {{WLC018: off}}}}\n"),
+    );
+    let fields = "main_agent: 'false'\ntargets:\n  antigravity:\n    1: true\n    2: false\n    when:\n      1: {}\n      2: {}\n      fast: {1: true, 2: false, when: {}, tools: [Read]}\n      slow: false\n";
+    fixture.agent("alpha", "A.", fields, ALPHA_BODY);
+    fixture.agent(
+        "beta",
+        "B.",
+        "targets: {antigravity: {model: unsupported-fixture-model}}\n",
+        "Beta.",
+    );
+    assert_malformed_guard_hooks(&fixture);
+    for command in ["build", "preview", "lint", "tokens"] {
+        let args: &[&str] = if command == "preview" {
+            &["--target", "antigravity"]
+        } else {
+            &[]
+        };
+        let run = fixture.run(command, args);
+        let output = run.all();
+        assert!(!run.ok, "{command}: {output}");
+        let guards = error_lines(&output, "WLC018");
+        assert_eq!(
+            guards.len(),
+            MALFORMED_GUARD_PATHS.len(),
+            "{command}: {output}"
+        );
+        for path in MALFORMED_GUARD_PATHS {
+            assert_eq!(
+                guards
+                    .iter()
+                    .filter(|line| line.contains(&format!("`{path}`")))
+                    .count(),
+                1,
+                "{command}: {output}"
+            );
+        }
+        assert_eq!(error_lines(&output, "WLS015").len(), 1, "{output}");
+        assert!(output.contains("WLC017"), "{output}");
+        assert!(output.contains("WLC016"), "{output}");
+        assert!(
+            !output.lines().any(|line| line.contains("WLC003")
+                && line.contains("targets.antigravity.when.fast.tools")),
+            "{output}"
+        );
+    }
+}
+
+fn assert_malformed_guard_hooks(fixture: &Fixture) {
+    let project = weaft_core::parse::load_project(&fixture.0).unwrap();
+    let target = weaft_targets::target_by_id("antigravity").unwrap();
+    let findings = target.preflight(
+        &project.artifacts[0],
+        &weaft_core::overrides::OverrideView::empty(),
+    );
+    assert_eq!(
+        findings.len(),
+        MALFORMED_GUARD_PATHS.len() + 1,
+        "{findings:?}"
+    );
+    assert!(
+        target
+            .validate_artifact(
+                &project.artifacts[0],
+                &weaft_core::overrides::OverrideView::empty()
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn fr4_guard_leaves_readable_metadata_selector_errors_to_selection() {
+    for (tag, selector, declaration) in [
+        ("undeclared", "missing", ""),
+        (
+            "non-boolean",
+            "text",
+            "parameters: {text: {type: string, default: value}}\n",
+        ),
+    ] {
+        let fixture = Fixture::new(tag, &format!("{ANTIGRAVITY}{declaration}"));
+        fixture.agent("alpha", "A.", &format!("targets:\n  antigravity: {{description: Direct., when: {{{selector}: {{description: Conditional.}}}}}}\n"), "Alpha.");
+        for command in ["build", "preview", "lint", "tokens"] {
+            let args: &[&str] = if command == "preview" {
+                &["--target", "antigravity"]
+            } else {
+                &[]
+            };
+            let run = fixture.run(command, args);
+            let output = run.all();
+            assert!(!run.ok, "{command}: {output}");
+            assert_eq!(error_lines(&output, "WLC016").len(), 1, "{output}");
+            assert!(error_lines(&output, "WLC018").is_empty(), "{output}");
+        }
+    }
 }

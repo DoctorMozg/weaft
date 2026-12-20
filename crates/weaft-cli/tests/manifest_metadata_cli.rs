@@ -1224,12 +1224,93 @@ fn failed_codex_package_listing_preserves_warnings_and_other_hosts() {
     );
 }
 
-#[test]
-fn ordinary_retained_codex_packages_allow_both_hosts_to_rebuild() {
+#[cfg(unix)]
+fn codex_destination_inspection_reported(diagnostics: &str, path: &str) -> bool {
+    let output_path = format!("out/{path}");
+    diagnostics.lines().any(|line| {
+        let line = line.trim_start();
+        let error = line
+            .strip_prefix("× ")
+            .or_else(|| line.strip_prefix("error: "));
+        let Some((operation, suffix)) = error.and_then(|message| message.split_once(&output_path))
+        else {
+            return false;
+        };
+        operation.ends_with([' ', '`'])
+            && ["checking ", "listing ", "inspecting ", "dangling "]
+                .iter()
+                .any(|&prefix| operation.starts_with(prefix))
+            && (suffix.trim_end().is_empty() || suffix.starts_with([':', '`']))
+    })
+}
+
+#[cfg(unix)]
+fn assert_dangling_codex_destination_withholds_host(path: &str) {
+    use std::os::unix::fs::symlink;
+
     let project = codex_rebuild_with_metadata_warning(|_| {});
+    let destination = project.out(path);
+    write(&destination.join("local-notes.txt"), b"retained output\n");
+    let saved = project.0.0.join("retained-codex");
+    let prior_saved = inventory(&destination);
+    fs::rename(&destination, &saved).unwrap();
+    let prior_inventory = inventory(&project.out("codex"));
+    let prior_index = project.bytes(CODEX_INDEX);
     let prior_sourcemap = project.bytes(CODEX_SOURCEMAP);
-    let retained = project.out("codex/plugins/review");
-    let prior_retained = inventory(&retained);
+    let target = Path::new("missing-directory");
+    symlink(target, &destination).unwrap();
+    assert!(!destination.exists());
+
+    let outcome = project.run("build", &["--sourcemap"]);
+    let diagnostics = log(&outcome);
+    assert!(!outcome.status.success(), "{diagnostics}");
+    assert_eq!(fs::read_link(&destination).unwrap(), target);
+    assert!(!destination.exists(), "{diagnostics}");
+    // This fixture's inventory helper reads file bytes, so remove the checked link first.
+    fs::remove_file(&destination).unwrap();
+
+    let inspection_reported = codex_destination_inspection_reported(&diagnostics, path);
+    let warnings = codex_helper_metadata_warnings(&diagnostics);
+    let codex_inventory = inventory(&project.out("codex"));
+    let saved_inventory = inventory(&saved);
+    let index = project.bytes(CODEX_INDEX);
+    let sourcemap_preserved = fs::read(project.out(CODEX_SOURCEMAP)).ok() == Some(prior_sourcemap);
+    let claude = project.json(CLAUDE_HELPER_MANIFEST);
+    let failed: Vec<_> = [
+        ("Codex inspection error reported", inspection_reported),
+        ("Codex metadata warning reported", warnings == 1),
+        ("Codex index preserved", index == prior_index),
+        ("Codex sourcemap preserved", sourcemap_preserved),
+        (
+            "Codex inventory preserved",
+            codex_inventory == prior_inventory,
+        ),
+        (
+            "moved Codex subtree preserved",
+            saved_inventory == prior_saved,
+        ),
+        ("later Claude package updated", claude["version"] == "1.1.0"),
+    ]
+    .into_iter()
+    .filter_map(|(expectation, met)| (!met).then_some(expectation))
+    .collect();
+    assert!(failed.is_empty(), "{path}: {failed:?}\n{diagnostics}");
+}
+
+#[cfg(unix)]
+#[test]
+fn dangling_codex_plugins_link_withholds_host_and_preserves_prior_generation() {
+    assert_dangling_codex_destination_withholds_host("codex/plugins");
+}
+
+#[cfg(unix)]
+#[test]
+fn dangling_codex_package_link_withholds_host_and_preserves_prior_generation() {
+    assert_dangling_codex_destination_withholds_host("codex/plugins/helper");
+}
+
+fn assert_successful_codex_rebuild(project: &Collection) {
+    use weaft_hosts::sourcemap::{SourceMap, fnv1a64_hex};
 
     let diagnostics = approved(&project.run("build", &["--sourcemap"]));
     assert_eq!(
@@ -1239,7 +1320,55 @@ fn ordinary_retained_codex_packages_allow_both_hosts_to_rebuild() {
     );
     assert_eq!(project.json(CODEX_HELPER_MANIFEST)["version"], "1.1.0");
     assert_eq!(project.json(CLAUDE_HELPER_MANIFEST)["version"], "1.1.0");
-    assert_ne!(project.bytes(CODEX_SOURCEMAP), prior_sourcemap);
+
+    let index = project.json(CODEX_INDEX);
+    let plugins = index["plugins"].as_array().expect("Codex index plugins");
+    let [helper] = plugins.as_slice() else {
+        panic!("expected only helper in the rebuilt Codex index: {index}");
+    };
+    assert_eq!(helper["name"], "helper");
+    assert_eq!(helper["version"], "1.1.0");
+
+    let sidecar = fs::read_to_string(project.out(CODEX_SOURCEMAP)).unwrap();
+    let map = SourceMap::from_json(&sidecar).unwrap();
+    let expected = [
+        CODEX_INDEX,
+        CODEX_HELPER_MANIFEST,
+        "codex/plugins/helper/skills/helper/SKILL.md",
+    ];
+    assert_eq!(map.files.len(), expected.len(), "{sidecar}");
+    for path in expected {
+        let relative = path.strip_prefix("codex/").unwrap();
+        let entry = map.files.iter().find(|file| file.path == relative);
+        let hash = fnv1a64_hex(&project.bytes(path));
+        assert_eq!(entry.map(|file| &file.fnv1a64), Some(&hash), "{sidecar}");
+    }
+}
+
+#[test]
+fn absent_codex_package_directories_allow_both_hosts_to_rebuild() {
+    for path in ["codex/plugins", "codex/plugins/helper"] {
+        let project = codex_rebuild_with_metadata_warning(|_| {});
+        let destination = project.out(path);
+        fs::rename(&destination, project.0.0.join("retained-codex")).unwrap();
+        assert_eq!(
+            fs::symlink_metadata(&destination).unwrap_err().kind(),
+            std::io::ErrorKind::NotFound,
+            "{path}"
+        );
+
+        assert_successful_codex_rebuild(&project);
+        assert!(destination.is_dir(), "{path}");
+    }
+}
+
+#[test]
+fn ordinary_retained_codex_packages_allow_both_hosts_to_rebuild() {
+    let project = codex_rebuild_with_metadata_warning(|_| {});
+    let retained = project.out("codex/plugins/review");
+    let prior_retained = inventory(&retained);
+
+    assert_successful_codex_rebuild(&project);
     assert_eq!(inventory(&retained), prior_retained);
 }
 

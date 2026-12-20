@@ -5,6 +5,7 @@
 - [Capability matrix](./capability-matrix.md)
 - [Subagents](./subagents.md)
 - [Plugin packages](./plugin-packages.md)
+- [Port migration](./port-migration.md)
 - [Lint configuration](./lint-config.md)
 - [Lint rules](./lint-rules.md)
   - [token-budget (WLB001)](./rules/wlb001.md)

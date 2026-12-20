@@ -551,6 +551,7 @@ fn compile_token_unit(
 
     if has_anchor {
         acc.publish_roles((index, unit), target, &render)?;
+        acc.diags.extend(render.roles.take_warnings());
         acc.collect_role_findings(unit, host, &render.roles);
     }
     Ok(())
@@ -809,6 +810,7 @@ fn compile_unit(
             Ok(())
         });
     if let Some(render) = render {
+        acc.diags.extend(render.roles.take_warnings());
         acc.collect_role_findings(unit, host, &render.roles);
     }
     result
@@ -1312,7 +1314,13 @@ impl TargetAcc<'_> {
         let Some(body) = self.render_artifact_body(artifact, resolved, render)? else {
             return Ok(CompanionPlan::Diagnose(render));
         };
-        let mapped = map_fields(resolved, artifact, view, target.field_transforms());
+        let mut mapped = map_fields(resolved, artifact, view, target.field_transforms());
+        if let Some(profile) =
+            weaft_core::profiles::resolve(artifact, render.ctx.project, render.ctx.host, view)
+                .map_err(|e| miette::miette!("{e}"))?
+        {
+            profile.apply(&mut mapped, render.ctx.host);
+        }
         if resolved.placement == Placement::Inline {
             if let Some(plugin) = resolved.plugin {
                 self.inline
@@ -1689,7 +1697,7 @@ impl TargetAcc<'_> {
                 let incidental = self.mode == CompileMode::Tokens
                     && result.is_err()
                     && render.roles.last_requests().is_empty()
-                    && !result.as_ref().is_err_and(is_blocked_include);
+                    && !result.as_ref().is_err_and(required_companion_error);
                 let previous_findings = self.diags.len();
                 let rendered = self
                     .handle_companion_render(
@@ -1803,7 +1811,7 @@ impl TargetAcc<'_> {
             }
             let relevant = self.mode != CompileMode::Tokens
                 || requested
-                || result.as_ref().is_err_and(is_blocked_include);
+                || result.as_ref().is_err_and(required_companion_error);
             let Some(RenderedCompanion { bytes, findings }) = self.handle_companion_render(
                 result,
                 relevant,
@@ -1879,7 +1887,11 @@ impl TargetAcc<'_> {
     }
 }
 
-fn companion_skill_dir(unit: Unit<'_>, resolved: &Resolved<'_>, name: &str) -> Option<PathBuf> {
+pub(super) fn companion_skill_dir(
+    unit: Unit<'_>,
+    resolved: &Resolved<'_>,
+    name: &str,
+) -> Option<PathBuf> {
     let supports_assets = unit
         .info()
         .targets
@@ -2034,6 +2046,10 @@ fn render_rule(error: &WeftError) -> &'static Rule {
     } else {
         &rules::WLT001
     }
+}
+
+fn required_companion_error(error: &WeftError) -> bool {
+    is_blocked_include(error) || compile::is_operation_failure(error)
 }
 
 fn is_blocked_include(error: &WeftError) -> bool {
@@ -2404,6 +2420,7 @@ mod tests {
             meta: Default::default(),
             targets: Targets::default(),
             parameters,
+            model_profiles: BTreeMap::new(),
             settings: None,
             mcp_servers: BTreeMap::new(),
             ignore: Vec::new(),

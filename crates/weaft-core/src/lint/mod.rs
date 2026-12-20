@@ -6,6 +6,7 @@ pub mod budget;
 mod config;
 pub mod layout;
 pub mod plugin;
+mod portable;
 mod represented;
 pub mod required;
 pub mod targets;
@@ -141,6 +142,7 @@ pub fn collect_with_host_view(
     ));
     out.extend(layout::check(project));
     out.extend(ask_user::check(project));
+    out.extend(portable::check(project));
     out.retain(|d| include(d.plugin.as_deref()));
     out.append(&mut conditions.errors);
     out.extend(field_findings(
@@ -427,14 +429,18 @@ fn authored_position(rule: &FieldRule) -> Option<FieldPosition> {
 
 /// Discover canonical keys from the whole registry, including unselected hosts.
 fn known_fields(kind: ArtifactKind) -> BTreeSet<&'static str> {
-    capability::all()
+    let mut known: BTreeSet<_> = capability::all()
         .iter()
         .copied()
         .chain([&capability::PI_SUBAGENTS])
         .flat_map(|host| host.kinds.get(kind).field_map.0)
         .filter(|rule| authored_position(rule).is_some())
         .map(|rule| rule.canonical.key())
-        .collect()
+        .collect();
+    if kind == ArtifactKind::Subagent {
+        known.extend(crate::profiles::PROFILE_FIELDS);
+    }
+    known
 }
 
 /// Override rows added after the top-level known-name policy was fixed (ADR-0032 D6). They make
@@ -570,6 +576,7 @@ mod layout_registration_tests {
                 meta: Meta::default(),
                 targets: Targets::default(),
                 parameters: BTreeMap::new(),
+                model_profiles: BTreeMap::new(),
                 settings: None,
                 mcp_servers: BTreeMap::new(),
                 ignore: Vec::new(),

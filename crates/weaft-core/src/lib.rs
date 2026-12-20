@@ -14,11 +14,13 @@ pub mod fs;
 pub mod hooks;
 pub mod ir;
 pub mod lint;
+pub mod operations;
 pub mod overrides;
 pub mod params;
 pub mod parse;
 pub mod pipeline;
 pub mod plugin;
+pub mod profiles;
 
 pub use diag::{Diagnostic, Severity, WeftError};
 pub use ir::{

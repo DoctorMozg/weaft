@@ -299,6 +299,8 @@ declare_rules! {
     WLT003, "empty-render", Template, Weaft, Status::Live, true, false;
     WLT004, "dynamic-include", Template, Weaft, Status::Live, true, false;
     WLT005, "conditional-include", Template, Weaft, Status::Live, true, false;
+    WLT006, "operation-fallback", Template, Weaft, Status::Live, true, false;
+    WLT007, "prefer-portable-operation", Template, Weaft, Status::Live, true, false;
     WLF001, "lint-config", Config, Weaft, Status::Live, false, false;
     WLF002, "invalid-target-id", Config, Weaft, Status::Live, false, false;
     WLF003, "config-notice", Config, WeaftLint, Status::Live, false, false;
@@ -765,7 +767,7 @@ mod tests {
             assert_eq!(by_code(rule.code()), Some(*rule));
             assert!(rule.is_live());
         }
-        assert_eq!(all().len(), 100);
+        assert_eq!(all().len(), 102);
         assert_eq!(WLC003.to_string(), "WLC003 field-not-represented");
         assert!(!names.contains("asset-unsupported-by-target"));
         assert!(!names.contains("subagent-unsupported-by-target"));

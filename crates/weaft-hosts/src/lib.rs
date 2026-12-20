@@ -9,6 +9,7 @@ pub mod capability;
 pub mod hooks;
 pub mod kind;
 pub mod model_aliases;
+pub mod operations;
 pub mod rules;
 pub mod serfmt;
 pub mod sourcemap;

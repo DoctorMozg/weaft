@@ -63,6 +63,8 @@ See [Lint configuration](lint-config.md) for source project settings.
 | [`WLT003`](rules/wlt003.md) | empty-render | `weaft` | `WLT` | true | true | false | live |
 | [`WLT004`](rules/wlt004.md) | dynamic-include | `weaft` | `WLT` | true | true | false | live |
 | [`WLT005`](rules/wlt005.md) | conditional-include | `weaft` | `WLT` | true | true | false | live |
+| [`WLT006`](rules/wlt006.md) | operation-fallback | `weaft` | `WLT` | true | true | false | live |
+| [`WLT007`](rules/wlt007.md) | prefer-portable-operation | `weaft` | `WLT` | true | true | false | live |
 | [`WLF001`](rules/wlf001.md) | lint-config | `weaft` | `WLF` | true | false | false | live |
 | [`WLF002`](rules/wlf002.md) | invalid-target-id | `weaft` | `WLF` | true | false | false | live |
 | [`WLF003`](rules/wlf003.md) | config-notice | `weaft-lint` | `WLF` | false | false | false | live |

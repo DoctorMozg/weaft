@@ -13,6 +13,9 @@ Use the verified installed package root supplied as an explicit allowed input.
 {%- endif %} Read the complete role prompt from `{{ launch.reference }}` under that root. Include the complete installed role prompt in `message` and pass the verified installed package root as an explicit allowed input in the same message.
 {%- endif %}
 
+{% if launch.flagship -%}
+Require explicit user selection of the flagship tier before dispatch.
+{% endif -%}
 Before launching, stop if any of the following applies and report the specific reason. For mandatory isolation, also report `isolation: unavailable` and keep the review gate pending.
 
 - The exposed schema cannot start with fresh history.

@@ -4,6 +4,7 @@ use crate::companions::SourceDiscovery;
 use crate::compile::{self, RenderCtx};
 use crate::diag::{Diagnostic, WeftError};
 use crate::ir::{Artifact, Project, Unit};
+use crate::operations::Inventory;
 use crate::overrides::{self, AuthoredLeaf, OverrideView};
 use crate::params::{self, ParamValues};
 use crate::pipeline::map::{NoTransforms, map_fields, mapped_value_findings};
@@ -27,11 +28,12 @@ pub struct RoleIdentity<'a> {
 #[derive(Debug, Clone)]
 pub struct RolePin {
     pub value: String,
-    pub authored: AuthoredLeaf,
+    pub authored: Option<AuthoredLeaf>,
 }
 
 #[derive(Debug, Clone)]
 pub struct RolePins {
+    pub flagship: bool,
     pub model: Option<RolePin>,
     pub effort: Option<RolePin>,
 }
@@ -110,6 +112,7 @@ pub struct RoleLookup<'a> {
     invocation_overrides: &'a [(String, String)],
     token_accounting: bool,
     catalog: OnceLock<Arc<Catalog>>,
+    inventory: OnceLock<Inventory>,
     results: Arc<Mutex<DispatchResults>>,
 }
 
@@ -130,6 +133,7 @@ impl<'a> RoleLookup<'a> {
             invocation_overrides,
             token_accounting: false,
             catalog: OnceLock::new(),
+            inventory: OnceLock::new(),
             results: Arc::default(),
         }
     }
@@ -255,13 +259,18 @@ impl<'a> RoleLookup<'a> {
         })
     }
 
+    pub fn take_warnings(&self) -> Vec<Diagnostic> {
+        self.inventory
+            .get()
+            .map_or_else(Vec::new, Inventory::take_warnings)
+    }
+
     pub(crate) fn render<T>(
         &self,
         ctx: &RenderCtx<'_>,
         render: impl FnOnce(Option<&DispatchRun>) -> Result<T, WeftError>,
     ) -> Result<T, WeftError> {
-        if ctx.host.id != "codex"
-            || ctx.host.id != self.host.id
+        if ctx.host.id != self.host.id
             || ctx.project_root != self.unit.project.root
             || ctx.source_dir != self.unit.source_dir()
             || ctx.params != self.params
@@ -276,7 +285,12 @@ impl<'a> RoleLookup<'a> {
             return render(None);
         }
         let catalog = self.catalog().clone();
+        if self.inventory.get().is_none() {
+            let inventory = Inventory::new(self.unit.project, self.host)?;
+            self.inventory.get_or_init(|| inventory);
+        }
         let run = DispatchRun {
+            inventory: self.inventory.get().expect("initialized inventory").clone(),
             catalog,
             sources: ctx.sources().clone(),
             token_accounting: self.token_accounting,
@@ -306,6 +320,12 @@ impl<'a> RoleLookup<'a> {
 struct RoleId {
     owner: usize,
     index: usize,
+}
+
+#[derive(Default)]
+struct Candidates {
+    eligible: Vec<RoleId>,
+    saw_candidate: bool,
 }
 
 struct Catalog {
@@ -365,6 +385,21 @@ impl Catalog {
         }
     }
 
+    fn selection(&self, id: RoleId) -> params::SelectionParams {
+        if id.owner == self.beneficiary {
+            params::SelectionParams {
+                values: self.params.clone(),
+                unresolved: Default::default(),
+                error: None,
+            }
+        } else {
+            params::resolve_for_selection(
+                &self.unit(id.owner).info().parameters,
+                &self.invocation_overrides,
+            )
+        }
+    }
+
     fn roles(&self, owner: usize) -> impl Iterator<Item = RoleId> {
         (0..self.unit(owner).artifacts().len()).map(move |index| RoleId { owner, index })
     }
@@ -416,6 +451,10 @@ impl Catalog {
     }
 
     fn choose(&self, owner: usize, requested: &str) -> Result<RoleId, String> {
+        self.unique(requested, self.candidates(owner, requested)?)
+    }
+
+    fn candidates(&self, owner: usize, requested: &str) -> Result<Candidates, String> {
         let market = marketplace_name(&self.project);
         let (qualifier, name) =
             match requested.split_once(':') {
@@ -431,37 +470,38 @@ impl Catalog {
             self.roles(candidate)
                 .filter(|id| self.identity(*id).name == name)
         };
-        let mut saw_candidate = false;
-        let mut eligible = Vec::new();
-        let mut collect_eligible = |candidate, eligible: &mut Vec<RoleId>| -> Result<(), String> {
+        let mut candidates = Candidates::default();
+        let collect = |candidate, found: &mut Candidates| -> Result<(), String> {
             for id in matches(candidate) {
-                saw_candidate = true;
+                found.saw_candidate = true;
                 if self.eligible(id).map_err(str::to_owned)? {
-                    eligible.push(id);
+                    found.eligible.push(id);
                 }
             }
             Ok(())
         };
 
         if qualifier.is_none() || qualifier == self.unit(owner).plugin_name() {
-            collect_eligible(owner, &mut eligible)?;
-            if !eligible.is_empty() {
-                return self.unique(requested, eligible, saw_candidate);
+            collect(owner, &mut candidates)?;
+            if !candidates.eligible.is_empty() {
+                return Ok(candidates);
             }
         }
         for &dependency in &self.dependencies[owner] {
             if qualifier.is_none() || qualifier == self.unit(dependency).plugin_name() {
-                collect_eligible(dependency, &mut eligible)?;
+                collect(dependency, &mut candidates)?;
             }
         }
-        self.unique(requested, eligible, saw_candidate)
+        Ok(candidates)
     }
 
     fn unique(
         &self,
         requested: &str,
-        eligible: Vec<RoleId>,
-        saw_candidate: bool,
+        Candidates {
+            eligible,
+            saw_candidate,
+        }: Candidates,
     ) -> Result<RoleId, String> {
         let mut eligible = eligible.into_iter();
         match (eligible.next(), eligible.next()) {
@@ -590,6 +630,7 @@ type Pending = Vec<(RoleId, Option<RoleOutput>)>;
 
 #[derive(Clone)]
 pub(crate) struct DispatchRun {
+    pub(crate) inventory: Inventory,
     catalog: Arc<Catalog>,
     sources: SourceDiscovery,
     token_accounting: bool,
@@ -600,6 +641,65 @@ pub(crate) struct DispatchRun {
 }
 
 impl DispatchRun {
+    pub(crate) fn role_path(&self, role: &str) -> Result<Option<String>, String> {
+        let catalog = &self.catalog;
+        let owner = self.stack.last().map_or(catalog.beneficiary, |id| id.owner);
+        let candidates = catalog.candidates(owner, role)?;
+        if candidates.eligible.is_empty() {
+            return Ok(None);
+        }
+        let id = catalog.unique(role, candidates)?;
+        let artifact = catalog.artifact(id);
+        let resolved = resolve(
+            artifact,
+            &catalog.host,
+            Scope::for_unit(catalog.unit(id.owner)),
+        );
+        let name = &artifact.frontmatter.name;
+        if resolved.is_reference_file() {
+            return Ok(Some(resolved.layout.path_template.replace("{name}", name)));
+        }
+        Ok(Some(
+            crate::pipeline::emit::output_path(&resolved, name)
+                .to_string_lossy()
+                .replace('\\', "/"),
+        ))
+    }
+
+    pub(crate) fn profile(&self, role: &str) -> Result<Value, String> {
+        let catalog = &self.catalog;
+        let owner = self.stack.last().map_or(catalog.beneficiary, |id| id.owner);
+        let id = catalog.choose(owner, role)?;
+        let unit = catalog.unit(id.owner);
+        let artifact = catalog.artifact(id);
+        let declared = &unit.info().parameters;
+        let selection = catalog.selection(id);
+        if let Some(error) = selection.error {
+            return Err(error.to_string());
+        }
+        let params = selection.values;
+        let view =
+            overrides::select(artifact, catalog.host.id, declared, &params).map_err(|errors| {
+                errors
+                    .into_iter()
+                    .map(|d| d.message)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })?;
+        crate::profiles::for_reference(
+            artifact,
+            unit.info(),
+            &catalog.host,
+            Scope::for_unit(unit),
+            &view,
+        )
+        .map(Value::from_serialize)
+    }
+
+    pub(crate) fn beneficiary(&self) -> Option<&str> {
+        self.catalog.unit(self.catalog.beneficiary).plugin_name()
+    }
+
     pub(crate) fn launch(&self, role: &str, site: &DispatchSite) -> Result<Value, Error> {
         let catalog = &self.catalog;
         self.requests
@@ -645,7 +745,7 @@ impl DispatchRun {
             append_json_field(&mut fields, "reasoning_effort", &effort.value);
         }
         Ok(
-            context! { reference, fields, model => pins.model.is_some(), effort => pins.effort.is_some(), in_skill => site.in_skill },
+            context! { reference, fields, flagship => pins.flagship, model => pins.model.is_some(), effort => pins.effort.is_some(), in_skill => site.in_skill },
         )
     }
 
@@ -658,15 +758,7 @@ impl DispatchRun {
         let unit = catalog.unit(id.owner);
         let artifact = catalog.artifact(id);
         let declared = &unit.info().parameters;
-        let params = if id.owner == catalog.beneficiary {
-            params::SelectionParams {
-                values: catalog.params.clone(),
-                unresolved: Default::default(),
-                error: None,
-            }
-        } else {
-            params::resolve_for_selection(declared, &catalog.invocation_overrides)
-        };
+        let params = catalog.selection(id);
         let (selected, diagnostics) = overrides::select_for_diagnostics(
             artifact,
             catalog.host.id,
@@ -711,10 +803,13 @@ impl DispatchRun {
                 .join(", ");
             return Err(site.error(format!("overrides for {}: {errors}", catalog.qualified(id))));
         };
-        Ok((
-            params.values,
-            selected_role_pins(&resolved, artifact, &view),
-        ))
+        let mut pins = selected_role_pins(&resolved, artifact, &view, unit.info());
+        if let Some(profile) = crate::profiles::resolve(artifact, unit.info(), &catalog.host, &view)
+            .map_err(|error| site.error(error))?
+        {
+            profile.apply_pins(&mut pins, &catalog.host, &view);
+        }
+        Ok((params.values, pins))
     }
 
     fn parameter_error(&self, id: RoleId, site: &DispatchSite, error: WeftError) -> Error {
@@ -813,6 +908,7 @@ fn selected_role_pins(
     resolved: &Resolved<'_>,
     artifact: &Artifact,
     view: &OverrideView,
+    info: &crate::ir::ProjectInfo,
 ) -> RolePins {
     let fields = map_fields(resolved, artifact, view, &NoTransforms);
     let pin = |key| {
@@ -823,10 +919,20 @@ fn selected_role_pins(
             .1
             .as_str()?
             .to_owned();
-        Some(RolePin { value, authored })
+        Some(RolePin {
+            value,
+            authored: Some(authored),
+        })
     };
+    let model = pin("model");
+    let tier = crate::profiles::native_tier(
+        info,
+        resolved.host_id,
+        model.as_ref().map(|pin| pin.value.as_str()),
+    );
     RolePins {
-        model: pin("model"),
+        flagship: tier == "flagship",
+        model,
         effort: pin("model_reasoning_effort"),
     }
 }

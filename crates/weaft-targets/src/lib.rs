@@ -23,6 +23,7 @@ pub mod opencode;
 pub mod opencode_plugin;
 pub mod package;
 pub mod pi;
+pub mod portable_hooks;
 pub mod serialize;
 
 pub use package::{InlineArtifact, PluginPackage};

@@ -275,9 +275,37 @@ fn print_rows(
                 Some(plugin) => format!("[{plugin}] {}", artifact_label(artifact)),
                 None => artifact_label(artifact),
             };
+            if !token_accounting
+                && super::pipeline::companion_skill_dir(*unit, resolved, &artifact.frontmatter.name)
+                    .is_some()
+            {
+                check_companion_operations((*unit, artifact), &ctx, sources, &lookup)?;
+            }
             print_line(&label, &body, resolved.cell.budget, host);
         }
+        pending.findings.extend(lookup.take_warnings());
         pending.findings.extend(dependency_role_findings(&lookup));
+    }
+    Ok(())
+}
+
+// Reference packages already check their companions while discovering reachable roles.
+fn check_companion_operations(
+    (unit, owner): (Unit<'_>, &Artifact),
+    ctx: &RenderCtx<'_>,
+    sources: &weaft_core::companions::SourceDiscovery,
+    lookup: &RoleLookup<'_>,
+) -> miette::Result<()> {
+    let probe = sources.token_companion_probe(owner, unit);
+    let scoped = RenderCtx::with_sources(unit, ctx.host, ctx.params, &probe.sources);
+    for (_, candidate) in probe.discovery.variants.select(ctx.host.id) {
+        if let Some(file) = candidate.filter(|file| file.is_markdown()) {
+            if let Err(error) = compile::render_companion_scoped(owner, file, &scoped, lookup) {
+                if compile::is_operation_failure(&error) {
+                    return Err(error.into());
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -413,6 +441,17 @@ fn admit(
     let Some(view) = view else {
         return Ok(false);
     };
+    if let Err(error) =
+        weaft_core::profiles::resolve(artifact, unit.info(), target.capabilities(), &view)
+    {
+        findings.push(
+            Diagnostic::error(&rules::WLT001, error)
+                .with_host(target.id())
+                .with_plugin(unit.plugin_name())
+                .with_artifact(artifact.kind, &artifact.frontmatter.name),
+        );
+        return Ok(false);
+    }
     match target.validate_artifact(artifact, &view) {
         Ok(()) => Ok(true),
         Err(error) => {

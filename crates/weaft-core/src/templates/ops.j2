@@ -1,0 +1,104 @@
+{% from "weaft/dispatch.j2" import dispatch %}
+{% set supports = _ops_supports %}
+{% set tool = _ops_tool %}
+{% set available = _ops_available %}
+{% macro skill_path(name) %}{{ _ops_lookup("skill",name,"path") }}{% endmacro %}
+{% macro delegate(role, task="", fallback="error", independent=false, model=none, effort=none, context="fresh", isolation="shared", provider="native", inputs=none) -%}
+{%- if fallback not in ["inline","error"] or context not in ["fresh","inherit"] or isolation not in ["shared","worktree"] -%}
+{{ _ops_error("invalid delegation options for " ~ role) }}
+{%- endif -%}
+{%- set body = caller() if caller is defined else task -%}
+{%- if not body|trim %}{{ _ops_error("missing task for " ~ role) }}{% endif -%}
+{%- if provider != "native" or isolation != "shared" or context != "fresh" -%}
+{{ _ops_error("unverified provider, checkout or context for " ~ role ~ ": " ~ provider ~ "/" ~ isolation ~ "/" ~ context) }}
+{%- elif available("subagent",role) and (supports("delegate") or (host.id == "codex" and plugin is defined and agent is defined)) -%}
+{%- set path = _ops_lookup("subagent",role,"invoke") -%}
+{%- set pin = _ops_profile(role) -%}
+{%- if model and model != pin.tier and model != pin.model %}{{ _ops_error("model conflict for " ~ role ~ ": " ~ model) }}{% endif -%}
+{%- if effort and effort != pin.effort %}{{ _ops_error("effort conflict for " ~ role ~ ": " ~ effort) }}{% endif -%}
+Compare any later user request against installed pins, inherited constraints and the actual launch schema before spawning. Stop on a conflict or an unverifiable requirement.
+{% if host.id == "codex" -%}
+{{ dispatch(role) }}
+{% endif -%}
+{% if agent is defined and plugin is defined and host.id == "codex" -%}
+Stop unless the live runtime confirms nested delegation depth, child tool availability and fresh context. Use the verified nested launcher to start
+{%- else -%}
+Use `{{ tool("subagent") }}` to start
+{%- endif %} a fresh {% if independent %}independent {% endif %}`{{ role }}` subagent ({{ path }}). Verify the launch schema, effective permissions and role before dispatch. Stop if the requested context or selection cannot be honored.
+{% if pin.model %}Requested model: {{ pin.model }}. {% endif %}{% if pin.effort %}Reasoning effort: {{ pin.effort }}. {% endif %}{% if host.id != "codex" and pin.tier == "flagship" %}Require explicit user selection of the flagship tier before dispatch. {% endif %}
+{% if inputs is not none %}Pass only these inputs: {{ inputs | join(", ") }}.
+{% endif %}Task: {{ body }}
+Require a completed result. Missing or partial results leave this task incomplete.
+{%- elif independent -%}
+{{ _ops_error("independent delegation unavailable for " ~ role) }}
+{%- elif fallback == "inline" and model is none and effort is none and inputs is none -%}
+{{ _ops_warn("using inline fallback for " ~ role) }}Perform this task yourself: {{ body }}
+{%- else -%}
+{{ _ops_error(role ~ ": required subagent unavailable") }}
+{%- endif -%}
+{%- endmacro %}
+
+{% macro parallel(tasks=[], fallback="error") -%}
+{%- if fallback not in ["error","sequential"] %}{{ _ops_error("invalid parallel fallback: " ~ fallback) }}{% endif -%}
+{%- if supports("parallel") %}Run these tasks concurrently and collect every result:
+{% elif fallback == "sequential" %}{{ _ops_warn("using sequential fallback for parallel work") }}Run the following tasks one at a time and collect every result:
+{% else %}{{ _ops_error("parallel execution unverified") }}{% endif -%}
+{{ caller() if caller is defined else tasks|join("\n") }}
+{%- endmacro %}
+
+{% macro invoke_skill(name, args="") -%}
+Use the skill `{{ name }}` at `{{ _ops_lookup("skill",name,"invoke") }}`{% if args %} with {{ args }}{% endif %}.
+{%- endmacro %}
+{% macro invoke_command(name, args="") -%}
+Invoke `{{ name }}` from `{{ _ops_lookup("command",name,"invoke") }}`{% if args %} with {{ args }}{% endif %}.
+{%- endmacro %}
+{% macro skill_dir() %}{{ _ops_lookup("skill",skill.name,"dir") }}{% endmacro %}
+{% macro asset_path(path) %}{{ _ops_lookup("asset",path,"path") }}{% endmacro %}
+{% macro read_asset(path, fallback="error") -%}
+{%- if fallback not in ["embed","omit","error"] %}{{ _ops_error("invalid asset fallback: " ~ fallback) }}{% endif -%}
+{%- if available("asset",path) %}Read `{{ asset_path(path) }}`.
+{%- elif fallback == "embed" %}{{ _ops_warn("embedding asset " ~ path) }}{{ _ops_lookup("asset",path,"embed") }}
+{%- elif fallback == "omit" %}{{ _ops_warn("omitting optional asset " ~ path) }}
+{%- else %}{{ _ops_error("unavailable asset " ~ path) }}{% endif -%}
+{%- endmacro %}
+{% macro run_script(path, args=[]) -%}
+Run the bundled script at `{{ asset_path(path) }}`{% if args %} with separate arguments {{ args|join(", ") }}{% endif %}.
+{%- endmacro %}
+{% macro require_tool(name) %}Verify that `{{ tool(name) }}` is available before continuing. Stop if unavailable.{% endmacro %}
+{% macro discover_tool(name) %}Look up the installed tool for {{ name }} and check its schema before use.{% endmacro %}
+{% macro require_mcp(server) %}Verify that the configured MCP server `{{ _ops_lookup("mcp",server,"path") }}` is connected before continuing. Stop if unavailable.{% endmacro %}
+{% macro mcp_tool(server,name) %}{{ require_mcp(server) }} Resolve `{{ name }}` on that server using its advertised name.{% endmacro %}
+{% macro arguments() %}{{ "$ARGUMENTS" if host.id == "claude-code" else "the user's request" }}{% endmacro %}
+{% macro model(role=none) %}{{ _ops_profile(role).model or "inherit" }}{% endmacro %}
+{% macro model_tier(role=none) %}{{ _ops_profile(role).tier }}{% endmacro %}
+{% macro reasoning_effort(role=none) %}{{ _ops_profile(role).effort or "inherit" }}{% endmacro %}
+
+{% macro instructions_path(scope="project") %}{{ _ops_location("instructions_path",scope) }}{% endmacro %}
+{% macro rules_dir() %}{{ _ops_location("rules_dir","project") }}{% endmacro %}
+{% macro skills_dir() %}{{ _ops_location("skills_dir","project") }}{% endmacro %}
+{% macro memory_dir() %}{{ _ops_location("memory_dir","project") }}{% endmacro %}
+{% macro plugin_root() %}{{ _ops_location("plugin_root","plugin") }}{% endmacro %}
+{% macro plugin_manifest() %}{{ _ops_location("plugin_manifest","plugin") }}{% endmacro %}
+
+{% macro _lifecycle(operation) -%}
+{% if not supports(operation) %}{{ _ops_error(operation ~ " requires verified agent lifecycle support") }}{% endif %}
+{%- endmacro %}
+{% macro background(role, task) -%}
+{{ _lifecycle("background") }}Start in the background, retain its handle and continue independent work:
+{{ delegate(role,task) }}
+{%- endmacro %}
+{% macro wait(agents) -%}
+{{ _lifecycle("wait") }}Wait for completed results from {{ agents|join(", ") }}. Treat missing, failed or cancelled results as incomplete.
+{%- endmacro %}
+{% macro send_message(agent, message) -%}
+{{ _lifecycle("send_message") }}Send this message to the active agent `{{ agent }}`: {{ message }}
+{%- endmacro %}
+{% macro resume_agent(agent, message) -%}
+{{ _lifecycle("resume_agent") }}Resume the existing agent `{{ agent }}` with its prior history: {{ message }}
+{%- endmacro %}
+{% macro cancel_agent(agent) -%}
+{{ _lifecycle("cancel_agent") }}Cancel the outstanding agent `{{ agent }}` and verify that it stopped.
+{%- endmacro %}
+{% macro handoff(role, context) -%}
+{{ delegate(role, "Take over this work using the following context: " ~ context) }}
+{%- endmacro %}

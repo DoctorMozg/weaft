@@ -115,9 +115,17 @@ pub(crate) fn check_fragment_root(project_root: &Path, contained: bool) -> std::
 struct RawVariantInclude;
 
 pub fn is_raw_variant_include(error: &WeftError) -> bool {
+    has_cause::<RawVariantInclude>(error)
+}
+
+pub fn is_operation_failure(error: &WeftError) -> bool {
+    has_cause::<crate::operations::OperationFailure>(error)
+}
+
+fn has_cause<E: std::error::Error + 'static>(error: &WeftError) -> bool {
     let mut cause: &(dyn std::error::Error + 'static) = error;
     while let Some(source) = cause.source() {
-        if source.is::<RawVariantInclude>() {
+        if source.is::<E>() {
             return true;
         }
         cause = source;
@@ -372,6 +380,16 @@ fn render_environment(
     let annotations = Arc::new(Mutex::new(BTreeSet::new()));
     let loader_annotations = Arc::clone(&annotations);
     env.set_loader(move |name| {
+        if name == "weaft/ops.j2" {
+            return Ok(Some(
+                concat!(
+                    include_str!("templates/ops.j2"),
+                    "\n",
+                    include_str!("templates/workflow.j2")
+                )
+                .to_owned(),
+            ));
+        }
         let source = match deferred.get(name) {
             Some(DeferredFragment::Variant(target)) => return Err(raw_variant_error(name, target)),
             Some(DeferredFragment::Rejected(rejected)) => {
@@ -494,6 +512,7 @@ fn project_view(project: &ProjectInfo) -> Value {
         lint: _,
         plugins_dir: _,
         marketplace: _,
+        model_profiles: _,
     } = project;
     context! {
         name => name,
@@ -593,7 +612,7 @@ fn render_skill_with_dispatch(
         &mut env,
         (&skill.source_path, &skill.frontmatter.name),
         ctx,
-        true,
+        (ArtifactKind::Skill, &skill.frontmatter.name),
         dispatch,
     );
     let body = format!("{ASK_IMPORT}{DISPATCH_IMPORT}\n{}", skill.body);
@@ -646,7 +665,7 @@ fn render_agent_with_dispatch(
         &mut env,
         (&agent.source_path, &agent.frontmatter.name),
         ctx,
-        false,
+        (ArtifactKind::Subagent, &agent.frontmatter.name),
         dispatch,
     );
     let context = context! {
@@ -664,8 +683,19 @@ fn render_agent_with_dispatch(
 /// frontmatter object, so templates see only `project`, `host`, and `params`. The body is real
 /// prose (parsed from `instructions/*.md`) that the matrix merges into a shared file
 /// (`AGENTS.md` / `CLAUDE.md`), so it must be rendered, not discarded.
-fn render_instruction(artifact: &Artifact, ctx: &RenderCtx<'_>) -> Result<String, WeftError> {
-    let env = environment(ctx.source_dir, ctx)?;
+fn render_instruction(
+    artifact: &Artifact,
+    ctx: &RenderCtx<'_>,
+    dispatch: Option<&DispatchRun>,
+) -> Result<String, WeftError> {
+    let mut env = environment(ctx.source_dir, ctx)?;
+    install_dispatch(
+        &mut env,
+        (&artifact.source_path, &artifact.frontmatter.name),
+        ctx,
+        (artifact.kind, &artifact.frontmatter.name),
+        dispatch,
+    );
     let context = context! {
         project => project_view(ctx.project),
         host => host_view(ctx.host, ArtifactKind::Instruction),
@@ -719,7 +749,7 @@ pub(crate) fn render_with_dispatch(
             };
             render_agent_with_dispatch(&agent, ctx, dispatch)
         },
-        ArtifactKind::Instruction => render_instruction(artifact, ctx),
+        ArtifactKind::Instruction => render_instruction(artifact, ctx, dispatch),
         ArtifactKind::Command
         | ArtifactKind::McpServer
         | ArtifactKind::Settings
@@ -869,6 +899,15 @@ enum FileTemplate<'a> {
     Plugin { context: Value },
 }
 
+impl<'a> FileTemplate<'a> {
+    fn site(&self, label: &'a str) -> (ArtifactKind, &'a str) {
+        match self {
+            Self::Plugin { .. } => (ArtifactKind::Plugin, label),
+            Self::Skill { owner, .. } => (ArtifactKind::Skill, &owner.frontmatter.name),
+        }
+    }
+}
+
 fn render_file_markdown(
     (source_path, label): (&Path, &str),
     bytes: &[u8],
@@ -881,7 +920,7 @@ fn render_file_markdown(
         source: std::io::Error::new(std::io::ErrorKind::InvalidData, source),
     })?;
     let (when, body) = companion_header(source_path, source)?;
-    let plugin_file = matches!(template, FileTemplate::Plugin { .. });
+    let site = template.site(label);
     let (mut env, body_template, context) = match template {
         FileTemplate::Skill { owner, context } => {
             let env = environment(skill_loader_root(&owner.source_path, ctx.source_dir), ctx)?;
@@ -902,7 +941,7 @@ fn render_file_markdown(
             return Ok(CompanionRender::Omitted { when });
         }
     }
-    install_dispatch(&mut env, (source_path, label), ctx, !plugin_file, dispatch);
+    install_dispatch(&mut env, (source_path, label), ctx, site, dispatch);
     let rendered =
         render_body(&env, (ctx.host.id, label), &body_template, context).map_err(|error| {
             match error {
@@ -910,7 +949,7 @@ fn render_file_markdown(
                     host,
                     artifact,
                     source,
-                } if plugin_file
+                } if site.0 == ArtifactKind::Plugin
                     && source.kind() == ErrorKind::UnknownFunction
                     && source.detail() == Some("ask is unknown") =>
                 {
@@ -943,9 +982,10 @@ fn install_dispatch(
     env: &mut Environment<'static>,
     (source, caller): (&Path, &str),
     ctx: &RenderCtx<'_>,
-    in_skill: bool,
+    (kind, owner): (ArtifactKind, &str),
     dispatch: Option<&DispatchRun>,
 ) {
+    crate::operations::register(env, ctx, (kind, owner), dispatch);
     env.add_template(DISPATCH_NAME, DISPATCH_J2)
         .expect("built-in dispatch macro template must compile");
     if ctx.host.id == "codex" {
@@ -953,7 +993,7 @@ fn install_dispatch(
             host: ctx.host.id,
             caller: caller.to_owned(),
             source: relative_display(ctx.project_root, source),
-            in_skill,
+            in_skill: kind == ArtifactKind::Skill,
         };
         let dispatch = dispatch.cloned();
         env.add_function("weaft_codex_dispatch", move |role: String| {
@@ -1104,6 +1144,7 @@ mod tests {
             meta: Default::default(),
             targets: Targets::default(),
             parameters: BTreeMap::new(),
+            model_profiles: BTreeMap::new(),
             settings: None,
             mcp_servers: BTreeMap::new(),
             ignore: Vec::new(),
@@ -1734,6 +1775,7 @@ mod v2_kind_scoped_context_tests {
             meta: Default::default(),
             targets: Targets::default(),
             parameters: BTreeMap::new(),
+            model_profiles: BTreeMap::new(),
             settings: None,
             mcp_servers: BTreeMap::new(),
             ignore: Vec::new(),
@@ -1869,6 +1911,7 @@ mod skill_dir_loader_tests {
             meta: Default::default(),
             targets: Targets::default(),
             parameters: BTreeMap::new(),
+            model_profiles: BTreeMap::new(),
             settings: None,
             mcp_servers: BTreeMap::new(),
             ignore: Vec::new(),

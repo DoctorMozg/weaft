@@ -10,6 +10,7 @@ use crate::ir::{Artifact, Unit};
 use crate::overrides::{self, AuthoredLeaf};
 use crate::params::ParamValues;
 use crate::pipeline::resolve::{Placement, Resolved, Scope, resolve};
+use crate::profiles;
 use std::collections::BTreeSet;
 use std::path::Path;
 use weaft_hosts::capability::{
@@ -88,6 +89,8 @@ fn check_host_fields(
             || !is_set(value)
             || SCOPED_FIELDS.contains(&(artifact.kind, key))
             || emits_at(cell, FieldPosition::TopLevel, key)
+            || (artifact.kind == ArtifactKind::Subagent && profiles::PROFILE_FIELDS.contains(&key))
+            || (key == "model" && profiles::opted_in(artifact))
             || (host.id == "pi"
                 && host.agent_supports_tools
                 && artifact.kind == ArtifactKind::Subagent

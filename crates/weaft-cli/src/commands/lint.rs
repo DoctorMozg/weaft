@@ -124,7 +124,7 @@ fn dry_run(
             },
             // The findings retained before the failure still report (ADR-0031 D4).
             Err(failure) => {
-                let error = Diagnostic::error(&rules::WLT001, failure.error.to_string())
+                let error = Diagnostic::error(&rules::WLT001, format!("{:#}", failure.error))
                     .with_host(target.id())
                     .with_help("check `host.*` references and `{% include %}` paths");
                 failure.diags.into_iter().chain([error]).collect()

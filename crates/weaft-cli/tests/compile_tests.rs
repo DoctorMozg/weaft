@@ -1088,8 +1088,7 @@ mod dispatch_contract {
             ] {
                 let pin = pin.as_ref().unwrap();
                 assert_eq!(pin.value, value);
-                assert_eq!(pin.authored.path, view.leaf(key).unwrap().path);
-                assert_eq!(pin.authored.value, view.leaf(key).unwrap().value);
+                assert_eq!(pin.authored.as_ref().unwrap(), view.leaf(key).unwrap());
             }
             assert_codex_dispatch(
                 &rendered,
@@ -1284,8 +1283,8 @@ mod dispatch_contract {
             ] {
                 assert_eq!(pin.as_ref().map(|pin| pin.value.as_str()), expected);
                 if let Some(pin) = pin {
-                    assert_eq!(pin.authored.path, path);
-                    assert_eq!(pin.authored.value.as_str(), expected);
+                    assert_eq!(pin.authored.as_ref().unwrap().path, path);
+                    assert_eq!(pin.authored.as_ref().unwrap().value.as_str(), expected);
                 }
             }
             assert_codex_dispatch(

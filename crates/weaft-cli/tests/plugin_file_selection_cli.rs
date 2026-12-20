@@ -453,14 +453,17 @@ fn preview_summarizes_svg_icon_without_printing_its_body() {
 
     let output = project.cmd("preview", "claude-code").output().unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let icon_lines: Vec<_> = stdout
-        .lines()
-        .filter(|line| line.contains(".claude-plugin/icon.svg"))
-        .collect();
+    let icon_summary = format!(
+        "# === plugins/review/.claude-plugin/icon.svg ({} bytes) ===",
+        svg.len()
+    );
     assert!(
         output.status.success()
-            && icon_lines.len() == 1
-            && icon_lines[0].contains(&format!("{} bytes", svg.len()))
+            && stdout.lines().filter(|line| *line == icon_summary).count() == 1
+            && stdout.matches(".claude-plugin/icon.svg").count() == 2
+            && stdout
+                .lines()
+                .any(|line| line == r#"  "icon": "./.claude-plugin/icon.svg","#)
             && !stdout.contains(svg),
         "{}\n{stdout}",
         stderr(&output)

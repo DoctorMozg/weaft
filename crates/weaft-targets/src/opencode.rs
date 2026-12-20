@@ -10,7 +10,7 @@
 //! default no-op [`crate::Target::field_transforms`].
 
 use crate::opencode_plugin::render_index_ts;
-use crate::package::validate_manifest_values;
+use crate::package::{opencode_packages, validate_manifest_values};
 use crate::{EmittedFile, PluginPackage, Target};
 use weaft_core::diag::Diagnostic;
 use weaft_core::plugin::{Marketplace, package_root};
@@ -32,11 +32,7 @@ impl Target for Opencode {
         packages: &[PluginPackage<'_>],
         _marketplace: Option<&Marketplace>,
     ) -> Result<Vec<EmittedFile>, Vec<Diagnostic>> {
-        let mut active: Vec<&PluginPackage<'_>> = packages
-            .iter()
-            .filter(|pkg| !pkg.inline.is_empty())
-            .collect();
-        active.sort_by(|a, b| a.name.cmp(b.name));
+        let active = opencode_packages(packages);
 
         let mut errors = Vec::new();
         for pkg in &active {
@@ -86,6 +82,7 @@ mod tests {
         let bad_pkg = PluginPackage {
             name: "alpha",
             manifest: &bad_manifest,
+            icon_path: None,
             files: Vec::new(),
             inline: vec![inline_skill("s")],
         };
@@ -98,12 +95,14 @@ mod tests {
             PluginPackage {
                 name: "zeta",
                 manifest: &good_manifest,
+                icon_path: None,
                 files: Vec::new(),
                 inline: vec![inline_skill("z")],
             },
             PluginPackage {
                 name: "alpha",
                 manifest: &good_manifest,
+                icon_path: None,
                 files: Vec::new(),
                 inline: vec![inline_skill("a")],
             },

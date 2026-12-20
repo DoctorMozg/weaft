@@ -89,6 +89,7 @@ See [Lint configuration](lint-config.md) for source project settings.
 | [`WLP020`](rules/wlp020.md) | missing-variant-fallback | `weaft` | `WLP` | true | true | false | live |
 | [`WLP021`](rules/wlp021.md) | plugin-entry-skipped | `weaft` | `WLP` | true | true | false | live |
 | [`WLP022`](rules/wlp022.md) | plugin-files-skipped | `weaft` | `WLP` | true | true | false | live |
+| [`WLP023`](rules/wlp023.md) | manifest-metadata-skipped | `weaft` | `WLP` | true | true | false | live |
 | [`WLA001`](rules/wla001.md) | portable-unknown-key | `weaft-lint` | `WLA` | true | true | true | live |
 | [`WLA002`](rules/wla002.md) | portable-required | `weaft-lint` | `WLA` | true | true | true | live |
 | [`WLA003`](rules/wla003.md) | portable-name-format | `weaft-lint` | `WLA` | true | true | true | live |

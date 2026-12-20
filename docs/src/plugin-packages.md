@@ -59,6 +59,10 @@ All keys are optional; unknown keys (including `name` and `settings`) are reject
 | Key | Type | Notes |
 | --- | --- | --- |
 | `description` | string | Package description (required by Codex) |
+| `display_name` | non-empty string | Listing name in the Claude Code and Codex plugin manifests |
+| `category` | non-empty string | Free-form category in the Claude Code marketplace entry |
+| `documentation_url`, `support_url` | HTTPS URLs | Directory metadata in the Claude Code plugin manifest |
+| `privacy_policy_url`, `terms_of_service_url` | HTTPS URLs | Directory metadata in the Claude Code and Codex plugin manifests |
 | `version` | string | Semver `MAJOR.MINOR.PATCH` with optional `-pre`/`+build` (required by Codex) |
 | `author` | `{ name, email?, url? }` | Author metadata (required by Codex; Cursor omits `author.url`) |
 | `homepage` | string | URL with scheme (`https://...`) |
@@ -66,7 +70,7 @@ All keys are optional; unknown keys (including `name` and `settings`) are reject
 | `license` | string | License identifier |
 | `keywords` | list of strings | Omitted from emitted manifests when empty |
 | `dependencies` | list of strings | Runtime dependencies emitted in Claude Code plugin manifests |
-| `targets` | `{ supported: [...] }` | Narrows the project's effective hosts |
+| `targets` | `{ supported?, codex? }` | Narrows the project's effective hosts and holds Codex listing fields |
 | `parameters` | map | Extends or narrows project parameters |
 | `mcp_servers` | map | Replaces project `mcp_servers` wholesale when present |
 
@@ -81,6 +85,29 @@ Merge semantics against `weaft.yaml`:
 - **`mcp_servers`:** Absent inherits the project's `mcp_servers`. Present replaces them wholesale
   (`mcp_servers: {}` clears them so the plugin emits no `.mcp.json`).
 
+### Codex listing fields
+
+Use `targets.codex.interface` for Codex-specific listing fields. It accepts
+`short_description`, `long_description`, `developer_name` and `category` as strings,
+`website_url` as an HTTPS URL, `brand_color` in quoted `"#RRGGBB"` form, and
+`capabilities` and `default_prompt` as lists of strings.
+
+```yaml
+display_name: Review Tools
+targets:
+  codex:
+    interface:
+      category: Developer Tools
+      website_url: https://example.com/review
+      brand_color: "#7a2bFC"
+      default_prompt: ["Review the current change."]
+```
+
+Supply at most three default prompts. When whitespace is trimmed and runs are collapsed to
+single spaces, each prompt must contain 1–512 Unicode scalar values. The manifest preserves
+the authored prompt text. Omitted fields remain absent. A Codex category goes into both the
+manifest interface and the marketplace entry when the index is written.
+
 ## Marketplace index and `--plugin`
 
 Hosts that publish a marketplace index require a top-level `marketplace:` block in `weaft.yaml`
@@ -92,7 +119,13 @@ marketplace:
   owner:
     name: my-org
     email: ops@example.com  # optional
+  description: Tools for reviewing changes.  # optional
+  version: 2.3.4  # optional semver
 ```
+
+Claude Code writes the optional marketplace fields under `metadata`. Package metadata that
+a host cannot represent draws a grouped [WLP023](rules/wlp023.md) warning. When a command
+omits the index, it omits warnings for unsupported marketplace fields.
 
 `build`, `preview`, `tokens`, and `lint` accept repeatable `--plugin <name>` flags:
 
@@ -147,6 +180,10 @@ Each selected host translates the file before it ships:
 - A handler the host cannot publish is a [WLH006](rules/wlh006.md) error that withholds
   that host.
 
+The Codex package manifest uses the Legacy path `.codex-plugin/plugin.json`. A competing
+package-root `plugin.json` entry blocks a build for Codex before it writes the new manifest,
+index or source map.
+
 Codex's `.codex-plugin/plugin.json` gets a top-level `"hooks": "./hooks/hooks.json"` only
 when hooks survive translation. The Claude Code manifest never lists hooks, because Claude
 Code loads `hooks/hooks.json` from its fixed place in the package. Manifests of plugins
@@ -182,6 +219,7 @@ Users must install and enable a qualified dependency at the same scope, or an
 administrator can configure `allowCrossMarketplaceDependenciesOn` independently.
 weaft emits nonempty lists only to Claude Code plugin manifests. A list alone
 does not create a package for a plugin with no package artifacts.
+Other package hosts report unsupported dependencies through [WLP023](rules/wlp023.md).
 
 Older compilers reject `dependencies` as an unknown manifest key. The [Claude
 Code dependency documentation](https://code.claude.com/docs/en/plugins/dependencies)
@@ -242,7 +280,8 @@ the README and non-Markdown files are copied byte for byte.
 Use one `icon.<ext>` with PNG, SVG, JPG, JPEG or WebP. Discovery checks the icon name
 case-insensitively and rejects unsupported or multiple icons even in filtered
 commands. Claude Code copies it to `.claude-plugin/icon.<ext>` with a lowercase
-extension. See the [capability matrix](./capability-matrix.md#plugin-scope-disposition)
+extension and writes that destination to the manifest's `icon` field. See the
+[capability matrix](./capability-matrix.md#plugin-scope-disposition)
 for the release gate and other hosts. [WLP022](rules/wlp022.md) lists selected files
 that have no placement on a host where the plugin emits a package.
 

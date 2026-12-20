@@ -320,6 +320,100 @@ fn invalid_typed_metadata_values_fail_with_field_diagnostics() {
 }
 
 #[test]
+fn malformed_https_hosts_are_rejected_in_manifest_metadata() {
+    let mut failures = Vec::new();
+    for (host, key, value) in [
+        (
+            "claude-code",
+            "documentation_url",
+            "https://<docs-host>/handbook",
+        ),
+        ("claude-code", "support_url", "https://support|host/help"),
+        (
+            "claude-code",
+            "privacy_policy_url",
+            "https://private%ZZhost/privacy",
+        ),
+        (
+            "claude-code",
+            "terms_of_service_url",
+            "https://terms^host/terms",
+        ),
+        ("codex", "website_url", "https://<plugin-host>/toolkit"),
+        ("codex", "website_url", "https://[not-ipv6]/toolkit"),
+        ("codex", "website_url", "https://example.com:65536/toolkit"),
+    ] {
+        let project = Collection::new(host, "");
+        let field = format!("{key}: {}", json!(value));
+        let metadata = if host == "codex" {
+            interface_yaml(&field)
+        } else {
+            field + "\n"
+        };
+        project.plugin("review", &metadata, true);
+        let outcome = project.run("build", &[]);
+        let diagnostics = log(&outcome);
+        if outcome.status.success()
+            || project.out(host).exists()
+            || !diagnostics.lines().any(|line| {
+                line.contains("error[WLP006 manifest-value]")
+                    && line.contains(host)
+                    && line.contains("review")
+                    && line.contains(key)
+            })
+        {
+            failures.push(format!("{host} {key} {value}: {diagnostics}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn valid_https_authorities_preserve_authored_metadata() {
+    let project = Collection::new("claude-code, codex", "");
+    project.plugin(
+        "review",
+        "\
+documentation_url: 'https://Docs.Example.com:8443/handbook?rev=1#intro'
+support_url: 'https://127.0.0.1:8443/help'
+privacy_policy_url: 'https://[2001:db8::1]:8443/privacy'
+terms_of_service_url: 'https://terms.example.com?lang=en'
+targets:
+  codex:
+    interface:
+      website_url: 'https://[::1]/toolkit#intro'
+",
+        true,
+    );
+    approved(&project.run("build", &[]));
+    let claude = project.json(CLAUDE_MANIFEST);
+    for (key, value) in [
+        (
+            "documentationUrl",
+            "https://Docs.Example.com:8443/handbook?rev=1#intro",
+        ),
+        ("supportUrl", "https://127.0.0.1:8443/help"),
+        ("privacyPolicyUrl", "https://[2001:db8::1]:8443/privacy"),
+        ("termsOfServiceUrl", "https://terms.example.com?lang=en"),
+    ] {
+        assert_eq!(claude[key], value);
+    }
+    let codex = project.json(CODEX_MANIFEST);
+    assert_eq!(
+        codex["interface"]["privacyPolicyURL"],
+        claude["privacyPolicyUrl"]
+    );
+    assert_eq!(
+        codex["interface"]["termsOfServiceURL"],
+        claude["termsOfServiceUrl"]
+    );
+    assert_eq!(
+        codex["interface"]["websiteURL"],
+        "https://[::1]/toolkit#intro"
+    );
+}
+
+#[test]
 fn outer_and_nested_metadata_schemas_stay_closed_and_typed() {
     for (field, metadata, expected) in [
         ("icon", "icon: image.png\n".to_owned(), "unknown field"),
@@ -631,6 +725,71 @@ fn metadata_drop_diagnostics_are_grouped_across_directory_zip_preview_and_lint()
     );
 }
 
+fn assert_metadata_warning_order(command: &str, hosts: &str) {
+    let project = Collection::new(hosts, MARKET_META);
+    let docs = "documentation_url: https://example.com/docs\n";
+    project.plugin(
+        "zulu",
+        &format!("{docs}support_url: https://example.com/help\n"),
+        true,
+    );
+    project.plugin("alpha", docs, true);
+    let diagnostics = approved(&project.run(command, &[]));
+    let warnings: Vec<_> = diagnostics
+        .lines()
+        .filter(|line| line.contains(DROP_LINE))
+        .collect();
+    let mut expected = Vec::new();
+    for host in ["codex", "cursor", "opencode"] {
+        expected.push(format!(
+            "warning{DROP_LINE}: `{host}` skips manifest metadata `documentation_url` for plugins `alpha`, `zulu`"
+        ));
+        if host != "opencode" {
+            for field in INDEX_FIELDS {
+                expected.push(format!(
+                    "warning{DROP_LINE}: `{host}` skips manifest metadata `{field}` in the marketplace index"
+                ));
+            }
+        }
+        expected.push(format!(
+            "warning{DROP_LINE}: `{host}` skips manifest metadata `support_url` for plugins `zulu`"
+        ));
+    }
+    assert_eq!(warnings, expected, "{command} {hosts}: {diagnostics}");
+    if command == "build" {
+        for host in ["claude-code", "codex", "cursor", "opencode"] {
+            assert!(project.out(host).is_dir(), "{host}: {diagnostics}");
+        }
+    }
+}
+
+#[test]
+fn build_orders_metadata_warnings_by_host_and_field() {
+    assert_metadata_warning_order("build", "opencode, cursor, claude-code, codex");
+}
+
+#[test]
+fn lint_orders_metadata_warnings_by_host_and_field() {
+    assert_metadata_warning_order("lint", "opencode, cursor, claude-code, codex");
+}
+
+#[test]
+fn build_groups_metadata_warnings_from_repeated_hosts() {
+    assert_metadata_warning_order("build", "claude-code, codex, cursor, opencode, cursor");
+}
+
+#[test]
+fn lint_groups_metadata_warnings_from_repeated_hosts() {
+    assert_metadata_warning_order("lint", "claude-code, codex, cursor, opencode, cursor");
+}
+
+#[test]
+fn sorted_unique_hosts_keep_the_same_metadata_warnings() {
+    for command in ["build", "lint"] {
+        assert_metadata_warning_order(command, "claude-code, codex, cursor, opencode");
+    }
+}
+
 #[test]
 fn plugin_filter_keeps_package_warnings_and_omits_index_warnings() {
     let project = drop_fixture();
@@ -796,6 +955,124 @@ fn competing_dangling_codex_root_symlink_withholds_host_and_retains_prior_genera
     assert_competitor_withholds_codex(
         |path| symlink(target, path).unwrap(),
         |path| assert_eq!(fs::read_link(path).unwrap(), target),
+    );
+}
+
+fn withdrawn_codex_package(plant: impl FnOnce(&Path)) -> Collection {
+    let project = Collection::new("codex, claude-code", "");
+    for name in ["review", "helper"] {
+        project.plugin(name, "", true);
+    }
+    approved(&project.run("build", &["--sourcemap"]));
+    assert!(project.out(CODEX_MANIFEST).is_file());
+    plant(&project.out(CODEX_ROOT_MANIFEST));
+    project.write("out/codex/plugins/review/local-notes.txt", "local notes\n");
+    fs::rename(
+        project.0.0.join("plugins/review"),
+        project.0.0.join("withdrawn-review"),
+    )
+    .unwrap();
+    project.write("plugins/helper/plugin.yaml", META.replace("1.0.0", "1.1.0"));
+    project
+}
+
+const COMPETING_REVIEW: &[u8] =
+    br#"{"$schema":"https://agent-plugins.org/schemas/v1/plugin.schema.json","name":"review"}"#;
+
+fn assert_full_codex_rebuild_after_withdrawal(plant: impl FnOnce(&Path)) {
+    let project = withdrawn_codex_package(plant);
+    let prior = inventory(&project.out("codex"));
+    let sourcemap_path = ".weaft/codex.sourcemap.json";
+    let prior_sourcemap = project.bytes(sourcemap_path);
+
+    let fresh = weaft()
+        .current_dir(&project.0.0)
+        .args([
+            "build",
+            "--manifest-path",
+            "weaft.yaml",
+            "--target",
+            "codex",
+            "--out",
+            "fresh",
+        ])
+        .output()
+        .unwrap();
+    approved(&fresh);
+    let fresh_host = project.0.0.join("fresh/codex");
+    assert!(!fresh_host.join("plugins/review").exists());
+
+    let outcome = project.run("build", &["--sourcemap"]);
+    let diagnostics = log(&outcome);
+    assert_eq!(
+        project.json("claude-code/plugins/helper/.claude-plugin/plugin.json")["version"],
+        "1.1.0",
+        "{diagnostics}"
+    );
+    assert_eq!(
+        project.bytes("codex/plugins/review/local-notes.txt"),
+        b"local notes\n"
+    );
+    if outcome.status.success() {
+        for path in [CODEX_ROOT_MANIFEST, CODEX_MANIFEST] {
+            assert!(
+                matches!(fs::symlink_metadata(project.out(path)), Err(error) if error.kind() == std::io::ErrorKind::NotFound),
+                "withdrawn package still has {path}: {diagnostics}"
+            );
+        }
+        for path in [
+            ".agents/plugins/marketplace.json",
+            "plugins/helper/.codex-plugin/plugin.json",
+        ] {
+            assert_eq!(
+                project.bytes(&format!("codex/{path}")),
+                fs::read(fresh_host.join(path)).unwrap(),
+                "{path}: {diagnostics}"
+            );
+        }
+    } else {
+        assert!(
+            diagnostics.lines().any(|line| line.starts_with("error")
+                && line.contains("codex")
+                && line.contains("plugins/review/plugin.json")),
+            "{diagnostics}"
+        );
+        assert_eq!(inventory(&project.out("codex")), prior);
+        assert_eq!(project.bytes(sourcemap_path), prior_sourcemap);
+    }
+}
+
+#[test]
+fn full_codex_rebuild_does_not_leave_withdrawn_competing_file_active() {
+    assert_full_codex_rebuild_after_withdrawal(|path| fs::write(path, COMPETING_REVIEW).unwrap());
+}
+
+#[test]
+fn full_codex_rebuild_checks_withdrawn_competing_directory() {
+    assert_full_codex_rebuild_after_withdrawal(|path| write(&path.join("keep.txt"), b"intact"));
+}
+
+#[test]
+fn filtered_build_preserves_withdrawn_output_and_zip_uses_fresh_members() {
+    let project = withdrawn_codex_package(|path| fs::write(path, COMPETING_REVIEW).unwrap());
+    let withdrawn = project.out("codex/plugins/review");
+    let prior = inventory(&withdrawn);
+    approved(&project.run("build", &["--target", "codex", "--plugin", "helper"]));
+    assert_eq!(inventory(&withdrawn), prior);
+    assert_eq!(
+        project.json("codex/plugins/helper/.codex-plugin/plugin.json")["version"],
+        "1.1.0"
+    );
+
+    approved(&project.run("build", &["--target", "codex", "--zip"]));
+    assert_eq!(inventory(&withdrawn), prior);
+    let zip = read_stored_zip(&project.out("codex.zip"));
+    assert!(!zip.keys().any(|path| path.starts_with("plugins/review")));
+    assert_eq!(
+        zip["plugins/helper/.codex-plugin/plugin.json"]
+            .as_deref()
+            .unwrap(),
+        project.bytes("codex/plugins/helper/.codex-plugin/plugin.json")
     );
 }
 

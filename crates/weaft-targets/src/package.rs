@@ -701,9 +701,11 @@ fn is_valid_https_url(value: &str) -> bool {
         return false;
     }
     let (authority, _) = rest.split_once(['/', '?', '#']).unwrap_or((rest, ""));
-    let host_port = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, host)| host);
+    let host_port = match authority.split_once('@') {
+        Some((userinfo, host)) if valid_authority_component(userinfo, true) => host,
+        Some(_) => return false,
+        None => authority,
+    };
     if let Some(ipv6) = host_port.strip_prefix('[') {
         return ipv6.split_once(']').is_some_and(|(address, port)| {
             address.parse::<std::net::Ipv6Addr>().is_ok()
@@ -713,7 +715,40 @@ fn is_valid_https_url(value: &str) -> bool {
     let (host, port) = host_port
         .split_once(':')
         .map_or((host_port, None), |(host, port)| (host, Some(port)));
-    !host.is_empty() && !host.contains(['[', ']']) && port.is_none_or(valid_port)
+    !host.is_empty() && valid_authority_component(host, false) && port.is_none_or(valid_port)
+}
+
+fn registered_name_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || !byte.is_ascii() || b"-._~!$&'()*+,;=".contains(&byte)
+}
+
+fn valid_authority_component(value: &str, userinfo: bool) -> bool {
+    let mut bytes = value.bytes();
+    let mut decoded = Vec::new();
+    while let Some(byte) = bytes.next() {
+        match byte {
+            b'%' => {
+                let Some(high) = bytes.next().and_then(|byte| char::from(byte).to_digit(16)) else {
+                    return false;
+                };
+                let Some(low) = bytes.next().and_then(|byte| char::from(byte).to_digit(16)) else {
+                    return false;
+                };
+                let Ok(byte) = u8::try_from(high * 16 + low) else {
+                    return false;
+                };
+                decoded.push(byte);
+            },
+            b':' if userinfo => {},
+            byte if registered_name_byte(byte) => decoded.push(byte),
+            _ => return false,
+        }
+    }
+    // HTTPS consumers decode registered names before interpreting the host.
+    userinfo
+        || (decoded.iter().copied().all(registered_name_byte)
+            && std::str::from_utf8(&decoded)
+                .is_ok_and(|host| !host.chars().any(|ch| ch.is_whitespace() || ch.is_control())))
 }
 
 fn valid_port(port: &str) -> bool {

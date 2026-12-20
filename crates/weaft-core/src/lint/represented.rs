@@ -8,7 +8,7 @@ use crate::diag::{Diagnostic, FieldPath};
 use crate::ir::{Artifact, Unit};
 use crate::overrides::{self, AuthoredLeaf};
 use crate::params::ParamValues;
-use crate::pipeline::resolve::{Placement, Scope, resolve};
+use crate::pipeline::resolve::{Placement, Resolved, Scope, resolve};
 use std::collections::BTreeSet;
 use std::path::Path;
 use weaft_hosts::capability::{
@@ -51,7 +51,7 @@ pub(super) fn check_artifact_for_hosts(
             {
                 continue;
             }
-            findings.extend(folded_role_description_findings(unit, artifact, host));
+            findings.extend(folded_role_description_finding(unit, artifact, &resolved));
             check_host_fields(
                 artifact,
                 (host, resolved.cell),
@@ -130,15 +130,14 @@ fn check_override_leaves(
             Placement::Project | Placement::Package | Placement::Inline
         );
         for leaf in overrides::structurally_valid_leaves(artifact, host.id, declared) {
-            if resolved.is_reference_file() && leaf.key == "description" {
-                continue;
-            }
-            if (field_mapped && reads_override(resolved.cell, host.id, &leaf.key))
-                || resolved
-                    .cell
-                    .omitted_on_purpose
-                    .iter()
-                    .any(|field| field.key == leaf.key)
+            let role_description = resolved.is_reference_file() && leaf.key == "description";
+            if !role_description
+                && ((field_mapped && reads_override(resolved.cell, host.id, &leaf.key))
+                    || resolved
+                        .cell
+                        .omitted_on_purpose
+                        .iter()
+                        .any(|field| field.key == leaf.key))
             {
                 continue;
             }
@@ -149,46 +148,27 @@ fn check_override_leaves(
     }
 }
 
-/// Description positions unused by a body-only package role, including inactive overrides.
-fn folded_role_description_findings(
+/// Top-level description unused by a body-only package role.
+fn folded_role_description_finding(
     unit: Unit<'_>,
     artifact: &Artifact,
-    host: &HostCapabilities,
-) -> Vec<Diagnostic> {
-    let resolved = resolve(artifact, host, Scope::for_unit(unit));
-    if !resolved.is_reference_file() {
-        return Vec::new();
+    resolved: &Resolved<'_>,
+) -> Option<Diagnostic> {
+    if !resolved.is_reference_file() || artifact.frontmatter.description.trim().is_empty() {
+        return None;
     }
-    let mut findings = Vec::new();
-    if !artifact.frontmatter.description.trim().is_empty() {
-        findings.push(
-            Diagnostic::warning(
-                &WLC003,
-                format!(
-                    "weaft does not emit the authored `description` field for `{}`",
-                    host.id
-                ),
-            )
-            .with_artifact(artifact.kind, &artifact.frontmatter.name)
-            .with_field(Some(host.id), "description")
-            .with_leaf(FieldPath::top_level("description"))
-            .with_source_identity(&artifact.source_path, &unit.project.root),
-        );
-    }
-    let known = known_fields(artifact.kind);
-    findings.extend(
-        overrides::structurally_valid_leaves(artifact, host.id, &unit.info().parameters)
-            .into_iter()
-            .filter(|leaf| leaf.key == "description")
-            .map(|leaf| {
-                unread_override(artifact, host.id, resolved.cell, &leaf, &known)
-                    .with_project_source(&artifact.source_path, &unit.project.root)
-            }),
-    );
-    for finding in &mut findings {
-        finding.plugin = unit.plugin_name().map(str::to_owned);
-    }
-    findings
+    let host = resolved.host_id;
+    Some(
+        Diagnostic::warning(
+            &WLC003,
+            format!("weaft does not emit the authored `description` field for `{host}`"),
+        )
+        .with_artifact(artifact.kind, &artifact.frontmatter.name)
+        .with_field(Some(host), "description")
+        .with_leaf(FieldPath::top_level("description"))
+        .with_source_identity(&artifact.source_path, &unit.project.root)
+        .with_plugin(unit.plugin_name()),
+    )
 }
 
 /// A WLC003 for a key known elsewhere in the registry, else a WLC005 with migration help.

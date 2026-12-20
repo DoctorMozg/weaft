@@ -64,6 +64,9 @@ impl OverrideView {
 
     /// The leaf that supplied the effective value of `key`.
     pub fn leaf(&self, key: &str) -> Option<&AuthoredLeaf> {
+        if self.is_unresolved(key) {
+            return None;
+        }
         let mut matching = self.leaves.iter().filter(|leaf| leaf.key == key);
         let selected = matching
             .clone()
@@ -107,7 +110,7 @@ pub fn select_known(
 }
 
 /// Select a diagnostic view even after field errors, leaving uncertain winners unresolved.
-/// A malformed block grammar has no view. Any returned error prevents emission.
+/// An unreadable set of writers has no view. Any returned error prevents emission.
 pub fn select_for_diagnostics(
     artifact: &Artifact,
     host_id: &str,
@@ -118,23 +121,22 @@ pub fn select_for_diagnostics(
     let Some(mut selection) = Selection::read_block(artifact, host_id, declared, params) else {
         return (Some(OverrideView::empty()), Vec::new());
     };
-    let malformed = !selection.errors.is_empty();
+    // Grammar-rejected selectors may set their authored fields. Shape errors affect only winners.
+    let mut unresolved_fields: BTreeSet<_> = selection
+        .leaves
+        .iter()
+        .filter(|leaf| {
+            leaf.param
+                .as_ref()
+                .is_some_and(|name| unresolved.contains(name) || selection.rejected.contains(name))
+        })
+        .map(|leaf| leaf.key.clone())
+        .collect();
     let invalid_leaves = selection.check_shapes();
-    let mut unresolved_fields = selection.check_writers();
-    if malformed {
+    unresolved_fields.extend(selection.check_writers());
+    if selection.unknown_writers {
         return (None, selection.errors);
     }
-    unresolved_fields.extend(
-        selection
-            .leaves
-            .iter()
-            .filter(|leaf| {
-                leaf.param
-                    .as_ref()
-                    .is_some_and(|name| unresolved.contains(name))
-            })
-            .map(|leaf| leaf.key.clone()),
-    );
     // Insert direct values first so authored key order never changes the winner.
     let mut effective = Mapping::new();
     let mut bad_winners = BTreeSet::new();
@@ -152,6 +154,9 @@ pub fn select_for_diagnostics(
         }
     }
     unresolved_fields.extend(bad_winners.into_iter().map(str::to_owned));
+    for key in &unresolved_fields {
+        effective.remove(key);
+    }
     (
         Some(OverrideView {
             effective: Some(effective),
@@ -236,6 +241,7 @@ struct Selection<'a> {
     errors: Vec<Diagnostic>,
     /// The `when.<param>` names whose branch has an error.
     rejected: BTreeSet<String>,
+    unknown_writers: bool,
 }
 
 impl<'a> Selection<'a> {
@@ -246,6 +252,7 @@ impl<'a> Selection<'a> {
             leaves: Vec::new(),
             errors: Vec::new(),
             rejected: BTreeSet::new(),
+            unknown_writers: false,
         }
     }
 
@@ -258,6 +265,7 @@ impl<'a> Selection<'a> {
         let block = artifact.frontmatter.targets.override_for(host)?;
         let mut selection = Self::new(artifact, host);
         let Value::Mapping(block) = block else {
+            selection.unknown_writers = true;
             selection.error(format!("`targets.{host}` must be a mapping"));
             return Some(selection);
         };
@@ -281,6 +289,7 @@ impl<'a> Selection<'a> {
     ) {
         let path = format!("targets.{}.{WHEN}", self.host);
         let Value::Mapping(branches) = when else {
+            self.unknown_writers = true;
             self.error(format!(
                 "`{path}` must map Boolean parameter names to field mappings"
             ));
@@ -288,6 +297,7 @@ impl<'a> Selection<'a> {
         };
         for (name, branch) in branches {
             let Some(name) = name.as_str() else {
+                self.unknown_writers = true;
                 self.error(format!(
                     "`{path}` has a parameter name that is not a string"
                 ));
@@ -295,6 +305,7 @@ impl<'a> Selection<'a> {
             };
             let branch_path = format!("{path}.{name}");
             let Value::Mapping(fields) = branch else {
+                self.unknown_writers = true;
                 self.reject(name, format!("`{branch_path}` must be a mapping of fields"));
                 continue;
             };
@@ -318,12 +329,15 @@ impl<'a> Selection<'a> {
             let active = declared_bool && params.get(name) == Some(&ParamValue::Bool(true));
             for (key, value) in fields {
                 match key.as_str() {
-                    Some(WHEN) => self.reject(
-                        name,
-                        format!(
-                            "`{branch_path}.{WHEN}` nests a condition; `when` branches cannot nest"
-                        ),
-                    ),
+                    Some(WHEN) => {
+                        self.unknown_writers = true;
+                        self.reject(
+                            name,
+                            format!(
+                                "`{branch_path}.{WHEN}` nests a condition; `when` branches cannot nest"
+                            ),
+                        );
+                    },
                     Some(key) => self.push(key, Some(name), value, active),
                     None => self.reject(
                         name,

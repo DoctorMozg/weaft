@@ -134,10 +134,8 @@ fn build_directory_target(
     let (members, mut target_diags) = finish_target(compiled, input.filter);
     let mut inspection_errors = Vec::new();
     if target.id() == "codex" && input.project.is_collection() {
-        let inspection = inspect_codex_package_manifests(
-            &members,
-            Some((&args.out.join(target.id()), input.filter)),
-        );
+        let inspection =
+            inspect_codex_package_manifests(&members, Some((&args.out.join(target.id()), input)));
         inspection_errors = inspection.errors;
         if !inspection.conflicts.is_empty() || !inspection_errors.is_empty() {
             discard_hook_route_notices(&mut target_diags);
@@ -290,56 +288,59 @@ struct CodexManifestInspection {
     errors: Vec<miette::Report>,
 }
 
+#[derive(Default)]
+struct CodexPackageCandidate {
+    staged_conflict: bool,
+    required_directory: bool,
+}
+
 fn inspect_codex_package_manifests(
     members: &BTreeMap<PathBuf, Member>,
-    retained: Option<(&Path, &PluginFilter)>,
+    retained: Option<(&Path, &CompileInput<'_>)>,
 ) -> CodexManifestInspection {
-    let mut candidates = BTreeMap::new();
-    for path in members.keys() {
-        let Ok(relative) = path.strip_prefix("plugins") else {
-            continue;
-        };
-        let mut components = relative.components();
-        let Some(std::path::Component::Normal(plugin)) = components.next() else {
-            continue;
-        };
-        if components.as_path().as_os_str().is_empty() {
-            continue;
-        }
-        *candidates.entry(plugin.to_owned()).or_insert(false) |=
-            components.as_path().starts_with("plugin.json");
-    }
-
+    let mut candidates = staged_codex_packages(members);
     let mut errors = Vec::new();
-    if let Some((host_output, filter)) =
-        retained.filter(|(_, filter)| matches!(filter, PluginFilter::All) || !candidates.is_empty())
-    {
-        let packages = host_output.join("plugins");
-        if let Some(error) = dangling_codex_directory_error(&packages) {
-            errors.push(error);
-        } else {
-            for plugin in candidates.keys() {
-                errors.extend(dangling_codex_directory_error(&packages.join(plugin)));
-            }
-            // Directory builds retain untouched package trees, including withdrawn packages.
-            if matches!(filter, PluginFilter::All) {
-                collect_retained_codex_packages(&packages, &mut candidates, &mut errors);
+    let packages = retained.and_then(|(host_output, input)| {
+        // HookOutputs can check any selected plugin, including one with no staged members.
+        if let Some(collection) = &input.project.collection {
+            for plugin in &collection.plugins {
+                if input.filter.includes(Some(&plugin.name)) {
+                    candidates
+                        .entry(plugin.name.as_str().into())
+                        .or_default()
+                        .required_directory = true;
+                }
             }
         }
-    }
+        let full_scan = !input.filter.is_filtered();
+        match inspect_codex_package_parent(host_output, full_scan, !candidates.is_empty()) {
+            Ok(Some(packages)) => {
+                if full_scan {
+                    collect_retained_codex_packages(&packages, &mut candidates, &mut errors);
+                }
+                Some(packages)
+            },
+            Ok(None) => None,
+            Err(error) => {
+                errors.push(error);
+                None
+            },
+        }
+    });
 
     let mut conflicts = Vec::new();
-    for (plugin, staged) in candidates {
+    for (plugin, candidate) in candidates {
         let relative = Path::new("plugins").join(&plugin).join("plugin.json");
-        let mut existing = false;
-        if let Some((host_output, _)) = retained.filter(|_| !staged) {
-            let path = host_output.join(&relative);
-            match codex_manifest_entry_exists(&path) {
-                Ok(found) => existing = found,
-                Err(error) => errors.push(error),
+        let existing = packages.as_ref().is_some_and(|packages| {
+            match inspect_codex_package(&packages.join(&plugin), &candidate) {
+                Ok(found) => found,
+                Err(error) => {
+                    errors.push(error);
+                    false
+                },
             }
-        }
-        if staged || existing {
+        });
+        if candidate.staged_conflict || existing {
             let path = filesystem_member_path(&relative);
             let mut diagnostic = Diagnostic::error(
                 &rules::WLP002,
@@ -358,53 +359,126 @@ fn inspect_codex_package_manifests(
     CodexManifestInspection { conflicts, errors }
 }
 
-fn dangling_codex_directory_error(path: &Path) -> Option<miette::Report> {
-    if !std::fs::symlink_metadata(path).is_ok_and(|entry| entry.is_symlink()) {
-        return None;
+fn staged_codex_packages(
+    members: &BTreeMap<PathBuf, Member>,
+) -> BTreeMap<OsString, CodexPackageCandidate> {
+    let mut candidates = BTreeMap::<OsString, CodexPackageCandidate>::new();
+    for path in members.keys() {
+        let Ok(relative) = path.strip_prefix("plugins") else {
+            continue;
+        };
+        let mut components = relative.components();
+        let Some(std::path::Component::Normal(plugin)) = components.next() else {
+            continue;
+        };
+        if components.as_path().as_os_str().is_empty() {
+            continue;
+        }
+        let candidate = candidates.entry(plugin.to_owned()).or_default();
+        candidate.required_directory = true;
+        candidate.staged_conflict |= components.as_path().starts_with("plugin.json");
     }
-    // The existing listing and manifest probes report other errors with their own context.
-    let error = std::fs::metadata(path).err()?;
-    (error.kind() == ErrorKind::NotFound).then(|| {
-        miette::Report::from_err(error).wrap_err(format!(
-            "checking dangling Codex directory {}",
-            path.display()
-        ))
-    })
+    candidates
+}
+
+fn inspect_codex_package_parent(
+    host: &Path,
+    full_scan: bool,
+    has_candidates: bool,
+) -> miette::Result<Option<PathBuf>> {
+    let host_exists = codex_directory_exists(host, true)
+        .into_diagnostic()
+        .wrap_err_with(|| format!("inspecting Codex directory {}", host.display()))?;
+    if !host_exists || !(full_scan || has_candidates) {
+        return Ok(None);
+    }
+
+    let packages = host.join("plugins");
+    match codex_directory_exists(&packages, true) {
+        Ok(exists) => Ok(exists.then_some(packages)),
+        Err(error) => {
+            let operation = if full_scan && !unresolved_directory(&error) {
+                "listing retained Codex packages in"
+            } else {
+                "inspecting Codex directory"
+            };
+            Err(error)
+                .into_diagnostic()
+                .wrap_err_with(|| format!("{operation} {}", packages.display()))
+        },
+    }
 }
 
 fn collect_retained_codex_packages(
     packages: &Path,
-    candidates: &mut BTreeMap<OsString, bool>,
+    candidates: &mut BTreeMap<OsString, CodexPackageCandidate>,
     errors: &mut Vec<miette::Report>,
 ) {
     let listing = || format!("listing retained Codex packages in {}", packages.display());
-    match std::fs::read_dir(packages) {
+    match std::fs::read_dir(packages)
+        .into_diagnostic()
+        .wrap_err_with(listing)
+    {
         Ok(entries) => {
             for entry in entries {
                 match entry.into_diagnostic().wrap_err_with(listing) {
                     Ok(entry) => {
-                        candidates.entry(entry.file_name()).or_insert(false);
+                        candidates.entry(entry.file_name()).or_default();
                     },
                     Err(error) => errors.push(error),
                 }
             }
         },
-        Err(error) if error.kind() == ErrorKind::NotFound => {},
-        Err(error) => errors.push(miette::Report::from_err(error).wrap_err(listing())),
+        Err(error) => errors.push(error),
     }
 }
 
-fn codex_manifest_entry_exists(path: &Path) -> miette::Result<bool> {
-    match std::fs::symlink_metadata(path) {
-        Ok(_) => Ok(true),
-        Err(error) if output_path_missing(&error) => Ok(false),
+fn inspect_codex_package(
+    package: &Path,
+    candidate: &CodexPackageCandidate,
+) -> miette::Result<bool> {
+    let manifest = package.join("plugin.json");
+    let checking_manifest = || format!("checking Codex package manifest {}", manifest.display());
+    match codex_directory_exists(package, candidate.required_directory) {
+        Ok(true) if !candidate.staged_conflict => match std::fs::symlink_metadata(&manifest) {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error)
+                .into_diagnostic()
+                .wrap_err_with(checking_manifest),
+        },
+        Ok(_) => Ok(false),
+        Err(error) if unresolved_directory(&error) => Err(error)
+            .into_diagnostic()
+            .wrap_err_with(|| format!("inspecting Codex directory {}", package.display())),
         Err(error) => Err(error)
             .into_diagnostic()
-            .wrap_err_with(|| format!("checking Codex package manifest {}", path.display())),
+            .wrap_err_with(checking_manifest),
     }
 }
 
-fn output_path_missing(error: &std::io::Error) -> bool {
+fn codex_directory_exists(path: &Path, required: bool) -> std::io::Result<bool> {
+    let entry = match std::fs::symlink_metadata(path) {
+        Ok(entry) => entry,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    let directory = if entry.is_symlink() {
+        std::fs::metadata(path)?.is_dir()
+    } else {
+        if !required && !entry.is_dir() {
+            return Ok(false);
+        }
+        entry.is_dir()
+    };
+    if directory {
+        Ok(true)
+    } else {
+        Err(ErrorKind::NotADirectory.into())
+    }
+}
+
+fn unresolved_directory(error: &std::io::Error) -> bool {
     matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
 }
 

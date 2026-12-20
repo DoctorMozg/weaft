@@ -397,7 +397,7 @@ fn inspect_codex_package_parent(
     match codex_directory_exists(&packages, true) {
         Ok(exists) => Ok(exists.then_some(packages)),
         Err(error) => {
-            let operation = if full_scan && !unresolved_directory(&error) {
+            let operation = if full_scan && !directory_probe_error(&error) {
                 "listing retained Codex packages in"
             } else {
                 "inspecting Codex directory"
@@ -448,7 +448,7 @@ fn inspect_codex_package(
                 .wrap_err_with(checking_manifest),
         },
         Ok(_) => Ok(false),
-        Err(error) if unresolved_directory(&error) => Err(error)
+        Err(error) if directory_probe_error(&error) => Err(error)
             .into_diagnostic()
             .wrap_err_with(|| format!("inspecting Codex directory {}", package.display())),
         Err(error) => Err(error)
@@ -463,23 +463,25 @@ fn codex_directory_exists(path: &Path, required: bool) -> std::io::Result<bool> 
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error),
     };
-    let directory = if entry.is_symlink() {
-        std::fs::metadata(path)?.is_dir()
+    let resolved = if entry.is_symlink() {
+        std::fs::metadata(path)?
     } else {
-        if !required && !entry.is_dir() {
-            return Ok(false);
-        }
-        entry.is_dir()
+        entry
     };
-    if directory {
+    if resolved.is_dir() {
         Ok(true)
+    } else if !required {
+        Ok(false)
     } else {
         Err(ErrorKind::NotADirectory.into())
     }
 }
 
-fn unresolved_directory(error: &std::io::Error) -> bool {
-    matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
+fn directory_probe_error(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::PermissionDenied
+    )
 }
 
 /// A package or hook error, an invalid `targets.<host>` block (WLC016) or a host guard error

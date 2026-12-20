@@ -1685,3 +1685,82 @@ fn dependency_loss_rule_can_be_suppressed_or_promoted_in_lint() {
         "{diagnostics}"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn retained_file_link_does_not_block_publication_or_hide_other_conflicts() {
+    let project = withdrawn_codex_package(|_| {});
+    let link = project.out("codex/plugins/aaa-notes");
+    std::os::unix::fs::symlink("review/local-notes.txt", &link).unwrap();
+    approved(&project.run("build", &["--sourcemap"]));
+    assert_eq!(project.json(CODEX_HELPER_MANIFEST)["version"], "1.1.0");
+    assert_eq!(fs::read(&link).unwrap(), b"local notes\n");
+
+    fs::write(project.out(CODEX_ROOT_MANIFEST), COMPETING_REVIEW).unwrap();
+    let outcome = project.run("build", &["--sourcemap"]);
+    assert!(!outcome.status.success());
+    assert_eq!(
+        codex_manifest_conflicts(&log(&outcome)),
+        ["plugins/review/plugin.json"]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn denied_codex_directory_reports_the_failed_operation() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    for (path, listing) in [
+        ("codex/plugins/helper", false),
+        ("codex/plugins", false),
+        ("codex/plugins", true),
+    ] {
+        let project = codex_rebuild_with_metadata_warning(|_| {});
+        let directory = project.out(path);
+        let private = project.0.0.join("private");
+        fs::create_dir(&private).unwrap();
+        let (restricted, mode, operation) = if listing {
+            fs::write(project.out("codex/plugins/helper/plugin.json"), b"{}").unwrap();
+            (&directory, 0o111, "listing retained Codex packages in")
+        } else {
+            let saved = private.join("saved");
+            fs::rename(&directory, &saved).unwrap();
+            symlink(&saved, &directory).unwrap();
+            (&private, 0, "inspecting Codex directory")
+        };
+        let prior = [CODEX_INDEX, CODEX_SOURCEMAP].map(|file| project.bytes(file));
+        let original = fs::metadata(restricted).unwrap().permissions();
+        fs::set_permissions(restricted, fs::Permissions::from_mode(mode)).unwrap();
+        let denied = if listing {
+            fs::read_dir(&directory).err()
+        } else {
+            fs::metadata(&directory).err()
+        };
+        let outcome = project.run("build", &["--sourcemap"]);
+        fs::set_permissions(restricted, original).unwrap();
+        // Privileged processes may bypass Unix permission bits.
+        let Some(error) = denied else { continue };
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        let diagnostics = log(&outcome);
+        assert!(!outcome.status.success(), "{diagnostics}");
+        assert!(
+            diagnostics.contains(&format!("{operation} out/{path}")),
+            "{diagnostics}"
+        );
+        assert!(
+            !diagnostics.contains("checking Codex package manifest"),
+            "{diagnostics}"
+        );
+        assert_eq!(
+            codex_manifest_conflicts(&diagnostics).len(),
+            usize::from(listing),
+            "{diagnostics}"
+        );
+        assert_eq!(codex_helper_metadata_warnings(&diagnostics), 1);
+        assert_eq!(
+            prior,
+            [CODEX_INDEX, CODEX_SOURCEMAP].map(|file| project.bytes(file))
+        );
+        assert_eq!(project.json(CLAUDE_HELPER_MANIFEST)["version"], "1.1.0");
+    }
+}

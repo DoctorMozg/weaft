@@ -698,10 +698,11 @@ fn assert_error(text: &str, rule: &str, fragments: &[&str]) {
 
 /// Exactly one WLS015 line for `agents/<name>.md`, naming the field, Boolean type, artifact and host.
 fn assert_main_agent_error(text: &str, name: &str) {
-    let source = format!("agents/{name}.md");
+    let source = Path::new("agents").join(format!("{name}.md"));
+    let source = source.to_str().unwrap();
     let lines: Vec<_> = error_lines(text, "WLS015")
         .into_iter()
-        .filter(|line| line.contains(&source))
+        .filter(|line| line.contains(source))
         .collect();
     assert_eq!(
         lines.len(),
@@ -978,7 +979,8 @@ fn independent_guards_survive_an_invalid_override_on_the_same_agent() {
     ] {
         let run = fixture.run(command, args);
         assert!(!run.ok, "{command} {args:?}: {}", run.all());
-        let context = &["alpha", "antigravity", "agents/alpha.md"];
+        let source = Path::new("agents").join("alpha.md");
+        let context = &["alpha", "antigravity", source.to_str().unwrap()];
         let error = |rule: &str, leaf: &str| {
             let mut fragments = context.to_vec();
             fragments.push(leaf);
@@ -1121,6 +1123,7 @@ fn main_agent_field_findings(text: &str) -> Vec<&str> {
 
 #[test]
 fn main_agent_outside_every_antigravity_placement_reports_one_scoped_finding() {
+    let source = Path::new("agents").join("alpha.md");
     for (index, (settings, artifact_targets)) in [
         ("targets: {supported: [claude-code, codex]}\n", ""),
         (
@@ -1149,7 +1152,7 @@ fn main_agent_outside_every_antigravity_placement_reports_one_scoped_finding() {
                 findings[0].starts_with("warning[WLC003 ")
                     && findings[0].contains("alpha")
                     && findings[0].contains("antigravity")
-                    && findings[0].contains("agents/alpha.md"),
+                    && findings[0].contains(source.to_str().unwrap()),
                 "{value}: {}",
                 lint.stderr
             );
@@ -1248,7 +1251,8 @@ fn assert_restriction_error(fixture: &Fixture, fields: &str, leaves: &[&str]) {
     fixture.agent("alpha", "A.", fields, PARAM_USE_BODY);
     let lint = fixture.run("lint", &[]);
     assert!(!lint.ok, "{fields}: {}", lint.all());
-    let mut fragments = vec!["alpha", "antigravity", "agents/alpha.md"];
+    let source = Path::new("agents").join("alpha.md");
+    let mut fragments = vec!["alpha", "antigravity", source.to_str().unwrap()];
     fragments.extend_from_slice(leaves);
     assert_error(&lint.stderr, "WLC018", &fragments);
     assert_no_antigravity_wlc003_error(&lint.stderr);
@@ -1274,6 +1278,8 @@ const LOADER_REJECTED_SHAPES: [(&str, &str, &str); 3] = [
 
 #[test]
 fn wrong_shape_restrictions_the_loader_rejects_keep_their_source_load_error() {
+    let source = Path::new("agents").join("alpha.md");
+    let invalid = format!("invalid frontmatter in {}", source.display());
     let fixture = Fixture::new("restriction-shapes", CLAUDE_AND_ANTIGRAVITY);
     for (fields, key, expected) in LOADER_REJECTED_SHAPES {
         fixture.agent("alpha", "A.", fields, "A.");
@@ -1281,8 +1287,7 @@ fn wrong_shape_restrictions_the_loader_rejects_keep_their_source_load_error() {
             let run = fixture.run(command, &[]);
             assert!(!run.ok, "{command} {fields}: {}", run.all());
             assert!(
-                run.stderr
-                    .contains("invalid frontmatter in agents/alpha.md")
+                run.stderr.contains(&invalid)
                     && run.stderr.contains(&format!("{key}: invalid type"))
                     && run.stderr.contains(expected),
                 "{command} {fields}: {}",

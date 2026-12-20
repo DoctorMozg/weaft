@@ -1926,3 +1926,37 @@ fn dropped_collection_agent_reports_no_antigravity_guard_errors() {
         .stderr(predicate::str::contains("WLC001"))
         .stderr(predicate::str::contains("built 0 file(s)"));
 }
+
+#[test]
+fn fr4_inline_skill_does_not_validate_or_emit_unread_overrides() {
+    let fixture = Fixture::new("fr4-inline-reader", &["opencode"])
+        .manifest_extra("parameters:\n  fast: {type: bool, default: true}\n")
+        .skill("alpha", "s", "Skill body.\n");
+    fixture.cmd("build").assert().success();
+    let emitted = fixture.out().join("opencode/plugins/alpha/index.ts");
+    let baseline = fs::read(&emitted).unwrap();
+    fixture.write(
+        "plugins/alpha/skills/s/SKILL.md",
+        "---\nname: s\ndescription: Skill s.\ntargets:\n  opencode:\n    allowed-tools: Read\n    model: direct\n    when:\n      fast: {model: false, allowed_tools: 42}\n---\nSkill body.\n",
+    );
+    fixture.cmd("build").assert().success();
+    assert_eq!(fs::read(emitted).unwrap(), baseline);
+    let lint = fixture.cmd("lint").output().unwrap();
+    let stderr = String::from_utf8(lint.stderr).unwrap();
+    assert!(lint.status.success(), "{stderr}");
+    for path in ["model", "when.fast.model", "when.fast.allowed_tools"] {
+        assert!(
+            stderr.lines().any(|line| line.contains("WLC003")
+                && line.contains(&format!("targets.opencode.{path}`"))),
+            "{stderr}"
+        );
+    }
+    assert!(
+        stderr.contains("unknown field `targets.opencode.allowed-tools`"),
+        "{stderr}"
+    );
+    assert!(
+        !stderr.contains("reads `allowed_tools`") && !stderr.contains("WLT002"),
+        "{stderr}"
+    );
+}

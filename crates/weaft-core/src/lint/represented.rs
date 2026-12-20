@@ -129,10 +129,13 @@ fn check_override_leaves(
             resolved.placement,
             Placement::Project | Placement::Package | Placement::Inline
         );
+        let reads_mapped = overrides::reads_mapped_overrides(artifact.kind, &resolved);
         for leaf in overrides::structurally_valid_leaves(artifact, host.id, declared) {
             let role_description = resolved.is_reference_file() && leaf.key == "description";
             if !role_description
-                && ((field_mapped && reads_override(resolved.cell, host.id, &leaf.key))
+                && ((field_mapped
+                    && reads_mapped
+                    && reads_override(resolved.cell, host.id, &leaf.key))
                     || resolved
                         .cell
                         .omitted_on_purpose
@@ -141,7 +144,7 @@ fn check_override_leaves(
             {
                 continue;
             }
-            let finding = unread_override(artifact, host.id, resolved.cell, &leaf, known)
+            let finding = unread_override(artifact, &resolved, &leaf, known, reads_mapped)
                 .with_project_source(&artifact.source_path, &unit.project.root);
             findings.push(finding);
         }
@@ -174,13 +177,15 @@ fn folded_role_description_finding(
 /// A WLC003 for a key known elsewhere in the registry, else a WLC005 with migration help.
 fn unread_override(
     artifact: &Artifact,
-    host: &'static str,
-    cell: &KindCapabilities,
+    resolved: &Resolved<'_>,
     leaf: &AuthoredLeaf,
     known: &BTreeSet<&str>,
+    reads_mapped: bool,
 ) -> Diagnostic {
+    let host = resolved.host_id;
+    let cell = resolved.cell;
     let key = leaf.key.as_str();
-    let path = FieldPath::override_leaf(host, leaf.param.as_deref(), key);
+    let path = leaf.field_path();
     let mut finding = if known.contains(key) {
         let finding = Diagnostic::warning(
             &WLC003,
@@ -193,7 +198,10 @@ fn unread_override(
         }
     } else {
         let finding = Diagnostic::warning(&WLC005, format!("unknown field `{path}`"));
-        match override_help(cell, host, key) {
+        match reads_mapped
+            .then(|| override_help(cell, host, key))
+            .flatten()
+        {
             Some(help) => finding.with_help(help),
             None => finding,
         }

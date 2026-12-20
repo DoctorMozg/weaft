@@ -220,14 +220,18 @@ pub(crate) fn agent_rejections(
     if mapping.is_empty() {
         return out;
     }
-    let leaves = view.leaves();
+    let leaves = view
+        .leaves()
+        .iter()
+        .filter(|leaf| admitted.is_empty() || leaf.host == host);
     for key in mapping.keys() {
         match key.as_str() {
             Some("when") => {},
             Some(key)
-                if leaves
-                    .iter()
-                    .any(|leaf| leaf.param.is_none() && leaf.key == key) => {},
+                if (admitted.is_empty() || admitted.contains(&key))
+                    && leaves
+                        .clone()
+                        .any(|leaf| leaf.param.is_none() && leaf.key == key) => {},
             Some(key) => out.push(rejection(
                 FieldPath::override_leaf(host, None, key),
                 "subagent override",
@@ -235,17 +239,19 @@ pub(crate) fn agent_rejections(
             None => out.push(rejection(FieldPath::block(host), "block key")),
         }
     }
-    out.extend(
-        leaves
-            .iter()
-            .filter(|leaf| !admitted.contains(&leaf.key.as_str()))
-            .map(|leaf| {
-                rejection(
-                    FieldPath::override_leaf(host, leaf.param.as_deref(), &leaf.key),
-                    "subagent override",
-                )
-            }),
-    );
+    if admitted.is_empty() {
+        out.extend(leaves.map(|leaf| rejection(leaf.field_path(), "subagent override")));
+    } else {
+        // Authored keys remain subject to restrictions when the selection omits their branch.
+        let authored = weaft_core::overrides::authored_view(artifact, host);
+        out.extend(
+            authored
+                .leaves()
+                .iter()
+                .filter(|leaf| leaf.param.is_some() && !admitted.contains(&leaf.key.as_str()))
+                .map(|leaf| rejection(leaf.field_path(), "subagent override")),
+        );
+    }
     // A host that admits nothing keeps even an empty `when` mapping closed.
     if out.is_empty() && admitted.is_empty() && mapping.contains_key("when") {
         out.push(rejection(

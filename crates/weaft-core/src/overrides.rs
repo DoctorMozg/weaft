@@ -5,9 +5,10 @@
 //! replaces the whole direct value. Grammar and value shapes are checked in every branch,
 //! active or not, and each authored leaf keeps its exact dotted path for diagnostics.
 
-use crate::diag::Diagnostic;
+use crate::diag::{Diagnostic, FieldPath};
 use crate::ir::{Artifact, Parameter};
 use crate::params::{ParamValue, ParamValues};
+use crate::pipeline::resolve::{Placement, Resolved, Scope, resolve};
 use std::collections::{BTreeMap, BTreeSet};
 use weaft_hosts::capability::{self, FieldSource};
 use weaft_hosts::kind::ArtifactKind;
@@ -21,7 +22,7 @@ const WHEN: &str = "when";
 /// One authored value under `targets.<host>` or `targets.<host>.when.<param>`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AuthoredLeaf {
-    /// The exact authored dotted path, such as `targets.codex.when.fast.model`.
+    /// Display form of the authored path, such as `targets.codex.when.fast.model`.
     pub path: String,
     pub host: String,
     /// The selecting parameter; `None` for a direct leaf.
@@ -30,6 +31,13 @@ pub struct AuthoredLeaf {
     pub value: Value,
     /// Whether the leaf takes part in the effective block for this selection.
     pub active: bool,
+}
+
+impl AuthoredLeaf {
+    /// The authored position with literal field and parameter names kept as single segments.
+    pub fn field_path(&self) -> FieldPath {
+        FieldPath::override_leaf(&self.host, self.param.as_deref(), &self.key)
+    }
 }
 
 /// The validated, selected override block of one artifact for one host.
@@ -118,16 +126,57 @@ pub fn select_for_diagnostics(
     params: &ParamValues,
     unresolved: &BTreeSet<String>,
 ) -> (Option<OverrideView>, Vec<Diagnostic>) {
-    let selected_bool = |name: &str| {
-        if unresolved.contains(name) {
-            return None;
-        }
-        match (declared.get(name), params.get(name)) {
-            (Some(Parameter::Bool { .. }), Some(ParamValue::Bool(value))) => Some(*value),
-            (Some(Parameter::Bool { default: None, .. }), None) => Some(false),
-            _ => None,
-        }
-    };
+    select_for_consumer(artifact, host_id, declared, (params, unresolved), true)
+}
+
+/// Select overrides for an artifact whose placement is already resolved.
+pub fn select_resolved_for_diagnostics(
+    artifact: &Artifact,
+    resolved: &Resolved<'_>,
+    declared: &BTreeMap<String, Parameter>,
+    params: &ParamValues,
+    unresolved: &BTreeSet<String>,
+) -> (Option<OverrideView>, Vec<Diagnostic>) {
+    select_for_consumer(
+        artifact,
+        resolved.host_id,
+        declared,
+        (params, unresolved),
+        reads_mapped_overrides(artifact.kind, resolved),
+    )
+}
+
+// OpenCode's Inline skill serializer uses base metadata and the rendered body directly.
+pub(crate) fn reads_mapped_overrides(kind: ArtifactKind, resolved: &Resolved<'_>) -> bool {
+    !(kind == ArtifactKind::Skill
+        && resolved.host_id == capability::OPENCODE.id
+        && resolved.placement == Placement::Inline)
+}
+
+fn selector_value(
+    name: &str,
+    declared: &BTreeMap<String, Parameter>,
+    params: &ParamValues,
+    unresolved: &BTreeSet<String>,
+) -> Option<bool> {
+    if unresolved.contains(name) {
+        return None;
+    }
+    match (declared.get(name), params.get(name)) {
+        (Some(Parameter::Bool { .. }), Some(ParamValue::Bool(value))) => Some(*value),
+        (Some(Parameter::Bool { default: None, .. }), None) => Some(false),
+        _ => None,
+    }
+}
+
+fn select_for_consumer(
+    artifact: &Artifact,
+    host_id: &str,
+    declared: &BTreeMap<String, Parameter>,
+    (params, unresolved): (&ParamValues, &BTreeSet<String>),
+    reads_overrides: bool,
+) -> (Option<OverrideView>, Vec<Diagnostic>) {
+    let selected_bool = |name: &str| selector_value(name, declared, params, unresolved);
     let Some(mut selection) = Selection::read_block(artifact, host_id, declared, &selected_bool)
     else {
         return (Some(OverrideView::empty()), Vec::new());
@@ -144,7 +193,11 @@ pub fn select_for_diagnostics(
         })
         .map(|leaf| leaf.key.clone())
         .collect();
-    let invalid_leaves = selection.check_shapes();
+    let invalid_leaves = if reads_overrides {
+        selection.check_shapes()
+    } else {
+        BTreeSet::new()
+    };
     unresolved_fields.extend(selection.check_writers());
     if selection.unknown_writers {
         return (None, selection.errors);
@@ -159,7 +212,7 @@ pub fn select_for_diagnostics(
         .filter(|leaf| leaf.active && leaf.param.is_some());
     for leaf in direct.chain(active) {
         effective.insert(Value::String(leaf.key.clone()), leaf.value.clone());
-        if invalid_leaves.contains(&leaf.path) {
+        if invalid_leaves.contains(&leaf.field_path()) {
             bad_winners.insert(leaf.key.as_str());
         } else {
             bad_winners.remove(leaf.key.as_str());
@@ -223,6 +276,14 @@ pub fn valid_selectors<'a>(
     artifact: &'a Artifact,
     declared: &BTreeMap<String, Parameter>,
 ) -> Vec<&'a str> {
+    valid_selectors_in_scope(artifact, declared, Scope::Project)
+}
+
+pub(crate) fn valid_selectors_in_scope<'a>(
+    artifact: &'a Artifact,
+    declared: &BTreeMap<String, Parameter>,
+    scope: Scope<'_>,
+) -> Vec<&'a str> {
     let mut names = Vec::new();
     for (host, block) in &artifact.frontmatter.targets.overrides {
         let Some(when @ Value::Mapping(branches)) =
@@ -230,12 +291,14 @@ pub fn valid_selectors<'a>(
         else {
             continue;
         };
-        if capability::by_id(host).is_none() {
+        let Some(capabilities) = capability::by_id(host) else {
             continue;
-        }
+        };
         let mut selection = Selection::new(artifact, host);
         selection.branches(when, declared, &|_| None);
-        selection.check_shapes();
+        if reads_mapped_overrides(artifact.kind, &resolve(artifact, capabilities, scope)) {
+            selection.check_shapes();
+        }
         names.extend(
             branches
                 .keys()
@@ -299,7 +362,7 @@ impl<'a> Selection<'a> {
         declared: &BTreeMap<String, Parameter>,
         selected_bool: &impl Fn(&str) -> Option<bool>,
     ) {
-        let path = format!("targets.{}.{WHEN}", self.host);
+        let path = FieldPath::when_container(self.host);
         let Value::Mapping(branches) = when else {
             self.unknown_writers = true;
             self.error(format!(
@@ -315,7 +378,7 @@ impl<'a> Selection<'a> {
                 ));
                 continue;
             };
-            let branch_path = format!("{path}.{name}");
+            let branch_path = FieldPath::when_branch(self.host, name);
             let selected = selected_bool(name);
             let Value::Mapping(fields) = branch else {
                 self.unknown_writers |= selected != Some(false);
@@ -356,10 +419,7 @@ impl<'a> Selection<'a> {
     }
 
     fn push(&mut self, key: &str, param: Option<&str>, value: &Value, active: bool) {
-        let path = match param {
-            Some(param) => format!("targets.{}.{WHEN}.{param}.{key}", self.host),
-            None => format!("targets.{}.{key}", self.host),
-        };
+        let path = FieldPath::override_leaf(self.host, param, key).to_string();
         self.leaves.push(AuthoredLeaf {
             path,
             host: self.host.to_owned(),
@@ -371,7 +431,7 @@ impl<'a> Selection<'a> {
     }
 
     /// Check every leaf, active or not, against the row that receives it on this host.
-    fn check_shapes(&mut self) -> BTreeSet<String> {
+    fn check_shapes(&mut self) -> BTreeSet<FieldPath> {
         let kind = self.artifact.kind;
         let mut errors = Vec::new();
         for leaf in &self.leaves {
@@ -380,7 +440,7 @@ impl<'a> Selection<'a> {
                 continue;
             };
             if let Some(problem) = shape.problem(&leaf.value) {
-                errors.push((leaf.path.clone(), leaf.param.clone(), problem));
+                errors.push((leaf.field_path(), leaf.param.clone(), problem));
             }
         }
         let mut invalid = BTreeSet::new();
@@ -410,7 +470,7 @@ impl<'a> Selection<'a> {
             .map(|(key, leaves)| {
                 let paths: Vec<String> = leaves
                     .iter()
-                    .map(|leaf| format!("`{}`", leaf.path))
+                    .map(|leaf| format!("`{}`", leaf.field_path()))
                     .collect();
                 let params: Vec<String> = leaves
                     .iter()

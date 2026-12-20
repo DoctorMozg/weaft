@@ -40,9 +40,10 @@ pub fn check(project: &Project, sources: &SourceDiscovery) -> Vec<Diagnostic> {
         .iter()
         .flat_map(|unit| {
             let declared = &unit.info().parameters;
-            unit.artifacts()
-                .iter()
-                .flat_map(move |artifact| overrides::valid_selectors(artifact, declared))
+            let scope = Scope::for_unit(*unit);
+            unit.artifacts().iter().flat_map(move |artifact| {
+                overrides::valid_selectors_in_scope(artifact, declared, scope)
+            })
         })
         .collect();
 

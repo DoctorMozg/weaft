@@ -190,9 +190,9 @@ fn effective_overrides(
                 ) {
                     continue;
                 }
-                let (view, errors) = overrides::select_for_diagnostics(
+                let (view, errors) = overrides::select_resolved_for_diagnostics(
                     artifact,
-                    host.id,
+                    &resolved,
                     declared,
                     &params,
                     &BTreeSet::new(),

@@ -1,0 +1,21 @@
+version: 1.0.0
+description: Reviews files.
+author: {name: Fixture}
+display_name: Review Toolkit
+category: Development / QA (internal)
+documentation_url: https://example.com/handbook
+support_url: https://example.com/help
+privacy_policy_url: https://example.com/privacy
+terms_of_service_url: https://example.com/terms
+dependencies: [helper]
+targets:
+  codex:
+    interface:
+      short_description: Review a change.
+      long_description: Review a change and summarize the findings.
+      developer_name: Toolkit Team
+      category: Developer Tools
+      capabilities: [Read, Write]
+      default_prompt: ["  Check\tthis change.  ", "Summarize findings."]
+      website_url: https://example.com/toolkit
+      brand_color: '#7a2bFC'

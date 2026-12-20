@@ -9,6 +9,7 @@ use weaft_core::pipeline::emit::EmittedSpec;
 use weaft_core::plugin::{Collection, Marketplace, Plugin};
 use weaft_hosts::capability::HostCapabilities;
 use weaft_hosts::rules::{self, Category};
+use weaft_targets::package::manifest_metadata_advisories;
 use weaft_targets::{EmittedFile, PluginPackage, Target};
 
 /// True when any diagnostic is a plugin or hook error (`WLP*` per ADR-0016 §5, `WLH*` per
@@ -84,7 +85,15 @@ pub(crate) fn package_stage(
     let marketplace = select_marketplace(input, collection, host, has_non_empty, &mut out.diags);
 
     match target.package_files(&packages, marketplace) {
-        Ok(files) => append_package_files(out, files),
+        Ok(files) => {
+            out.diags.extend(manifest_metadata_advisories(
+                host,
+                &packages,
+                marketplace,
+                &files,
+            ));
+            append_package_files(out, files);
+        },
         Err(diags) => out.diags.extend(diags),
     }
 }
@@ -149,14 +158,26 @@ pub(super) fn token_role_package_gates(
 }
 
 fn plugin_package<'a>(plugin: &'a Plugin, out: &CompileOutput) -> PluginPackage<'a> {
+    let icon_path = out
+        .companions
+        .iter()
+        .find(|companion| {
+            companion.icon
+                && companion.bytes.is_some()
+                && companion.plugin.as_deref() == Some(plugin.name.as_str())
+        })
+        .map(|companion| companion.path.clone());
+    let mut files = out
+        .package_paths
+        .get(&plugin.name)
+        .cloned()
+        .unwrap_or_default();
+    files.extend(icon_path.iter().cloned());
     PluginPackage {
         name: &plugin.name,
         manifest: &plugin.manifest,
-        files: out
-            .package_paths
-            .get(&plugin.name)
-            .cloned()
-            .unwrap_or_default(),
+        files,
+        icon_path,
         inline: out.inline.get(&plugin.name).cloned().unwrap_or_default(),
     }
 }

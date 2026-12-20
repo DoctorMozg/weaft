@@ -176,6 +176,7 @@ mod tests {
         let pkg = PluginPackage {
             name: "demo",
             manifest: &manifest,
+            icon_path: None,
             files: Vec::new(),
             inline: vec![
                 InlineArtifact {
@@ -250,6 +251,7 @@ mod tests {
         let pkg = PluginPackage {
             name: "demo",
             manifest: &manifest,
+            icon_path: None,
             files: Vec::new(),
             inline: vec![
                 make_agent("a-inherit", "inherit"),
@@ -293,6 +295,7 @@ mod tests {
         let pkg = PluginPackage {
             name: "demo",
             manifest: &manifest,
+            icon_path: None,
             files: Vec::new(),
             inline: Vec::new(),
         };
@@ -311,6 +314,7 @@ mod tests {
         let pkg = PluginPackage {
             name: "demo\u{2028}bad\u{2029}name",
             manifest: &manifest,
+            icon_path: None,
             files: Vec::new(),
             inline: Vec::new(),
         };

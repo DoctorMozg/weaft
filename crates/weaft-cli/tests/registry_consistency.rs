@@ -109,6 +109,7 @@ fn package_hosts_override_package_files() {
     let pkg = PluginPackage {
         name: "p",
         manifest: &manifest,
+        icon_path: None,
         files: vec![PathBuf::from("plugins/p/skills/s/SKILL.md")],
         inline: Vec::new(),
     };

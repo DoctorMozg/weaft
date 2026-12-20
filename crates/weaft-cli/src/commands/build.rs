@@ -76,30 +76,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
         if args.zip {
             return build_zip(&input, *target, &args.out);
         }
-        let Some(mut compiled) = compile_host(&input, *target, &mut all_diags)? else {
-            continue;
-        };
-        let omitted = std::mem::take(&mut compiled.omitted);
-        let hooks = HookOutputs::capture(&compiled, &project, &filter);
-        let (members, target_diags) = finish_target(compiled, &filter);
-        let withhold = withholds_target(&target_diags);
-        all_diags.extend(target_diags);
-        if withhold {
-            continue;
-        }
-        let written = hooks
-            .check(&args.out, target.id(), members.keys())
-            .and_then(|unsafe_output| {
-                if let Some(diag) = unsafe_output {
-                    all_diags.push(diag);
-                    Ok(0)
-                } else {
-                    write_target(*target, args, members, omitted, hooks.carries_hooks())
-                }
-            });
-        total_files += written.inspect_err(|_| {
-            report(&all_diags);
-        })?;
+        total_files += build_directory_target(&input, *target, args, &mut all_diags)?;
     }
 
     let tally = report(&all_diags);
@@ -113,6 +90,46 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
+    })
+}
+
+fn build_directory_target(
+    input: &CompileInput<'_>,
+    target: &dyn Target,
+    args: &Args,
+    all_diags: &mut Vec<Diagnostic>,
+) -> miette::Result<usize> {
+    let Some(mut compiled) = compile_host(input, target, all_diags)? else {
+        return Ok(0);
+    };
+    let omitted = std::mem::take(&mut compiled.omitted);
+    let hooks = HookOutputs::capture(&compiled, input.project, input.filter);
+    let (members, mut target_diags) = finish_target(compiled, input.filter);
+    if target.id() == "codex" && input.project.is_collection() {
+        let conflicts =
+            codex_package_manifest_conflicts(&members, Some(&args.out.join(target.id())))?;
+        if !conflicts.is_empty() {
+            discard_hook_route_notices(&mut target_diags);
+            target_diags.extend(conflicts);
+        }
+    }
+    let withhold = withholds_target(&target_diags);
+    all_diags.extend(target_diags);
+    if withhold {
+        return Ok(0);
+    }
+    let written = hooks
+        .check(&args.out, target.id(), members.keys())
+        .and_then(|unsafe_output| {
+            if let Some(diag) = unsafe_output {
+                all_diags.push(diag);
+                Ok(0)
+            } else {
+                write_target(target, args, members, omitted, hooks.carries_hooks())
+            }
+        });
+    written.inspect_err(|_| {
+        report(all_diags);
     })
 }
 
@@ -202,6 +219,9 @@ fn build_zip(
     let (members, target_diags) = finish_target(compiled, input.filter);
     let mut diags = input.project.warnings.clone();
     diags.extend(target_diags);
+    if target.id() == "codex" && input.project.is_collection() {
+        diags.extend(codex_package_manifest_conflicts(&members, None)?);
+    }
     if archive_paths.is_err() || diags.iter().any(Diagnostic::is_error) {
         discard_hook_route_notices(&mut diags);
     }
@@ -225,6 +245,61 @@ fn build_zip(
     publish_archive(&archive, &entries)?;
     eprintln!("built {} file(s) → {}", entries.len(), archive.display());
     Ok(ExitCode::SUCCESS)
+}
+
+fn codex_package_manifest_conflicts(
+    members: &BTreeMap<PathBuf, Member>,
+    host_output: Option<&Path>,
+) -> miette::Result<Vec<Diagnostic>> {
+    let mut candidates = BTreeMap::new();
+    for path in members.keys() {
+        let Ok(relative) = path.strip_prefix("plugins") else {
+            continue;
+        };
+        let mut components = relative.components();
+        let Some(std::path::Component::Normal(plugin)) = components.next() else {
+            continue;
+        };
+        if components.as_path().as_os_str().is_empty() {
+            continue;
+        }
+        *candidates.entry(plugin).or_insert(false) |=
+            components.as_path().starts_with("plugin.json");
+    }
+
+    let mut conflicts = Vec::new();
+    for (plugin, staged) in candidates {
+        let relative = Path::new("plugins").join(plugin).join("plugin.json");
+        let mut existing = false;
+        if let Some(host_output) = host_output.filter(|_| !staged) {
+            let path = host_output.join(&relative);
+            existing = match std::fs::symlink_metadata(&path) {
+                Ok(_) => true,
+                Err(error)
+                    if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
+                {
+                    false
+                },
+                Err(error) => {
+                    return Err(error).into_diagnostic().wrap_err_with(|| {
+                        format!("checking Codex package manifest {}", path.display())
+                    });
+                },
+            };
+        }
+        if staged || existing {
+            let path = filesystem_member_path(&relative);
+            conflicts.push(
+                Diagnostic::error(
+                    &rules::WLP002,
+                    format!("codex: `{path}` conflicts with the Legacy .codex-plugin/plugin.json manifest"),
+                )
+                .with_host("codex")
+                .with_plugin(plugin.to_str()),
+            );
+        }
+    }
+    Ok(conflicts)
 }
 
 /// A package or hook error, an invalid `targets.<host>` block (WLC016) or a host guard error
@@ -944,3 +1019,46 @@ mod asset_path_tests {
         );
     }
 }
+
+// BEGIN D14 RED staged Codex manifest regression
+#[cfg(test)]
+mod codex_manifest_staging_tests {
+    use super::*;
+
+    #[test]
+    fn clean_codex_stage_rejects_competing_root_manifest_members() {
+        let member = || Member {
+            contents: b"{}".to_vec(),
+            sources: Vec::new(),
+            mode: 0o644,
+            kind: MemberKind::Artifact,
+        };
+        let mut members = BTreeMap::from([
+            (
+                PathBuf::from("plugins/review/.codex-plugin/plugin.json"),
+                member(),
+            ),
+            (
+                PathBuf::from("plugins/review/skills/review/SKILL.md"),
+                member(),
+            ),
+        ]);
+        assert!(
+            codex_package_manifest_conflicts(&members, None)
+                .unwrap()
+                .is_empty()
+        );
+        for competing in [
+            "plugins/review/plugin.json",
+            "plugins/review/plugin.json/nested",
+        ] {
+            members.insert(PathBuf::from(competing), member());
+            let findings = codex_package_manifest_conflicts(&members, None).unwrap();
+            assert_eq!(findings.len(), 1, "{competing}: {findings:?}");
+            assert_eq!(findings[0].severity, weaft_core::diag::Severity::Error);
+            assert!(findings[0].message.contains("plugins/review/plugin.json"));
+            members.remove(Path::new(competing));
+        }
+    }
+}
+// END D14 RED staged Codex manifest regression

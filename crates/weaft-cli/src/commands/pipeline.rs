@@ -482,6 +482,10 @@ fn compile_output(
     }
 
     target.post_emit(&mut acc.files);
+    let emits_packages = input.project.is_collection() && !named && acc.mode != CompileMode::Tokens;
+    if emits_packages {
+        acc.retain_emitted_package_paths();
+    }
 
     let specs = acc
         .files
@@ -525,7 +529,7 @@ fn compile_output(
         incomplete_companion_roots: acc.incomplete_companion_roots,
         entries: acc.entries,
     };
-    if input.project.is_collection() && !named && acc.mode != CompileMode::Tokens {
+    if emits_packages {
         super::package::package_stage(input, target, &mut out);
     }
     out
@@ -790,6 +794,24 @@ fn validate_zip_layout_name(
 }
 
 impl TargetAcc {
+    fn retain_emitted_package_paths(&mut self) {
+        let emitted_paths: BTreeSet<_> = self
+            .files
+            .iter()
+            .map(|emission| emission.file.relative_path.as_path())
+            .chain(
+                self.companions
+                    .iter()
+                    .filter(|companion| companion.bytes.is_some())
+                    .map(|companion| companion.path.as_path()),
+            )
+            .collect();
+        self.package_paths.retain(|_, paths| {
+            paths.retain(|path| emitted_paths.contains(path.as_path()));
+            !paths.is_empty()
+        });
+    }
+
     fn publish_roles(
         &mut self,
         (index, unit): (usize, Unit<'_>),

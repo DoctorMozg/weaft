@@ -747,8 +747,16 @@ fn valid_authority_component(value: &str, userinfo: bool) -> bool {
     // HTTPS consumers decode registered names before interpreting the host.
     userinfo
         || (decoded.iter().copied().all(registered_name_byte)
-            && std::str::from_utf8(&decoded)
-                .is_ok_and(|host| !host.chars().any(|ch| ch.is_whitespace() || ch.is_control())))
+            && std::str::from_utf8(&decoded).is_ok_and(|host| {
+                if host.contains('.')
+                    && host
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || byte == b'.')
+                {
+                    return host.parse::<std::net::Ipv4Addr>().is_ok();
+                }
+                !host.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+            }))
 }
 
 fn valid_port(port: &str) -> bool {

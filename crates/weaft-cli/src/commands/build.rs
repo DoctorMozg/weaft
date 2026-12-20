@@ -15,6 +15,7 @@ use super::{DiagTally, report, write_file, write_member};
 use miette::{IntoDiagnostic, WrapErr};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -71,12 +72,19 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
 
     let mut all_diags: Vec<Diagnostic> = project.warnings.clone();
     let mut total_files = 0usize;
+    let mut inspection_failed = false;
 
     for target in &targets {
         if args.zip {
             return build_zip(&input, *target, &args.out);
         }
-        total_files += build_directory_target(&input, *target, args, &mut all_diags)?;
+        total_files += build_directory_target(
+            &input,
+            *target,
+            args,
+            &mut all_diags,
+            &mut inspection_failed,
+        )?;
     }
 
     let tally = report_build_diagnostics(&mut all_diags);
@@ -86,7 +94,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
         args.out.display()
     );
 
-    Ok(if tally.has_errors() {
+    Ok(if tally.has_errors() || inspection_failed {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
@@ -116,6 +124,7 @@ fn build_directory_target(
     target: &dyn Target,
     args: &Args,
     all_diags: &mut Vec<Diagnostic>,
+    inspection_failed: &mut bool,
 ) -> miette::Result<usize> {
     let Some(mut compiled) = compile_host(input, target, all_diags)? else {
         return Ok(0);
@@ -123,18 +132,27 @@ fn build_directory_target(
     let omitted = std::mem::take(&mut compiled.omitted);
     let hooks = HookOutputs::capture(&compiled, input.project, input.filter);
     let (members, mut target_diags) = finish_target(compiled, input.filter);
+    let mut inspection_errors = Vec::new();
     if target.id() == "codex" && input.project.is_collection() {
-        let conflicts = codex_package_manifest_conflicts(
+        let inspection = inspect_codex_package_manifests(
             &members,
             Some((&args.out.join(target.id()), input.filter)),
-        )?;
-        if !conflicts.is_empty() {
+        );
+        inspection_errors = inspection.errors;
+        if !inspection.conflicts.is_empty() || !inspection_errors.is_empty() {
             discard_hook_route_notices(&mut target_diags);
-            target_diags.extend(conflicts);
+            target_diags.extend(inspection.conflicts);
         }
     }
     let withhold = withholds_target(&target_diags);
     all_diags.extend(target_diags);
+    if !inspection_errors.is_empty() {
+        *inspection_failed = true;
+        for error in inspection_errors {
+            eprintln!("{error:?}");
+        }
+        return Ok(0);
+    }
     if withhold {
         return Ok(0);
     }
@@ -240,7 +258,7 @@ fn build_zip(
     let mut diags = input.project.warnings.clone();
     diags.extend(target_diags);
     if target.id() == "codex" && input.project.is_collection() {
-        diags.extend(codex_package_manifest_conflicts(&members, None)?);
+        diags.extend(inspect_codex_package_manifests(&members, None).conflicts);
     }
     if archive_paths.is_err() || diags.iter().any(Diagnostic::is_error) {
         discard_hook_route_notices(&mut diags);
@@ -267,10 +285,15 @@ fn build_zip(
     Ok(ExitCode::SUCCESS)
 }
 
-fn codex_package_manifest_conflicts(
+struct CodexManifestInspection {
+    conflicts: Vec<Diagnostic>,
+    errors: Vec<miette::Report>,
+}
+
+fn inspect_codex_package_manifests(
     members: &BTreeMap<PathBuf, Member>,
     retained: Option<(&Path, &PluginFilter)>,
-) -> miette::Result<Vec<Diagnostic>> {
+) -> CodexManifestInspection {
     let mut candidates = BTreeMap::new();
     for path in members.keys() {
         let Ok(relative) = path.strip_prefix("plugins") else {
@@ -287,25 +310,10 @@ fn codex_package_manifest_conflicts(
             components.as_path().starts_with("plugin.json");
     }
 
+    let mut errors = Vec::new();
     // Directory builds retain untouched package trees, including withdrawn packages.
     if let Some((host_output, PluginFilter::All)) = retained {
-        let packages = host_output.join("plugins");
-        match std::fs::read_dir(&packages) {
-            Ok(entries) => {
-                for entry in entries {
-                    let entry = entry.into_diagnostic().wrap_err_with(|| {
-                        format!("listing retained Codex packages in {}", packages.display())
-                    })?;
-                    candidates.entry(entry.file_name()).or_insert(false);
-                }
-            },
-            Err(error) if output_path_missing(&error) => {},
-            Err(error) => {
-                return Err(error).into_diagnostic().wrap_err_with(|| {
-                    format!("listing retained Codex packages in {}", packages.display())
-                });
-            },
-        }
+        collect_retained_codex_packages(&host_output.join("plugins"), &mut candidates, &mut errors);
     }
 
     let mut conflicts = Vec::new();
@@ -314,7 +322,10 @@ fn codex_package_manifest_conflicts(
         let mut existing = false;
         if let Some((host_output, _)) = retained.filter(|_| !staged) {
             let path = host_output.join(&relative);
-            existing = codex_manifest_entry_exists(&path)?;
+            match codex_manifest_entry_exists(&path) {
+                Ok(found) => existing = found,
+                Err(error) => errors.push(error),
+            }
         }
         if staged || existing {
             let path = filesystem_member_path(&relative);
@@ -332,7 +343,29 @@ fn codex_package_manifest_conflicts(
             conflicts.push(diagnostic);
         }
     }
-    Ok(conflicts)
+    CodexManifestInspection { conflicts, errors }
+}
+
+fn collect_retained_codex_packages(
+    packages: &Path,
+    candidates: &mut BTreeMap<OsString, bool>,
+    errors: &mut Vec<miette::Report>,
+) {
+    let listing = || format!("listing retained Codex packages in {}", packages.display());
+    match std::fs::read_dir(packages) {
+        Ok(entries) => {
+            for entry in entries {
+                match entry.into_diagnostic().wrap_err_with(listing) {
+                    Ok(entry) => {
+                        candidates.entry(entry.file_name()).or_insert(false);
+                    },
+                    Err(error) => errors.push(error),
+                }
+            }
+        },
+        Err(error) if error.kind() == ErrorKind::NotFound => {},
+        Err(error) => errors.push(miette::Report::from_err(error).wrap_err(listing())),
+    }
 }
 
 fn codex_manifest_entry_exists(path: &Path) -> miette::Result<bool> {
@@ -1095,17 +1128,17 @@ mod codex_manifest_staging_tests {
                 member(),
             ),
         ]);
-        assert!(
-            codex_package_manifest_conflicts(&members, None)
-                .unwrap()
-                .is_empty()
-        );
+        let inspection = inspect_codex_package_manifests(&members, None);
+        assert!(inspection.errors.is_empty());
+        assert!(inspection.conflicts.is_empty());
         for competing in [
             "plugins/review/plugin.json",
             "plugins/review/plugin.json/nested",
         ] {
             members.insert(PathBuf::from(competing), member());
-            let findings = codex_package_manifest_conflicts(&members, None).unwrap();
+            let inspection = inspect_codex_package_manifests(&members, None);
+            assert!(inspection.errors.is_empty());
+            let findings = inspection.conflicts;
             assert_eq!(findings.len(), 1, "{competing}: {findings:?}");
             assert_eq!(findings[0].severity, weaft_core::diag::Severity::Error);
             assert!(findings[0].message.contains("plugins/review/plugin.json"));

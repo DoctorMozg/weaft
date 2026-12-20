@@ -20,6 +20,9 @@ const CODEX_MANIFEST: &str = "codex/plugins/review/.codex-plugin/plugin.json";
 const CODEX_INDEX: &str = "codex/.agents/plugins/marketplace.json";
 const CURSOR_INDEX: &str = "cursor/.cursor-plugin/marketplace.json";
 const CODEX_ROOT_MANIFEST: &str = "codex/plugins/review/plugin.json";
+const CODEX_SOURCEMAP: &str = ".weaft/codex.sourcemap.json";
+const CLAUDE_HELPER_MANIFEST: &str = "claude-code/plugins/helper/.claude-plugin/plugin.json";
+const CODEX_HELPER_MANIFEST: &str = "codex/plugins/helper/.codex-plugin/plugin.json";
 
 struct Collection(Scratch);
 
@@ -368,6 +371,50 @@ fn malformed_https_hosts_are_rejected_in_manifest_metadata() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+fn assert_invalid_dotted_ipv4(host: &str, field: &str, metadata: &str, manifest: &str) {
+    let project = Collection::new(host, "");
+    project.plugin("review", metadata, true);
+    let mut failures = Vec::new();
+    for command in ["build", "lint"] {
+        let outcome = project.run(command, &[]);
+        let diagnostics = log(&outcome);
+        if outcome.status.success()
+            || !diagnostics.lines().any(|line| {
+                line.contains("error[WLP006 manifest-value]")
+                    && line.contains(host)
+                    && line.contains("review")
+                    && line.contains(field)
+            })
+        {
+            failures.push(format!("{command} accepted {host} {field}: {diagnostics}"));
+        }
+        if command == "build" && project.out(manifest).exists() {
+            failures.push(format!("{command} wrote invalid manifest {manifest}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn malformed_dotted_ipv4_in_shared_metadata_is_rejected_by_build_and_lint() {
+    assert_invalid_dotted_ipv4(
+        "claude-code",
+        "documentation_url",
+        "documentation_url: 'https://192.168.1.256/handbook'\n",
+        CLAUDE_MANIFEST,
+    );
+}
+
+#[test]
+fn malformed_dotted_ipv4_in_codex_website_is_rejected_by_build_and_lint() {
+    assert_invalid_dotted_ipv4(
+        "codex",
+        "website_url",
+        &interface_yaml("website_url: 'https://192.168.1.256:8443/toolkit'"),
+        CODEX_MANIFEST,
+    );
+}
+
 #[test]
 fn valid_https_authorities_preserve_authored_metadata() {
     let project = Collection::new("claude-code, codex", "");
@@ -375,7 +422,7 @@ fn valid_https_authorities_preserve_authored_metadata() {
         "review",
         "\
 documentation_url: 'https://Docs.Example.com:8443/handbook?rev=1#intro'
-support_url: 'https://127.0.0.1:8443/help'
+support_url: 'https://192.168.1.255:8443/help'
 privacy_policy_url: 'https://[2001:db8::1]:8443/privacy'
 terms_of_service_url: 'https://terms.example.com?lang=en'
 targets:
@@ -386,13 +433,14 @@ targets:
         true,
     );
     approved(&project.run("build", &[]));
+    approved(&project.run("lint", &[]));
     let claude = project.json(CLAUDE_MANIFEST);
     for (key, value) in [
         (
             "documentationUrl",
             "https://Docs.Example.com:8443/handbook?rev=1#intro",
         ),
-        ("supportUrl", "https://127.0.0.1:8443/help"),
+        ("supportUrl", "https://192.168.1.255:8443/help"),
         ("privacyPolicyUrl", "https://[2001:db8::1]:8443/privacy"),
         ("termsOfServiceUrl", "https://terms.example.com?lang=en"),
     ] {
@@ -410,6 +458,18 @@ targets:
     assert_eq!(
         codex["interface"]["websiteURL"],
         "https://[::1]/toolkit#intro"
+    );
+
+    project.plugin(
+        "review",
+        &interface_yaml("website_url: 'https://192.168.1.255:8443/toolkit'"),
+        true,
+    );
+    approved(&project.run("build", &[]));
+    approved(&project.run("lint", &[]));
+    assert_eq!(
+        project.json(CODEX_MANIFEST)["interface"]["websiteURL"],
+        "https://192.168.1.255:8443/toolkit"
     );
 }
 
@@ -910,16 +970,17 @@ fn assert_competitor_withholds_codex(plant: impl FnOnce(&Path), retained: impl F
     let project = Collection::new("codex, claude-code", "");
     project.plugin("review", "", true);
     approved(&project.run("build", &["--sourcemap"]));
-    let prior = [CODEX_MANIFEST, CODEX_INDEX, ".weaft/codex.sourcemap.json"]
-        .map(|path| (path, project.bytes(path)));
+    let prior =
+        [CODEX_MANIFEST, CODEX_INDEX, CODEX_SOURCEMAP].map(|path| (path, project.bytes(path)));
     let competitor = project.out(CODEX_ROOT_MANIFEST);
     plant(&competitor);
     project.write("plugins/review/plugin.yaml", META.replace("1.0.0", "1.1.0"));
     let result = project.run("build", &["--sourcemap"]);
     let log = log(&result);
     assert!(!result.status.success(), "{log}");
-    assert!(
-        log.contains("codex") && log.contains("plugins/review/plugin.json"),
+    assert_eq!(
+        codex_manifest_conflicts(&log),
+        ["plugins/review/plugin.json"],
         "{log}"
     );
     for (path, bytes) in prior {
@@ -979,11 +1040,22 @@ fn withdrawn_codex_package(plant: impl FnOnce(&Path)) -> Collection {
 const COMPETING_REVIEW: &[u8] =
     br#"{"$schema":"https://agent-plugins.org/schemas/v1/plugin.schema.json","name":"review"}"#;
 
+fn codex_manifest_conflicts(diagnostics: &str) -> Vec<&str> {
+    diagnostics
+        .lines()
+        .filter(|line| line.contains("[WLP002 "))
+        .map(|line| {
+            line.split_once("codex: `")
+                .and_then(|(_, message)| message.split_once("` conflicts with"))
+                .map_or(line, |(path, _)| path)
+        })
+        .collect()
+}
+
 fn assert_full_codex_rebuild_after_withdrawal(plant: impl FnOnce(&Path)) {
     let project = withdrawn_codex_package(plant);
     let prior = inventory(&project.out("codex"));
-    let sourcemap_path = ".weaft/codex.sourcemap.json";
-    let prior_sourcemap = project.bytes(sourcemap_path);
+    let prior_sourcemap = project.bytes(CODEX_SOURCEMAP);
 
     let fresh = weaft()
         .current_dir(&project.0.0)
@@ -1004,42 +1076,19 @@ fn assert_full_codex_rebuild_after_withdrawal(plant: impl FnOnce(&Path)) {
 
     let outcome = project.run("build", &["--sourcemap"]);
     let diagnostics = log(&outcome);
+    assert!(!outcome.status.success(), "{diagnostics}");
     assert_eq!(
-        project.json("claude-code/plugins/helper/.claude-plugin/plugin.json")["version"],
-        "1.1.0",
+        codex_manifest_conflicts(&diagnostics),
+        ["plugins/review/plugin.json"],
         "{diagnostics}"
     );
     assert_eq!(
-        project.bytes("codex/plugins/review/local-notes.txt"),
-        b"local notes\n"
+        project.json(CLAUDE_HELPER_MANIFEST)["version"],
+        "1.1.0",
+        "{diagnostics}"
     );
-    if outcome.status.success() {
-        for path in [CODEX_ROOT_MANIFEST, CODEX_MANIFEST] {
-            assert!(
-                matches!(fs::symlink_metadata(project.out(path)), Err(error) if error.kind() == std::io::ErrorKind::NotFound),
-                "withdrawn package still has {path}: {diagnostics}"
-            );
-        }
-        for path in [
-            ".agents/plugins/marketplace.json",
-            "plugins/helper/.codex-plugin/plugin.json",
-        ] {
-            assert_eq!(
-                project.bytes(&format!("codex/{path}")),
-                fs::read(fresh_host.join(path)).unwrap(),
-                "{path}: {diagnostics}"
-            );
-        }
-    } else {
-        assert!(
-            diagnostics.lines().any(|line| line.starts_with("error")
-                && line.contains("codex")
-                && line.contains("plugins/review/plugin.json")),
-            "{diagnostics}"
-        );
-        assert_eq!(inventory(&project.out("codex")), prior);
-        assert_eq!(project.bytes(sourcemap_path), prior_sourcemap);
-    }
+    assert_eq!(inventory(&project.out("codex")), prior);
+    assert_eq!(project.bytes(CODEX_SOURCEMAP), prior_sourcemap);
 }
 
 #[test]
@@ -1050,6 +1099,148 @@ fn full_codex_rebuild_does_not_leave_withdrawn_competing_file_active() {
 #[test]
 fn full_codex_rebuild_checks_withdrawn_competing_directory() {
     assert_full_codex_rebuild_after_withdrawal(|path| write(&path.join("keep.txt"), b"intact"));
+}
+
+fn codex_rebuild_with_metadata_warning(plant: impl FnOnce(&Path)) -> Collection {
+    let project = withdrawn_codex_package(plant);
+    project.write(
+        "plugins/helper/plugin.yaml",
+        format!(
+            "{}documentation_url: https://example.com/docs\n",
+            META.replace("1.0.0", "1.1.0")
+        ),
+    );
+    project
+}
+
+fn codex_helper_metadata_warnings(diagnostics: &str) -> usize {
+    diagnostics
+        .lines()
+        .filter(|line| {
+            line.starts_with("warning")
+                && line.contains(DROP_LINE)
+                && line.contains("`codex`")
+                && line.contains("`documentation_url`")
+                && line.contains("`helper`")
+        })
+        .count()
+}
+
+#[cfg(unix)]
+fn assert_codex_inspection_error(diagnostics: &str, operation_and_path: &str) {
+    assert!(
+        diagnostics.lines().any(|line| {
+            !line.contains("[WLP002 ")
+                && line
+                    .split_once(operation_and_path)
+                    .is_some_and(|(_, suffix)| {
+                        suffix.trim_end().is_empty() || suffix.starts_with([':', '`'])
+                    })
+        }),
+        "missing {operation_and_path}: {diagnostics}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_codex_entry_inspection_preserves_conflicts_warnings_and_other_hosts() {
+    use std::os::unix::fs::symlink;
+
+    let project =
+        codex_rebuild_with_metadata_warning(|path| fs::write(path, COMPETING_REVIEW).unwrap());
+    project.write("out/codex/plugins/zzzz/plugin.json", b"{}\n");
+    let prior = inventory(&project.out("codex"));
+    let prior_sourcemap = project.bytes(CODEX_SOURCEMAP);
+    let entry = project.out("codex/plugins/zzz");
+    symlink("zzz", &entry).unwrap();
+
+    let outcome = project.run("build", &["--sourcemap"]);
+    let diagnostics = log(&outcome);
+    assert!(!outcome.status.success(), "{diagnostics}");
+    assert_codex_inspection_error(
+        &diagnostics,
+        "checking Codex package manifest out/codex/plugins/zzz/plugin.json",
+    );
+    assert_eq!(fs::read_link(&entry).unwrap(), Path::new("zzz"));
+    fs::remove_file(entry).unwrap();
+    assert_eq!(inventory(&project.out("codex")), prior, "{diagnostics}");
+    assert_eq!(
+        project.bytes(CODEX_SOURCEMAP),
+        prior_sourcemap,
+        "{diagnostics}"
+    );
+    assert_eq!(
+        (
+            codex_manifest_conflicts(&diagnostics).as_slice(),
+            codex_helper_metadata_warnings(&diagnostics),
+            project.json(CLAUDE_HELPER_MANIFEST)["version"].as_str(),
+        ),
+        (
+            &["plugins/review/plugin.json", "plugins/zzzz/plugin.json"][..],
+            1,
+            Some("1.1.0"),
+        ),
+        "{diagnostics}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_codex_package_listing_preserves_warnings_and_other_hosts() {
+    use std::os::unix::fs::symlink;
+
+    let project = codex_rebuild_with_metadata_warning(|_| {});
+    let prior = inventory(&project.out("codex"));
+    let prior_sourcemap = project.bytes(CODEX_SOURCEMAP);
+    let packages = project.out("codex/plugins");
+    let saved_packages = project.out("codex/retained-packages");
+    fs::rename(&packages, &saved_packages).unwrap();
+    symlink("plugins", &packages).unwrap();
+
+    let outcome = project.run("build", &["--sourcemap"]);
+    let diagnostics = log(&outcome);
+    assert!(!outcome.status.success(), "{diagnostics}");
+    assert_codex_inspection_error(
+        &diagnostics,
+        "listing retained Codex packages in out/codex/plugins",
+    );
+    assert_eq!(fs::read_link(&packages).unwrap(), Path::new("plugins"));
+    fs::remove_file(&packages).unwrap();
+    fs::rename(saved_packages, packages).unwrap();
+    assert_eq!(inventory(&project.out("codex")), prior, "{diagnostics}");
+    assert_eq!(
+        project.bytes(CODEX_SOURCEMAP),
+        prior_sourcemap,
+        "{diagnostics}"
+    );
+    assert_eq!(
+        (
+            codex_manifest_conflicts(&diagnostics).as_slice(),
+            codex_helper_metadata_warnings(&diagnostics),
+            project.json(CLAUDE_HELPER_MANIFEST)["version"].as_str(),
+        ),
+        (&[][..], 1, Some("1.1.0")),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn ordinary_retained_codex_packages_allow_both_hosts_to_rebuild() {
+    let project = codex_rebuild_with_metadata_warning(|_| {});
+    let prior_sourcemap = project.bytes(CODEX_SOURCEMAP);
+    let retained = project.out("codex/plugins/review");
+    let prior_retained = inventory(&retained);
+
+    let diagnostics = approved(&project.run("build", &["--sourcemap"]));
+    assert_eq!(
+        codex_helper_metadata_warnings(&diagnostics),
+        1,
+        "{diagnostics}"
+    );
+    assert_eq!(project.json(CODEX_HELPER_MANIFEST)["version"], "1.1.0");
+    assert_eq!(project.json(CLAUDE_HELPER_MANIFEST)["version"], "1.1.0");
+    assert_ne!(project.bytes(CODEX_SOURCEMAP), prior_sourcemap);
+    assert_eq!(inventory(&retained), prior_retained);
 }
 
 #[test]

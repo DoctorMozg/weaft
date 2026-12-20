@@ -1304,9 +1304,9 @@ pub(super) fn admit_overrides(
     resolved: &Resolved<'_>,
     params: &SelectionParams,
 ) -> (Option<OverrideView>, Vec<Diagnostic>) {
-    let (view, errors) = overrides::select_for_diagnostics(
+    let (view, errors) = overrides::select_resolved_for_diagnostics(
         artifact,
-        resolved.host_id,
+        resolved,
         &unit.info().parameters,
         &params.values,
         &params.unresolved,

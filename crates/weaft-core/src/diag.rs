@@ -222,13 +222,25 @@ impl FieldPath {
         Self(vec!["targets".to_owned(), host.to_owned()])
     }
 
+    /// The `targets.<host>.when` container.
+    #[must_use]
+    pub fn when_container(host: &str) -> Self {
+        Self::override_leaf(host, None, "when")
+    }
+
+    /// The `targets.<host>.when.<param>` branch.
+    #[must_use]
+    pub fn when_branch(host: &str, param: &str) -> Self {
+        let mut path = Self::when_container(host);
+        path.0.push(param.to_owned());
+        path
+    }
+
     /// A direct `targets.<host>.<key>` leaf, or `targets.<host>.when.<param>.<key>` under `param`.
     #[must_use]
     pub fn override_leaf(host: &str, param: Option<&str>, key: &str) -> Self {
-        let mut path = Self::block(host);
-        if let Some(param) = param {
-            path.0.extend(["when".to_owned(), param.to_owned()]);
-        }
+        let mut path =
+            param.map_or_else(|| Self::block(host), |param| Self::when_branch(host, param));
         path.0.push(key.to_owned());
         path
     }

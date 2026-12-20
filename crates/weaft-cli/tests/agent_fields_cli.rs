@@ -304,6 +304,37 @@ mod effective_view {
     use super::*;
 
     #[test]
+    fn dotted_key_remains_in_the_diagnostic_view_when_a_branch_shape_is_invalid() {
+        let fixture = flat_api_fixture(
+            "dotted-diagnostic",
+            "  codex:\n    'when.fast.model': literal\n    when:\n      fast: {model: 42, description: Fast reviewer.}\n",
+        );
+        let project = fixture.load();
+        let agent = artifact(&project, "reviewer");
+        let declared = &project.info.parameters;
+        let values =
+            weaft_core::params::resolve(declared, &[("fast".to_owned(), "true".to_owned())])
+                .unwrap();
+        let (partial, errors) = weaft_core::overrides::select_for_diagnostics(
+            agent,
+            "codex",
+            declared,
+            &values,
+            &BTreeSet::new(),
+        );
+        assert_conditional_error(
+            &errors,
+            "targets.codex.when.fast.model",
+            "codex",
+            "reviewer",
+        );
+        let partial = partial.unwrap();
+        assert_eq!(get(&partial, "when.fast.model"), Some(json!("literal")));
+        assert_eq!(get(&partial, "description"), Some(json!("Fast reviewer.")));
+        assert_eq!(get(&partial, "model"), None);
+    }
+
+    #[test]
     fn direct_block_is_the_effective_block_with_direct_leaf_paths() {
         let fixture = flat_api_fixture(
             "direct",
@@ -1049,6 +1080,35 @@ mod conditional_validation {
             assert!(!lint.stderr.contains("WLC016"), "{}", lint.stderr);
         }
     }
+}
+
+#[test]
+fn fr4_inline_reader_preserves_flat_opencode_skill_validation() {
+    let fixture = flat_fixture("fr4-flat-reader", "opencode");
+    fixture.source(
+        SKILL,
+        "Reviews.",
+        "targets:\n  opencode:\n    allowed-tools: Read\n    when:\n      fast: {model: false, allowed_tools: 42}\n",
+        "Review.",
+    );
+    let lint = run(fixture.cmd("lint"));
+    assert!(!lint.success, "{}", lint.stderr);
+    for key in ["model", "allowed_tools"] {
+        assert!(
+            lint.stderr.lines().any(|line| {
+                line.contains("WLC016")
+                    && line.contains(&format!("targets.opencode.when.fast.{key}"))
+            }),
+            "{}",
+            lint.stderr
+        );
+    }
+    assert!(
+        lint.stderr
+            .contains("reads `allowed_tools` and emits it as `allowed-tools`"),
+        "{}",
+        lint.stderr
+    );
 }
 
 mod claude_skill_fields {
@@ -4798,6 +4858,39 @@ mod antigravity_guard_lint {
     use super::*;
 
     const MANIFEST: &str = "targets: {supported: [antigravity, claude-code]}\nparameters:\n  fast: {type: bool, default: false}\n";
+
+    #[test]
+    fn conditional_restrictions_are_checked_with_empty_or_foreign_views() {
+        let fixture = flat_fixture("guard-raw-branch", "antigravity, codex");
+        fixture.agent("reviewer", "targets:\n  antigravity:\n    when:\n      fast: {tools: [Read], inheritMcp: false}\n  codex: {model: gpt-6.2-sol}\n");
+        let project = fixture.load();
+        let agent = artifact(&project, "reviewer");
+        let target = target_by_id("antigravity").unwrap();
+        let foreign = view(select_flat(&project, "reviewer", "codex", &[]));
+        let inactive = view(select_flat(&project, "reviewer", "antigravity", &[]));
+        let active = view(select_flat(
+            &project,
+            "reviewer",
+            "antigravity",
+            &[("fast", "true")],
+        ));
+        for overrides in [OverrideView::empty(), foreign, inactive, active] {
+            let findings = target.preflight(agent, &overrides);
+            assert_eq!(findings.len(), 2, "{findings:?}");
+            for key in ["tools", "inheritMcp"] {
+                assert!(
+                    findings.iter().any(|finding| {
+                        finding.rule() == &rules::WLC018
+                            && finding
+                                .message
+                                .contains(&format!("targets.antigravity.when.fast.{key}"))
+                    }),
+                    "{findings:?}"
+                );
+            }
+            assert!(target.validate_artifact(agent, &overrides).is_err());
+        }
+    }
 
     /// The only finding naming `path` is the mandatory WLC018 error for the reviewer agent.
     fn assert_guard_error(stderr: &str, path: &str) {

@@ -239,7 +239,7 @@ fn select_value(
     if !model_aliases::has_policy(host, kind, field) {
         return Ok(value);
     }
-    let path = leaf.map_or_else(|| field.to_owned(), |leaf| leaf.path.clone());
+    let path = leaf.map_or_else(|| field.to_owned(), |leaf| leaf.field_path().to_string());
     let text = match value {
         None | Some(Value::Null) => None,
         Some(Value::String(text)) => Some(text),

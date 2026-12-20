@@ -3298,7 +3298,9 @@ mod selected_scope {
         assert_eq!(held.len(), 1, "{stderr}");
         assert!(
             held[0].contains(&format!("`targets.codex.{field}` rejected value `ultra`"))
-                && held[0].contains(&format!("reviewer → codex, {source}")),
+                && held[0]
+                    .replace('\\', "/")
+                    .contains(&format!("reviewer → codex, {source}")),
             "{stderr}"
         );
         held[0]

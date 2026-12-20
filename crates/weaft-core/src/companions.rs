@@ -2504,6 +2504,16 @@ mod tests {
         assert_eq!(render(&caller, ctx).unwrap(), "Private template.\n");
     }
 
+    #[cfg(unix)]
+    fn created_non_utf8_entry(result: std::io::Result<()>) -> bool {
+        match result {
+            Ok(()) => true,
+            // APFS rejects invalid UTF-8 names at creation with EILSEQ.
+            Err(error) if cfg!(target_os = "macos") && error.raw_os_error() == Some(92) => false,
+            Err(error) => panic!("creating non-UTF-8 fixture: {error}"),
+        }
+    }
+
     #[test]
     #[cfg(unix)]
     fn token_companion_probe_excludes_unsafe_entries_and_keeps_authored_error_paths() {
@@ -2519,15 +2529,12 @@ mod tests {
         let root = tree.root().join("skills/translate");
         symlink(outside.root(), root.join("a-escape")).unwrap();
         symlink(".", root.join("b-loop")).unwrap();
-        symlink(".shelf/private.txt", root.join("c-hidden-alias.txt")).unwrap();
-        symlink(
-            ".shelf/private.txt",
-            root.join("c-hidden-variant##codex.txt"),
-        )
-        .unwrap();
+        for name in ["c-hidden-alias.txt", "c-hidden-variant##codex.txt"] {
+            symlink(".shelf/private.txt", root.join(name)).unwrap();
+        }
         symlink("z-visible.md", root.join(".hidden-authored.md")).unwrap();
         let non_utf8 = root.join(OsString::from_vec(b"d-non-utf8-\xff.md".to_vec()));
-        std::fs::write(&non_utf8, "Unrepresentable path.").unwrap();
+        let created = created_non_utf8_entry(std::fs::write(&non_utf8, "Unrepresentable path."));
         let project = tree.load().unwrap();
         let unit = project.units()[0];
         let owner = owner(unit);
@@ -2539,12 +2546,15 @@ mod tests {
             [Path::new("z-visible.md")]
         );
         assert!(probe.discovery.variants.errors.is_empty());
-        let [escape, cycle, encoding] = probe.errors.as_slice() else {
+        let [escape, cycle, rest @ ..] = probe.errors.as_slice() else {
             panic!("unexpected typed discovery errors: {:?}", probe.errors);
         };
         assert_invalid_companion(escape, &root.join("a-escape"), "resolves outside the unit");
         assert_invalid_companion(cycle, &root.join("b-loop"), "companion directory cycle");
-        assert_invalid_companion(encoding, &non_utf8, "companion path is not UTF-8");
+        assert_eq!(rest.len(), usize::from(created));
+        if created {
+            assert_invalid_companion(&rest[0], &non_utf8, "companion path is not UTF-8");
+        }
         assert_eq!(
             probe
                 .sources
@@ -2812,7 +2822,9 @@ mod tests {
             .file("skills/translate/z-readable.md", "Standalone Markdown.");
         let root = tree.root().join("skills/translate");
         let rejected = root.join(OsString::from_vec(b"rejected-\xff.md".to_vec()));
-        std::fs::write(&rejected, "{% include 'z-readable.md' %}").unwrap();
+        if !created_non_utf8_entry(std::fs::write(&rejected, "{% include 'z-readable.md' %}")) {
+            return;
+        }
         let project = tree.load().unwrap();
         let unit = project.units()[0];
         let owner = owner(unit);
@@ -2964,7 +2976,9 @@ mod tests {
         let directory = OsString::from_vec(b"raw-\xff".to_vec());
         let raw = Path::new(&directory).join("template##codex.txt");
         let rejected = root.join(&raw);
-        std::fs::create_dir(root.join(&directory)).unwrap();
+        if !created_non_utf8_entry(std::fs::create_dir(root.join(&directory))) {
+            return;
+        }
         std::fs::write(&rejected, "Raw marker: {{ host.id }}").unwrap();
         symlink(&raw, root.join("alias.txt")).unwrap();
         let project = tree.load().unwrap();

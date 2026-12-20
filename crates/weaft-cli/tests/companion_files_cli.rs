@@ -585,7 +585,7 @@ fn lint_retains_companion_error_alongside_backend_validation_error() {
         "---\nname: reviewer\ndescription: Reviews files.\ntools: [Read]\n---\nReview files.\n",
     );
     let result = project.cmd("lint").assert().code(1);
-    let output = stderr(result.get_output());
+    let output = stderr(result.get_output()).replace('\\', "/");
     assert!(
         output.lines().any(|line| line.contains("error[WLC018")
             && line.ends_with("(reviewer → antigravity, agents/reviewer.md)")),

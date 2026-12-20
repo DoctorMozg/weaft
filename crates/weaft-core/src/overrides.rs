@@ -64,6 +64,9 @@ impl OverrideView {
 
     /// The leaf that supplied the effective value of `key`.
     pub fn leaf(&self, key: &str) -> Option<&AuthoredLeaf> {
+        if self.is_unresolved(key) {
+            return None;
+        }
         let mut matching = self.leaves.iter().filter(|leaf| leaf.key == key);
         let selected = matching
             .clone()
@@ -107,7 +110,7 @@ pub fn select_known(
 }
 
 /// Select a diagnostic view even after field errors, leaving uncertain winners unresolved.
-/// A malformed block grammar has no view. Any returned error prevents emission.
+/// An unreadable set of writers has no view. Any returned error prevents emission.
 pub fn select_for_diagnostics(
     artifact: &Artifact,
     host_id: &str,
@@ -115,26 +118,37 @@ pub fn select_for_diagnostics(
     params: &ParamValues,
     unresolved: &BTreeSet<String>,
 ) -> (Option<OverrideView>, Vec<Diagnostic>) {
-    let Some(mut selection) = Selection::read_block(artifact, host_id, declared, params) else {
+    let selected_bool = |name: &str| {
+        if unresolved.contains(name) {
+            return None;
+        }
+        match (declared.get(name), params.get(name)) {
+            (Some(Parameter::Bool { .. }), Some(ParamValue::Bool(value))) => Some(*value),
+            (Some(Parameter::Bool { default: None, .. }), None) => Some(false),
+            _ => None,
+        }
+    };
+    let Some(mut selection) = Selection::read_block(artifact, host_id, declared, &selected_bool)
+    else {
         return (Some(OverrideView::empty()), Vec::new());
     };
-    let malformed = !selection.errors.is_empty();
+    // Grammar rejection leaves writes uncertain unless the selector is known false.
+    let mut unresolved_fields: BTreeSet<_> = selection
+        .leaves
+        .iter()
+        .filter(|leaf| {
+            leaf.param.as_ref().is_some_and(|name| {
+                unresolved.contains(name)
+                    || (selection.rejected.contains(name) && selected_bool(name) != Some(false))
+            })
+        })
+        .map(|leaf| leaf.key.clone())
+        .collect();
     let invalid_leaves = selection.check_shapes();
-    let mut unresolved_fields = selection.check_writers();
-    if malformed {
+    unresolved_fields.extend(selection.check_writers());
+    if selection.unknown_writers {
         return (None, selection.errors);
     }
-    unresolved_fields.extend(
-        selection
-            .leaves
-            .iter()
-            .filter(|leaf| {
-                leaf.param
-                    .as_ref()
-                    .is_some_and(|name| unresolved.contains(name))
-            })
-            .map(|leaf| leaf.key.clone()),
-    );
     // Insert direct values first so authored key order never changes the winner.
     let mut effective = Mapping::new();
     let mut bad_winners = BTreeSet::new();
@@ -152,6 +166,9 @@ pub fn select_for_diagnostics(
         }
     }
     unresolved_fields.extend(bad_winners.into_iter().map(str::to_owned));
+    for key in &unresolved_fields {
+        effective.remove(key);
+    }
     (
         Some(OverrideView {
             effective: Some(effective),
@@ -168,7 +185,7 @@ pub(crate) fn structurally_valid_leaves(
     host_id: &str,
     declared: &BTreeMap<String, Parameter>,
 ) -> Vec<AuthoredLeaf> {
-    Selection::read_block(artifact, host_id, declared, &ParamValues::new())
+    Selection::read_block(artifact, host_id, declared, &|_| None)
         .filter(|selection| selection.errors.is_empty())
         .map_or_else(Vec::new, |selection| selection.leaves)
 }
@@ -183,7 +200,7 @@ pub fn authored_view(artifact: &Artifact, host_id: &str) -> OverrideView {
     let mut selection = Selection::new(artifact, host_id);
     for (key, value) in block {
         match key.as_str() {
-            Some(WHEN) => selection.branches(value, &BTreeMap::new(), &ParamValues::new()),
+            Some(WHEN) => selection.branches(value, &BTreeMap::new(), &|_| None),
             Some(key) => selection.push(key, None, value, false),
             None => {},
         }
@@ -217,7 +234,7 @@ pub fn valid_selectors<'a>(
             continue;
         }
         let mut selection = Selection::new(artifact, host);
-        selection.branches(when, declared, &ParamValues::new());
+        selection.branches(when, declared, &|_| None);
         selection.check_shapes();
         names.extend(
             branches
@@ -236,6 +253,7 @@ struct Selection<'a> {
     errors: Vec<Diagnostic>,
     /// The `when.<param>` names whose branch has an error.
     rejected: BTreeSet<String>,
+    unknown_writers: bool,
 }
 
 impl<'a> Selection<'a> {
@@ -246,6 +264,7 @@ impl<'a> Selection<'a> {
             leaves: Vec::new(),
             errors: Vec::new(),
             rejected: BTreeSet::new(),
+            unknown_writers: false,
         }
     }
 
@@ -253,17 +272,18 @@ impl<'a> Selection<'a> {
         artifact: &'a Artifact,
         host: &'a str,
         declared: &BTreeMap<String, Parameter>,
-        params: &ParamValues,
+        selected_bool: &impl Fn(&str) -> Option<bool>,
     ) -> Option<Self> {
         let block = artifact.frontmatter.targets.override_for(host)?;
         let mut selection = Self::new(artifact, host);
         let Value::Mapping(block) = block else {
+            selection.unknown_writers = true;
             selection.error(format!("`targets.{host}` must be a mapping"));
             return Some(selection);
         };
         for (key, value) in block {
             match key.as_str() {
-                Some(WHEN) => selection.branches(value, declared, params),
+                Some(WHEN) => selection.branches(value, declared, selected_bool),
                 Some(key) => selection.push(key, None, value, true),
                 None => selection.error(format!(
                     "`targets.{host}` has a field name that is not a string"
@@ -277,10 +297,11 @@ impl<'a> Selection<'a> {
         &mut self,
         when: &Value,
         declared: &BTreeMap<String, Parameter>,
-        params: &ParamValues,
+        selected_bool: &impl Fn(&str) -> Option<bool>,
     ) {
         let path = format!("targets.{}.{WHEN}", self.host);
         let Value::Mapping(branches) = when else {
+            self.unknown_writers = true;
             self.error(format!(
                 "`{path}` must map Boolean parameter names to field mappings"
             ));
@@ -288,42 +309,42 @@ impl<'a> Selection<'a> {
         };
         for (name, branch) in branches {
             let Some(name) = name.as_str() else {
+                self.unknown_writers = true;
                 self.error(format!(
                     "`{path}` has a parameter name that is not a string"
                 ));
                 continue;
             };
             let branch_path = format!("{path}.{name}");
+            let selected = selected_bool(name);
             let Value::Mapping(fields) = branch else {
+                self.unknown_writers |= selected != Some(false);
                 self.reject(name, format!("`{branch_path}` must be a mapping of fields"));
                 continue;
             };
-            let declared_bool = match declared.get(name) {
-                Some(Parameter::Bool { .. }) => true,
-                Some(_) => {
-                    self.reject(
-                        name,
-                        format!("`{branch_path}`: parameter `{name}` is not a Boolean"),
-                    );
-                    false
-                },
-                None => {
-                    self.reject(
-                        name,
-                        format!("`{branch_path}`: `{name}` is not a declared Boolean parameter"),
-                    );
-                    false
-                },
-            };
-            let active = declared_bool && params.get(name) == Some(&ParamValue::Bool(true));
+            match declared.get(name) {
+                Some(Parameter::Bool { .. }) => {},
+                Some(_) => self.reject(
+                    name,
+                    format!("`{branch_path}`: parameter `{name}` is not a Boolean"),
+                ),
+                None => self.reject(
+                    name,
+                    format!("`{branch_path}`: `{name}` is not a declared Boolean parameter"),
+                ),
+            }
+            let active = selected == Some(true);
             for (key, value) in fields {
                 match key.as_str() {
-                    Some(WHEN) => self.reject(
-                        name,
-                        format!(
-                            "`{branch_path}.{WHEN}` nests a condition; `when` branches cannot nest"
-                        ),
-                    ),
+                    Some(WHEN) => {
+                        self.unknown_writers |= selected != Some(false);
+                        self.reject(
+                            name,
+                            format!(
+                                "`{branch_path}.{WHEN}` nests a condition; `when` branches cannot nest"
+                            ),
+                        );
+                    },
                     Some(key) => self.push(key, Some(name), value, active),
                     None => self.reject(
                         name,

@@ -841,11 +841,13 @@ fn antigravity_agent(fields: &str) -> String {
 /// Stderr has one `error[<rule> ` line naming `alpha`, its source and `subject`.
 fn alpha_error(rule: &'static str, subject: &'static str) -> impl Predicate<str> {
     let prefix = format!("error[{rule} ");
+    let source = Path::new("agents").join("alpha.md");
     predicate::function(move |stderr: &str| {
         stderr.lines().any(|line| {
             line.starts_with(&prefix)
                 && line.contains("alpha")
-                && line.contains("agents/alpha.md")
+                && line.contains(source.to_str().unwrap())
+                && line.contains("antigravity")
                 && line.contains(subject)
         })
     })

@@ -13,10 +13,10 @@ mod unknown_field;
 pub mod unused;
 
 use crate::companions::SourceDiscovery;
-use crate::diag::{Diagnostic, Severity};
+use crate::diag::{Diagnostic, FieldPath, Severity};
 use crate::ir::{Artifact, Project, ProjectInfo, Targets, Unit};
 use crate::pipeline::map::mapped_value_findings;
-use crate::pipeline::resolve::{Placement, Scope, resolve};
+use crate::pipeline::resolve::{Placement, Resolved, Scope, resolve};
 use crate::{overrides, params};
 use std::collections::{BTreeSet, HashSet};
 use weaft_hosts::capability::{self, FieldRule, FieldSource, HostCapabilities};
@@ -66,9 +66,13 @@ pub fn collect(
     out.extend(
         unused::check(project, sources)
             .into_iter()
+            .filter(|d| include(d.plugin.as_deref()))
             .chain(effective_overrides(project, include))
-            .chain(budget::check(project, include, sources))
-            .filter(|d| include(d.plugin.as_deref())),
+            .chain(
+                budget::check(project, include, sources)
+                    .into_iter()
+                    .filter(|d| include(d.plugin.as_deref())),
+            ),
     );
     if strict {
         for diagnostic in &mut out {
@@ -86,29 +90,19 @@ fn field_findings(
     include: &dyn Fn(Option<&str>) -> bool,
     pass: impl Fn(Unit<'_>, &Artifact) -> Vec<Diagnostic>,
 ) -> Vec<Diagnostic> {
-    let hosts = project_hosts(project);
     per_unit(project, |unit| {
         let included = include(unit.plugin_name());
-        let targets = &unit.info().targets;
+        let scope = Scope::for_unit(unit);
         unit.artifacts()
             .iter()
             .flat_map(|artifact| {
                 let mut findings = pass(unit, artifact);
-                if !included {
-                    findings.retain(|d| {
-                        unit.plugin.is_some()
-                            && [&WLC003, &WLC005].contains(&d.rule())
-                            && hosts.iter().any(|host| {
-                                if d.host.as_deref().is_some_and(|id| id != host.id)
-                                    || !targets.supports(host.id)
-                                    || !artifact.frontmatter.targets.supports(host.id)
-                                {
-                                    return false;
-                                }
-                                let resolved = resolve(artifact, host, Scope::for_unit(unit));
-                                resolved.writes_file() && resolved.layout.merge
-                            })
-                    });
+                if !included && !findings.is_empty() {
+                    let hosts: Vec<_> = artifact_hosts(unit, &artifact.frontmatter.targets)
+                        .into_iter()
+                        .filter(|host| merged_contributor(unit, &resolve(artifact, host, scope)))
+                        .collect();
+                    findings.retain(|d| keep_merged_field(d, artifact, &hosts));
                 }
                 findings
             })
@@ -138,8 +132,38 @@ pub fn reached_role_field_findings(
         .collect()
 }
 
+/// The caller has already intersected unit and artifact hosts.
+fn merged_contributor(unit: Unit<'_>, resolved: &Resolved<'_>) -> bool {
+    unit.plugin.is_some()
+        && unit.project.info.targets.supports(resolved.host_id)
+        && resolved.writes_file()
+        && resolved.layout.merge
+}
+
+fn keep_merged_field(
+    finding: &Diagnostic,
+    artifact: &Artifact,
+    hosts: &[&HostCapabilities],
+) -> bool {
+    if hosts.is_empty() || ![&WLC003, &WLC005].contains(&finding.rule()) {
+        return false;
+    }
+    // A host in an override path is part of the source. Only top-level advice is host-scoped.
+    let top_level = finding.advisory_identity().and_then(|identity| {
+        artifact.frontmatter.fields.keys().find(|key| {
+            let top_level = finding.clone().with_leaf(FieldPath::top_level(key));
+            top_level.advisory_identity().as_ref() == Some(&identity)
+        })
+    });
+    top_level.is_none_or(|key| {
+        hosts
+            .iter()
+            .any(|host| finding.field_covers(Some(host.id), key))
+    })
+}
+
 /// Select each included artifact's override block for every host that compiles it, with the
-/// unit's declared defaults, retaining WLC016 and independently known WLC017 findings.
+/// unit's declared defaults. Excluded merge contributors retain only WLC016.
 fn effective_overrides(
     project: &Project,
     include: &dyn Fn(Option<&str>) -> bool,
@@ -147,9 +171,7 @@ fn effective_overrides(
     let mut out = Vec::new();
     for unit in project.units() {
         let plugin = unit.plugin_name();
-        if !include(plugin) {
-            continue;
-        }
+        let included = include(plugin);
         let declared = &unit.info().parameters;
         // An invalid declaration is reported as a parameter error, not through selection.
         let Ok(params) = params::resolve(declared, &[]) else {
@@ -159,6 +181,9 @@ fn effective_overrides(
         for artifact in unit.artifacts() {
             for host in artifact_hosts(unit, &artifact.frontmatter.targets) {
                 let resolved = resolve(artifact, host, scope);
+                if !included && !merged_contributor(unit, &resolved) {
+                    continue;
+                }
                 if !matches!(
                     resolved.placement,
                     Placement::Project | Placement::Package | Placement::Inline
@@ -176,7 +201,7 @@ fn effective_overrides(
                     d.with_plugin(plugin)
                         .with_project_source(&artifact.source_path, &project.root)
                 }));
-                if let Some(view) = view {
+                if let Some(view) = view.filter(|_| included) {
                     out.extend(mapped_value_findings(
                         &resolved,
                         artifact,
@@ -220,10 +245,12 @@ pub fn info_hosts(info: &ProjectInfo) -> Vec<&'static HostCapabilities> {
             .filter_map(|host| info.targets.host(host.id))
             .collect()
     } else {
+        let mut seen = HashSet::new();
         info.targets
             .supported
             .iter()
             .filter_map(|id| info.targets.host(id))
+            .filter(|host| seen.insert(host.id))
             .collect()
     }
 }

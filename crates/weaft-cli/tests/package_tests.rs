@@ -1857,6 +1857,9 @@ fn collection_agent(fields: &str) -> String {
 
 #[test]
 fn dropped_collection_agent_keeps_its_drop_and_one_scoped_main_agent_finding() {
+    let source = ["plugins", "demo", "agents", "alpha.md"]
+        .iter()
+        .collect::<PathBuf>();
     for value in ["true", "false"] {
         let fx = Fixture::new(
             &format!("main-agent-drop-{value}"),
@@ -1893,7 +1896,7 @@ fn dropped_collection_agent_keeps_its_drop_and_one_scoped_main_agent_finding() {
                 && finding.contains("[demo] ")
                 && finding.contains("alpha")
                 && finding.contains("antigravity")
-                && finding.contains("plugins/demo/agents/alpha.md"),
+                && finding.contains(source.to_str().unwrap()),
             "{value}: {stderr}"
         );
     }

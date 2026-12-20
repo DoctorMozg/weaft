@@ -307,7 +307,7 @@ pub(super) fn compile_token_roles(input: &CompileInput<'_>, target: &dyn Target)
             (unit, placement)
         })
         .collect();
-    acc.preselect(input, target);
+    acc.preselect(input, target, false);
     let mut errors = Vec::new();
     for (index, (unit, placement)) in selected.into_iter().enumerate() {
         if let Err(error) = compile_token_unit(input, (index, unit, placement), target, &mut acc) {
@@ -602,7 +602,7 @@ pub(super) fn selection_findings(
     flat_params_failed: bool,
 ) -> (Vec<Diagnostic>, Vec<miette::Report>) {
     let mut acc = TargetAcc::default();
-    acc.preselect(input, target);
+    acc.preselect(input, target, false);
     acc.diags.retain(|d| retains(input.filter, d));
     // A flat failure is already known even if no artifact needed parameters during selection.
     if flat_params_failed || !acc.param_errors.is_empty() {
@@ -620,7 +620,7 @@ fn compile_units(
     named: bool,
 ) -> Result<(), CompileFailure> {
     // Selection is independent of plugin-root files, so their name errors keep its findings.
-    acc.preselect(input, target);
+    acc.preselect(input, target, acc.mode != CompileMode::Lint);
     let params_failed = !acc.param_errors.is_empty();
     let compiled = if named {
         // Skipped units would have raised their parameter errors lazily (ADR-0030 D6).
@@ -986,9 +986,7 @@ impl TargetAcc {
             };
             plan_skill_assets(resolved, artifact, assets, self, &unit.project.root);
         }
-        if let Some(diag) = placement_warning(unit, artifact, host, resolved)?
-            .filter(|diag| self.mode != CompileMode::Lint || diag.rule() != &rules::WLC001)
-        {
+        if let Some(diag) = placement_warning(unit, artifact, host, resolved)? {
             self.diags.push(diag);
         }
         Ok(())
@@ -1033,9 +1031,8 @@ impl TargetAcc {
         }
     }
 
-    /// Select the overrides of every artifact this host renders before any render or host
-    /// validation, retaining parameter failures and independent mapped findings (ADR-0030 D6).
-    fn preselect(&mut self, input: &CompileInput<'_>, target: &dyn Target) {
+    /// Retain selected drop and override findings before an independent failure can stop the host.
+    fn preselect(&mut self, input: &CompileInput<'_>, target: &dyn Target, report_drops: bool) {
         let host = target.capabilities();
         for (index, unit) in input.project.units().into_iter().enumerate() {
             let plugin = unit.plugin_name();
@@ -1043,15 +1040,17 @@ impl TargetAcc {
             if !unit_supports_host(unit, host.id) {
                 continue;
             }
-            let artifacts = unit.artifacts().iter().map(|artifact| {
-                let resolved = resolve(artifact, host, Scope::for_unit(unit));
-                let renders = artifact.frontmatter.targets.supports(target.id())
-                    && should_render(&resolved, included, plugin.is_some());
-                (artifact, resolved, renders)
-            });
             let mut params = None;
-            for (position, (artifact, resolved, renders)) in artifacts.enumerate() {
-                if !renders {
+            for (position, artifact) in unit.artifacts().iter().enumerate() {
+                if !artifact.frontmatter.targets.supports(host.id) {
+                    continue;
+                }
+                let resolved = resolve(artifact, host, Scope::for_unit(unit));
+                if report_drops && included && resolved.placement == Placement::Drop {
+                    self.diags
+                        .push(drop_warning(artifact, host.id).with_plugin(plugin));
+                }
+                if !should_render(&resolved, included, plugin.is_some()) {
                     continue;
                 }
                 let params = params.get_or_insert_with(|| match &input.flat_params {
@@ -1894,7 +1893,6 @@ fn placement_warning(
     resolved: &Resolved<'_>,
 ) -> miette::Result<Option<Diagnostic>> {
     let diag = match resolved.placement {
-        Placement::Drop => Some(drop_warning(artifact, host.id).with_plugin(unit.plugin_name())),
         Placement::Pending => Some(diags::opencode_pending(artifact, unit.plugin_name())),
         Placement::Inline if artifact.kind == ArtifactKind::Skill => {
             if let Some(plugin) = unit.plugin_name() {
@@ -1916,7 +1914,7 @@ fn placement_warning(
                 unit.plugin_name(),
             ))
         },
-        Placement::Project | Placement::Package | Placement::Inline => None,
+        Placement::Project | Placement::Package | Placement::Inline | Placement::Drop => None,
     };
     Ok(diag)
 }

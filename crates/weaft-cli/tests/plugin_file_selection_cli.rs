@@ -50,8 +50,9 @@ fn stderr(out: &Output) -> String {
 
 const MERGED_GUIDE: &str = "plugins/sibling/instructions/guide.md";
 const MERGED_SKILL: &str = "plugins/sibling/skills/merged/SKILL.md";
+const CLAUDE_GUIDE: &str = "plugins/sibling/instructions/other-host.md";
 const UNRELATED_HELPER: &str = "plugins/sibling/agents/helper.md";
-const INELIGIBLE_GUIDE: &str = "plugins/sibling/instructions/other-host.md";
+const DISABLED_HOST_GUIDE: &str = "plugins/sibling/instructions/disabled-host.md";
 
 fn merged_sibling_fixture() -> Collection {
     let project = Collection::new();
@@ -76,14 +77,22 @@ fn merged_sibling_fixture() -> Collection {
         "---\nname: helper\ndescription: Helps reviewers.\ntargets: {supported: [codex], codex: {sibling_typo: true}}\n---\nUNRELATED-HELPER\n",
     );
     write(
-        &root.join(INELIGIBLE_GUIDE),
-        "---\nname: other-host\ndescription: Guides Claude reviews.\ntargets: {supported: [claude-code], codex: {ineligible_typo: true}}\n---\nINELIGIBLE-GUIDE\n",
+        &root.join(CLAUDE_GUIDE),
+        "---\nname: other-host\ndescription: Guides Claude reviews.\ntargets: {supported: [claude-code], codex: {claude_guide_typo: true}}\n---\nCLAUDE-GUIDE\n",
+    );
+    write(
+        &root.join(DISABLED_HOST_GUIDE),
+        "---\nname: disabled-host\ndescription: Guides Antigravity reviews.\ntargets: {supported: [antigravity], codex: {disabled_host_typo: true}}\n---\nDISABLED-HOST-GUIDE\n",
     );
     project
 }
 
 fn assert_filtered_preview_contains_contributors(project: &Collection) {
-    for (host, marker) in [("codex", "MERGED-GUIDE"), ("agents-md", "MERGED-SKILL")] {
+    for (host, path, marker) in [
+        ("codex", "AGENTS.md", "MERGED-GUIDE"),
+        ("agents-md", "AGENTS.md", "MERGED-SKILL"),
+        ("claude-code", "CLAUDE.md", "CLAUDE-GUIDE"),
+    ] {
         let preview = project
             .cmd("preview", host)
             .args(["--plugin", "review"])
@@ -91,14 +100,20 @@ fn assert_filtered_preview_contains_contributors(project: &Collection) {
             .unwrap();
         assert!(preview.status.success(), "{host}: {}", stderr(&preview));
         let body = String::from_utf8(preview.stdout).unwrap();
-        let agents_md = body
+        let section_header = format!("{path} ===\n");
+        let section = body
             .split("\n# === ")
-            .find_map(|section| section.strip_prefix("AGENTS.md ===\n"))
-            .unwrap_or_else(|| panic!("{host} missing AGENTS.md:\n{body}"));
+            .find_map(|section| section.strip_prefix(&section_header))
+            .unwrap_or_else(|| panic!("{host} missing {path}:\n{body}"));
         assert!(
-            agents_md.contains(marker)
+            section.contains(marker)
                 && !body.contains("UNRELATED-HELPER")
-                && !body.contains("INELIGIBLE-GUIDE"),
+                && !body.contains("DISABLED-HOST-GUIDE"),
+            "{host}: {body}"
+        );
+        assert_eq!(
+            body.contains("CLAUDE-GUIDE"),
+            host == "claude-code",
             "{host}: {body}"
         );
     }
@@ -115,13 +130,18 @@ fn full_lint_sibling_findings(full_log: &str) -> Vec<&str> {
         ("error[WLC005 ", "unknown field `merged_typo`", "(merged)"),
         (
             "error[WLC005 ",
+            "targets.codex.claude_guide_typo",
+            CLAUDE_GUIDE,
+        ),
+        (
+            "error[WLC005 ",
             "targets.codex.sibling_typo",
             UNRELATED_HELPER,
         ),
         (
             "error[WLC005 ",
-            "targets.codex.ineligible_typo",
-            INELIGIBLE_GUIDE,
+            "targets.codex.disabled_host_typo",
+            DISABLED_HOST_GUIDE,
         ),
     ];
     expected
@@ -161,11 +181,11 @@ fn filtered_lint_retains_field_findings_for_merged_sibling_artifacts() {
         .filter(|line| line.starts_with("error[WLC003 ") || line.starts_with("error[WLC005 "))
         .collect();
     assert_eq!(selected.status.code(), Some(1), "{selected_log}");
-    assert_eq!(fields.len(), 3, "{selected_log}");
-    for line in &sibling_findings[..3] {
+    for line in &sibling_findings[..4] {
         assert!(fields.contains(line), "missing {line}\n{selected_log}");
     }
-    for excluded_typo in ["sibling_typo", "ineligible_typo"] {
+    assert_eq!(fields.len(), 4, "{selected_log}");
+    for excluded_typo in ["sibling_typo", "disabled_host_typo"] {
         assert!(!selected_log.contains(excluded_typo), "{selected_log}");
     }
 }

@@ -58,7 +58,7 @@ pub(super) fn run_with_targets(
     );
     let profiles = lint::profiles(&project);
     if project.is_collection() {
-        diags.extend(logical_duplicates(&project));
+        diags.extend(logical_duplicates(&project, &targets, &[]));
     }
     diags.extend(super::package::hooks::unread_routes(&project, &filter));
     let input = CompileInput::with_sources(&project, &[], false, &filter, sources);
@@ -166,7 +166,9 @@ fn keep_render_error(
         return true;
     }
     if let (Some(host), Some(path)) = (&diag.host, &diag.location) {
-        return paths.insert((host.clone(), path.clone()));
+        return !existing.iter().any(|d| {
+            d.rule() == diag.rule() && d.host == diag.host && d.location == diag.location
+        }) && paths.insert((host.clone(), path.clone()));
     }
     let matching = existing.iter_mut().find(|other| {
         other.rule() == &rules::WLT001

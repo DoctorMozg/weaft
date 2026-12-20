@@ -18,6 +18,8 @@ status: accepted
 human_signoff: drmozg@2026-12-14T11:01:39Z
 <!-- mz-gov:agdr end -->
 
+Amended by [ADR-0041](0041-conditional-artifacts.md), which extends `when` to whole Markdown artifacts and hook documents.
+
 ## Context and Problem Statement
 
 weaft ships no hooks. `ArtifactKind::Hook` exists (folder `hooks/`, `crates/weaft-hosts/src/kind.rs`), but `parse.rs::markdown_paths` keeps only `*.md`, so the port's `plugins/<p>/hooks/hooks.json` files are invisible and draw no diagnostic. Any `hooks/*.md` becomes a Hook artifact that `compile.rs::render` turns into `""` and every host drops (WLC001), because every Hook cell is `drop_cell` in `crates/weaft-hosts/src/capability.rs`. `examples/support-toolkit/hooks/ticket-ready.md` exists only to show that drop (research: research.md, "Code: G2 Structured hooks" (a); `examples/README.md`).

@@ -488,6 +488,22 @@ fn parse_artifact(
         }
         .into());
     }
+    if frontmatter.when.is_some()
+        && !matches!(
+            kind,
+            ArtifactKind::Instruction
+                | ArtifactKind::Skill
+                | ArtifactKind::Subagent
+                | ArtifactKind::Command
+        )
+    {
+        return Err(WeftError::Frontmatter {
+            path: path.to_owned(),
+            label: format!("`when` is not supported for {}", kind.as_str()),
+            span: (0, fm_src.len()).into(),
+            src: fm_src.to_owned(),
+        });
+    }
     // A Subagent's typed fields (tools/model/readonly/is_background) are not deserialized until
     // render time (`ArtifactMeta::to_agent_meta`), where a type mismatch would panic. Validate the
     // frontmatter as an `AgentMeta` here so a mistyped value (`tools: Read`, `readonly: maybe`)

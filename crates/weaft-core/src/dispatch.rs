@@ -168,7 +168,7 @@ impl<'a> RoleLookup<'a> {
             claims.extend(
                 catalog
                     .roles(owner)
-                    .filter(|id| catalog.eligible(*id))
+                    .filter(|id| catalog.eligible(*id).is_ok_and(|enabled| enabled))
                     .map(|id| catalog.identity(id)),
             );
             for &dependency in &catalog.dependencies[owner] {
@@ -315,6 +315,7 @@ struct Catalog {
     params: ParamValues,
     invocation_overrides: Vec<(String, String)>,
     dependencies: Vec<Vec<usize>>,
+    conditions: Vec<Vec<OnceLock<Result<bool, String>>>>,
 }
 
 impl Catalog {
@@ -334,6 +335,10 @@ impl Catalog {
             .iter()
             .map(|&unit| direct_dependencies(unit, &units))
             .collect();
+        let conditions = units
+            .iter()
+            .map(|unit| unit.agents().map(|_| OnceLock::new()).collect())
+            .collect();
         Self {
             project,
             host: host.clone(),
@@ -341,6 +346,7 @@ impl Catalog {
             params: params.clone(),
             invocation_overrides: invocation_overrides.to_vec(),
             dependencies,
+            conditions,
         }
     }
 
@@ -376,12 +382,37 @@ impl Catalog {
         }
     }
 
-    fn eligible(&self, id: RoleId) -> bool {
+    fn eligible(&self, id: RoleId) -> Result<bool, &str> {
         let role = self.artifact(id);
         let unit = self.unit(id.owner);
-        unit.info().targets.supports(self.host.id)
-            && role.frontmatter.targets.supports(self.host.id)
-            && resolve(role, &self.host, Scope::for_unit(unit)).writes_file()
+        if !unit.info().targets.supports(self.host.id)
+            || !role.frontmatter.targets.supports(self.host.id)
+        {
+            return Ok(false);
+        }
+
+        if role.frontmatter.when.is_some()
+            && !*self.conditions[id.owner][id.index]
+                .get_or_init(|| {
+                    let local_params;
+                    let values = if id.owner == self.beneficiary {
+                        &self.params
+                    } else {
+                        local_params = params::resolve_for_selection(
+                            &unit.info().parameters,
+                            &self.invocation_overrides,
+                        );
+                        &local_params.values
+                    };
+                    compile::artifact_enabled_for(role, &self.host, values)
+                        .map_err(|error| error.to_string())
+                })
+                .as_ref()
+                .map_err(String::as_str)?
+        {
+            return Ok(false);
+        }
+        Ok(resolve(role, &self.host, Scope::for_unit(unit)).writes_file())
     }
 
     fn choose(&self, owner: usize, requested: &str) -> Result<RoleId, String> {
@@ -400,23 +431,39 @@ impl Catalog {
             self.roles(candidate)
                 .filter(|id| self.identity(*id).name == name)
         };
-        let mut candidates = Vec::new();
+        let mut saw_candidate = false;
+        let mut eligible = Vec::new();
+        let mut collect_eligible = |candidate, eligible: &mut Vec<RoleId>| -> Result<(), String> {
+            for id in matches(candidate) {
+                saw_candidate = true;
+                if self.eligible(id).map_err(str::to_owned)? {
+                    eligible.push(id);
+                }
+            }
+            Ok(())
+        };
+
         if qualifier.is_none() || qualifier == self.unit(owner).plugin_name() {
-            candidates.extend(matches(owner));
-            if candidates.iter().any(|id| self.eligible(*id)) {
-                return self.unique(requested, &candidates);
+            collect_eligible(owner, &mut eligible)?;
+            if !eligible.is_empty() {
+                return self.unique(requested, eligible, saw_candidate);
             }
         }
         for &dependency in &self.dependencies[owner] {
             if qualifier.is_none() || qualifier == self.unit(dependency).plugin_name() {
-                candidates.extend(matches(dependency));
+                collect_eligible(dependency, &mut eligible)?;
             }
         }
-        self.unique(requested, &candidates)
+        self.unique(requested, eligible, saw_candidate)
     }
 
-    fn unique(&self, requested: &str, candidates: &[RoleId]) -> Result<RoleId, String> {
-        let mut eligible = candidates.iter().copied().filter(|id| self.eligible(*id));
+    fn unique(
+        &self,
+        requested: &str,
+        eligible: Vec<RoleId>,
+        saw_candidate: bool,
+    ) -> Result<RoleId, String> {
+        let mut eligible = eligible.into_iter();
         match (eligible.next(), eligible.next()) {
             (Some(role), None) => Ok(role),
             (Some(first), Some(second)) => Err(format!(
@@ -428,7 +475,7 @@ impl Catalog {
                     .collect::<Vec<_>>()
                     .join(", ")
             )),
-            _ if candidates.is_empty() => Err(format!(
+            _ if !saw_candidate => Err(format!(
                 "unknown role {requested:?} in this unit or its declared local dependencies"
             )),
             _ => Err(format!(

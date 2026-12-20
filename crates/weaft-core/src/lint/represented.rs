@@ -2,7 +2,7 @@
 
 use super::unknown_field::edit_distance;
 use super::{
-    FieldPosition, HostView, artifact_hosts, authored_position, is_set, known_fields,
+    Conditions, FieldPosition, HostView, artifact_hosts, authored_position, is_set, known_fields,
     top_level_known,
 };
 use crate::diag::{Diagnostic, FieldPath};
@@ -25,18 +25,10 @@ use yaml_serde::Value;
 const SCOPED_FIELDS: &[(ArtifactKind, &str)] = &[(ArtifactKind::Subagent, "main_agent")];
 
 /// Check the fields read by each effective host and the limits of Claude Code's denylist.
-pub(super) fn check_artifact(
-    unit: Unit<'_>,
-    artifact: &Artifact,
-    host_view: HostView<'_>,
-) -> Vec<Diagnostic> {
-    check_artifact_for_hosts(unit, artifact, host_view, |_| true)
-}
-
 pub(super) fn check_artifact_for_hosts(
     unit: Unit<'_>,
     artifact: &Artifact,
-    host_view: HostView<'_>,
+    (host_view, conditions): (HostView<'_>, &Conditions<'_>),
     includes: impl Fn(&HostCapabilities) -> bool,
 ) -> Vec<Diagnostic> {
     let mut findings = Vec::new();
@@ -47,7 +39,7 @@ pub(super) fn check_artifact_for_hosts(
         for host in artifact_hosts(unit, &artifact.frontmatter.targets)
             .into_iter()
             .map(host_view)
-            .filter(|host| includes(host))
+            .filter(|host| includes(host) && conditions.includes(artifact, host))
         {
             let resolved = resolve(artifact, host, scope);
             if !matches!(
@@ -71,8 +63,14 @@ pub(super) fn check_artifact_for_hosts(
             }
         }
     }
-    check_override_leaves(unit, artifact, &known, &mut findings, host_view);
-    check_scoped_fields(unit, artifact, &mut findings, host_view);
+    check_override_leaves(
+        unit,
+        artifact,
+        &known,
+        &mut findings,
+        (host_view, conditions),
+    );
+    check_scoped_fields(unit, artifact, &mut findings, (host_view, conditions));
     findings
 }
 
@@ -124,7 +122,7 @@ fn check_override_leaves(
     artifact: &Artifact,
     known: &BTreeSet<&str>,
     findings: &mut Vec<Diagnostic>,
-    host_view: HostView<'_>,
+    (host_view, conditions): (HostView<'_>, &Conditions<'_>),
 ) {
     let scope = Scope::for_unit(unit);
     let declared = &unit.info().parameters;
@@ -133,6 +131,9 @@ fn check_override_leaves(
             continue;
         };
         let host = host_view(host);
+        if !conditions.includes(artifact, host) {
+            continue;
+        }
         let resolved = resolve(artifact, host, scope);
         let field_mapped = matches!(
             resolved.placement,
@@ -269,9 +270,19 @@ fn check_scoped_fields(
     unit: Unit<'_>,
     artifact: &Artifact,
     findings: &mut Vec<Diagnostic>,
-    host_view: HostView<'_>,
+    (host_view, conditions): (HostView<'_>, &Conditions<'_>),
 ) {
     let scope = Scope::for_unit(unit);
+    let hosts = artifact_hosts(unit, &artifact.frontmatter.targets);
+    if artifact.frontmatter.when.is_some()
+        && !hosts
+            .iter()
+            .copied()
+            .map(host_view)
+            .any(|host| conditions.includes(artifact, host))
+    {
+        return;
+    }
     for &(kind, key) in SCOPED_FIELDS {
         if artifact.kind != kind || !artifact.frontmatter.fields.contains_key(key) {
             continue;
@@ -281,9 +292,11 @@ fn check_scoped_fields(
             .filter(|host| emits_at(host.kinds.get(kind), FieldPosition::TopLevel, key))
             .map(|host| host.id)
             .collect();
-        let eligible = artifact_hosts(unit, &artifact.frontmatter.targets)
-            .into_iter()
+        let eligible = hosts
+            .iter()
+            .copied()
             .map(host_view)
+            .filter(|host| conditions.includes(artifact, host))
             .any(|host| {
                 readers.contains(&host.id)
                     && matches!(
@@ -969,8 +982,15 @@ mod tests {
         let found: Vec<Diagnostic> = super::super::field_findings(
             &project,
             &|_| true,
-            &super::super::registered_host,
-            |unit, artifact| super::check_artifact(unit, artifact, &super::super::registered_host),
+            (&super::super::registered_host, &Default::default()),
+            |unit, artifact| {
+                super::check_artifact_for_hosts(
+                    unit,
+                    artifact,
+                    (&super::super::registered_host, &Default::default()),
+                    |_| true,
+                )
+            },
         )
         .into_iter()
         .filter(|d| d.rule() == &WLC003)
@@ -994,8 +1014,15 @@ mod tests {
         let found: Vec<Diagnostic> = super::super::field_findings(
             &project,
             &|_| true,
-            &super::super::registered_host,
-            |unit, artifact| super::check_artifact(unit, artifact, &super::super::registered_host),
+            (&super::super::registered_host, &Default::default()),
+            |unit, artifact| {
+                super::check_artifact_for_hosts(
+                    unit,
+                    artifact,
+                    (&super::super::registered_host, &Default::default()),
+                    |_| true,
+                )
+            },
         )
         .into_iter()
         .filter(|d| d.rule() == &WLC003)

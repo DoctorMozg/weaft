@@ -193,6 +193,25 @@ skill and subagent is a Markdown file: `---`-fenced YAML frontmatter on top, a
 [MiniJinja](https://docs.rs/minijinja) body below. The body sees the whole capability matrix
 as `{{ host.* }}`, so one body branches per target.
 
+### Conditional artifacts
+
+Put a top-level `when` in the YAML frontmatter of a skill, subagent, instruction, or command.
+
+```yaml
+when: 'params.enable_review and host.id == "claude-code"'
+```
+
+Here `enable_review` is a Boolean project parameter. For hooks, use a top-level JSON
+string `"when"` in `hooks/hooks.json` to gate the whole document. weaft consumes
+both forms before emitting host files.
+
+For each supported target, weaft evaluates the expression using `host` and `params`.
+The result must be a Boolean. Syntax errors, undefined values that cause evaluation
+to fail, and non-Boolean results are errors. A false result omits the entire artifact,
+including its companions, assets, and any contribution to a merged file or package.
+Build, preview, and tokens accept `--param enable_review=true`. Lint uses declared defaults.
+Use a fresh output directory when changing flags. A build leaves previously emitted files in place.
+
 ## Same source, different output
 
 This is weaft's whole reason to exist — each demo below is **one** source file, compiled into

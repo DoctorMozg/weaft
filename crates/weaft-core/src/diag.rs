@@ -267,6 +267,7 @@ const SOURCED_RULES: &[&Rule] = &[
     &weaft_hosts::rules::WLC016,
     &weaft_hosts::rules::WLC017,
     &weaft_hosts::rules::WLC018,
+    &weaft_hosts::rules::WLS001,
     &weaft_hosts::rules::WLS015,
 ];
 

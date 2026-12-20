@@ -802,6 +802,37 @@ fn standalone_root_markdown_uses_only_the_plugin_template_context() {
 }
 
 #[test]
+fn role_only_unit_root_markdown_leaves_parameters_unused() {
+    let project = Collection::new("codex");
+    project.plugin("role-only", false);
+    project.write(
+        "plugins/role-only/plugin.yaml",
+        format!("{META}parameters:\n  root_only: {{type: string, default: root}}\n  role_body: {{type: string, default: role}}\n"),
+    );
+    project.write(
+        "plugins/role-only/agents/reviewer.md",
+        "---\nname: reviewer\ndescription: Reviews files.\n---\n{{ params.role_body }}\n",
+    );
+    project.write(
+        "plugins/role-only/shared/guide.md",
+        "{{ params.root_only }}\n",
+    );
+
+    for has_anchor in [false, true] {
+        if has_anchor {
+            project.write("plugins/role-only/skills/review/SKILL.md", SKILL);
+        }
+        let run = project.cmd("lint", "codex").assert().success();
+        let log = stderr(run.get_output());
+        let warnings: Vec<_> = log.lines().filter(|line| line.contains("WLT002")).collect();
+        assert_eq!(warnings.len(), usize::from(!has_anchor), "{log}");
+        if !has_anchor {
+            assert!(warnings[0].contains("`root_only`"), "{log}");
+        }
+    }
+}
+
+#[test]
 fn eligible_root_markdown_counts_its_condition_and_body_parameters_as_used() {
     let project = Collection::new("codex");
     project.root_file("plugin.yaml", format!(

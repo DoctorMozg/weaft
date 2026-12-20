@@ -113,7 +113,7 @@ fn check_name_format(artifact: &Artifact, out: &mut Vec<Diagnostic>) {
 
 /// Require a non-empty `name`/`description` on one prose artifact. The diagnostic names the kind
 /// (`skill`/`subagent`/…) so the existing skill/subagent messages are preserved verbatim.
-fn check_prose(artifact: &Artifact, out: &mut Vec<Diagnostic>) {
+pub fn check_prose(artifact: &Artifact, out: &mut Vec<Diagnostic>) {
     let kind = artifact.kind.serde_name();
     if artifact.frontmatter.name.trim().is_empty() {
         out.push(

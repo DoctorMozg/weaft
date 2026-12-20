@@ -104,11 +104,10 @@ fn add_plugin_sources(unit: Unit<'_>, sources: &SourceDiscovery, bodies: &mut St
     let host = unit_hosts(unit).into_iter().find(|host| {
         host.package.is_some_and(|spec| spec.plugin_files)
             && unit.artifacts().iter().any(|artifact| {
+                let resolved = resolve(artifact, host, Scope::for_unit(unit));
                 artifact.frontmatter.targets.supports(host.id)
-                    && matches!(
-                        resolve(artifact, host, Scope::for_unit(unit)).placement,
-                        Placement::Package | Placement::Inline
-                    )
+                    && !resolved.is_reference_file()
+                    && matches!(resolved.placement, Placement::Package | Placement::Inline)
             })
     });
     let Some(host) = host else {

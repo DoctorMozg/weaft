@@ -175,8 +175,9 @@ pub(crate) struct CompileOutput {
 /// [`TaggedSpec`]s are then merged and byte-checked by `merge_and_check`.
 /// Per-target working buffers accumulated across units before `post_emit`.
 #[derive(Default)]
-struct TargetAcc {
+struct TargetAcc<'a> {
     mode: CompileMode,
+    lint_filter: Option<&'a PluginFilter>,
     files: Vec<ArtifactEmission>,
     diags: Vec<Diagnostic>,
     dependency_role_diags: Vec<Diagnostic>,
@@ -233,6 +234,13 @@ struct UnitRender<'a> {
 }
 
 impl<'a> UnitRender<'a> {
+    fn attempted_dependency(&self, name: &str) -> bool {
+        self.roles
+            .attempted()
+            .iter()
+            .any(|role| role.owner != Some(name))
+    }
+
     fn site_roles(&self, isolated: bool) -> Rc<RoleLookup<'a>> {
         if isolated {
             Rc::new(self.roles.isolated())
@@ -414,12 +422,10 @@ fn compile_token_unit(
     };
     let hook_only_root = placement.anchor == AnchorPlacement::HookWithRootDependency;
     let role_relevant = placement.own_role || hook_only_root;
-    if role_relevant {
-        acc.token_relevance.insert(name.to_owned());
-    }
     if let Some(error) = acc.param_errors.remove(&index) {
         // An eligible own role can surface coercion errors before a package is admitted.
         if role_relevant {
+            acc.token_relevance.insert(name.to_owned());
             acc.token_parameter_errors
                 .entry(index)
                 .or_insert_with(|| error.wrap_err(format!("[{name}] {}", host.id)));
@@ -438,8 +444,14 @@ fn compile_token_unit(
     let has_anchor = acc.package_paths.contains_key(name) || acc.inline.contains_key(name);
     // A hard rejection still admits prerequisite diagnostics for a potential root caller.
     let rejected_hook_prerequisite = hook_only_root && !acc.token_hook_errors.is_empty();
+    if placement.own_role {
+        acc.token_relevance.insert(name.to_owned());
+    }
     if has_anchor || placement.anchor == AnchorPlacement::NonHook || rejected_hook_prerequisite {
         acc.plan_plugin_files(unit, host, Some(&render), true)?;
+    }
+    if hook_only_root {
+        acc.token_relevance.insert(name.to_owned());
     }
     acc.collect_role_findings(unit, host, &render.roles);
 
@@ -463,6 +475,7 @@ fn compile(
 ) -> Result<CompileOutput, CompileFailure> {
     let mut acc = TargetAcc {
         mode,
+        lint_filter: (mode == CompileMode::Lint).then_some(input.filter),
         ..TargetAcc::default()
     };
 
@@ -791,7 +804,7 @@ fn validate_zip_layout_name(
     Ok(())
 }
 
-impl TargetAcc {
+impl TargetAcc<'_> {
     fn publish_roles(
         &mut self,
         (index, unit): (usize, Unit<'_>),
@@ -886,11 +899,23 @@ impl TargetAcc {
                     .insert((name.to_owned(), role.source_path.to_owned()))
                 {
                     let (unit, artifact) = role_source(beneficiary.project, role);
-                    self.dependency_role_diags.extend(
-                        weaft_core::lint::reached_role_field_findings(unit, artifact, host)
-                            .into_iter()
-                            .map(|d| for_beneficiary(d, Some(name))),
-                    );
+                    let mut findings =
+                        weaft_core::lint::reached_role_field_findings(unit, artifact, host);
+                    // Core lint already checks required fields on selected sources.
+                    if self
+                        .lint_filter
+                        .is_some_and(|filter| !filter.includes(unit.plugin_name()))
+                    {
+                        let mut required = Vec::new();
+                        weaft_core::lint::required::check_prose(artifact, &mut required);
+                        findings.extend(required.into_iter().map(|d| {
+                            d.with_host(host.id)
+                                .with_plugin(unit.plugin_name())
+                                .with_project_source(&artifact.source_path, &unit.project.root)
+                        }));
+                    }
+                    self.dependency_role_diags
+                        .extend(findings.into_iter().map(|d| for_beneficiary(d, Some(name))));
                 }
             }
         }
@@ -1468,6 +1493,7 @@ impl TargetAcc {
         let name = plugin.name.as_str();
         let root = package_root(name);
         let mut skipped = Vec::new();
+        let mut incidental_errors = Vec::new();
         let readme = sources
             .readme
             .iter()
@@ -1475,7 +1501,12 @@ impl TargetAcc {
         for (logical, source) in sources.files.select(host.id).chain(readme) {
             if let Some(source) = source {
                 if spec.plugin_files {
-                    self.plan_plugin_file(unit, render, (source, &root.join(logical)), logical)?;
+                    self.plan_plugin_file(
+                        unit,
+                        render,
+                        (source, &root.join(logical), logical),
+                        &mut incidental_errors,
+                    )?;
                 } else if included {
                     skipped.push(source.authored.as_path());
                 }
@@ -1490,12 +1521,17 @@ impl TargetAcc {
                 self.plan_plugin_file(
                     unit,
                     render,
-                    (&icon.source, &root.join(&logical)),
-                    &logical,
+                    (&icon.source, &root.join(&logical), &logical),
+                    &mut incidental_errors,
                 )?;
             } else if included {
                 skipped.push(icon.source.authored.as_path());
             }
+        }
+        if self.token_relevance.contains(name)
+            || render.is_some_and(|r| r.attempted_dependency(name))
+        {
+            self.diags.extend(incidental_errors);
         }
         if !skipped.is_empty() {
             self.diags.push(diags::plugin_files_skipped(
@@ -1514,8 +1550,8 @@ impl TargetAcc {
         &mut self,
         unit: Unit<'_>,
         render: Option<&UnitRender<'_>>,
-        (file, path): (&fs::CompanionFile, &Path),
-        logical: &Path,
+        (file, path, logical): (&fs::CompanionFile, &Path, &Path),
+        incidental_errors: &mut Vec<Diagnostic>,
     ) -> miette::Result<()> {
         let source = file
             .authored
@@ -1527,6 +1563,11 @@ impl TargetAcc {
             Some(render) if files::renders_markdown(logical) => {
                 let ctx = &render.ctx;
                 let result = compile::render_plugin_markdown_scoped(file, ctx, &render.roles);
+                let incidental = self.mode == CompileMode::Tokens
+                    && result.is_err()
+                    && render.roles.last_requests().is_empty()
+                    && !result.as_ref().is_err_and(is_blocked_include);
+                let previous_findings = self.diags.len();
                 let rendered = self
                     .handle_companion_render(
                         result,
@@ -1537,6 +1578,9 @@ impl TargetAcc {
                     .wrap_err_with(|| {
                         format!("{}: render error in `{source_path}`", ctx.host.id)
                     })?;
+                if incidental {
+                    incidental_errors.extend(self.diags.drain(previous_findings..));
+                }
                 let Some(RenderedCompanion { bytes, findings }) = rendered else {
                     return Ok(());
                 };
@@ -1586,6 +1630,22 @@ impl TargetAcc {
         }
     }
 
+    fn record_companion_path(
+        &mut self,
+        plan: CompanionPlan<'_, '_>,
+        resolved: &Resolved<'_>,
+        path: &Path,
+    ) {
+        if let (CompanionPlan::Select(_), Placement::Package, Some(plugin)) =
+            (plan, resolved.placement, resolved.plugin)
+        {
+            self.package_paths
+                .entry(plugin.to_owned())
+                .or_default()
+                .push(path.to_path_buf());
+        }
+    }
+
     fn plan_companion(
         &mut self,
         owner: &Artifact,
@@ -1598,7 +1658,12 @@ impl TargetAcc {
         let host = resolved.host_id;
         let source_path = filesystem_member_path(&candidate.source_path);
         let mut requested = false;
-        let bytes = if let CompanionPlan::Select(render) | CompanionPlan::Diagnose(render) = plan {
+        let bytes = if self.mode == CompileMode::Tokens
+            && matches!(plan, CompanionPlan::Select(_))
+            && !candidate.is_markdown()
+        {
+            None
+        } else if let CompanionPlan::Select(render) | CompanionPlan::Diagnose(render) = plan {
             let diagnose_only = matches!(plan, CompanionPlan::Diagnose(_));
             if diagnose_only && !candidate.is_markdown() {
                 return Ok(false);
@@ -1629,16 +1694,11 @@ impl TargetAcc {
                 self.diags
                     .push(companion_warning(finding, name, host, plugin));
             }
-            if let (Placement::Package, Some(plugin)) = (resolved.placement, plugin) {
-                self.package_paths
-                    .entry(plugin.to_owned())
-                    .or_default()
-                    .push(path.clone());
-            }
             Some(bytes)
         } else {
             None
         };
+        self.record_companion_path(plan, resolved, &path);
         self.companions.push(Companion {
             path,
             plugin: plugin.map(str::to_owned),
@@ -2163,6 +2223,55 @@ mod tests {
     use weaft_core::params::ParamValue;
     use weaft_core::plugin::{Collection, Plugin, PluginManifest};
     use weaft_hosts::rules;
+
+    #[test]
+    fn tokens_retains_selected_raw_companion_metadata_without_payload() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        let skill = "plugins/alpha/skills/entry";
+        let destination = PathBuf::from(format!("{skill}/references/payload.bin"));
+        let source = format!("{skill}/references/payload##codex.bin");
+        std::fs::create_dir_all(root.join(skill).join("references")).unwrap();
+        std::fs::write(
+            root.join("weaft.yaml"),
+            "name: probe\nversion: 0.1.0\nplugins_dir: plugins\ntargets: {supported: [codex]}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("plugins/alpha/plugin.yaml"),
+            "description: Alpha package.\nversion: 1.0.0\nauthor: {name: Test}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join(skill).join("SKILL.md"),
+            "---\nname: entry\ndescription: Entry skill.\n---\nBody.\n",
+        )
+        .unwrap();
+        std::fs::write(root.join(&source), b"raw payload").unwrap();
+
+        let project = weaft_core::parse::load_project(root).unwrap();
+        let input = super::CompileInput::new(&project, &[], true, &PluginFilter::All);
+        let target = weaft_targets::target_by_id("codex").unwrap();
+        let inventory = super::compile_token_roles(&input, target);
+        assert!(inventory.errors.is_empty());
+        let output = inventory.output;
+        assert!(
+            output.package_paths["alpha"].contains(&PathBuf::from(format!("{skill}/SKILL.md")))
+        );
+        assert!(output.package_paths["alpha"].contains(&destination));
+        let matching: Vec<_> = output
+            .companions
+            .iter()
+            .filter(|item| item.path == destination)
+            .collect();
+        let [claim] = matching.as_slice() else {
+            panic!("expected one companion claim, found {}", matching.len());
+        };
+        assert_eq!(claim.plugin.as_deref(), Some("alpha"));
+        assert_eq!(claim.source.source_path, source);
+        assert_eq!(claim.mode, 0o644);
+        assert!(claim.bytes.is_none());
+    }
 
     fn info(parameters: BTreeMap<String, Parameter>) -> ProjectInfo {
         ProjectInfo {

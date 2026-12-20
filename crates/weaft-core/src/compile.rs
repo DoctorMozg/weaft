@@ -335,13 +335,17 @@ fn check_include(
 /// named templates resolve before the loader is consulted. A missing `fragments/` directory is not
 /// an error; a read failure on a file that exists is (ADR-0007 §4).
 fn environment(loader_root: &Path, ctx: &RenderCtx<'_>) -> Result<Environment<'static>, WeftError> {
-    render_environment(loader_root, ctx, false)
+    render_environment(
+        loader_root,
+        ctx,
+        (loader_root != ctx.source_dir).then_some((ctx.source_dir, false)),
+    )
 }
 
 fn render_environment(
     loader_root: &Path,
     ctx: &RenderCtx<'_>,
-    plugin_file: bool,
+    local_boundary: Option<(&Path, bool)>,
 ) -> Result<Environment<'static>, WeftError> {
     let project_root = ctx.project_root;
     let enforce_containment = ctx.project.plugins_dir.is_some();
@@ -357,11 +361,9 @@ fn render_environment(
         render_error(host, "fragments", error)
     })?;
     let deferred = register_fragments(&mut env, ctx)?;
-    let containment_root = if plugin_file || loader_root != ctx.source_dir {
-        Some((ctx.source_dir.to_path_buf(), plugin_file))
-    } else {
-        enforce_containment.then(|| (project_root.to_path_buf(), false))
-    };
+    let containment_root = local_boundary
+        .map(|(path, plugin_file)| (path.to_owned(), plugin_file))
+        .or_else(|| enforce_containment.then(|| (project_root.to_owned(), false)));
     let loader = template_loader(
         loader_root,
         containment_root,
@@ -617,12 +619,24 @@ pub(crate) fn render_agent(agent: &Agent, ctx: &RenderCtx<'_>) -> Result<String,
     render_agent_with_dispatch(agent, ctx, None)
 }
 
+fn agent_local_containment<'a>(ctx: &RenderCtx<'a>) -> Option<&'a Path> {
+    let placement = ctx
+        .host
+        .kinds
+        .get(ArtifactKind::Subagent)
+        .plugin
+        .disposition;
+    (ctx.plugin.is_some() && placement == weaft_hosts::capability::PluginDisposition::ReferenceFile)
+        .then_some(ctx.source_dir)
+}
+
 fn render_agent_with_dispatch(
     agent: &Agent,
     ctx: &RenderCtx<'_>,
     dispatch: Option<&DispatchRun>,
 ) -> Result<String, WeftError> {
-    let mut env = environment(ctx.source_dir, ctx)?;
+    let boundary = agent_local_containment(ctx).map(|path| (path, false));
+    let mut env = render_environment(ctx.source_dir, ctx, boundary)?;
     install_dispatch(
         &mut env,
         (&agent.source_path, &agent.frontmatter.name),
@@ -874,7 +888,7 @@ fn render_file_markdown(
             )
         },
         FileTemplate::Plugin { context } => {
-            let env = render_environment(ctx.source_dir, ctx, true)?;
+            let env = render_environment(ctx.source_dir, ctx, Some((ctx.source_dir, true)))?;
             (env, format!("{DISPATCH_IMPORT}{{# #}}{body}"), context)
         },
     };
@@ -1075,6 +1089,28 @@ mod tests {
             plugins_dir: None,
             marketplace: None,
         }
+    }
+
+    #[test]
+    fn reference_role_selects_authored_local_containment() {
+        let info = project();
+        let params = ParamValues::default();
+        let mut ctx = flat_ctx(
+            &info,
+            &weaft_hosts::capability::CODEX,
+            &params,
+            Path::new("collection"),
+        );
+        assert_eq!(agent_local_containment(&ctx), None);
+        ctx.source_dir = Path::new("collection/plugins/author");
+        ctx.plugin = Some(PluginView {
+            name: "author",
+            description: "",
+            version: None,
+        });
+        assert_eq!(agent_local_containment(&ctx), Some(ctx.source_dir));
+        ctx.host = &CLAUDE_CODE;
+        assert_eq!(agent_local_containment(&ctx), None);
     }
 
     #[test]

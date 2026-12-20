@@ -586,6 +586,80 @@ fn invalid_reached_override_withholds_only_its_host() {
 }
 
 #[test]
+fn filtered_lint_reports_reached_role_missing_description() {
+    let scratch = tempfile::tempdir().unwrap();
+    let project = scratch.path();
+    copy_tree(&fixture("inventory"), project);
+    let authored = "plugins/beta/agents/reviewer.md";
+    let path = project.join(authored);
+    let valid = fs::read_to_string(&path).unwrap();
+    let missing = valid.replace("description: Test reviewer prompt.\n", "description: ''\n");
+
+    for (description, selected, override_rule, expected) in [
+        (&valid, true, false, 0),
+        (&missing, false, false, 1),
+        (&missing, true, false, 1),
+        (&missing, true, true, 1),
+    ] {
+        fs::write(&path, description).unwrap();
+        if override_rule {
+            let manifest = project.join("weaft.yaml");
+            let yaml = fs::read_to_string(&manifest).unwrap();
+            fs::write(
+                manifest,
+                format!("{yaml}lint: {{rules: {{WLS001: off}}}}\n"),
+            )
+            .unwrap();
+        }
+        let args = if selected {
+            &["lint", "--plugin", "alpha"][..]
+        } else {
+            &["lint"][..]
+        };
+        let output = run(project, args);
+        let diagnostics = stderr(&output);
+        let errors: Vec<_> = diagnostics
+            .lines()
+            .filter(|line| line.starts_with("error[WLS001 "))
+            .collect();
+        assert_eq!(errors.len(), expected, "{diagnostics}");
+        assert_eq!(
+            output.status.code(),
+            Some(i32::from(expected > 0)),
+            "{diagnostics}"
+        );
+        if selected && expected == 1 {
+            for attribution in ["codex", "[beta]", "beneficiary `alpha`", authored] {
+                assert!(errors[0].contains(attribution), "{diagnostics}");
+            }
+        }
+        assert_eq!(
+            diagnostics.contains("WLF001"),
+            override_rule,
+            "{diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn filtered_lint_ignores_missing_description_on_unreached_role() {
+    let scratch = tempfile::tempdir().unwrap();
+    let project = scratch.path();
+    copy_tree(&fixture("inventory"), project);
+    let path = project.join("plugins/beta/agents/unused.md");
+    let body = fs::read_to_string(&path).unwrap();
+    fs::write(
+        path,
+        body.replace("description: Test unused prompt.\n", "description: ''\n"),
+    )
+    .unwrap();
+    let output = run(project, &["lint", "--plugin", "alpha"]);
+    let diagnostics = stderr(&output);
+    assert!(output.status.success(), "{diagnostics}");
+    assert!(!diagnostics.contains("WLS001"), "{diagnostics}");
+}
+
+#[test]
 fn filtered_lint_checks_authored_fields_of_reached_roles() {
     let scratch = tempfile::tempdir().unwrap();
     let project = scratch.path();
@@ -2517,7 +2591,7 @@ fn tokens_reports_mixed_hook_failure_only_with_eligible_own_or_attempted_role() 
     let attempted = mixed_hook_pair(project, None, &[site_failure, HOOK_FINDING]);
 
     write_token_fixture(project, PROCEDURE, broken);
-    let without_attempt = mixed_hook_pair(project, None, &[site_failure]);
+    let without_attempt = mixed_hook_pair(project, None, &[]);
     assert_eq!(without_attempt.stdout, attempted.stdout);
 
     write_token_fixture(
@@ -2525,7 +2599,7 @@ fn tokens_reports_mixed_hook_failure_only_with_eligible_own_or_attempted_role() 
         PROCEDURE,
         format!("{{% if false %}}{ROLE_CALL}{{% endif %}}{broken}"),
     );
-    let inactive = mixed_hook_pair(project, None, &[site_failure]);
+    let inactive = mixed_hook_pair(project, None, &[]);
     assert_eq!(inactive.stdout, attempted.stdout);
 
     write_token_fixture(project, PROCEDURE, MISSING_CALL);
@@ -3006,7 +3080,7 @@ fn tokens_validates_relevant_package_even_if_a_reached_role_does_not_finalize() 
     let attempted = format!("{ROLE_CALL}{BROKEN_ROOT}");
     write_token_fixture(project, PROCEDURE, BROKEN_ROOT);
     let unrelated = run(project, &ALL_CODEX);
-    failing_tokens(&unrelated, &rows, &[ROOT_UNDEFINED]);
+    assert_clean_tokens(&unrelated, &rows);
     assert_surviving_token_rows(&unrelated, &clean, &rows);
 
     write_token_fixture(project, PROCEDURE, &attempted);
@@ -3022,7 +3096,7 @@ fn tokens_validates_relevant_package_even_if_a_reached_role_does_not_finalize() 
     token_manifest(project, "codex", "");
     write_token_fixture(project, PROCEDURE, BROKEN_ROOT);
     let unrelated = run(project, &ALL_CODEX);
-    failing_tokens(&unrelated, &ordinary_rows, &[ROOT_UNDEFINED]);
+    assert_clean_tokens(&unrelated, &ordinary_rows);
     assert_surviving_token_rows(&unrelated, &clean, &ordinary_rows);
 
     write_token_fixture(project, PROCEDURE, attempted);
@@ -3372,7 +3446,7 @@ fn tokens_live_d13_0099_skips_root_validation_when_hook_leaves_no_anchor() {
     assert_token_rows(&bad_dependency, &survivors);
 
     write_token_fixture(project, PROCEDURE, BROKEN_ROOT);
-    failing_tokens(&run(project, &ALPHA_DELTA), &survivors, &[ROOT_UNDEFINED]);
+    assert_clean_tokens(&run(project, &ALPHA_DELTA), &survivors);
     write_token_fixture(project, PROCEDURE, ROLE_CALL);
     put_hook(project, HOOK_REJECTED);
     failing_tokens(&run(project, &ALPHA_DELTA), &survivors, &[HOOK_FINDING]);
@@ -3730,4 +3804,118 @@ fn assert_dependency_only_role_collision(output: &Output) -> String {
     assert!(!diagnostics.contains("excluded_beta_body"), "{diagnostics}");
     assert!(output.stdout.is_empty());
     diagnostics
+}
+
+#[test]
+fn tokens_ignores_incidental_root_error_in_roleless_packages() {
+    let scratch = token_probe();
+    let project = scratch.path();
+    simple_role(project, "beta", "reviewer");
+    delta_role(project, false);
+    for (anchor, rows) in [
+        (ENTRY_ROW, &[ENTRY_ROW, OTHER_ROW, INDEPENDENT_ROW][..]),
+        ("hook", &[OTHER_ROW, INDEPENDENT_ROW][..]),
+    ] {
+        if anchor == "hook" {
+            fs::remove_file(project.join(ENTRY)).unwrap();
+            put_hook(project, HOOK_VALID);
+        }
+        write_token_fixture(project, PROCEDURE, "Procedure.\n");
+        let clean = run(project, &ALPHA_DELTA);
+        assert_clean_tokens(&clean, rows);
+        write_token_fixture(project, PROCEDURE, BROKEN_ROOT);
+        let incidental = run(project, &ALPHA_DELTA);
+        assert_eq!(incidental.status, clean.status, "{}", stderr(&incidental));
+        assert_eq!(incidental.stdout, clean.stdout);
+        assert_eq!(incidental.stderr, clean.stderr);
+    }
+}
+
+#[test]
+fn tokens_reports_only_the_requested_root_error_without_eligible_claims() {
+    let scratch = token_probe();
+    let project = scratch.path();
+    let clean = run(project, &TOKEN_QUERY);
+    assert_clean_tokens(&clean, &[ENTRY_ROW]);
+    let first = "plugins/alpha/shared/first.md";
+    let second = "plugins/alpha/shared/second.md";
+    for (lookup, incidental) in [(first, second), (second, first)] {
+        write_token_fixture(project, lookup, MISSING_CALL);
+        write_token_fixture(project, incidental, BROKEN_ROOT);
+        let output = run(project, &TOKEN_QUERY);
+        failing_tokens(&output, &[ENTRY_ROW], &[(WLT001, &[lookup, "beta:absent"])]);
+        assert_eq!(output.stdout, clean.stdout);
+    }
+}
+
+const RAW_VARIANT: &str = "plugins/alpha/skills/entry/references/payload##codex.bin";
+const RAW_DESTINATION: &str = "plugins/alpha/skills/entry/references/payload.bin";
+
+#[test]
+fn tokens_keeps_selected_raw_companion_collision_per_beneficiary() {
+    let scratch = token_probe();
+    let project = scratch.path();
+    token_manifest(project, "codex", MARKETPLACE);
+    simple_role(project, "beta", "reviewer");
+    delta_role(project, false);
+    write_token_fixture(project, ENTRY, format!("{ENTRY_BODY}{ROLE_CALL}"));
+    write_token_fixture(project, RAW_VARIANT, b"raw payload");
+    let clean = run(project, &ALL_CODEX);
+    assert_clean_tokens(
+        &clean,
+        &[ENTRY_ROW, OTHER_ROW, REVIEWER_ROW, INDEPENDENT_ROW],
+    );
+
+    let legacy = "plugins/alpha/assets/references/payload.bin";
+    write_token_fixture(project, legacy, b"legacy payload");
+    let rejected = run(project, &ALL_CODEX);
+    let survivors = &[ENTRY_ROW, OTHER_ROW, INDEPENDENT_ROW];
+    failing_tokens(
+        &rejected,
+        survivors,
+        &[(
+            "error[WLP015 ",
+            &["codex", RAW_VARIANT, legacy, RAW_DESTINATION],
+        )],
+    );
+    assert_surviving_token_rows(&rejected, &clean, survivors);
+}
+
+#[test]
+fn tokens_raw_companion_size_keeps_inventory_and_build_bytes() {
+    let scratch = token_probe();
+    let project = scratch.path();
+    let payload = b"\x00raw payload\xff";
+    write_token_fixture(project, RAW_VARIANT, payload);
+    let small = run(project, &TOKEN_QUERY);
+    assert_clean_tokens(&small, &[ENTRY_ROW]);
+    let out = tempfile::tempdir().unwrap();
+    let built = run(
+        project,
+        &[
+            "build",
+            "--target",
+            "codex",
+            "--plugin",
+            "alpha",
+            "--out",
+            out.path().to_str().unwrap(),
+        ],
+    );
+    assert!(built.status.success(), "{}", stderr(&built));
+    assert_eq!(
+        fs::read(out.path().join("codex").join(RAW_DESTINATION)).unwrap(),
+        payload
+    );
+
+    fs::OpenOptions::new()
+        .write(true)
+        .open(project.join(RAW_VARIANT))
+        .unwrap()
+        .set_len(1024 * 1024)
+        .unwrap();
+    let larger = run(project, &TOKEN_QUERY);
+    assert_eq!(larger.status, small.status);
+    assert_eq!(larger.stderr, small.stderr);
+    assert_eq!(larger.stdout, small.stdout);
 }

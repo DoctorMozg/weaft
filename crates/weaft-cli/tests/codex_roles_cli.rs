@@ -98,7 +98,7 @@ fn selected_package_ships_own_and_transitively_reached_roles() {
     assert!(local.contains("roles/reviewer.md"), "{local}");
     assert!(local.contains(r#""model": "selected-model""#), "{local}");
     assert!(local.contains(r#""reasoning_effort": "high""#), "{local}");
-    assert!(role("reviewer").starts_with("Source selection: true.\n"));
+    assert!(role("reviewer").starts_with("Source selection: True.\n"));
     assert_eq!(role("leaf"), "Leaf prompt.\n");
     assert_eq!(role("companion"), "Companion-only prompt.\n");
     assert_eq!(role("procedure"), "Procedure-only prompt.\n");

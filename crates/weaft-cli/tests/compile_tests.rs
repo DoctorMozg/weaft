@@ -1050,8 +1050,8 @@ mod dispatch_contract {
         let overrides = [params::parse_override("deep=yes").unwrap()];
 
         for (flags, model, effort, deep) in [
-            (&[][..], "default-model", "low", false),
-            (&overrides[..], "flag`model", "high", true),
+            (&[][..], "default-model", "low", "False"),
+            (&overrides[..], "flag`model", "high", "True"),
         ] {
             let caller_params = params::resolve(&beneficiary.info().parameters, flags).unwrap();
             let lookup = RoleLookup::new(beneficiary, &host, &caller_params, flags);

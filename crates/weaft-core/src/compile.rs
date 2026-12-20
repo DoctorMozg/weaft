@@ -1638,7 +1638,7 @@ mod tests {
             let body = r#"{{ host_is("claude-code", "codex") }}/{{ host_is("claude-code") }}"#;
             assert_eq!(
                 render_loaded("companion-host-is-body", body, "", &CODEX).unwrap(),
-                "true/false"
+                "True/False"
             );
 
             let body = r#"{{ host_is("codex", "codx") }}"#;

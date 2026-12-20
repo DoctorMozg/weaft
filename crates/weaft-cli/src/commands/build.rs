@@ -11,7 +11,7 @@ use super::pipeline::{
     discard_hook_route_notices, finish_target, parse_overrides, selection_findings, unit_params,
 };
 use super::plugin_filter::{PluginArgs, PluginFilter};
-use super::{report, write_file, write_member};
+use super::{DiagTally, report, write_file, write_member};
 use miette::{IntoDiagnostic, WrapErr};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -79,7 +79,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
         total_files += build_directory_target(&input, *target, args, &mut all_diags)?;
     }
 
-    let tally = report(&all_diags);
+    let tally = report_build_diagnostics(&mut all_diags);
     eprintln!(
         "built {total_files} file(s) for {} target(s) → {}",
         targets.len(),
@@ -91,6 +91,24 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     } else {
         ExitCode::SUCCESS
     })
+}
+
+fn report_build_diagnostics(diags: &mut Vec<Diagnostic>) -> DiagTally {
+    // Each host pass already groups affected plugins by field. Repeated passes use the same input.
+    let is_metadata = |diag: &Diagnostic| diag.rule() == &rules::WLP023;
+    diags.sort_by(|a, b| {
+        is_metadata(a).cmp(&is_metadata(b)).then_with(|| {
+            if is_metadata(a) && is_metadata(b) {
+                (&a.host, &a.message).cmp(&(&b.host, &b.message))
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        })
+    });
+    diags.dedup_by(|a, b| {
+        is_metadata(a) && is_metadata(b) && a.host == b.host && a.message == b.message
+    });
+    report(diags)
 }
 
 fn build_directory_target(
@@ -106,8 +124,10 @@ fn build_directory_target(
     let hooks = HookOutputs::capture(&compiled, input.project, input.filter);
     let (members, mut target_diags) = finish_target(compiled, input.filter);
     if target.id() == "codex" && input.project.is_collection() {
-        let conflicts =
-            codex_package_manifest_conflicts(&members, Some(&args.out.join(target.id())))?;
+        let conflicts = codex_package_manifest_conflicts(
+            &members,
+            Some((&args.out.join(target.id()), input.filter)),
+        )?;
         if !conflicts.is_empty() {
             discard_hook_route_notices(&mut target_diags);
             target_diags.extend(conflicts);
@@ -129,7 +149,7 @@ fn build_directory_target(
             }
         });
     written.inspect_err(|_| {
-        report(all_diags);
+        report_build_diagnostics(all_diags);
     })
 }
 
@@ -178,7 +198,7 @@ fn compile_host(
     let withholds = failure.withholds();
     all_diags.extend(failure.diags);
     if !withholds {
-        report(all_diags);
+        report_build_diagnostics(all_diags);
     }
     report_param_errors(&failure.param_errors);
     if withholds {
@@ -249,7 +269,7 @@ fn build_zip(
 
 fn codex_package_manifest_conflicts(
     members: &BTreeMap<PathBuf, Member>,
-    host_output: Option<&Path>,
+    retained: Option<(&Path, &PluginFilter)>,
 ) -> miette::Result<Vec<Diagnostic>> {
     let mut candidates = BTreeMap::new();
     for path in members.keys() {
@@ -263,43 +283,70 @@ fn codex_package_manifest_conflicts(
         if components.as_path().as_os_str().is_empty() {
             continue;
         }
-        *candidates.entry(plugin).or_insert(false) |=
+        *candidates.entry(plugin.to_owned()).or_insert(false) |=
             components.as_path().starts_with("plugin.json");
+    }
+
+    // Directory builds retain untouched package trees, including withdrawn packages.
+    if let Some((host_output, PluginFilter::All)) = retained {
+        let packages = host_output.join("plugins");
+        match std::fs::read_dir(&packages) {
+            Ok(entries) => {
+                for entry in entries {
+                    let entry = entry.into_diagnostic().wrap_err_with(|| {
+                        format!("listing retained Codex packages in {}", packages.display())
+                    })?;
+                    candidates.entry(entry.file_name()).or_insert(false);
+                }
+            },
+            Err(error) if output_path_missing(&error) => {},
+            Err(error) => {
+                return Err(error).into_diagnostic().wrap_err_with(|| {
+                    format!("listing retained Codex packages in {}", packages.display())
+                });
+            },
+        }
     }
 
     let mut conflicts = Vec::new();
     for (plugin, staged) in candidates {
-        let relative = Path::new("plugins").join(plugin).join("plugin.json");
+        let relative = Path::new("plugins").join(&plugin).join("plugin.json");
         let mut existing = false;
-        if let Some(host_output) = host_output.filter(|_| !staged) {
+        if let Some((host_output, _)) = retained.filter(|_| !staged) {
             let path = host_output.join(&relative);
-            existing = match std::fs::symlink_metadata(&path) {
-                Ok(_) => true,
-                Err(error)
-                    if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
-                {
-                    false
-                },
-                Err(error) => {
-                    return Err(error).into_diagnostic().wrap_err_with(|| {
-                        format!("checking Codex package manifest {}", path.display())
-                    });
-                },
-            };
+            existing = codex_manifest_entry_exists(&path)?;
         }
         if staged || existing {
             let path = filesystem_member_path(&relative);
-            conflicts.push(
-                Diagnostic::error(
-                    &rules::WLP002,
-                    format!("codex: `{path}` conflicts with the Legacy .codex-plugin/plugin.json manifest"),
-                )
-                .with_host("codex")
-                .with_plugin(plugin.to_str()),
-            );
+            let mut diagnostic = Diagnostic::error(
+                &rules::WLP002,
+                format!(
+                    "codex: `{path}` conflicts with the Legacy .codex-plugin/plugin.json manifest"
+                ),
+            )
+            .with_host("codex")
+            .with_plugin(plugin.to_str());
+            if existing {
+                diagnostic = diagnostic.with_help("Build into a fresh directory with `--out`.");
+            }
+            conflicts.push(diagnostic);
         }
     }
     Ok(conflicts)
+}
+
+fn codex_manifest_entry_exists(path: &Path) -> miette::Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if output_path_missing(&error) => Ok(false),
+        Err(error) => Err(error)
+            .into_diagnostic()
+            .wrap_err_with(|| format!("checking Codex package manifest {}", path.display())),
+    }
+}
+
+fn output_path_missing(error: &std::io::Error) -> bool {
+    matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
 }
 
 /// A package or hook error, an invalid `targets.<host>` block (WLC016) or a host guard error
@@ -443,14 +490,20 @@ pub(crate) fn select_targets(
     {
         return Err(WeftError::unknown_target(unknown.as_str()).into());
     }
-    Ok(project_targets(project))
+    Ok(declared_targets(project))
 }
 
-/// Every registered backend the project compiles for, silently skipping any unknown declared id.
-/// Tolerant by design: build / preview / tokens reach it through [`select_targets`], which
-/// validates the declared ids first; `lint` calls it directly because it reports unknown ids
-/// through the core `targets` lint and must not abort its dry-run on one.
+/// Lint's dry run tolerates unknown hosts, which the core `targets` lint already reports.
 pub(crate) fn project_targets(project: &Project) -> Vec<&'static dyn Target> {
+    let mut targets = declared_targets(project);
+    if project.is_collection() {
+        targets.sort_unstable_by_key(|target| target.id());
+        targets.dedup_by_key(|target| target.id());
+    }
+    targets
+}
+
+fn declared_targets(project: &Project) -> Vec<&'static dyn Target> {
     lint::project_hosts(project)
         .into_iter()
         .filter_map(target_for_host)
@@ -1020,7 +1073,6 @@ mod asset_path_tests {
     }
 }
 
-// BEGIN D14 RED staged Codex manifest regression
 #[cfg(test)]
 mod codex_manifest_staging_tests {
     use super::*;
@@ -1061,4 +1113,3 @@ mod codex_manifest_staging_tests {
         }
     }
 }
-// END D14 RED staged Codex manifest regression

@@ -63,6 +63,20 @@ impl<'a> Unit<'a> {
         self.plugin.map(|p| p.name.as_str())
     }
 
+    /// Validated package resources for this consumer.
+    pub fn shared_resources(
+        self,
+    ) -> impl Iterator<Item = &'a crate::shared_resources::SharedResource> {
+        self.project
+            .collection
+            .iter()
+            .flat_map(|collection| &collection.shared_resources)
+            .filter(move |resource| {
+                self.plugin_name()
+                    .is_some_and(|plugin| resource.serves(plugin))
+            })
+    }
+
     /// The unit's `Skill`-kind artifacts, in declaration order.
     pub fn skills(self) -> impl Iterator<Item = &'a Artifact> {
         self.artifacts()
@@ -145,6 +159,9 @@ pub struct ProjectInfo {
     /// Modules whose macros every prose body sees as bare names (ADR-0043). Root manifest only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub template_imports: Vec<crate::template_imports::TemplateImport>,
+    /// Package resources declared once for a collection (ADR-0044).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared_resources: Vec<crate::shared_resources::SharedResourceDecl>,
     /// Opaque host settings document (C-SOURCE-LAYOUT singleton). Carried verbatim and
     /// emitted by hosts whose `Settings` cell is native (e.g. `.claude/settings.json`).
     #[serde(default)]

@@ -44,6 +44,13 @@ pub fn load_project_observing(
         src,
     })?;
     crate::template_imports::check(&root, &info.template_imports)?;
+    if let Some(shared) = info
+        .shared_resources
+        .first()
+        .filter(|_| info.plugins_dir.is_none())
+    {
+        return Err(shared.error("requires `plugins_dir`"));
+    }
     if info.plugins_dir.is_some() {
         let root = if root.as_os_str().is_empty() {
             PathBuf::from(".")

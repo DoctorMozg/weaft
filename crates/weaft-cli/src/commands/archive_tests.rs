@@ -8,6 +8,64 @@ use std::io::{self, Write};
 use std::path::Path;
 
 #[test]
+fn archive_reservation_exemption_keeps_all_claimants() {
+    use super::{ArchiveOrigin, validate_inventory_with_origins};
+    use crate::commands::gate::ClaimProvenance;
+    use crate::commands::pipeline::FileOrigin::{Local, Shared};
+
+    let local = ArchiveOrigin {
+        authored: "plugins/p/shared/local.md",
+        companion: true,
+        provenance: ClaimProvenance {
+            plugin: Some("p"),
+            origin: Local,
+            reserved: true,
+        },
+    };
+    let shared = ArchiveOrigin {
+        authored: "resources/common/shared.md",
+        companion: true,
+        provenance: ClaimProvenance {
+            origin: Shared,
+            ..local.provenance
+        },
+    };
+    let selected = ArchiveOrigin {
+        authored: "plugins/q/shared/selected.md",
+        companion: true,
+        provenance: ClaimProvenance {
+            plugin: Some("q"),
+            origin: Local,
+            reserved: false,
+        },
+    };
+    for (local_name, shared_name, selected_name, message) in [
+        (
+            "plugins/p/shared/Notes.md",
+            "plugins/p/shared/notes.md",
+            "plugins/p/shared/NOTES.md",
+            "archive path aliases",
+        ),
+        (
+            "plugins/p/shared/node.md",
+            "plugins/p/shared/node.md/nested.md",
+            "plugins/p/shared/node.md",
+            "archive file/directory conflict",
+        ),
+    ] {
+        let left = (Path::new(local_name), EntryKind::File, Some(local));
+        let right = (Path::new(shared_name), EntryKind::File, Some(shared));
+        let third = (Path::new(selected_name), EntryKind::File, Some(selected));
+        for [a, b] in [[left, right], [right, left]] {
+            validate_inventory_with_origins([a, b]).unwrap();
+            let error = validate_inventory_with_origins([a, b, third]).unwrap_err();
+            let report = format!("{error:#}");
+            assert!(report.contains(message), "{report}");
+        }
+    }
+}
+
+#[test]
 fn raw_names_reject_traversal_windows_invalid_names_and_tree_conflicts() {
     for name in [r"a\b", "a:b", "NUL.txt", "trailing.", "trailing "] {
         assert!(validate_component(OsStr::new(name)).is_err(), "{name:?}");

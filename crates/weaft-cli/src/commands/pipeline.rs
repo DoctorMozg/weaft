@@ -9,6 +9,7 @@ use super::build::{
 use super::gate::GateEntry;
 use super::plugin_filter::PluginFilter;
 use miette::{IntoDiagnostic, WrapErr, bail};
+use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error as _;
@@ -116,6 +117,15 @@ impl<'a> CompileInput<'a> {
         host: &HostCapabilities,
         findings: &mut Vec<Diagnostic>,
     ) -> Option<Project> {
+        self.select_guarded_artifacts(host, findings, false)
+    }
+
+    fn select_guarded_artifacts(
+        &self,
+        host: &HostCapabilities,
+        findings: &mut Vec<Diagnostic>,
+        linting: bool,
+    ) -> Option<Project> {
         let mut omitted = BTreeSet::new();
         for unit in self.project.units() {
             if !unit_supports_host(unit, host.id) {
@@ -129,9 +139,11 @@ impl<'a> CompileInput<'a> {
             if guarded.peek().is_none() {
                 continue;
             }
-            let values = params::resolve_for_selection(&unit.info().parameters, self.overrides);
-            if let Some(error) = &values.error {
-                if self.filter.includes(unit.plugin_name()) {
+            let included = self.filter.includes(unit.plugin_name());
+            let overrides = self.selection_overrides(linting, included);
+            let values = params::resolve_for_selection(&unit.info().parameters, &overrides);
+            if !linting && included {
+                if let Some(error) = &values.error {
                     findings.push(
                         Diagnostic::error(&rules::WLT001, error.to_string())
                             .with_host(host.id)
@@ -140,27 +152,30 @@ impl<'a> CompileInput<'a> {
                 }
             }
             for artifact in guarded {
-                match compile::artifact_enabled_for(artifact, host, &values.values) {
-                    Ok(true) => continue,
-                    Ok(false) => (),
+                let cell = resolve(artifact, host, Scope::for_unit(unit));
+                if linting && !included && !(cell.layout.merge && cell.writes_file()) {
+                    continue;
+                }
+                let enabled = if linting {
+                    compile::lint_artifact_enabled_for(artifact, host, &values)
+                } else {
+                    compile::artifact_enabled_for(artifact, host, &values.values).map(Some)
+                };
+                match enabled {
+                    Ok(Some(true)) => continue,
+                    Ok(_) => (),
                     Err(error) => {
-                        let included = self.filter.includes(unit.plugin_name());
-                        let cell = resolve(artifact, host, Scope::for_unit(unit));
                         // Unselected dependency roles report their errors only on lookup.
                         if !included && cell.is_reference_file() {
                             continue;
                         }
                         if included || (cell.layout.merge && cell.writes_file()) {
-                            let path = artifact
-                                .source_path
-                                .strip_prefix(&self.project.root)
-                                .unwrap_or(&artifact.source_path);
-                            findings.push(
-                                Diagnostic::error(&rules::WLT001, artifact_render_message(&error))
-                                    .with_host(host.id)
-                                    .with_plugin(unit.plugin_name().filter(|_| included))
-                                    .with_location(filesystem_member_path(path)),
-                            );
+                            findings.push(self.condition_finding(
+                                artifact,
+                                host.id,
+                                unit.plugin_name().filter(|_| included),
+                                &error,
+                            ));
                         }
                     },
                 }
@@ -168,6 +183,37 @@ impl<'a> CompileInput<'a> {
             }
         }
         self.without_artifacts(&omitted)
+    }
+
+    fn selection_overrides(&self, linting: bool, included: bool) -> Cow<'_, [(String, String)]> {
+        if linting && !included {
+            Cow::Owned(
+                self.overrides
+                    .iter()
+                    .filter(|(name, _)| self.project.info.parameters.contains_key(name))
+                    .cloned()
+                    .collect(),
+            )
+        } else {
+            Cow::Borrowed(self.overrides)
+        }
+    }
+
+    fn condition_finding(
+        &self,
+        artifact: &Artifact,
+        host: &'static str,
+        plugin: Option<&str>,
+        error: &WeftError,
+    ) -> Diagnostic {
+        let path = artifact
+            .source_path
+            .strip_prefix(&self.project.root)
+            .unwrap_or(&artifact.source_path);
+        Diagnostic::error(&rules::WLT001, artifact_render_message(error))
+            .with_host(host)
+            .with_plugin(plugin)
+            .with_location(filesystem_member_path(path))
     }
 
     fn without_artifacts(&self, omitted: &BTreeSet<&PathBuf>) -> Option<Project> {
@@ -228,6 +274,14 @@ pub(super) struct Companion {
     pub mode: u32,
     pub budget: Option<Budget>,
     pub icon: bool,
+    pub origin: FileOrigin,
+    pub reserved: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FileOrigin {
+    Local,
+    Shared,
 }
 
 /// One target's compile result: the emitted specs, planned asset copies, package metadata inputs,
@@ -466,13 +520,20 @@ impl TokenPlacement {
         } else if !hook {
             AnchorPlacement::None
         } else if host.package.is_some_and(|p| p.plugin_files)
-            && unit.plugin.is_some_and(|plugin| {
+            && (unit.plugin.is_some_and(|plugin| {
                 plugin
                     .root_files
                     .files
                     .select(host.id)
                     .any(|(logical, source)| source.is_some() && files::renders_markdown(logical))
-            })
+            }) || unit.shared_resources().any(|resource| {
+                resource.files.select(host.id).any(|(logical, source)| {
+                    source.is_some()
+                        && logical
+                            .extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+                })
+            }))
             && has_direct_reference_dependency(unit, host)
         {
             AnchorPlacement::HookWithRootDependency
@@ -494,12 +555,7 @@ fn compile_token_unit(
         return compile_unit(input, (index, unit), target, acc);
     };
     let name = plugin.name.as_str();
-    let root_files = &plugin.root_files.files;
-    if !root_files.errors.is_empty() {
-        acc.token_gates.block_package(name);
-    }
-    acc.diags
-        .extend(root_files.diagnostics(unit, &plugin.dir, Some(host.id)));
+    acc.record_token_root_names(unit, plugin, host.id);
 
     // A selected site can make a beneficiary relevant even when its render later fails.
     let params = acc.params.remove(&index).unwrap_or_default();
@@ -568,7 +624,11 @@ fn compile(
         ..TargetAcc::default()
     };
 
-    let selected = input.selected_project(target.capabilities(), &mut acc.diags);
+    let selected = input.select_guarded_artifacts(
+        target.capabilities(),
+        &mut acc.diags,
+        mode == CompileMode::Lint,
+    );
     let scoped = selected.as_ref().map(|project| input.for_project(project));
     let input = scoped.as_ref().unwrap_or(input);
     let invalid_condition = mode != CompileMode::Lint && !acc.diags.is_empty();
@@ -650,7 +710,7 @@ fn compile_output(
 }
 
 pub(super) fn root_name_findings(input: &CompileInput<'_>, target: &dyn Target) -> Vec<Diagnostic> {
-    input
+    let local = input
         .project
         .units()
         .into_iter()
@@ -665,8 +725,21 @@ pub(super) fn root_name_findings(input: &CompileInput<'_>, target: &dyn Target) 
                     .diagnostics(unit, &plugin.dir, Some(target.id())),
             )
         })
-        .flatten()
+        .flatten();
+    local
+        .chain(shared_name_findings(input.project, Some(target.id())))
         .collect()
+}
+
+pub(super) fn shared_name_findings(
+    project: &Project,
+    host: Option<&'static str>,
+) -> impl Iterator<Item = Diagnostic> {
+    project
+        .collection
+        .iter()
+        .flat_map(|collection| &collection.shared_resources)
+        .flat_map(move |resource| resource.diagnostics(&project.root, host))
 }
 
 /// Parameter failure can stop compilation before any later unit is reached.
@@ -775,8 +848,10 @@ fn compile_unit(
     target: &dyn Target,
     acc: &mut TargetAcc,
 ) -> miette::Result<()> {
-    // Tokens reports selection errors once across hosts and continues with the other units.
-    if acc.mode == CompileMode::Tokens && acc.param_errors.remove(&index).is_some() {
+    // Lint and tokens preserve independent units when one unit cannot render.
+    if matches!(acc.mode, CompileMode::Tokens | CompileMode::Lint)
+        && acc.param_errors.remove(&index).is_some()
+    {
         return Ok(());
     }
     let host = target.capabilities();
@@ -911,7 +986,57 @@ fn validate_zip_layout_name(
     Ok(())
 }
 
+type PackageFileCandidate<'a> = (
+    Cow<'a, Path>,
+    Option<&'a fs::CompanionFile>,
+    Option<&'a Path>,
+);
+
+fn package_file_candidates<'a>(
+    unit: Unit<'a>,
+    host: &'static str,
+) -> impl Iterator<Item = PackageFileCandidate<'a>> {
+    let local = unit
+        .plugin
+        .into_iter()
+        .flat_map(move |plugin| {
+            let files = &plugin.root_files;
+            files.files.select(host).chain(
+                files
+                    .readme
+                    .iter()
+                    .map(|file| (Path::new("README.md"), Some(file))),
+            )
+        })
+        .map(|(logical, file)| (Cow::Borrowed(logical), file, None));
+    let shared = unit.shared_resources().flat_map(move |resource| {
+        resource.files.select(host).map(|(logical, file)| {
+            let logical = Path::new(weaft_core::shared_resources::DESTINATION).join(logical);
+            (Cow::Owned(logical), file, Some(resource.root.as_path()))
+        })
+    });
+    local.chain(shared)
+}
+
 impl TargetAcc<'_> {
+    fn record_token_root_names(
+        &mut self,
+        unit: Unit<'_>,
+        plugin: &weaft_core::plugin::Plugin,
+        host: &'static str,
+    ) {
+        let root_files = &plugin.root_files.files;
+        if !root_files.errors.is_empty()
+            || unit
+                .shared_resources()
+                .any(|resource| !resource.files.errors.is_empty())
+        {
+            self.token_gates.block_package(&plugin.name);
+        }
+        self.diags
+            .extend(root_files.diagnostics(unit, &plugin.dir, Some(host)));
+    }
+
     fn retain_emitted_package_paths(&mut self) {
         let emitted_paths: BTreeSet<_> = self
             .files
@@ -1209,7 +1334,10 @@ impl TargetAcc<'_> {
                         unresolved: Default::default(),
                         error: None,
                     },
-                    None => params::resolve_for_selection(&unit.info().parameters, input.overrides),
+                    None => params::resolve_for_selection(
+                        &unit.info().parameters,
+                        &input.selection_overrides(self.mode == CompileMode::Lint, included),
+                    ),
                 });
                 let (view, findings) = admit_overrides(target, (unit, artifact), &resolved, params);
                 self.diags.extend(findings);
@@ -1424,6 +1552,8 @@ impl TargetAcc<'_> {
             mode: file_mode(adapter),
             budget: None,
             icon: false,
+            origin: FileOrigin::Local,
+            reserved: false,
         });
         Ok(())
     }
@@ -1669,44 +1799,51 @@ impl TargetAcc<'_> {
         let (Some(spec), Some(plugin)) = (host.package, unit.plugin) else {
             return Ok(());
         };
-        let sources = &plugin.root_files;
         let name = plugin.name.as_str();
         let root = package_root(name);
         let mut skipped = Vec::new();
         let mut incidental_errors = Vec::new();
-        let readme = sources
-            .readme
-            .iter()
-            .map(|file| (Path::new("README.md"), Some(file)));
-        for (logical, source) in sources.files.select(host.id).chain(readme) {
+        for (logical, source, shared_root) in package_file_candidates(unit, host.id) {
+            let logical = logical.as_ref();
             if let Some(source) = source {
                 if spec.plugin_files {
                     self.plan_plugin_file(
                         unit,
                         render,
-                        (source, &root.join(files::destination(logical)), logical),
+                        (
+                            source,
+                            &root.join(files::destination(logical)),
+                            logical,
+                            shared_root,
+                        ),
                         &mut incidental_errors,
                     )?;
                 } else if included {
-                    skipped.push(source.authored.as_path());
+                    let source_base = if shared_root.is_some() {
+                        &unit.project.root
+                    } else {
+                        &plugin.dir
+                    };
+                    skipped.push(
+                        source
+                            .authored
+                            .strip_prefix(source_base)
+                            .unwrap_or(&source.authored),
+                    );
                 }
             } else if included && spec.plugin_files {
                 self.diags
                     .push(diags::missing_variant(host.id, Some(name), logical));
             }
         }
-        if let Some(icon) = &sources.icon {
-            if let Some(template) = spec.icon_path {
-                let logical = icon.destination(template);
-                self.plan_plugin_file(
-                    unit,
-                    render,
-                    (&icon.source, &root.join(&logical), &logical),
-                    &mut incidental_errors,
-                )?;
-            } else if included {
-                skipped.push(icon.source.authored.as_path());
-            }
+        let skipped_icon = self.plan_plugin_icon(
+            unit,
+            render,
+            (&root, spec.icon_path),
+            &mut incidental_errors,
+        )?;
+        if included {
+            skipped.extend(skipped_icon);
         }
         if self.token_relevance.contains(name)
             || render.is_some_and(|r| r.attempted_dependency(name))
@@ -1714,23 +1851,48 @@ impl TargetAcc<'_> {
             self.diags.extend(incidental_errors);
         }
         if !skipped.is_empty() {
-            self.diags.push(diags::plugin_files_skipped(
-                host.id,
-                name,
-                skipped
-                    .into_iter()
-                    .map(|path| path.strip_prefix(&plugin.dir).expect("plugin-root file"))
-                    .collect(),
-            ));
+            self.diags
+                .push(diags::plugin_files_skipped(host.id, name, skipped));
         }
         Ok(())
+    }
+
+    fn plan_plugin_icon<'a>(
+        &mut self,
+        unit: Unit<'a>,
+        render: Option<&UnitRender<'_>>,
+        (root, template): (&Path, Option<&str>),
+        incidental_errors: &mut Vec<Diagnostic>,
+    ) -> miette::Result<Option<&'a Path>> {
+        let Some(plugin) = unit.plugin else {
+            return Ok(None);
+        };
+        let Some(icon) = &plugin.root_files.icon else {
+            return Ok(None);
+        };
+        let Some(template) = template else {
+            return Ok(Some(
+                icon.source
+                    .authored
+                    .strip_prefix(&plugin.dir)
+                    .expect("plugin icon source"),
+            ));
+        };
+        let logical = icon.destination(template);
+        self.plan_plugin_file(
+            unit,
+            render,
+            (&icon.source, &root.join(&logical), &logical, None),
+            incidental_errors,
+        )?;
+        Ok(None)
     }
 
     fn plan_plugin_file(
         &mut self,
         unit: Unit<'_>,
         render: Option<&UnitRender<'_>>,
-        (file, path, logical): (&fs::CompanionFile, &Path, &Path),
+        (file, path, logical, shared_root): (&fs::CompanionFile, &Path, &Path, Option<&Path>),
         incidental_errors: &mut Vec<Diagnostic>,
     ) -> miette::Result<()> {
         let source = file
@@ -1741,30 +1903,15 @@ impl TargetAcc<'_> {
         let plugin = unit.plugin_name();
         let bytes = match render {
             Some(render) if files::renders_markdown(logical) => {
-                let ctx = &render.ctx;
-                let result = compile::render_plugin_markdown_scoped(file, ctx, &render.roles);
-                let incidental = self.mode == CompileMode::Tokens
-                    && result.is_err()
-                    && render.roles.last_requests().is_empty()
-                    && !result.as_ref().is_err_and(required_companion_error);
-                let previous_findings = self.diags.len();
-                let rendered = self
-                    .handle_companion_render(
-                        result,
-                        true,
-                        (path, &source_path),
-                        (ctx.host.id, plugin),
-                    )
-                    .wrap_err_with(|| {
-                        format!("{}: render error in `{source_path}`", ctx.host.id)
-                    })?;
-                if incidental {
-                    incidental_errors.extend(self.diags.drain(previous_findings..));
-                }
-                let Some(RenderedCompanion { bytes, findings }) = rendered else {
+                let Some(bytes) = self.render_package_markdown(
+                    render,
+                    (file, shared_root),
+                    (path, &source_path),
+                    incidental_errors,
+                )?
+                else {
                     return Ok(());
                 };
-                self.report_plugin_render_findings(findings, ctx, &source_path);
                 Some(bytes)
             },
             Some(_) if self.mode != CompileMode::Tokens => Some(file.read_bytes()?),
@@ -1784,12 +1931,57 @@ impl TargetAcc<'_> {
             bytes,
             mode: file_mode(logical),
             budget: None,
+            origin: if shared_root.is_some() {
+                FileOrigin::Shared
+            } else {
+                FileOrigin::Local
+            },
+            reserved: render.is_none(),
             icon: unit
                 .plugin
                 .and_then(|plugin| plugin.root_files.icon.as_ref())
                 .is_some_and(|icon| icon.source.authored == file.authored),
         });
         Ok(())
+    }
+
+    fn render_package_markdown(
+        &mut self,
+        render: &UnitRender<'_>,
+        (file, shared_root): (&fs::CompanionFile, Option<&Path>),
+        (path, source_path): (&Path, &str),
+        incidental_errors: &mut Vec<Diagnostic>,
+    ) -> miette::Result<Option<Vec<u8>>> {
+        let ctx = &render.ctx;
+        let plugin = render.unit.plugin_name();
+        let result = match shared_root {
+            Some(root) => compile::render_shared_markdown_scoped(file, root, ctx, &render.roles),
+            None => compile::render_plugin_markdown_scoped(file, ctx, &render.roles),
+        };
+        let incidental = self.mode == CompileMode::Tokens
+            && result.is_err()
+            && render.roles.last_requests().is_empty()
+            && !result.as_ref().is_err_and(required_companion_error);
+        let previous_findings = self.diags.len();
+        let rendered = self
+            .handle_companion_render(result, true, (path, source_path), (ctx.host.id, plugin))
+            .wrap_err_with(|| {
+                if let Some(plugin) = plugin.filter(|_| shared_root.is_some()) {
+                    format!(
+                        "[{plugin}] {}: render error in `{source_path}`",
+                        ctx.host.id
+                    )
+                } else {
+                    format!("{}: render error in `{source_path}`", ctx.host.id)
+                }
+            })?;
+        if incidental {
+            incidental_errors.extend(self.diags.drain(previous_findings..));
+        }
+        Ok(rendered.map(|RenderedCompanion { bytes, findings }| {
+            self.report_plugin_render_findings(findings, ctx, source_path);
+            bytes
+        }))
     }
 
     fn report_plugin_render_findings(
@@ -1835,7 +2027,6 @@ impl TargetAcc<'_> {
     ) -> miette::Result<bool> {
         let name = &owner.frontmatter.name;
         let plugin = resolved.plugin;
-        let host = resolved.host_id;
         let source_path = filesystem_member_path(&candidate.source_path);
         let mut requested = false;
         let bytes = if self.mode == CompileMode::Tokens
@@ -1865,14 +2056,14 @@ impl TargetAcc<'_> {
                 result,
                 relevant,
                 (&path, &source_path),
-                (host, plugin),
+                (resolved.host_id, plugin),
             )?
             else {
                 return Ok(requested);
             };
             for finding in findings {
                 self.diags
-                    .push(companion_warning(finding, name, host, plugin));
+                    .push(companion_warning(finding, name, resolved.host_id, plugin));
             }
             Some(bytes)
         } else {
@@ -1891,6 +2082,8 @@ impl TargetAcc<'_> {
             mode: file_mode(logical),
             budget: resolved.cell.budget,
             icon: false,
+            origin: FileOrigin::Local,
+            reserved: matches!(plan, CompanionPlan::Reserve),
         });
         Ok(requested)
     }
@@ -2471,6 +2664,7 @@ mod tests {
             parameters,
             model_profiles: BTreeMap::new(),
             template_imports: Vec::new(),
+            shared_resources: Vec::new(),
             settings: None,
             mcp_servers: BTreeMap::new(),
             ignore: Vec::new(),
@@ -2503,6 +2697,7 @@ mod tests {
             collection: Some(Collection {
                 plugins_dir: PathBuf::from("/r/plugins"),
                 marketplace: None,
+                shared_resources: Vec::new(),
                 plugins: vec![alpha],
             }),
             warnings: Vec::new(),

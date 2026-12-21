@@ -1,0 +1,7 @@
+name: shared-parity
+version: 0.1.0
+plugins_dir: plugins
+targets: {supported: [claude-code, codex]}
+parameters:
+  t3: {type: bool, default: false}
+marketplace: {name: parity-market, owner: {name: Fixture}}

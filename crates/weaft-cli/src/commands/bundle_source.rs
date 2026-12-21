@@ -72,6 +72,7 @@ pub fn run(args: &Args) -> Result<ExitCode> {
 
 fn source_diagnostics(project: &Project, sources: &SourceDiscovery) -> Result<Vec<Diagnostic>> {
     let mut diagnostics = project.warnings.clone();
+    diagnostics.extend(super::pipeline::shared_name_findings(project, None));
     for unit in project.units() {
         if let Some(plugin) = unit.plugin {
             diagnostics.extend(plugin.root_files.files.diagnostics(unit, &plugin.dir, None));

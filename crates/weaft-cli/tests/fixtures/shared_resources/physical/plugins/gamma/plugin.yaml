@@ -1,0 +1,4 @@
+description: Gamma.
+version: 1.0.0
+author: {name: Fixture}
+targets: {supported: [codex]}

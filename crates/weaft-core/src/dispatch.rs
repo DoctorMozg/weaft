@@ -574,6 +574,7 @@ fn role_project(project: &Project) -> Project {
     let collection = project.collection.as_ref().map(|collection| Collection {
         plugins_dir: collection.plugins_dir.clone(),
         marketplace: collection.marketplace.clone(),
+        shared_resources: Vec::new(),
         plugins: collection
             .plugins
             .iter()

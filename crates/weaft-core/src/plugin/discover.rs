@@ -22,7 +22,7 @@ const RESERVED_REASON: &str = "must not be fragments, assets or a kind folder";
 const MISSING_REASON: &str = "does not exist or is not a directory";
 
 /// Source folders that must live inside a plugin once `plugins_dir:` is set.
-const ROOT_SOURCES: [&str; 6] = [
+pub(crate) const ROOT_SOURCES: [&str; 6] = [
     "skills",
     "agents",
     "instructions",
@@ -106,17 +106,7 @@ pub(crate) fn load_collection(
     let raw = info.plugins_dir.as_ref().unwrap_or(&Value::Null);
     let plugins_dir = resolve_plugins_dir(root, raw)?;
     check_project_root(root)?;
-    let marketplace = info
-        .marketplace
-        .as_ref()
-        .map(|value| {
-            yaml_serde::from_value::<Marketplace>(value.clone()).map_err(|e| {
-                WeftError::Marketplace {
-                    message: e.to_string(),
-                }
-            })
-        })
-        .transpose()?;
+    let marketplace = load_marketplace(info)?;
 
     let canonical_root = std::fs::canonicalize(root).map_err(|source| WeftError::Read {
         path: root.to_path_buf(),
@@ -155,14 +145,32 @@ pub(crate) fn load_collection(
             reason: "contains no plugin",
         });
     }
+    let names = plugins
+        .iter()
+        .map(|plugin| plugin.name.as_str())
+        .collect::<Vec<_>>();
+    let shared_resources =
+        crate::shared_resources::load(root, &plugins_dir, &info.shared_resources, &names)?;
     Ok((
         Collection {
             plugins_dir,
             marketplace,
             plugins,
+            shared_resources,
         },
         warnings,
     ))
+}
+
+fn load_marketplace(info: &ProjectInfo) -> Result<Option<Marketplace>, WeftError> {
+    info.marketplace
+        .as_ref()
+        .map(|value| {
+            yaml_serde::from_value(value.clone()).map_err(|error| WeftError::Marketplace {
+                message: error.to_string(),
+            })
+        })
+        .transpose()
 }
 
 fn check_project_root(root: &Path) -> Result<(), WeftError> {

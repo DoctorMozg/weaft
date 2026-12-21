@@ -10,7 +10,7 @@ use super::build::{TargetLookup, project_targets};
 use super::lint_embedded::{self, AuthoredEvidence};
 use super::package::logical_duplicates;
 use super::pipeline::{
-    COMPILE_OWNED, CompileInput, compile_lint_target, finish_target, unit_params,
+    COMPILE_OWNED, CompileInput, compile_lint_target, finish_target, parse_overrides,
 };
 use super::plugin_filter::{PluginArgs, PluginFilter};
 use super::report;
@@ -28,6 +28,9 @@ pub struct Args {
     /// Treat token-budget overflows and skill-layout warnings as errors (otherwise warnings).
     #[arg(long)]
     pub strict: bool,
+    /// Override a declared parameter, repeatable: `--param key=value`.
+    #[arg(long = "param", value_name = "KEY=VALUE")]
+    pub params: Vec<String>,
     #[command(flatten)]
     pub plugins: PluginArgs,
 }
@@ -46,22 +49,26 @@ pub(super) fn run_with_targets(
         authored.observe(artifact, text);
     })?;
     let filter = PluginFilter::from_names(&project, args.plugins.names())?;
+    let overrides = parse_overrides(&args.params)?;
 
     let sources = SourceDiscovery::new(&project);
     let targets = project_targets(&project, lookup);
-    let mut diags = lint::collect_with_host_view(
+    let mut diags = lint::collect_with_params(
         &project,
         args.strict,
         &|p| filter.includes(p),
         &sources,
         &|host| lookup(host).map_or(host, Target::capabilities),
+        &overrides,
     );
     let profiles = lint::profiles(&project);
     if project.is_collection() {
-        diags.extend(logical_duplicates(&project, &targets, &[]));
+        diags.extend(logical_duplicates(&project, &targets, &overrides));
     }
-    diags.extend(super::package::hooks::unread_routes(&project, &filter));
-    let input = CompileInput::with_sources(&project, &[], false, &filter, sources);
+    diags.extend(super::package::hooks::unread_routes(
+        &project, &filter, &overrides,
+    ));
+    let input = CompileInput::with_sources(&project, &overrides, false, &filter, sources);
     let mut dry = dry_run(&input, &mut diags, &profiles, &targets);
     dry.extend(authored.findings(&project, &filter, &profiles));
 
@@ -101,12 +108,8 @@ fn dry_run(
     targets: &[&dyn Target],
 ) -> Vec<Diagnostic> {
     let (project, filter) = (input.project, input.filter);
-    // Lint has no `--param`, so render with declared defaults (matches the core budget lint). A
-    // failure here is already reported by that lint; swallow it rather than abort the whole report.
-    if unit_params(project.units()[0], &[]).is_err() {
-        return Vec::new();
-    }
-
+    // Core lint reports parameter errors; the lint compile skips each failing unit and keeps
+    // the diagnostics of the others.
     let mut out = Vec::new();
     let mut rendered_paths = BTreeSet::new();
     for &target in targets {
@@ -139,7 +142,7 @@ fn dry_run(
     out
 }
 
-/// Core lint already selects overrides and looks up mapped values with the declared defaults,
+/// Core lint already selects overrides and looks up mapped values with the run's parameters,
 /// so drop the dry-run copy of the same source, rule, host and field.
 fn reported_by_core(diag: &Diagnostic, existing: &[Diagnostic]) -> bool {
     let same = |other: &Diagnostic| {
@@ -157,18 +160,23 @@ fn reported_by_core(diag: &Diagnostic, existing: &[Diagnostic]) -> bool {
     [&rules::WLC016, &rules::WLC017].contains(&diag.rule()) && existing.iter().any(same)
 }
 
+/// One render error per host, source and recipient: a shared source rendered for two plugins
+/// fails once for each of them.
 fn keep_render_error(
     diag: &Diagnostic,
     existing: &mut [Diagnostic],
-    paths: &mut BTreeSet<(String, String)>,
+    paths: &mut BTreeSet<(String, String, Option<String>)>,
 ) -> bool {
     if diag.rule() != &rules::WLT001 {
         return true;
     }
     if let (Some(host), Some(path)) = (&diag.host, &diag.location) {
         return !existing.iter().any(|d| {
-            d.rule() == diag.rule() && d.host == diag.host && d.location == diag.location
-        }) && paths.insert((host.clone(), path.clone()));
+            d.rule() == diag.rule()
+                && d.host == diag.host
+                && d.location == diag.location
+                && d.plugin == diag.plugin
+        }) && paths.insert((host.clone(), path.clone(), diag.plugin.clone()));
     }
     let matching = existing.iter_mut().find(|other| {
         other.rule() == &rules::WLT001

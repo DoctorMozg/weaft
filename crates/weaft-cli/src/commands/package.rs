@@ -444,7 +444,11 @@ pub(crate) mod hooks {
 
     /// Well-formed `targets.<host>` routes on selected hook sources whose host drops hooks at that
     /// unit's scope: WLC003 when the route is fully known, WLC005 when no host knows its event.
-    pub(crate) fn unread_routes(project: &Project, filter: &PluginFilter) -> Vec<Diagnostic> {
+    pub(crate) fn unread_routes(
+        project: &Project,
+        filter: &PluginFilter,
+        overrides: &[(String, String)],
+    ) -> Vec<Diagnostic> {
         let mut out = Vec::new();
         for unit in project.units() {
             let plugin = unit.plugin_name();
@@ -459,9 +463,8 @@ pub(crate) mod hooks {
                 let Some(doc) = HookDocument::from_artifact(artifact) else {
                     continue;
                 };
-                let Ok(values) = weaft_core::params::resolve(&unit.info().parameters, &[]) else {
-                    continue;
-                };
+                let values =
+                    weaft_core::params::resolve_for_selection(&unit.info().parameters, overrides);
                 let source = artifact.source_path.as_path();
                 let path =
                     filesystem_member_path(source.strip_prefix(&project.root).unwrap_or(source));
@@ -472,8 +475,8 @@ pub(crate) mod hooks {
                         };
                         // Core lint owns invalid condition diagnostics.
                         if !matches!(
-                            weaft_core::compile::artifact_enabled_for(artifact, host, &values),
-                            Ok(true)
+                            weaft_core::compile::lint_artifact_enabled_for(artifact, host, &values),
+                            Ok(Some(true))
                         ) {
                             continue;
                         }

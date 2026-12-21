@@ -50,9 +50,9 @@ pub(super) fn check_with_host_view(
     host_view: super::HostView<'_>,
     conditions: &super::Conditions<'_>,
 ) -> Vec<Diagnostic> {
-    // A bad project-level default is reported once, untagged, rather than again by every plugin
+    // A bad project-level value is reported once, untagged, rather than again by every plugin
     // that inherits it; a plugin unit then reports only its own parameter errors.
-    if let Err(e) = params::resolve(&project.info.parameters, &[]) {
+    if let Err(e) = params::resolve(&project.info.parameters, conditions.overrides) {
         return vec![Diagnostic::error(&rules::WLT001, e.to_string())];
     }
     project
@@ -76,9 +76,9 @@ fn check_unit(
     conditions: &super::Conditions<'_>,
 ) -> Vec<Diagnostic> {
     let mut out = Vec::new();
+    let overrides = conditions.overrides;
 
-    // Lint renders with declared defaults; CLI build may override with --param.
-    let resolved = match params::resolve(&unit.info().parameters, &[]) {
+    let resolved = match params::resolve(&unit.info().parameters, overrides) {
         Ok(p) => p,
         Err(e) => {
             out.push(Diagnostic::error(&rules::WLT001, e.to_string()));
@@ -89,7 +89,7 @@ fn check_unit(
     let scope = Scope::for_unit(unit);
     let lookups: Vec<_> = hosts
         .iter()
-        .map(|&host| (host, RoleLookup::new(unit, host, &resolved, &[])))
+        .map(|&host| (host, RoleLookup::new(unit, host, &resolved, overrides)))
         .collect();
     for artifact in unit.artifacts() {
         for (host, lookup) in &lookups {
@@ -234,6 +234,7 @@ mod soft_token_tests {
                 parameters: BTreeMap::new(),
                 model_profiles: BTreeMap::new(),
                 template_imports: Vec::new(),
+                shared_resources: Vec::new(),
                 settings: None,
                 mcp_servers: BTreeMap::new(),
                 ignore: Vec::new(),

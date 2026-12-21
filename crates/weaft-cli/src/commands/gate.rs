@@ -2,7 +2,7 @@
 
 use super::archive::portable_path_key;
 use super::build::{filesystem_member_path, normalize_separators};
-use super::pipeline::{CompileOutput, has_reference_roles};
+use super::pipeline::{CompileOutput, FileOrigin, has_reference_roles};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use weaft_core::diag::Diagnostic;
@@ -145,12 +145,38 @@ impl ClaimKind {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ClaimProvenance<'a> {
+    pub plugin: Option<&'a str>,
+    pub origin: FileOrigin,
+    pub reserved: bool,
+}
+
+impl<'a> ClaimProvenance<'a> {
+    fn local(plugin: Option<&'a str>) -> Self {
+        Self {
+            plugin,
+            origin: FileOrigin::Local,
+            reserved: false,
+        }
+    }
+}
+
+pub(super) fn reservation_exempt(a: ClaimProvenance<'_>, b: ClaimProvenance<'_>) -> bool {
+    a.reserved
+        && b.reserved
+        && a.plugin.is_some()
+        && a.plugin == b.plugin
+        && (a.origin == FileOrigin::Shared || b.origin == FileOrigin::Shared)
+}
+
 pub(super) struct Claim<'a> {
     pub path: &'a Path,
     plugin: Option<&'a str>,
     pub(super) authored: Option<&'a str>,
     kind: ClaimKind,
     pub(super) companion: bool,
+    pub(super) provenance: ClaimProvenance<'a>,
 }
 
 impl Claim<'_> {
@@ -186,6 +212,7 @@ impl CompileOutput {
                     is_role(item.spec.plugin.as_deref(), item.source.as_ref()),
                 ),
                 companion: false,
+                provenance: ClaimProvenance::local(item.spec.plugin.as_deref()),
             })
             .chain(self.unrendered.iter().map(move |item| {
                 Claim {
@@ -200,6 +227,7 @@ impl CompileOutput {
                         is_role(item.plugin.as_deref(), item.source.as_ref()),
                     ),
                     companion: false,
+                    provenance: ClaimProvenance::local(item.plugin.as_deref()),
                 }
             }))
             .chain(self.assets.iter().map(|item| Claim {
@@ -208,6 +236,7 @@ impl CompileOutput {
                 authored: Some(&item.source_path),
                 kind: ClaimKind::Asset,
                 companion: false,
+                provenance: ClaimProvenance::local(item.plugin.as_deref()),
             }))
             .chain(self.companions.iter().map(|item| Claim {
                 path: &item.path,
@@ -215,6 +244,11 @@ impl CompileOutput {
                 authored: Some(&item.source.source_path),
                 kind: ClaimKind::File,
                 companion: true,
+                provenance: ClaimProvenance {
+                    plugin: item.plugin.as_deref(),
+                    origin: item.origin,
+                    reserved: item.reserved,
+                },
             }))
     }
 }
@@ -276,6 +310,9 @@ fn check_path_collisions(
                     continue;
                 }
                 if companions {
+                    if reservation_exempt(a.provenance, b.provenance) {
+                        continue;
+                    }
                     diags.push(
                         companion_collision(host, a, b, "both write", &a.destination_path()),
                         [a.plugin, b.plugin].into_iter().flatten(),
@@ -369,6 +406,9 @@ fn check_ancestor_conflicts(
                         continue;
                     }
                     if companions {
+                        if reservation_exempt(parent.provenance, child.provenance) {
+                            continue;
+                        }
                         diags.push(
                             companion_collision(
                                 host,
@@ -681,6 +721,51 @@ mod tests {
     use weaft_hosts::kind::ArtifactKind;
     use weaft_hosts::rules;
 
+    #[test]
+    fn exemption_keeps_selected_and_other_recipient_claims() {
+        use super::{ClaimProvenance, reservation_exempt};
+        use crate::commands::pipeline::FileOrigin::{Local, Shared};
+
+        let shared = ClaimProvenance {
+            plugin: Some("p"),
+            origin: Shared,
+            reserved: true,
+        };
+        let local = ClaimProvenance {
+            plugin: Some("p"),
+            origin: Local,
+            reserved: true,
+        };
+        assert!(reservation_exempt(shared, local));
+        assert!(reservation_exempt(local, shared));
+        assert!(reservation_exempt(shared, shared));
+        assert!(!reservation_exempt(local, local));
+        assert!(!reservation_exempt(
+            shared,
+            ClaimProvenance {
+                plugin: Some("q"),
+                ..local
+            }
+        ));
+        assert!(!reservation_exempt(
+            shared,
+            ClaimProvenance {
+                reserved: false,
+                ..local
+            }
+        ));
+        assert!(!reservation_exempt(
+            ClaimProvenance {
+                plugin: None,
+                ..local
+            },
+            ClaimProvenance {
+                plugin: None,
+                ..shared
+            },
+        ));
+    }
+
     fn empty_out(host: &'static HostCapabilities) -> CompileOutput {
         CompileOutput {
             is_collection: true,
@@ -865,7 +950,7 @@ mod tests {
 
     #[test]
     fn selected_variant_collides_with_an_excluded_reservation_at_the_same_destination() {
-        use crate::commands::pipeline::Companion;
+        use crate::commands::pipeline::{Companion, FileOrigin};
         use weaft_hosts::sourcemap::SourceEntry;
 
         // Valid collection packages have separate roots. Build the shared destination at the gate.
@@ -885,6 +970,8 @@ mod tests {
             mode: 0o755,
             budget: None,
             icon: false,
+            origin: FileOrigin::Local,
+            reserved: false,
         });
         assert!(check(&out).is_empty());
 
@@ -900,6 +987,8 @@ mod tests {
             mode: 0o755,
             budget: None,
             icon: false,
+            origin: FileOrigin::Local,
+            reserved: true,
         });
         let diags = check(&out);
         assert_eq!(diags.len(), 1, "{diags:#?}");

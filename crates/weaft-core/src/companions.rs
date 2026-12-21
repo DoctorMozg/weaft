@@ -83,6 +83,16 @@ struct VariantScope {
 impl VariantScope {
     fn admit(&mut self, file: &CompanionFile, class_root: &Path, require_utf8: bool) {
         let relative = project_relative(class_root, &file.authored);
+        self.admit_relative(file, class_root, relative, require_utf8);
+    }
+
+    fn admit_relative(
+        &mut self,
+        file: &CompanionFile,
+        class_root: &Path,
+        relative: &Path,
+        require_utf8: bool,
+    ) {
         let marked = relative.iter().any(has_variant_marker);
         // A malformed spelling makes no claim on the file it points to (ADR-0024 determination 4).
         if marked && variant_claim(relative, false).is_ok() {
@@ -161,6 +171,17 @@ impl SourceDiscovery {
         #[cfg(test)]
         DISCOVERIES.with(|count| count.set(count.get() + 1));
         let mut snapshot = SourceSnapshot::default();
+        if let Some(collection) = &project.collection {
+            for resource in &collection.shared_resources {
+                for file in &resource.members {
+                    let relative = project_relative(&resource.root, &file.authored);
+                    let logical = Path::new(crate::shared_resources::DESTINATION).join(relative);
+                    snapshot
+                        .scope
+                        .admit_relative(file, &resource.root, &logical, false);
+                }
+            }
+        }
         for unit in project.units() {
             if let Some(plugin) = unit.plugin {
                 for file in &plugin.root_files.members {
@@ -489,10 +510,19 @@ impl<T> VariantInventory<T> {
         host: Option<&'static str>,
     ) -> impl Iterator<Item = Diagnostic> + 'a {
         let prefix = project_relative(&unit.project.root, root).to_path_buf();
+        self.diagnostics_at(prefix, unit.plugin_name(), host)
+    }
+
+    pub(crate) fn diagnostics_at<'a>(
+        &'a self,
+        prefix: PathBuf,
+        plugin: Option<&'a str>,
+        host: Option<&'static str>,
+    ) -> impl Iterator<Item = Diagnostic> + 'a {
         self.errors.iter().map(move |error| {
             crate::plugin::diags::malformed_variant(
                 host,
-                unit.plugin_name(),
+                plugin,
                 &prefix.join(&error.authored),
                 &error.reason,
             )

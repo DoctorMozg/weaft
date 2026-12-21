@@ -11,11 +11,19 @@ use weaft_hosts::capability::{self, HostCapabilities};
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::{operations, rules};
 
-pub(super) fn check(project: &Project) -> Vec<Diagnostic> {
+#[cfg(test)]
+fn check(project: &Project) -> Vec<Diagnostic> {
+    check_with_overrides(project, &[])
+}
+
+pub(super) fn check_with_overrides(
+    project: &Project,
+    overrides: &[(String, String)],
+) -> Vec<Diagnostic> {
     super::per_unit(project, |unit| {
         unit.artifacts()
             .iter()
-            .flat_map(|artifact| check_artifact(unit, artifact))
+            .flat_map(|artifact| check_artifact(unit, artifact, overrides))
             .collect()
     })
 }
@@ -150,7 +158,11 @@ fn verified_tool(host: &HostCapabilities, name: &str, in_agent: bool) -> Option<
         .and_then(|_| operations::tool_name(host, name))
 }
 
-fn check_artifact(unit: Unit<'_>, artifact: &Artifact) -> Vec<Diagnostic> {
+fn check_artifact(
+    unit: Unit<'_>,
+    artifact: &Artifact,
+    overrides: &[(String, String)],
+) -> Vec<Diagnostic> {
     // A direct manifest import of the ops module opts every body in; wrapper-only ones do not.
     let declared = unit
         .info()
@@ -177,7 +189,7 @@ fn check_artifact(unit: Unit<'_>, artifact: &Artifact) -> Vec<Diagnostic> {
         return Vec::new();
     }
 
-    let mut suggestions = switch_suggestions(unit, artifact, &hosts, &parts);
+    let mut suggestions = switch_suggestions(unit, artifact, (&hosts, &parts), overrides);
     suggestions.extend(tool_name_suggestions(&hosts, artifact.kind, &parts));
     suggestions
         .into_iter()
@@ -192,11 +204,11 @@ fn check_artifact(unit: Unit<'_>, artifact: &Artifact) -> Vec<Diagnostic> {
 fn switch_suggestions(
     unit: Unit<'_>,
     artifact: &Artifact,
-    hosts: &[&HostCapabilities],
-    parts: &[Part<'_>],
+    (hosts, parts): (&[&HostCapabilities], &[Part<'_>]),
+    overrides: &[(String, String)],
 ) -> BTreeSet<(String, String)> {
     let declared = &unit.info().parameters;
-    let defaults = params::resolve_for_selection(declared, &[]).values;
+    let selection = params::resolve_for_selection(declared, overrides);
     let in_agent = artifact.kind == ArtifactKind::Subagent;
     let mut suggestions = BTreeSet::new();
     let switches = parts
@@ -218,7 +230,13 @@ fn switch_suggestions(
             suggestions.insert(tool_suggestion(switch.yes, operation));
         } else if profiles::opted_in(artifact)
             && hosts.iter().all(|host| {
-                let Ok(view) = overrides::select(artifact, host.id, declared, &defaults) else {
+                let Ok(view) = overrides::select_known(
+                    artifact,
+                    host.id,
+                    declared,
+                    &selection.values,
+                    &selection.unresolved,
+                ) else {
                     return false;
                 };
                 if view

@@ -236,6 +236,7 @@ mod tests {
                 parameters: BTreeMap::new(),
                 model_profiles: BTreeMap::new(),
                 template_imports: Vec::new(),
+                shared_resources: Vec::new(),
                 settings: None,
                 mcp_servers: BTreeMap::new(),
                 ignore: Vec::new(),

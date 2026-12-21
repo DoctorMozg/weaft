@@ -108,7 +108,13 @@ Set the project parameter with `--param`.
 ```sh
 weaft build --manifest-path . --param t3=true
 weaft build --manifest-path . --param t3=false
+weaft lint --manifest-path . --param t3=true
+weaft lint --manifest-path . --param t3=false
 ```
+
+Lint evaluates one environment per run. An invalid override reports WLT001 and
+skips rendering for the affected units. WLT007 keeps its portable-operation
+opt-in and skips model leaves guarded by parameters.
 
 With `t3=true`, the Claude Code skill gets
 ``Show the plan with `mcp__t3-code__send_to_user` before asking.``

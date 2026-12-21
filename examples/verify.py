@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -61,11 +62,23 @@ def compile_toolkit(weaft: Path, out: Path) -> None:
     bad = run(weaft, "preview", *manifest, "--param", "max_checks=lots", status=1)
     assert "max_checks" in bad.stderr and "int" in bad.stderr, bad.stderr
 
+    assert "(hook)" not in tokens, tokens
+    for host in HOSTS:
+        shown = run(weaft, "preview", *manifest, "--target", host).stdout
+        assert "hooks.json" not in shown, shown
     build = run(weaft, "build", *manifest, "--out", out, "--sourcemap")
     assert {host.name for host in out.iterdir()} == {*HOSTS, ".weaft"}
     drops = [line for line in build.stderr.splitlines() if "WLC001" in line]
-    for name in ("triage-status", "ticket-ready", "support-toolkit", "ignore"):
+    for name in ("triage-status", "support-toolkit", "ignore"):
         assert any(f"`{name}`" in line for line in drops), build.stderr
+    assert not any("ticket-ready" in line for line in drops), build.stderr
+    for host in HOSTS:
+        hook_drops = [line for line in drops if "`hooks`" in line and f"`{host}`" in line]
+        assert len(hook_drops) == 1, (host, build.stderr)
+    assert not any(
+        "hooks" in path.relative_to(out).parts or path.name == "hooks.json"
+        for path in out.rglob("*")
+    ), out
     claude = out / "claude-code"
     skill = (claude / "skills/triage-ticket/SKILL.md").read_text(encoding="utf-8")
     assert all(text in skill for text in (
@@ -83,6 +96,7 @@ def compile_toolkit(weaft: Path, out: Path) -> None:
     assert set(mcp["mcpServers"]) == {"docs", "knowledge"}, mcp
     settings = json.loads((claude / ".claude/settings.json").read_text(encoding="utf-8"))
     assert settings["permissions"] == {"defaultMode": "default"}, settings
+    assert "hooks" not in settings, settings
     claude_agent = (claude / "agents/ticket-reviewer.md").read_text(encoding="utf-8")
     assert "disallowedTools:" in claude_agent, claude_agent
     assert "AskUserQuestion" not in claude_agent, claude_agent
@@ -100,6 +114,30 @@ def compile_toolkit(weaft: Path, out: Path) -> None:
     ), merged
     lint = run(weaft, "lint", *manifest, "--strict").stderr
     assert "WLC003" in lint and "WLC007" in lint and "WLC004" not in lint, lint
+
+
+def readme_links() -> None:
+    assert not (TOOLKIT / "hooks/ticket-ready.md").exists()
+    assert (TOOLKIT / "hooks/hooks.json").is_file()
+    readme = (EXAMPLES / "README.md").read_text(encoding="utf-8")
+    targets = re.findall(r"\]\(([^)#\s]+)(?:#[^)]*)?\)", readme)
+    # A scheme (`https:`, `mailto:`) before the first `/` marks a non-file link.
+    relative = [target for target in targets if ":" not in target.split("/")[0]]
+    assert relative, readme
+    broken = [target for target in relative if not (EXAMPLES / target).exists()]
+    assert not broken, broken
+
+
+def unshipped_hook_file(weaft: Path, scratch: Path) -> None:
+    source = scratch / "unshipped-hooks"
+    shutil.copytree(TOOLKIT, source)
+    (source / "hooks/notes.txt").write_text("Rollout notes.\n", encoding="utf-8")
+    out = scratch / "unshipped-dist"
+    built = run(weaft, "build", "--manifest-path", source, "--out", out)
+    advisories = [line for line in built.stderr.splitlines() if "WLP022" in line]
+    assert len(advisories) == 1, built.stderr
+    assert "`notes.txt` under hooks/ is not shipped" in advisories[0], built.stderr
+    assert not any(path.name == "notes.txt" for path in out.rglob("*")), out
 
 
 def lint_budgets(weaft: Path, scratch: Path) -> None:
@@ -230,7 +268,9 @@ def main() -> None:
         scratch = Path(work)
         out = scratch / "toolkit-dist"
         scaffold(weaft, scratch)
+        readme_links()
         compile_toolkit(weaft, out)
+        unshipped_hook_file(weaft, scratch)
         lint_budgets(weaft, scratch)
         package(weaft, scratch)
         lint_installed(linter, scratch)

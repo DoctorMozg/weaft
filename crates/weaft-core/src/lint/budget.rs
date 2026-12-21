@@ -11,19 +11,45 @@
 //!
 //! Budgets are weaft heuristics, not host-documented limits (see `capability.rs`).
 
+use crate::companions::SourceDiscovery;
 use crate::compile::{self, RenderCtx};
 use crate::diag::Diagnostic;
+use crate::dispatch::RoleLookup;
 use crate::ir::{Artifact, Project, Unit};
 use crate::params;
 use crate::pipeline::resolve::{Scope, resolve};
 use weaft_hosts::budget::{Budget, BudgetUnit};
+use weaft_hosts::capability::HostCapabilities;
 use weaft_hosts::rules;
 use weaft_hosts::tokens;
 
 /// Fraction of the budget at which a warning fires.
 const WARN_AT: f64 = 0.80;
 
-pub fn check(project: &Project, include: &dyn Fn(Option<&str>) -> bool) -> Vec<Diagnostic> {
+pub fn check(
+    project: &Project,
+    include: &dyn Fn(Option<&str>) -> bool,
+    sources: &SourceDiscovery,
+) -> Vec<Diagnostic> {
+    let conditions = super::Conditions::evaluate(project, &super::registered_host, include);
+    let mut out = check_with_host_view(
+        project,
+        include,
+        sources,
+        &super::registered_host,
+        &conditions,
+    );
+    out.extend(conditions.errors);
+    out
+}
+
+pub(super) fn check_with_host_view(
+    project: &Project,
+    include: &dyn Fn(Option<&str>) -> bool,
+    sources: &SourceDiscovery,
+    host_view: super::HostView<'_>,
+    conditions: &super::Conditions<'_>,
+) -> Vec<Diagnostic> {
     // A bad project-level default is reported once, untagged, rather than again by every plugin
     // that inherits it; a plugin unit then reports only its own parameter errors.
     if let Err(e) = params::resolve(&project.info.parameters, &[]) {
@@ -34,7 +60,8 @@ pub fn check(project: &Project, include: &dyn Fn(Option<&str>) -> bool) -> Vec<D
         .into_iter()
         .filter(|unit| include(unit.plugin_name()))
         .flat_map(|unit| {
-            check_unit(unit)
+            let hosts: Vec<_> = super::unit_hosts(unit).into_iter().map(host_view).collect();
+            check_unit(unit, sources, &hosts, conditions)
                 .into_iter()
                 .map(move |d| d.with_plugin(unit.plugin_name()))
         })
@@ -42,7 +69,12 @@ pub fn check(project: &Project, include: &dyn Fn(Option<&str>) -> bool) -> Vec<D
 }
 
 /// The pass for one unit; [`super::per_unit`] tags each finding with the unit's plugin.
-fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
+fn check_unit(
+    unit: Unit<'_>,
+    sources: &SourceDiscovery,
+    hosts: &[&HostCapabilities],
+    conditions: &super::Conditions<'_>,
+) -> Vec<Diagnostic> {
     let mut out = Vec::new();
 
     // Lint renders with declared defaults; CLI build may override with --param.
@@ -55,8 +87,17 @@ fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
     };
 
     let scope = Scope::for_unit(unit);
+    let lookups: Vec<_> = hosts
+        .iter()
+        .map(|&host| (host, RoleLookup::new(unit, host, &resolved, &[])))
+        .collect();
     for artifact in unit.artifacts() {
-        for host in super::artifact_hosts(unit, &artifact.frontmatter.targets) {
+        for (host, lookup) in &lookups {
+            if !artifact.frontmatter.targets.supports(host.id)
+                || !conditions.includes(artifact, host)
+            {
+                continue;
+            }
             let cell = resolve(artifact, host, scope);
             // Only artifacts that write a file on this host and scope are checked for soft
             // token budgets (Drop, Pending and Inline write no standalone file).
@@ -68,7 +109,11 @@ fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
             let Some(budget) = soft_token_budget(cell.cell.budget) else {
                 continue;
             };
-            match compile::render(artifact, &RenderCtx::for_unit(unit, host, &resolved)) {
+            match compile::render_scoped(
+                artifact,
+                &RenderCtx::with_sources(unit, host, &resolved, sources),
+                lookup,
+            ) {
                 Ok(body) => out.extend(check_one(artifact, host.id, &budget, &body)),
                 Err(e) => out.push(render_error(artifact, host.id, &e)),
             }
@@ -144,6 +189,7 @@ fn render_error(artifact: &Artifact, host_id: &str, e: &crate::diag::WeftError) 
 #[cfg(test)]
 mod soft_token_tests {
     use super::check;
+    use crate::companions::SourceDiscovery;
     use crate::diag::{Diagnostic, Severity};
     use crate::ir::{Artifact, Meta, Project, ProjectInfo, Skill, SkillMeta, Targets};
     use std::collections::BTreeMap;
@@ -186,6 +232,7 @@ mod soft_token_tests {
                 meta: Meta::default(),
                 targets: Targets::default(),
                 parameters: BTreeMap::new(),
+                model_profiles: BTreeMap::new(),
                 settings: None,
                 mcp_servers: BTreeMap::new(),
                 ignore: Vec::new(),
@@ -211,11 +258,72 @@ mod soft_token_tests {
     }
 
     #[test]
+    fn codex_soft_budget_counts_rendered_dispatch_text() {
+        use crate::compile::{self, RenderCtx};
+        use crate::dispatch::RoleLookup;
+        use crate::ir::ArtifactMeta;
+        use weaft_hosts::budget::{Budget, BudgetSeverity, BudgetUnit};
+        use weaft_hosts::capability::CODEX;
+        use weaft_hosts::kind::ArtifactKind;
+        use weaft_hosts::tokens;
+
+        let source = "{{ dispatch('reviewer') }}\n";
+        let mut project = project(vec![skill("entry", source, &["codex"])]);
+        project.artifacts.push(Artifact {
+            kind: ArtifactKind::Subagent,
+            frontmatter: ArtifactMeta {
+                name: "reviewer".into(),
+                description: "Budget test role.".into(),
+                targets: Targets::default(),
+                when: None,
+                kind_override: None,
+                fields: Default::default(),
+            },
+            body: "Private role body. ".repeat(1_000),
+            source_path: project.root.join("agents/reviewer.md"),
+        });
+        let unit = project.units()[0];
+        let params = crate::params::resolve(&unit.info().parameters, &[]).unwrap();
+        let ctx = RenderCtx::for_unit(unit, &CODEX, &params);
+        let lookup = RoleLookup::new(unit, &CODEX, &params, &[]);
+        let artifact = &unit.artifacts()[0];
+        let rendered = compile::render_scoped(artifact, &ctx, &lookup).unwrap();
+        let count = tokens::count(&rendered, CODEX.tokenizer);
+        assert!(
+            count > tokens::count(source, CODEX.tokenizer) + 1,
+            "{rendered}"
+        );
+        assert!(!rendered.contains("Private role body."), "{rendered}");
+
+        let sources = SourceDiscovery::new(&project);
+        let mut host = CODEX;
+        for (limit, rule) in [(count - 1, &rules::WLB001), (count, &rules::WLB002)] {
+            host.kinds.0[ArtifactKind::Skill.index()].budget = Some(Budget {
+                unit: BudgetUnit::Tokens(CODEX.tokenizer),
+                limit,
+                severity: BudgetSeverity::Soft,
+                source: "synthetic Codex skill budget",
+            });
+            let diagnostics = super::check_unit(unit, &sources, &[&host], &Default::default());
+            let [diag] = diagnostics.as_slice() else {
+                panic!("expected one budget diagnostic, got {diagnostics:?}");
+            };
+            assert_eq!(diag.rule(), rule, "{diag:?}");
+            assert_eq!(diag.host.as_deref(), Some(CODEX.id), "{diag:?}");
+            assert_eq!(diag.artifact.as_ref().unwrap().name, "entry");
+            assert!(
+                diag.message.contains(&format!("{count}/{limit}")),
+                "{diag:?}"
+            );
+        }
+    }
+
+    #[test]
     fn soft_token_overflow_warns_without_strict() {
         // An over-budget skill on claude-code (8000-token soft cap) must produce a budget WARNING
         // when strict is false — advisory, non-blocking.
         let p = project(vec![skill("huge", &over_budget_body(), &["claude-code"])]);
-        let diags = check(&p, &|_| true);
+        let diags = check(&p, &|_| true, &SourceDiscovery::new(&p));
 
         let budget = over_budget_diags(&diags, "huge");
         assert_eq!(
@@ -251,11 +359,55 @@ mod soft_token_tests {
     }
 
     #[test]
+    fn one_budget_pass_discovers_sources_once() {
+        use crate::companions::DISCOVERIES;
+        let hosts = ["claude-code", "cursor"];
+        let p = project(vec![
+            skill("first", "a few words", &hosts),
+            skill("second", "a few more words", &hosts),
+        ]);
+        DISCOVERIES.with(|count| count.set(0));
+        assert!(check(&p, &|_| true, &SourceDiscovery::new(&p)).is_empty());
+        assert_eq!(DISCOVERIES.with(std::cell::Cell::get), 1);
+    }
+
+    #[test]
+    fn one_lint_invocation_discovers_sources_once() {
+        use crate::companions::DISCOVERIES;
+        use crate::compile::{RenderCtx, render};
+        let hosts = ["claude-code", "cursor"];
+        let p = project(vec![
+            skill("first", "a few words", &hosts),
+            skill("second", "a few more words", &hosts),
+        ]);
+        let params = crate::params::resolve(&p.info.parameters, &[]).unwrap();
+        DISCOVERIES.with(|count| count.set(0));
+        let sources = SourceDiscovery::new(&p);
+        crate::lint::collect(&p, false, &|_| true, &sources);
+        // The CLI dry run hands this discovery to every render through `CompileInput`.
+        for unit in p.units() {
+            for artifact in unit.artifacts() {
+                for host in crate::lint::artifact_hosts(unit, &artifact.frontmatter.targets) {
+                    render(
+                        artifact,
+                        &RenderCtx::with_sources(unit, host, &params, &sources),
+                    )
+                    .unwrap();
+                }
+            }
+        }
+        assert_eq!(DISCOVERIES.with(std::cell::Cell::get), 1);
+        DISCOVERIES.with(|count| count.set(0));
+        crate::lint::run(&p, false, &|_| true);
+        assert_eq!(DISCOVERIES.with(std::cell::Cell::get), 1);
+    }
+
+    #[test]
     fn within_budget_skill_produces_no_budget_diagnostic() {
         // A tiny skill body cannot exceed the soft cap, so the budget lint must stay silent for it
         // (boundary symmetry: the warn/error tests above only fire on genuine overflow).
         let p = project(vec![skill("tiny", "just a few words", &["claude-code"])]);
-        let diags = check(&p, &|_| true);
+        let diags = check(&p, &|_| true, &SourceDiscovery::new(&p));
 
         assert!(
             diags.is_empty(),

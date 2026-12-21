@@ -1,0 +1,11 @@
+{
+  "beta": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "./scripts/session.sh",
+        "timeout": 5
+      }
+    ]
+  }
+}

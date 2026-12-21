@@ -70,6 +70,23 @@ impl<'a> Unit<'a> {
             .filter(|a| a.kind == ArtifactKind::Skill)
     }
 
+    pub(crate) fn directory_skill_root(self, owner: &'a Artifact) -> Option<&'a Path> {
+        let relative = owner.source_path.strip_prefix(self.source_dir()).ok()?;
+        let mut parts = relative.iter();
+        if owner.kind == ArtifactKind::Skill
+            && parts
+                .next()
+                .is_some_and(|part| part == ArtifactKind::Skill.as_str())
+            && parts.next().is_some()
+            && parts.next().is_some_and(|part| part == "SKILL.md")
+            && parts.next().is_none()
+        {
+            owner.source_path.parent()
+        } else {
+            None
+        }
+    }
+
     /// The unit's `Subagent`-kind artifacts, in declaration order.
     pub fn agents(self) -> impl Iterator<Item = &'a Artifact> {
         self.artifacts()
@@ -122,6 +139,9 @@ pub struct ProjectInfo {
     pub targets: Targets,
     #[serde(default)]
     pub parameters: BTreeMap<String, Parameter>,
+    /// Explicit per-host selections for roles that opt into a model tier.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_profiles: crate::profiles::ModelProfiles,
     /// Opaque host settings document (C-SOURCE-LAYOUT singleton). Carried verbatim and
     /// emitted by hosts whose `Settings` cell is native (e.g. `.claude/settings.json`).
     #[serde(default)]
@@ -423,10 +443,26 @@ impl Artifact {
                 description: String::new(),
                 targets: Targets::default(),
                 kind_override: None,
+                when: None,
                 fields,
             },
             body: String::new(),
             source_path: PathBuf::from(format!("<manifest:{name}>")),
+        }
+    }
+
+    /// A singleton read from a source file (`hooks/hooks.json`): packed like
+    /// [`Artifact::from_singleton`], but located at its real `source_path`.
+    #[must_use]
+    pub fn from_file_singleton(
+        kind: ArtifactKind,
+        name: &str,
+        value: yaml_serde::Value,
+        source_path: PathBuf,
+    ) -> Self {
+        Artifact {
+            source_path,
+            ..Self::from_singleton(kind, name, value)
         }
     }
 }
@@ -448,10 +484,29 @@ pub struct ArtifactMeta {
     /// one folder declare a different kind. Read from the `kind` key, kept out of `fields`.
     #[serde(default, rename = "kind")]
     pub kind_override: Option<ArtifactKind>,
+    /// Compiler-only host and parameter condition.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_when",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub when: Option<String>,
     /// Every top-level frontmatter key that is not structural (`name`/`description`/`targets`/
-    /// `kind`). This is the `FieldSource::TopLevel` read site for the `map` stage.
+    /// `kind`/`when`). This is the `FieldSource::TopLevel` read site for the `map` stage.
     #[serde(flatten)]
     pub fields: BTreeMap<String, yaml_serde::Value>,
+}
+
+fn deserialize_when<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    match yaml_serde::Value::deserialize(deserializer)? {
+        yaml_serde::Value::String(expression) => Ok(Some(expression)),
+        _ => Err(serde::de::Error::custom(
+            "`when` must be a YAML string containing an expression",
+        )),
+    }
 }
 
 impl ArtifactMeta {
@@ -464,6 +519,7 @@ impl ArtifactMeta {
             description: meta.description,
             targets: meta.targets,
             kind_override: None,
+            when: None,
             fields: BTreeMap::new(),
         }
     }
@@ -482,6 +538,7 @@ impl ArtifactMeta {
             description: meta.description,
             targets: meta.targets,
             kind_override: None,
+            when: None,
             fields,
         }
     }
@@ -812,6 +869,7 @@ plugin:
                 description: format!("{name} description"),
                 targets: Targets::default(),
                 kind_override: None,
+                when: None,
                 fields: BTreeMap::new(),
             },
             body: String::new(),

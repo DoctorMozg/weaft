@@ -11,7 +11,7 @@ use crate::cli::Args;
 use crate::context::{
     CheckedFile, Context, PendingFallback, UnreadableCandidates, codex_doc_kind, entry_reads,
 };
-use crate::discovery::{Discovery, FileKind, additional_target_layout, infer_hosts};
+use crate::discovery::{Discovery, FileKind, infer_hosts};
 use crate::finding::{Finding, Severity};
 use crate::hosts::resolve_host;
 use crate::hosts::rules::{Level, WLB004, WLX005};
@@ -222,7 +222,8 @@ fn native_hosts(
     inferred.extend(
         files
             .iter()
-            .filter_map(|file| additional_target_layout(file)?.primary),
+            .flat_map(|file| discovery.additional_target_layouts(&file.rel, file.kind))
+            .map(|(host, _)| host),
     );
     inferred.extend(
         files

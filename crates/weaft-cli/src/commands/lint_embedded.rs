@@ -11,7 +11,7 @@ use weaft_hosts::rules;
 use weaft_hosts::sourcemap::SourceEntry;
 use weaft_lint::{AssetEvidence, CompiledFile, CompilerInput, Finding};
 
-use super::build::{MergedFile, normalize_separators, selected_assets};
+use super::build::{Member, MemberKind, filesystem_member_path};
 use super::pipeline::CompileOutput;
 use super::plugin_filter::PluginFilter;
 
@@ -22,7 +22,7 @@ impl AuthoredEvidence {
     pub(super) fn observe(&mut self, artifact: &Artifact, text: &str) {
         let path = &artifact.source_path;
         let findings =
-            weaft_lint::check_authored(&normalize_separators(path), text, artifact.kind, true);
+            weaft_lint::check_authored(&path.to_string_lossy(), text, artifact.kind, true);
         if !findings.is_empty() {
             self.0.insert(path.clone(), findings);
         }
@@ -42,24 +42,30 @@ impl AuthoredEvidence {
             .filter(|unit| filter.includes(unit.plugin_name()))
         {
             for artifact in unit.artifacts() {
-                let mut findings = self.0.remove(&artifact.source_path).unwrap_or_default();
-                if authoring && artifact.kind == ArtifactKind::Skill {
-                    findings.extend(weaft_lint::check_authored_companions(
+                let frontmatter = self
+                    .0
+                    .remove(&artifact.source_path)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|finding| (finding, Some(artifact.source_path.as_path())));
+                let companions = if authoring && artifact.kind == ArtifactKind::Skill {
+                    weaft_lint::check_authored_companions(
                         &project.root,
                         &artifact.source_path,
                         &artifact.body,
-                    ));
-                }
-                let path = artifact
-                    .source_path
-                    .strip_prefix(&project.root)
-                    .unwrap_or(&artifact.source_path);
-                for finding in findings {
+                    )
+                } else {
+                    Vec::new()
+                };
+                let companions = companions.into_iter().map(|finding| (finding, None));
+                for (finding, native_path) in frontmatter.chain(companions) {
                     if finding.rule() != &rules::WLS010 && !authoring {
                         continue;
                     }
+                    let path = native_path.unwrap_or_else(|| Path::new(&finding.path));
+                    let path = path.strip_prefix(&project.root).unwrap_or(path);
                     let location =
-                        located(&normalize_separators(path), finding.line, finding.column);
+                        located(&filesystem_member_path(path), finding.line, finding.column);
                     out.push(
                         diagnostic(finding)
                             .with_artifact(artifact.kind, &artifact.frontmatter.name)
@@ -75,34 +81,17 @@ impl AuthoredEvidence {
 
 pub(super) struct TargetEvidence {
     host: &'static str,
-    assets: BTreeMap<String, AssetEvidence>,
     plugins: BTreeMap<String, Option<bool>>,
     marketplace: Option<String>,
+    incomplete_companion_roots: Vec<String>,
 }
 
 impl TargetEvidence {
-    pub(super) fn new(project: &Project, compiled: &CompileOutput, filter: &PluginFilter) -> Self {
-        let path = if project.root.as_os_str().is_empty() {
-            Path::new(".")
-        } else {
-            &project.root
-        };
-        let root = path.canonicalize().ok();
-        let mut assets = BTreeMap::new();
-        for (path, asset) in selected_assets(&compiled.assets, filter) {
-            let contents = std::fs::canonicalize(&asset.source)
-                .ok()
-                .filter(|source| root.as_ref().is_some_and(|root| source.starts_with(root)))
-                .and_then(|source| std::fs::read_to_string(source).ok());
-            // Build copies bytes without promising an executable install mode.
-            assets.insert(
-                path,
-                AssetEvidence {
-                    contents,
-                    executable: None,
-                },
-            );
-        }
+    pub(super) fn new(
+        project: &Project,
+        compiled: &mut CompileOutput,
+        filter: &PluginFilter,
+    ) -> Self {
         let mut plugins = BTreeMap::new();
         let mut marketplace = None;
         if let Some(collection) = &project.collection {
@@ -136,55 +125,65 @@ impl TargetEvidence {
         }
         Self {
             host: compiled.host.id,
-            assets,
             plugins,
             marketplace,
+            incomplete_companion_roots: std::mem::take(&mut compiled.incomplete_companion_roots),
         }
     }
 
     pub(super) fn findings(
         self,
         project: &Project,
-        merged: BTreeMap<PathBuf, MergedFile>,
+        members: &BTreeMap<PathBuf, Member>,
         profiles: &[&'static str],
         existing: &[Diagnostic],
     ) -> Vec<Diagnostic> {
-        let (files, sources) = surviving_files(merged, &self.assets);
-        let findings = weaft_lint::lint_compiled(CompilerInput {
+        let (files, assets) = file_evidence(project, members);
+        let findings = CompilerInput {
             host: self.host,
             profiles,
             files,
-            assets: self.assets,
+            assets,
             marketplace: self.marketplace,
             plugins: self.plugins,
-        });
+        }
+        .lint_with_incomplete_companions(&self.incomplete_companion_roots);
         let artifacts = authored_artifacts(project);
         findings
             .into_iter()
-            .filter_map(|finding| {
+            .filter_map(|mut finding| {
                 let plugin_from_path = installed_plugin(&finding.path, project);
-                let origin = sources
-                    .get(&finding.path)
-                    .and_then(|entries| match entries.as_slice() {
-                        [entry] => artifacts.get(&(
+                let member = members.get(Path::new(&finding.path));
+                let related_source = finding
+                    .related_path
+                    .as_deref()
+                    .and_then(|path| members.get(Path::new(path)))
+                    .and_then(unique_source)
+                    .map(|source| source.source_path.as_str());
+                finding.explain_related(related_source);
+                let source = member.and_then(unique_source);
+                if let (Some(MemberKind::Companion { plugin, .. }), Some(origin)) =
+                    (member.map(|member| &member.kind), source)
+                {
+                    return Some(companion_diagnostic(finding, origin, plugin.as_deref()));
+                }
+                let origin = source
+                    .and_then(|entry| {
+                        artifacts.get(&(
                             entry.source_path.clone(),
                             entry.kind.as_str(),
                             entry.artifact.as_str(),
-                        )),
-                        _ => None,
+                        ))
                     })
                     .copied()
                     .flatten();
                 if let Some((plugin, artifact)) = origin {
-                    if superseded(&finding, artifact, plugin, existing) {
-                        return None;
-                    }
-                    return Some(
+                    return (!superseded(&finding, artifact, plugin, existing)).then(|| {
                         diagnostic(finding)
                             .with_artifact(artifact.kind, &artifact.frontmatter.name)
                             .with_source_location(project_source_path(project, artifact))
-                            .with_plugin(plugin),
-                    );
+                            .with_plugin(plugin)
+                    });
                 }
                 let location = located(&finding.path, finding.line, finding.column);
                 Some(
@@ -197,28 +196,63 @@ impl TargetEvidence {
     }
 }
 
-fn surviving_files(
-    merged: BTreeMap<PathBuf, MergedFile>,
-    assets: &BTreeMap<String, AssetEvidence>,
-) -> (Vec<CompiledFile>, BTreeMap<String, Vec<SourceEntry>>) {
-    let mut files = Vec::new();
-    let mut sources = BTreeMap::new();
-    for (path, file) in merged {
-        let path = normalize_separators(&path);
-        if assets.contains_key(&path) {
-            continue;
-        }
-        sources.insert(path.clone(), file.sources);
-        files.push(CompiledFile {
-            path,
-            contents: String::from_utf8(file.contents).ok(),
-        });
+fn companion_diagnostic(
+    finding: Finding,
+    origin: &SourceEntry,
+    plugin: Option<&str>,
+) -> Diagnostic {
+    let mut diagnostic = diagnostic(finding);
+    if origin.kind == "companion" {
+        diagnostic = diagnostic.with_artifact(ArtifactKind::Skill, &origin.artifact);
     }
-    files.extend(assets.iter().map(|(path, evidence)| CompiledFile {
-        path: path.clone(),
-        contents: evidence.contents.clone(),
-    }));
-    (files, sources)
+    diagnostic
+        .with_source_location(&origin.source_path)
+        .with_plugin(plugin)
+}
+
+fn unique_source(member: &Member) -> Option<&SourceEntry> {
+    match member.sources.as_slice() {
+        [source] => Some(source),
+        _ => None,
+    }
+}
+
+fn file_evidence(
+    project: &Project,
+    members: &BTreeMap<PathBuf, Member>,
+) -> (Vec<CompiledFile>, BTreeMap<String, AssetEvidence>) {
+    let path = if project.root.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        &project.root
+    };
+    let root = path.canonicalize().ok();
+    let mut files = Vec::new();
+    let mut assets = BTreeMap::new();
+    for (path, member) in members {
+        let path = filesystem_member_path(path);
+        let contents = match &member.kind {
+            MemberKind::LegacyAsset(source) => source
+                .canonicalize()
+                .ok()
+                .filter(|source| root.as_ref().is_some_and(|root| source.starts_with(root)))
+                .and_then(|source| std::fs::read_to_string(source).ok()),
+            _ => std::str::from_utf8(&member.contents)
+                .ok()
+                .map(str::to_owned),
+        };
+        if !matches!(member.kind, MemberKind::Artifact) {
+            assets.insert(
+                path.clone(),
+                AssetEvidence {
+                    contents: contents.clone(),
+                    executable: Some(member.mode & 0o111 != 0),
+                },
+            );
+        }
+        files.push(CompiledFile { path, contents });
+    }
+    (files, assets)
 }
 
 type SourceArtifact<'a> = (Option<&'a str>, &'a Artifact);
@@ -245,7 +279,7 @@ fn project_source_path(project: &Project, artifact: &Artifact) -> String {
     if source == Path::new(&format!("<manifest:{}>", artifact.frontmatter.name)) {
         "weaft.yaml".to_owned()
     } else {
-        normalize_separators(source.strip_prefix(&project.root).unwrap_or(source))
+        filesystem_member_path(source.strip_prefix(&project.root).unwrap_or(source))
     }
 }
 

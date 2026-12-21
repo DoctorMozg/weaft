@@ -1,0 +1,10 @@
+name: port-inventory
+version: 1.0.0
+plugins_dir: plugins
+targets:
+  supported: [claude-code, codex, cursor, opencode, agents-md, antigravity, pi]
+marketplace:
+  name: inventory-market
+  owner: {name: Inventory Team}
+  description: Collection of review and release tools.
+  version: 3.4.0

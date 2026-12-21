@@ -21,10 +21,16 @@ capabilities (`{% if host.permission_model == "explicit" %}`) instead of forking
 ```text
 my-project/
 ├── weaft.yaml      # project info, supported targets, parameters
-├── skills/         # *.md — YAML frontmatter + Jinja2 body
+├── skills/         # *.md or <name>/SKILL.md with companion files
 ├── agents/         # *.md — subagents
 ├── fragments/      # *.md.j2 — shared partials
-└── assets/         # optional, copied into Claude skill dirs
+└── assets/         # optional files shared across emitted skill directories
 ```
+
+A directory skill can keep references, scripts, and data next to its `SKILL.md`.
+Supported hosts install those files beside the skill. Standalone Markdown companions
+can use the skill's templates and a `when:` condition. Other companion files are copied
+byte for byte. See [Skill companion files](./plugin-packages.md#skill-companion-files)
+for placement and authoring examples.
 
 See [Quickstart](./quickstart.md) to build the bundled example.

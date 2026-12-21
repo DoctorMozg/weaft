@@ -1,51 +1,46 @@
-//! Report unrecognized top-level source fields on kinds with authored field mappings.
+//! Report unrecognized top-level source fields on kinds with authored field mappings. Override
+//! positions are reported by the represented-field pass, which reuses [`edit_distance`].
 
-use super::known_fields;
+use super::top_level_known;
 use crate::diag::Diagnostic;
-use crate::ir::{Project, SINGLETON_KEY, Unit};
+use crate::ir::{Artifact, SINGLETON_KEY, Unit};
 use weaft_hosts::capability::{self, CODEX, FieldSource};
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::WLC005;
 
-/// Check top-level authored fields. Override blocks stay open to host-specific keys.
-pub(super) fn check(project: &Project) -> Vec<Diagnostic> {
-    super::per_unit(project, check_unit)
-}
-
-/// The pass for one unit; [`super::per_unit`] tags each finding with the unit's plugin.
-fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
+/// Check top-level authored fields against the top-level known names.
+pub(super) fn check_artifact(unit: Unit<'_>, artifact: &Artifact) -> Vec<Diagnostic> {
     let mut findings = Vec::new();
-    for artifact in unit.artifacts() {
-        let known = known_fields(artifact.kind);
-        if known.is_empty() {
+    let known = top_level_known(artifact.kind);
+    if known.is_empty() {
+        return findings;
+    }
+
+    for key in artifact.frontmatter.fields.keys() {
+        if key == SINGLETON_KEY || known.contains(key.as_str()) {
             continue;
         }
 
-        for key in artifact.frontmatter.fields.keys() {
-            if key == SINGLETON_KEY || known.contains(key.as_str()) {
-                continue;
-            }
-
-            let mut finding = Diagnostic::warning(&WLC005, format!("unknown field `{key}`"))
-                .with_artifact(artifact.kind, &artifact.frontmatter.name)
-                .with_field(None, key);
-            let supplied = host_supplies_field(artifact.kind, key);
-            let suggestion = known
-                .iter()
-                .filter_map(|&candidate| {
-                    edit_distance(key, candidate).map(|distance| (distance, candidate))
-                })
-                .min()
-                .map(|(_, candidate)| format!("Did you mean `{candidate}`?"));
-            let help = match (supplied, suggestion) {
-                (Some(supplied), Some(suggestion)) => Some(format!("{supplied} {suggestion}")),
-                (supplied, suggestion) => supplied.or(suggestion),
-            };
-            if let Some(help) = help {
-                finding = finding.with_help(help);
-            }
-            findings.push(finding);
+        let mut finding = Diagnostic::warning(&WLC005, format!("unknown field `{key}`"))
+            .with_artifact(artifact.kind, &artifact.frontmatter.name)
+            .with_field(None, key)
+            .with_source_identity(&artifact.source_path, &unit.project.root);
+        let supplied = host_supplies_field(artifact.kind, key);
+        let suggestion = known
+            .iter()
+            .filter_map(|&candidate| {
+                edit_distance(key, candidate).map(|distance| (distance, candidate))
+            })
+            .min()
+            .map(|(_, candidate)| format!("Did you mean `{candidate}`?"));
+        let help = match (supplied, suggestion) {
+            (Some(supplied), Some(suggestion)) => Some(format!("{supplied} {suggestion}")),
+            (supplied, suggestion) => supplied.or(suggestion),
+        };
+        if let Some(help) = help {
+            finding = finding.with_help(help);
         }
+        findings.push(finding);
     }
     findings
 }
@@ -75,7 +70,7 @@ fn host_supplies_field(kind: ArtifactKind, key: &str) -> Option<String> {
 }
 
 /// Levenshtein distance for close spellings, with one row sized to the canonical key.
-fn edit_distance(key: &str, candidate: &str) -> Option<usize> {
+pub(super) fn edit_distance(key: &str, candidate: &str) -> Option<usize> {
     const MAX_DISTANCE: usize = 2;
 
     let width = candidate.chars().count();
@@ -238,10 +233,18 @@ mod tests {
     }
 
     #[test]
-    fn unknown_target_override_keys_are_unchecked() {
+    fn unknown_target_override_keys_report_their_full_path() {
         let fields = "targets:\n  cursor:\n    read_only: true";
         let actual = findings(&project(Subagent, fields, &["cursor"]), false);
-        assert!(actual.is_empty(), "{actual:?}");
+        let [finding] = actual.as_slice() else {
+            panic!("expected one finding for targets.cursor.read_only: {actual:?}");
+        };
+        assert_eq!(finding.rule(), &WLC005, "{finding:?}");
+        assert!(
+            finding.message.contains("targets.cursor.read_only"),
+            "{finding:?}"
+        );
+        assert_eq!(finding.host.as_deref(), Some("cursor"), "{finding:?}");
     }
 
     #[test]

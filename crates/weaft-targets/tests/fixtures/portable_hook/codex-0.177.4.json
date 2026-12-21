@@ -1,0 +1,16 @@
+{
+  "session_id": "fixture-session",
+  "turn_id": "fixture-turn",
+  "transcript_path": "fixture.jsonl",
+  "cwd": ".",
+  "hook_event_name": "PostToolUse",
+  "model": "gpt-6.2-sol",
+  "permission_mode": "default",
+  "tool_name": "apply_patch",
+  "tool_input": {
+    "command": "*** Begin Patch\n*** Update File: note.md\n*** Move to: a.md\n@@\n-Added\n+Moved\n*** Add File: b.MD\n+Other\n*** End Patch"
+  },
+  "tool_response": "Exit code: 0\nWall time: 0.2 seconds\nOutput:\nSuccess. Updated the following files:\nA b.MD\nM a.md\n",
+  "tool_use_id": "call1",
+  "tool_target_is_remote": false
+}

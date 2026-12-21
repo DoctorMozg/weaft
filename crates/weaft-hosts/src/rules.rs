@@ -269,6 +269,10 @@ declare_rules! {
     WLC012, "unknown-or-stripped-tool", Capability, WeaftLint, Status::Live, true, false, embedded;
     WLC013, "ungranted-tool-reference", Capability, WeaftLint, Status::Live, true, false, embedded;
     WLC014, "unscoped-bash-grant", Capability, WeaftLint, Status::Live, true, false, embedded;
+    WLC015, "companion-skipped", Capability, Weaft, Status::Live, true, false;
+    WLC016, "conditional-override", Capability, Weaft, Status::Live, false, false;
+    WLC017, "model-value-unmapped", Capability, Weaft, Status::Live, true, false;
+    WLC018, "antigravity-restriction", Capability, Weaft, Status::Live, false, false;
     WLS001, "required-field", Schema, Weaft, Status::Live, false, false;
     WLS002, "invalid-name", Schema, Weaft, Status::Live, false, false;
     WLS003, "missing-skill-md", Schema, Weaft, Status::Live, false, false;
@@ -282,6 +286,7 @@ declare_rules! {
     WLS011, "invalid-field-type", Schema, WeaftLint, Status::Live, true, false, embedded;
     WLS012, "agent-name-filename-mismatch", Schema, WeaftLint, Status::Live, true, false, embedded;
     WLS014, "unclosed-code-fence", Schema, WeaftLint, Status::Live, true, false, embedded;
+    WLS015, "main-agent-type", Schema, Weaft, Status::Live, false, false;
     WLX001, "duplicate-name", Conflict, Weaft, Status::Live, false, false;
     WLX002, "duplicate-skill", Conflict, Weaft, Status::Live, false, true;
     WLX003, "same-name-subagent", Conflict, WeaftLint, Status::Live, true, true;
@@ -291,6 +296,11 @@ declare_rules! {
     WLX007, "unknown-dispatched-agent", Conflict, WeaftLint, Status::Live, true, false, embedded;
     WLT001, "render", Template, Weaft, Status::Live, false, false;
     WLT002, "unused-parameter", Template, Weaft, Status::Live, true, false;
+    WLT003, "empty-render", Template, Weaft, Status::Live, true, false;
+    WLT004, "dynamic-include", Template, Weaft, Status::Live, true, false;
+    WLT005, "conditional-include", Template, Weaft, Status::Live, true, false;
+    WLT006, "operation-fallback", Template, Weaft, Status::Live, true, false;
+    WLT007, "prefer-portable-operation", Template, Weaft, Status::Live, true, false;
     WLF001, "lint-config", Config, Weaft, Status::Live, false, false;
     WLF002, "invalid-target-id", Config, Weaft, Status::Live, false, false;
     WLF003, "config-notice", Config, WeaftLint, Status::Live, false, false;
@@ -313,6 +323,11 @@ declare_rules! {
     WLP016, "undeclared-plugin-dependency", Plugin, WeaftLint, Status::Live, true, false, embedded;
     WLP017, "plugin-symlink", Plugin, WeaftLint, Status::Live, true, false, embedded;
     WLP018, "version-drift", Plugin, WeaftLint, Status::Live, true, false, embedded;
+    WLP019, "malformed-variant-name", Plugin, Weaft, Status::Live, false, false;
+    WLP020, "missing-variant-fallback", Plugin, Weaft, Status::Live, true, false;
+    WLP021, "plugin-entry-skipped", Plugin, Weaft, Status::Live, true, false;
+    WLP022, "plugin-files-skipped", Plugin, Weaft, Status::Live, true, false;
+    WLP023, "manifest-metadata-skipped", Plugin, Weaft, Status::Live, true, false;
     WLA001, "portable-unknown-key", AgentSkills, WeaftLint, Status::Live, true, true, embedded;
     WLA002, "portable-required", AgentSkills, WeaftLint, Status::Live, true, true, embedded;
     WLA003, "portable-name-format", AgentSkills, WeaftLint, Status::Live, true, true, embedded;
@@ -326,6 +341,10 @@ declare_rules! {
     WLH002, "hook-script-missing-or-not-exec", Hooks, WeaftLint, Status::Live, true, false, embedded;
     WLH003, "hook-computed-or-inline-command", Hooks, WeaftLint, Status::Live, true, false, embedded;
     WLH004, "hook-shell-safety", Hooks, WeaftLint, Status::Live, true, false, embedded;
+    WLH005, "hook-route", Hooks, Weaft, Status::Live, false, false;
+    WLH006, "hook-translation-failed", Hooks, Weaft, Status::Live, false, false;
+    WLH007, "hook-empty", Hooks, Weaft, Status::Live, true, false;
+    WLH008, "hook-output-unsafe", Hooks, Weaft, Status::Live, false, false;
     WLG001, "all-caps-emphasis", Guidelines, WeaftLint, Status::Live, true, false, embedded;
     WLG002, "explicit-agent-contract", Guidelines, WeaftLint, Status::Live, true, false, embedded;
     WLG003, "description-hygiene", Guidelines, WeaftLint, Status::Live, true, false, embedded;
@@ -748,7 +767,7 @@ mod tests {
             assert_eq!(by_code(rule.code()), Some(*rule));
             assert!(rule.is_live());
         }
-        assert_eq!(all().len(), 83);
+        assert_eq!(all().len(), 102);
         assert_eq!(WLC003.to_string(), "WLC003 field-not-represented");
         assert!(!names.contains("asset-unsupported-by-target"));
         assert!(!names.contains("subagent-unsupported-by-target"));

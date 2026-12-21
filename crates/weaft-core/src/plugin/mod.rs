@@ -8,13 +8,16 @@ pub fn package_root(plugin: &str) -> PathBuf {
 
 pub mod diags;
 pub mod discover;
+pub mod files;
 mod merge;
 
 pub use discover::{is_kebab_name, validate_plugin_name};
 
 use crate::ir::{Artifact, Parameter, ProjectInfo};
-use serde::Deserialize;
+use serde::de::Visitor;
+use serde::{Deserialize, Deserializer};
 use std::collections::BTreeMap;
+use std::fmt;
 use std::path::PathBuf;
 
 /// A project whose `weaft.yaml` sets `plugins_dir:`: every subdirectory of `plugins_dir` is a
@@ -44,6 +47,8 @@ pub struct Plugin {
     pub artifacts: Vec<Artifact>,
     /// Flat `skills/x.md` files hidden by a sibling `skills/x/SKILL.md`.
     pub shadowed_skills: Vec<PathBuf>,
+    /// Authored root files and icon discovered before command filtering.
+    pub root_files: files::RootFiles,
 }
 
 /// `plugin.yaml`. There is no `name` key (the directory names the plugin) and no `settings`
@@ -53,6 +58,18 @@ pub struct Plugin {
 pub struct PluginManifest {
     #[serde(default)]
     pub description: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub display_name: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub category: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub documentation_url: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub support_url: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub privacy_policy_url: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub terms_of_service_url: Option<String>,
     #[serde(default)]
     pub version: Option<String>,
     #[serde(default)]
@@ -83,6 +100,38 @@ pub struct PluginManifest {
 pub struct PluginTargets {
     #[serde(default)]
     pub supported: Vec<String>,
+    #[serde(default)]
+    pub codex: Option<CodexPluginTarget>,
+}
+
+/// Native Codex plugin settings.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CodexPluginTarget {
+    #[serde(default)]
+    pub interface: Option<CodexInterface>,
+}
+
+/// Authored listing fields in the Codex Legacy plugin manifest.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CodexInterface {
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub short_description: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub long_description: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub developer_name: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub category: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_list")]
+    pub capabilities: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "optional_metadata_list")]
+    pub default_prompt: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub website_url: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub brand_color: Option<String>,
 }
 
 /// A plugin's author, as written to host manifests.
@@ -102,6 +151,10 @@ pub struct Author {
 pub struct Marketplace {
     pub name: String,
     pub owner: Owner,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub description: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub version: Option<String>,
 }
 
 /// The marketplace owner.
@@ -111,6 +164,42 @@ pub struct Owner {
     pub name: String,
     #[serde(default)]
     pub email: Option<String>,
+}
+
+// Reading a YAML scalar as String directly also accepts numeric and boolean scalars.
+struct MetadataString(String);
+
+impl<'de> Deserialize<'de> for MetadataString {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct StringVisitor;
+
+        impl Visitor<'_> for StringVisitor {
+            type Value = MetadataString;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a string")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                Ok(MetadataString(value.to_owned()))
+            }
+        }
+
+        deserializer.deserialize_any(StringVisitor)
+    }
+}
+
+fn optional_metadata_string<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    Option::<MetadataString>::deserialize(deserializer).map(|value| value.map(|text| text.0))
+}
+
+fn optional_metadata_list<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<String>>, D::Error> {
+    Option::<Vec<MetadataString>>::deserialize(deserializer)
+        .map(|values| values.map(|list| list.into_iter().map(|text| text.0).collect()))
 }
 
 /// Builders for hand-assembled collections in unit tests.
@@ -229,6 +318,7 @@ pub(crate) mod test_support {
                 },
                 artifacts: artifacts.clone(),
                 shadowed_skills: Vec::new(),
+                root_files: Default::default(),
             })
             .collect();
         plugins.sort_by(|a, b| a.name.cmp(&b.name));

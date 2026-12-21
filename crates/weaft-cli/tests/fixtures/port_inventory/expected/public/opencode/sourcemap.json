@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "path": "plugins/alpha/index.ts",
+      "fnv1a64": "87ce7758d7d0a9c8",
+      "sources": []
+    },
+    {
+      "path": "plugins/beta/index.ts",
+      "fnv1a64": "68f7d633046e92b1",
+      "sources": []
+    }
+  ]
+}

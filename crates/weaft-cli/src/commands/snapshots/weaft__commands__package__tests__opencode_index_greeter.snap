@@ -10,6 +10,6 @@ import { Plugin } from "@opencode/plugin";
 export default Plugin.define({
   id: "weaft.greeter",
   async setup(ctx) {
-    await ctx.skill.transform((e) => e.add({ id: "greeter/greet", name: "greet", description: "Greet the user in the configured tone.", path: "skill://greeter/greet", content: "# greeter: greet\n\nGreet the user in a friendly tone, then point them to `greeting.txt`.\n\n_Built by weaft for opencode._\n" }));
+    await ctx.skill.transform((e) => e.add({ id: "greeter/greet", name: "greet", description: "Greet the user in the configured tone.", path: "skill://greeter/greet", content: "# greeter: greet\n\nGreet the user in a friendly tone, then point them to `greeting.txt`.\n\n_Built by weaft for opencode._\n\n" }));
   },
 });

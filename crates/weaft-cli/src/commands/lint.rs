@@ -6,18 +6,22 @@
 //! enforced here by driving the real merge stage without writing any files. This guarantees `lint`
 //! and `build` agree on the byte cap because they exercise one code path, not two.
 
-use super::build::project_targets;
+use super::build::{TargetLookup, project_targets};
 use super::lint_embedded::{self, AuthoredEvidence};
 use super::package::logical_duplicates;
-use super::pipeline::{COMPILE_OWNED, CompileInput, compile_target, finish_target, unit_params};
+use super::pipeline::{
+    COMPILE_OWNED, CompileInput, compile_lint_target, finish_target, unit_params,
+};
 use super::plugin_filter::{PluginArgs, PluginFilter};
 use super::report;
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::ExitCode;
-use weaft_core::diag::{Diagnostic, WeftError};
+use weaft_core::companions::SourceDiscovery;
+use weaft_core::diag::Diagnostic;
 use weaft_core::lint;
-use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules;
+use weaft_targets::{Target, target_for_host};
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -29,23 +33,42 @@ pub struct Args {
 }
 
 pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
+    run_with_targets(manifest, args, target_for_host).map(|(exit, _)| exit)
+}
+
+pub(super) fn run_with_targets(
+    manifest: &Path,
+    args: &Args,
+    lookup: TargetLookup,
+) -> miette::Result<(ExitCode, Vec<Diagnostic>)> {
     let mut authored = AuthoredEvidence::default();
     let project = weaft_core::parse::load_project_observing(manifest, &mut |artifact, text| {
         authored.observe(artifact, text);
     })?;
     let filter = PluginFilter::from_names(&project, args.plugins.names())?;
 
-    let mut diags = lint::collect(&project, args.strict, &|p| filter.includes(p));
+    let sources = SourceDiscovery::new(&project);
+    let targets = project_targets(&project, lookup);
+    let mut diags = lint::collect_with_host_view(
+        &project,
+        args.strict,
+        &|p| filter.includes(p),
+        &sources,
+        &|host| lookup(host).map_or(host, Target::capabilities),
+    );
     let profiles = lint::profiles(&project);
     if project.is_collection() {
-        diags.extend(logical_duplicates(&project));
+        diags.extend(logical_duplicates(&project, &targets, &[]));
     }
-    let mut dry = dry_run(&project, &filter, &diags, &profiles);
+    diags.extend(super::package::hooks::unread_routes(&project, &filter));
+    let input = CompileInput::with_sources(&project, &[], false, &filter, sources);
+    let mut dry = dry_run(&input, &mut diags, &profiles, &targets);
     dry.extend(authored.findings(&project, &filter, &profiles));
 
     lint::apply_config(&project, &mut diags);
     lint::apply_config_rules(&project, &mut dry);
     diags.extend(dry);
+    lint::drop_guarded_advisories(&mut diags);
 
     let tally = report(&diags);
     if diags.is_empty() {
@@ -54,84 +77,113 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
         eprintln!("{} error(s), {} warning(s)", tally.errors, tally.warnings);
     }
 
-    Ok(if tally.has_errors() {
+    let exit = if tally.has_errors() {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
-    })
+    };
+    Ok((exit, diags))
 }
 
 /// Drive the build pipeline's finish stage for every target the project compiles for, returning
 /// non-core diagnostics (such as the hard-byte cap) without writing any files.
 ///
-/// This reuses [`compile_target`] + [`finish_target`] verbatim, so the hard-byte cap activates
+/// This reuses [`compile_lint_target`] + [`finish_target`] verbatim, so the hard-byte cap activates
 /// for `lint` exactly when it activates for `build` — including for any host (e.g. codex) whose
 /// backend is registered later. Rules listed in [`COMPILE_OWNED`] are dropped here because the
 /// core `targets` lint already emits them, avoiding double-reporting.
 ///
-/// The dry-run never aborts the lint report: a render failure (a strict-undefined `host.*`, a
-/// missing `{% include %}`) is collected as a diagnostic and the remaining targets still run, so
-/// every already-collected finding is still reported. A render error is surfaced here only when the
-/// core passes reported none — the core budget lint already render-checks budgeted skill cells, so
-/// this avoids double-reporting while still catching render failures in the kinds it does not
-/// budget (subagents, instructions). A param-resolution failure is likewise left to that lint.
+/// Render errors collected here supplement the core budget checks without hiding other files.
 fn dry_run(
-    project: &weaft_core::ir::Project,
-    filter: &PluginFilter,
-    existing: &[Diagnostic],
+    input: &CompileInput<'_>,
+    existing: &mut [Diagnostic],
     profiles: &[&'static str],
+    targets: &[&dyn Target],
 ) -> Vec<Diagnostic> {
+    let (project, filter) = (input.project, input.filter);
     // Lint has no `--param`, so render with declared defaults (matches the core budget lint). A
     // failure here is already reported by that lint; swallow it rather than abort the whole report.
     if unit_params(project.units()[0], &[]).is_err() {
         return Vec::new();
     }
-    let input = CompileInput {
-        project,
-        overrides: &[],
-        explicit_target: false,
-        filter,
-    };
 
     let mut out = Vec::new();
-    let mut render_reported = existing.iter().any(|d| d.rule() == &rules::WLT001);
-    for target in project_targets(project) {
-        match compile_target(&input, target) {
-            Ok(compiled) => {
-                let prepared = lint_embedded::TargetEvidence::new(project, &compiled, filter);
+    let mut rendered_paths = BTreeSet::new();
+    for &target in targets {
+        let target_diags = match compile_lint_target(input, target) {
+            Ok(mut compiled) => {
+                let prepared = lint_embedded::TargetEvidence::new(project, &mut compiled, filter);
                 let (merged, target_diags) = finish_target(compiled, filter);
                 out.extend(
                     prepared
-                        .findings(project, merged, profiles, existing)
+                        .findings(project, &merged, profiles, existing)
                         .into_iter()
                         .filter(|finding| filter.keeps(finding)),
                 );
-                out.extend(
-                    target_diags
-                        .into_iter()
-                        .filter(|d| !COMPILE_OWNED.contains(&d.rule())),
-                );
+                target_diags
             },
-            // Collect at most one render error (the core budget lint owns precise per-cell
-            // reporting); the point here is only to not let a render failure swallow the report.
-            Err(e) => {
-                if let Some(WeftError::SubagentRestriction { host, artifact, .. }) =
-                    e.downcast_ref()
-                {
-                    out.push(
-                        Diagnostic::error(&rules::WLC003, e.to_string())
-                            .with_artifact(ArtifactKind::Subagent, artifact)
-                            .with_host(*host),
-                    );
-                } else if !render_reported {
-                    render_reported = true;
-                    out.push(
-                        Diagnostic::error(&rules::WLT001, e.to_string())
-                            .with_help("check `host.*` references and `{% include %}` paths"),
-                    );
-                }
+            // The findings retained before the failure still report (ADR-0031 D4).
+            Err(failure) => {
+                let error = Diagnostic::error(&rules::WLT001, format!("{:#}", failure.error))
+                    .with_host(target.id())
+                    .with_help("check `host.*` references and `{% include %}` paths");
+                failure.diags.into_iter().chain([error]).collect()
             },
-        }
+        };
+        out.extend(target_diags.into_iter().filter(|d| {
+            !COMPILE_OWNED.contains(&d.rule())
+                && !reported_by_core(d, existing)
+                && keep_render_error(d, existing, &mut rendered_paths)
+        }));
     }
     out
+}
+
+/// Core lint already selects overrides and looks up mapped values with the declared defaults,
+/// so drop the dry-run copy of the same source, rule, host and field.
+fn reported_by_core(diag: &Diagnostic, existing: &[Diagnostic]) -> bool {
+    let same = |other: &Diagnostic| {
+        other.rule() == diag.rule()
+            && other.host == diag.host
+            && other.plugin == diag.plugin
+            && other.location == diag.location
+            && other.message == diag.message
+            && other
+                .artifact
+                .as_ref()
+                .zip(diag.artifact.as_ref())
+                .is_some_and(|(a, b)| a.kind == b.kind && a.name == b.name)
+    };
+    [&rules::WLC016, &rules::WLC017].contains(&diag.rule()) && existing.iter().any(same)
+}
+
+fn keep_render_error(
+    diag: &Diagnostic,
+    existing: &mut [Diagnostic],
+    paths: &mut BTreeSet<(String, String)>,
+) -> bool {
+    if diag.rule() != &rules::WLT001 {
+        return true;
+    }
+    if let (Some(host), Some(path)) = (&diag.host, &diag.location) {
+        return !existing.iter().any(|d| {
+            d.rule() == diag.rule() && d.host == diag.host && d.location == diag.location
+        }) && paths.insert((host.clone(), path.clone()));
+    }
+    let matching = existing.iter_mut().find(|other| {
+        other.rule() == &rules::WLT001
+            && other.host == diag.host
+            && other.plugin == diag.plugin
+            && other
+                .artifact
+                .as_ref()
+                .zip(diag.artifact.as_ref())
+                .is_some_and(|(a, b)| a.kind == b.kind && a.name == b.name)
+    });
+    if let Some(other) = matching {
+        other.message.clone_from(&diag.message);
+        false
+    } else {
+        true
+    }
 }

@@ -42,7 +42,7 @@ enum Command {
     /// Render artifacts to stdout without writing files.
     Preview(commands::preview::Args),
     /// List supported targets and their capabilities.
-    Targets,
+    Targets(commands::targets::Args),
 }
 
 fn main() -> ExitCode {
@@ -65,7 +65,7 @@ fn main() -> ExitCode {
         Command::Lint(args) => commands::lint::run(manifest, &args),
         Command::Tokens(args) => commands::tokens::run(manifest, &args),
         Command::Preview(args) => commands::preview::run(manifest, &args),
-        Command::Targets => commands::targets::run(),
+        Command::Targets(args) => commands::targets::run(&args),
     };
 
     match result {

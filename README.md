@@ -33,7 +33,8 @@ actually do — different instructions and different frontmatter, not a renamed 
 > **Status:** v0.1. Targets include `claude-code`, `cursor`, `agents-md`,
 > `opencode`, `codex`, `antigravity`, and `pi`. Antigravity emits project rules,
 > skills, and unrestricted subagents. Pi emits skills and supports subagents
-> through an explicit manifest opt-in.
+> through an explicit manifest opt-in. Antigravity package support is pending
+> pinned live qualification and sign-off.
 
 ## Why weaft
 
@@ -191,6 +192,65 @@ my-project/
 skill and subagent is a Markdown file: `---`-fenced YAML frontmatter on top, a
 [MiniJinja](https://docs.rs/minijinja) body below. The body sees the whole capability matrix
 as `{{ host.* }}`, so one body branches per target.
+
+### Conditional artifacts
+
+Put a top-level `when` in the YAML frontmatter of a skill, subagent, instruction, or command.
+
+```yaml
+when: 'params.enable_review and host.id == "claude-code"'
+```
+
+Here `enable_review` is a Boolean project parameter. For hooks, use a top-level JSON
+string `"when"` in `hooks/hooks.json` to gate the whole document. weaft consumes
+both forms before emitting host files.
+
+For each supported target, weaft evaluates the expression using `host` and `params`.
+The result must be a Boolean. Syntax errors, undefined values that cause evaluation
+to fail, and non-Boolean results are errors. A false result omits the entire artifact,
+including its companions, assets, and any contribution to a merged file or package.
+Build, preview, and tokens accept `--param enable_review=true`. Lint uses declared defaults.
+Use a fresh output directory when changing flags. A build leaves previously emitted files in place.
+
+### Plugin READMEs and command hooks
+
+Use `README.md.j2` at the plugin root to render `README.md` with `host` and
+`params`. For example, wrap T3 instructions in `{% if params.t3 %}…{% endif %}`.
+A plain `README.md` is copied verbatim. Supplying both files is an error.
+
+To run a Claude command hook on Codex, opt in on the handler in `hooks/hooks.json`.
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{
+      "matcher": "startup|clear|compact",
+      "hooks": [{
+        "type": "command",
+        "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/start.sh",
+        "targets": {"codex": {"adapt": true}}
+      }]
+    }]
+  }
+}
+```
+
+Claude keeps the original command. Codex receives one `scripts/weaft-adapter.py`
+per opted-in plugin. It requires Python 3.10+ and a directly executable shell
+script under `scripts/`. The adapter supplies Claude-style JSON on stdin,
+sets `CLAUDE_PLUGIN_ROOT`, `CLAUDE_PROJECT_DIR` and `CLAUDE_CODE_SESSION_ID`,
+and returns `additionalContext`. Shell expressions and command arguments are rejected.
+
+Codex 0.179.0 was tested with session startup, `UserPromptSubmit`, wildcard
+`PostToolUse` and successful local `apply_patch` events. Adapted `Edit` and
+`Write` handlers receive a file path once per distinct surviving Markdown
+destination. This route does not reproduce general-purpose file tool inputs.
+Use an explicit `{"drop": true}` route for unsupported events. For example,
+a prompt cannot supply a completed answer. Antigravity adapters are available
+for replay and workspace tests only pending package approval. On Antigravity,
+`SessionStart` injects context through `injectSteps`. For Markdown writes and
+edits, `PostToolUse` appends context to the current tool result using
+`overwriteResult`. A silent handler leaves the result untouched.
 
 ## Same source, different output
 
@@ -366,7 +426,9 @@ The full guide is an [mdBook](https://rust-lang.github.io/mdBook/) under
 - [The capability matrix](docs/src/capability-matrix.md) — every `{{ host.* }}` field and how
   targets differ.
 - [Subagents](docs/src/subagents.md) — the tool-allowlist vs. read-only dialects.
+- [Portable operations](docs/src/portable-operations.md) — operation reference and migration from vendor switches.
 - [Plugin packages](docs/src/plugin-packages.md) — multi-plugin collections and per-host packages.
+- [Port migration](docs/src/port-migration.md) — build, install and restore a matched generation.
 - [Lint configuration](docs/src/lint-config.md) — `lint:` blocks, rule selectors, and suppressions.
 - [Lint rules](docs/src/lint-rules.md) — look up a diagnostic ID and see an example for that rule.
 - [Linter comparison (agnix)](docs/src/lint-agnix-comparison.md) — how `weaft-lint` compares with agnix.

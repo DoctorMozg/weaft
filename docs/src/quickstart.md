@@ -62,3 +62,9 @@ diff dist/claude-code/agents/code-reviewer.md      dist/cursor/agents/code-revie
 
 Both diffs show capability-aware differences from a single source — see
 [Subagents](./subagents.md) for the subagent case.
+
+## Migrate an existing port
+
+Use fresh output and pin the compiler and source together. The
+[port migration guide](./port-migration.md) covers directory and ZIP checks,
+conditional files, Codex package layout and installed rollback.

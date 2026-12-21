@@ -1,0 +1,27 @@
+{
+  "author": {
+    "name": "Beta Release Team"
+  },
+  "description": "Prepare releases in Beta.",
+  "hooks": "./hooks/hooks.json",
+  "interface": {
+    "brandColor": "#2477C0",
+    "capabilities": [
+      "Write"
+    ],
+    "category": "Productivity",
+    "defaultPrompt": [
+      "Prepare releases.",
+      "Summarize beta results."
+    ],
+    "developerName": "Beta Release Studio",
+    "displayName": "Beta Release",
+    "longDescription": "Prepare releases with Beta Release.",
+    "privacyPolicyURL": "https://example.com/beta/privacy",
+    "shortDescription": "Prepare releases.",
+    "termsOfServiceURL": "https://example.com/beta/terms",
+    "websiteURL": "https://example.com/beta"
+  },
+  "name": "beta",
+  "version": "2.1.0"
+}

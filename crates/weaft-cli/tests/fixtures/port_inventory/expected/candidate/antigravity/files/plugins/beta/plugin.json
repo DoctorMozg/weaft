@@ -1,0 +1,11 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "author": {
+    "name": "Beta Release Team"
+  },
+  "description": "Prepare releases in Beta.",
+  "displayName": "Beta Release",
+  "logo": "assets/logo.png",
+  "name": "beta",
+  "version": "2.1.0"
+}

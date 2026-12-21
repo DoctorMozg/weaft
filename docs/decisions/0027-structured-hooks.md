@@ -18,6 +18,8 @@ status: accepted
 human_signoff: drmozg@2026-12-14T11:01:39Z
 <!-- mz-gov:agdr end -->
 
+Amended by [ADR-0041](0041-conditional-artifacts.md), which extends `when` to whole Markdown artifacts and hook documents.
+
 ## Context and Problem Statement
 
 weaft ships no hooks. `ArtifactKind::Hook` exists (folder `hooks/`, `crates/weaft-hosts/src/kind.rs`), but `parse.rs::markdown_paths` keeps only `*.md`, so the port's `plugins/<p>/hooks/hooks.json` files are invisible and draw no diagnostic. Any `hooks/*.md` becomes a Hook artifact that `compile.rs::render` turns into `""` and every host drops (WLC001), because every Hook cell is `drop_cell` in `crates/weaft-hosts/src/capability.rs`. `examples/support-toolkit/hooks/ticket-ready.md` exists only to show that drop (research: research.md, "Code: G2 Structured hooks" (a); `examples/README.md`).
@@ -134,6 +136,8 @@ For controls a host cannot express, compare a D7-authored native replacement, a 
    Unsupported handler types, unmapped events and unverified execution controls fail the selected host by default. Explicit, validated D7 drops and moves receive the route diagnostic. Omit confirmed cosmetic metadata only, with a warning. The port's scoped writes are held until equivalent predicates or a reviewed host-specific alternative is verified. Compare invocation counts, responses and workspace effects on allowed, excluded, mixed and repeated paths. The Antigravity mz-handoff Stop is an explicit authored drop.
 
    Keep source order and repetition. Strip D7 compiler keys and deduplicate only proven translation-induced equivalence. A valid empty result warns and contributes no hook file, manifest pointer, package, ZIP member or sidecar entry. Preview and lint share the result. Keep the conservative excluded-plugin collision inventory without translating its hook. Tokens ignores hook documents.
+
+   [ADR-0040](0040-codex-package-hook-role-inventory.md) amends this rule for Codex collection role inventory.
 
    After shared source loading, reject selected-host translation failures with a hard typed package error. Name the host, plugin, file and JSON path where available. Directory build and lint collect it, continue across later clean hosts and fail overall independently of configurable lint levels. Preserve the failed host's existing files, marketplace index, sourcemap and ZIP and print no preview body. Only directory build checks stale output, against its actual resolved `--out` host destination and selected units before package-presence pruning or writes. Before a directory target that carries hooks makes its first write, verify actual writer destinations, including hook files, scripts, manifest, index and sidecar, under the invocation's resolved output roots and their assigned package paths. Reject linked or nonregular destinations and any path that can resolve into an excluded package or unrelated tree. Carry the verified containment through the writes with no-follow, root-relative operations, or use a fresh owned stage and a contained publication operation. A stale or unsafe destination withholds that target before any writes and leaves later clean hosts eligible. Preview, lint and host ZIP have no reused directory destination; they check planned translation without a filesystem stale scan.
 

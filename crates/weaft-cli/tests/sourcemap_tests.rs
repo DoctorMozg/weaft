@@ -16,7 +16,7 @@ const EXPECTED_CODEX_V1: &str = r#"{
   "files": [
     {
       "path": ".agents/skills/s/SKILL.md",
-      "fnv1a64": "cf3a45b82d8231bc",
+      "fnv1a64": "a2362df5543a7842",
       "sources": [
         {
           "artifact": "s",
@@ -27,7 +27,7 @@ const EXPECTED_CODEX_V1: &str = r#"{
     },
     {
       "path": "AGENTS.md",
-      "fnv1a64": "eb0f5a9748916cb1",
+      "fnv1a64": "f06900d38d683343",
       "sources": [
         {
           "artifact": "a",
@@ -51,6 +51,15 @@ const EXPECTED_CODEX_V1: &str = r#"{
 struct SourceMap {
     version: u32,
     files: Vec<SourceMapFile>,
+    omitted: Option<Vec<OmissionV1>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OmissionV1 {
+    path: String,
+    source_path: String,
+    when: String,
 }
 
 /// A v1 file entry.
@@ -206,6 +215,7 @@ fn v1_example_matches_the_strict_schema() {
     let example: SourceMap = serde_json::from_str(EXPECTED_CODEX_V1).unwrap();
     assert_eq!(example.version, 1);
     assert_eq!(example.files.len(), 2);
+    assert!(example.omitted.is_none());
 
     let example: serde_json::Value = serde_json::from_str(EXPECTED_CODEX_V1).unwrap();
     for pointer in ["", "/files/0", "/files/0/sources/0"] {
@@ -346,7 +356,7 @@ fn a_replaced_file_maps_only_to_its_last_writer() {
     let host_dir = out.0.join("codex");
     assert_eq!(
         fs::read_to_string(host_dir.join(path)).unwrap(),
-        "---\nname: s\ndescription: Report verification.\n---\n\nReplacement skill body."
+        "---\nname: s\ndescription: Report verification.\n---\n\nReplacement skill body.\n"
     );
     let map = read_map(&out.0, "codex");
     let skill = entry(&map, path);
@@ -404,9 +414,9 @@ fn plain_build_matches_the_existing_output_tree() {
         include_str!("fixtures/sourcemap/instructions/a.md"),
         include_str!("fixtures/sourcemap/instructions/b.md"),
     ]
-    .map(|source| source.split_once("\n---\n").unwrap().1.trim_end());
+    .map(|source| source.split_once("\n---\n").unwrap().1);
     let instructions = format!("{first}\n{second}");
-    let skill = "---\nname: s\ndescription: Summarize verification results.\n---\n\nList the checks and their results.";
+    let skill = "---\nname: s\ndescription: Summarize verification results.\n---\n\nList the checks and their results.\n";
     let expected = [
         ("claude-code/CLAUDE.md", instructions.as_str()),
         ("claude-code/skills/s/SKILL.md", skill),
@@ -458,5 +468,51 @@ fn build_help_documents_sourcemap_without_unstable_label() {
             .chain(continuation)
             .any(|line| line.to_ascii_lowercase().contains("unstable")),
         "the --sourcemap help entry must not mark the flag unstable:\n{help}"
+    );
+}
+
+#[test]
+fn omission_entry_uses_the_strict_v1_contract() {
+    let example: SourceMap = serde_json::from_value(serde_json::json!({
+        "version": 1,
+        "files": [],
+        "omitted": [{"path": "skills/s/guide.md", "source_path": "skills/authored/guide.md", "when": "params.flag"}],
+    })).unwrap();
+    let omitted = example.omitted.unwrap();
+    let [entry] = omitted.as_slice() else {
+        panic!("expected one omission")
+    };
+    assert_eq!(entry.path, "skills/s/guide.md");
+    assert_eq!(entry.source_path, "skills/authored/guide.md");
+    assert_eq!(entry.when, "params.flag");
+}
+
+#[test]
+fn codex_role_copy_maps_destination_to_its_authored_source() {
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/port_codex_roles/inventory");
+    let out = tempfile::tempdir().unwrap();
+    build(&fixture, out.path())
+        .args(["--target", "codex", "--sourcemap"])
+        .assert()
+        .success();
+    let map = read_map(out.path(), "codex");
+    for beneficiary in ["alpha", "delta"] {
+        let copied = entry(&map, &format!("plugins/{beneficiary}/roles/reviewer.md"));
+        assert_sources(
+            copied,
+            &[("reviewer", "subagent", "plugins/beta/agents/reviewer.md")],
+        );
+        assert_hash(&out.path().join("codex"), copied);
+    }
+    let own = entry(&map, "plugins/alpha/roles/local.md");
+    assert_sources(
+        own,
+        &[("local", "subagent", "plugins/alpha/agents/local.md")],
+    );
+    assert!(
+        !map.files
+            .iter()
+            .any(|file| file.path.starts_with(".codex/agents/"))
     );
 }

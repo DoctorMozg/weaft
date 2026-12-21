@@ -59,6 +59,10 @@ All keys are optional; unknown keys (including `name` and `settings`) are reject
 | Key | Type | Notes |
 | --- | --- | --- |
 | `description` | string | Package description (required by Codex) |
+| `display_name` | non-empty string | Listing name in the Claude Code and Codex plugin manifests |
+| `category` | non-empty string | Free-form category in the Claude Code marketplace entry |
+| `documentation_url`, `support_url` | HTTPS URLs | Directory metadata in the Claude Code plugin manifest |
+| `privacy_policy_url`, `terms_of_service_url` | HTTPS URLs | Directory metadata in the Claude Code and Codex plugin manifests |
 | `version` | string | Semver `MAJOR.MINOR.PATCH` with optional `-pre`/`+build` (required by Codex) |
 | `author` | `{ name, email?, url? }` | Author metadata (required by Codex; Cursor omits `author.url`) |
 | `homepage` | string | URL with scheme (`https://...`) |
@@ -66,7 +70,7 @@ All keys are optional; unknown keys (including `name` and `settings`) are reject
 | `license` | string | License identifier |
 | `keywords` | list of strings | Omitted from emitted manifests when empty |
 | `dependencies` | list of strings | Runtime dependencies emitted in Claude Code plugin manifests |
-| `targets` | `{ supported: [...] }` | Narrows the project's effective hosts |
+| `targets` | `{ supported?, codex? }` | Narrows the project's effective hosts and holds Codex listing fields |
 | `parameters` | map | Extends or narrows project parameters |
 | `mcp_servers` | map | Replaces project `mcp_servers` wholesale when present |
 
@@ -81,6 +85,29 @@ Merge semantics against `weaft.yaml`:
 - **`mcp_servers`:** Absent inherits the project's `mcp_servers`. Present replaces them wholesale
   (`mcp_servers: {}` clears them so the plugin emits no `.mcp.json`).
 
+### Codex listing fields
+
+Use `targets.codex.interface` for Codex-specific listing fields. It accepts
+`short_description`, `long_description`, `developer_name` and `category` as strings,
+`website_url` as an HTTPS URL, `brand_color` in quoted `"#RRGGBB"` form, and
+`capabilities` and `default_prompt` as lists of strings.
+
+```yaml
+display_name: Review Tools
+targets:
+  codex:
+    interface:
+      category: Developer Tools
+      website_url: https://example.com/review
+      brand_color: "#7a2bFC"
+      default_prompt: ["Review the current change."]
+```
+
+Supply at most three default prompts. When whitespace is trimmed and runs are collapsed to
+single spaces, each prompt must contain 1–512 Unicode scalar values. The manifest preserves
+the authored prompt text. Omitted fields remain absent. A Codex category goes into both the
+manifest interface and the marketplace entry when the index is written.
+
 ## Marketplace index and `--plugin`
 
 Hosts that publish a marketplace index require a top-level `marketplace:` block in `weaft.yaml`
@@ -92,7 +119,13 @@ marketplace:
   owner:
     name: my-org
     email: ops@example.com  # optional
+  description: Tools for reviewing changes.  # optional
+  version: 2.3.4  # optional semver
 ```
+
+Claude Code writes the optional marketplace fields under `metadata`. Package metadata that
+a host cannot represent draws a grouped [WLP023](rules/wlp023.md) warning. When a command
+omits the index, it omits warnings for unsupported marketplace fields.
 
 `build`, `preview`, `tokens`, and `lint` accept repeatable `--plugin <name>` flags:
 
@@ -110,17 +143,93 @@ marketplace:
 
 | Host | Manifest | Marketplace index | Package kinds | Project-scope kinds | Namespaced |
 | --- | --- | --- | --- | --- | --- |
-| `claude-code` | `.claude-plugin/plugin.json` | `.claude-plugin/marketplace.json` | `skill`, `subagent`, `mcp_server` | `instruction`, `settings` | yes |
+| `claude-code` | `.claude-plugin/plugin.json` | `.claude-plugin/marketplace.json` | `skill`, `subagent`, `mcp_server`, `hook` | `instruction`, `settings` | yes |
 | `cursor` | `.cursor-plugin/plugin.json` | `.cursor-plugin/marketplace.json` | `skill`, `subagent` | — | no |
-| `codex` | `.codex-plugin/plugin.json` | `.agents/plugins/marketplace.json` | `skill` | `instruction`, `subagent` | yes (`$<plugin>:<skill>`) |
+| `codex` | `.codex-plugin/plugin.json` | `.agents/plugins/marketplace.json` | `skill`, `hook`, `subagent` (reference prompt) | `instruction` | yes (`$<plugin>:<skill>`) |
 | `agents-md` | — | — | — | `instruction`, `skill` | — |
 | `opencode` | `plugins/<plugin>/index.ts` (code plugin) | — | `skill`, `subagent` (`inline`, prefixed `<plugin>/<name>`) | — | yes (`<plugin>/<name>`) |
 | `antigravity` | — | — | — | — | — |
 | `pi` | — | — | — | — | — |
 
-A package is non-empty only when it contains at least one package-scoped or inlined artifact. A
-plugin that emits only project-scope files on a host (for example a Codex subagent-only plugin)
-gets no manifest, no index entry, and no host manifest metadata validation on that host.
+The isolated Antigravity candidate compiles unrestricted skills and agents and supported
+hooks into a package with root `plugin.json` and `hooks.json`. The manifest requires a
+version and references `assets/logo.{ext}` when an icon is selected. Its package writer
+produces no publisher index.
+
+Public activation requires two pieces of evidence.
+
+1. Run the [ADR-0026 confirmation checks](../decisions/0026-antigravity-plugin-packages.md#confirmation)
+   on `agy` **1.5.30**. Record the exact client version, strict JSON validation results for
+   generated packages, manifest selection and probe diagnostics, and isolated runtime
+   results for install, discovery, hooks and rollback.
+2. Record the results and the approval to activate in a signed ADR amendment. The related
+   restriction, hook and installed-port checks must qualify before release.
+
+### Rust package writer migration
+
+Callers and implementations of `Target::package_files` pass the selected
+`&HostCapabilities` immediately after `&self`. Use the same capability view that
+resolved the package files, which is normally `target.capabilities()`.
+The `PluginPackage`, optional marketplace input and diagnostic result keep their types.
+
+A package needs at least one package-scoped or inlined artifact. On Codex, a skill or an emitted
+hook qualifies a package. Codex role prompts can be added to such a package at `roles/<name>.md`.
+A role-only source unit can supply prompts to packages that dispatch them through declared local
+dependencies. It creates no standalone manifest or marketplace entry. Role copies keep their
+authored source in the sourcemap and resolve parameters in that source unit.
+
+Codex package installation has a 0.173.0 floor. Installed dispatch has a separate qualification
+gate for the specific client, tool schema and execution route. See [Codex roles](./subagents.md#codex).
+
+## Hook packages
+
+A plugin declares hooks in one `plugins/<plugin>/hooks/hooks.json`. It uses the Claude Code
+plugin shape: a `hooks` object that maps each event to matcher groups, and an optional
+`description`. Claude Code and Codex ship it as `hooks/hooks.json` inside the package with
+mode `0644`. Scripts the hooks run ship from the plugin's `scripts/` directory with mode
+`0755` (see [Plugin-root files](#plugin-root-files)). Any other file under `hooks/` draws
+[WLP022](rules/wlp022.md) and is not shipped. A `hooks/*.md` file is a build error.
+
+Each selected host translates the file before it ships:
+
+- Claude Code gets the authored file with the compiler's `targets` keys removed.
+- Codex keeps the events and handler fields it runs.
+- A handler can carry a `targets.<host>` route that drops it, moves it to another event
+  or replaces it on that host. Each accepted route prints one [WLH005](rules/wlh005.md)
+  notice in `build`, `build --zip`, `preview` and `lint`. Rule levels and `--strict` do
+  not hide it.
+- A handler the host cannot publish is a [WLH006](rules/wlh006.md) error that withholds
+  that host.
+
+The Codex package manifest uses the Legacy path `.codex-plugin/plugin.json`. A competing
+package-root `plugin.json` entry blocks a build for Codex before it writes the new manifest,
+index or source map.
+
+Codex's `.codex-plugin/plugin.json` gets a top-level `"hooks": "./hooks/hooks.json"` only
+when hooks survive translation. The Claude Code manifest never lists hooks, because Claude
+Code loads `hooks/hooks.json` from its fixed place in the package. Manifests of plugins
+without hooks do not change.
+
+A plugin that only has hooks gets a package with a manifest and the hook file. If no
+handler is left for a host, [WLH007](rules/wlh007.md) warns and the host gets no hook
+file, manifest pointer, ZIP member or source map entry. Empty hooks alone do not create a
+package. A directory build that would leave a stale hook from an earlier build, or write
+through a linked or misplaced destination, fails that host with
+[WLH008](rules/wlh008.md) before writing.
+
+`weaft lint` checks the emitted hook commands with [WLH002](rules/wlh002.md) and
+[WLH003](rules/wlh003.md) against the planned file modes. Routes for hosts that do not
+publish hooks get [WLC003](rules/wlc003.md#hook-routes-and-keys) or
+[WLC005](rules/wlc005.md#hook-routes).
+
+Compiling a hook checks its declaration, routes, script paths and file modes. It does not
+check what the script does at runtime. A script written for one host's input and output
+protocol still compiles for another host, so test the packaged hook on each host you
+ship.
+
+Hooks ship only in plugin packages. A flat project's `hooks/hooks.json` drops on every
+host with one [WLC001](rules/wlc001.md) per host, and no hook file is written. weaft does
+not install user-scope hooks.
 
 ## Claude Code dependencies
 
@@ -131,10 +240,86 @@ Users must install and enable a qualified dependency at the same scope, or an
 administrator can configure `allowCrossMarketplaceDependenciesOn` independently.
 weaft emits nonempty lists only to Claude Code plugin manifests. A list alone
 does not create a package for a plugin with no package artifacts.
+Other package hosts report unsupported dependencies through [WLP023](rules/wlp023.md).
 
 Older compilers reject `dependencies` as an unknown manifest key. The [Claude
 Code dependency documentation](https://code.claude.com/docs/en/plugins/dependencies)
 describes installation and scope rules.
+
+## Skill companion files
+
+A directory skill can ship files beside its `SKILL.md`. Paths under
+`skills/<name>/` stay relative to the installed skill directory. Flat skills have no
+companions. Hidden paths and files reached through literal template includes stay out of
+the installed set. Claude Code and Codex carry companions in plugin packages.
+
+Standalone `.md` companions render in the parent skill's template context. Put an optional
+`when:` expression in the opening YAML fence to control presence. For example,
+`skills/review/references/host-notes.md` can ship only for Claude Code and Codex when
+`params.extra_notes` is a declared Boolean and is true.
+
+```markdown
+---
+when: host_is("claude-code", "codex") and params.extra_notes
+---
+Use these notes for {{ host.display_name }}.
+```
+
+The expression sees `params` and host-wide capabilities. It must be a YAML string
+that evaluates to a Boolean. `host_is()` checks its arguments against the host registry.
+A false result skips the body entirely. To keep a literal opening YAML fence in the
+output, put an empty fence (two lines containing `---`) before it. Included files use
+conditions around their include call. Raw companions and legacy `assets/` files are
+copied byte for byte and cannot use `when:`.
+
+A path under `scripts/` or a file name ending in `.sh` gets mode `0755`. Other files
+get mode `0644`. The same mode is recorded in host ZIPs and applied to Unix builds.
+Companion path collisions with compiled files or assets block writes for the affected host.
+
+Preview shows omissions in path order. With `--sourcemap`, a host's v1 source map lists
+selected companions with their authored path and emitted-byte digest. Its optional
+`omitted` array records the output path, authored path, and false expression for each
+omission. An in-place rebuild leaves files from earlier builds on disk. Use a fresh
+output directory or ZIP to inspect the current set of files.
+
+## Plugin-root files
+
+Claude Code and Codex preserve paths under a package's `scripts/`, `shared/` and
+`references/` directories and copy its exact `README.md`. The host must emit a
+package artifact before any of these files can ship. Other visible root entries
+outside the recognized package inputs draw [WLP021](rules/wlp021.md). The
+`partials/` folder remains available to templates.
+
+Standalone `.md` files in `shared/` and `references/` render with `project`,
+`host`, `params` and `plugin`. The loader resolves includes from the plugin root
+and also supports project `fragments/`. These templates have no skill or kind
+context and can import the ask macro explicitly. A file remains eligible to ship
+when another template includes it. The optional YAML string `when:` controls
+standalone placement under the same rules as skill companions. Scripts, icons,
+the README and non-Markdown files are copied byte for byte.
+
+Use one `icon.<ext>` with PNG, SVG, JPG, JPEG or WebP. Discovery checks the icon name
+case-insensitively and rejects unsupported or multiple icons even in filtered
+commands. Claude Code copies it to `.claude-plugin/icon.<ext>` with a lowercase
+extension and writes that destination to the manifest's `icon` field. See the
+[capability matrix](./capability-matrix.md#plugin-scope-disposition)
+for the release gate and other hosts. [WLP022](rules/wlp022.md) lists selected files
+that have no placement on a host where the plugin emits a package.
+
+## Per-host raw file variants
+
+For a raw skill companion or package-root file under `scripts/`, `shared/` or
+`references/`, place `##<host-id>` before the final extension or after an
+extensionless name. For example, `scripts/run##codex.sh` takes the place of
+`scripts/run.sh` on Codex. Other hosts use the plain file when present.
+Without a matching variant or plain file, hosts that could ship it report
+[WLP020](rules/wlp020.md). Markdown destinations and include-only families cannot
+use variants. [WLP019](rules/wlp019.md) describes the naming errors.
+
+Directory builds and host ZIPs use the selected bytes at the logical path. A file
+with a `scripts/` component relative to its skill or plugin, or a name ending in
+`.sh`, gets mode `0755`. Other files get mode `0644`. Source ZIPs preserve authored
+variant names and use the canonical destination to determine each member's mode.
 
 ## Warnings and errors
 
@@ -144,6 +329,8 @@ Plugin diagnostics use `WLP` rule IDs (see [Lint rules](./lint-rules.md)):
   `WLP007 marketplace`, `WLP015 duplicate`): any `WLP` error withholds the affected host's files
   and assets in `build` (and prints nothing for that host in `preview`), while clean hosts still
   write and the command exits 1. Within-plugin logical duplicates fail before any host writes.
+  Hook errors (`WLH006 hook-translation-failed`, `WLH008 hook-output-unsafe`) withhold the host
+  the same way.
 - **Placement warnings:** `WLP001` (`outside-package`) flags project-scope files emitted outside
   packages on package hosts. `WLP004` (`opencode-pending`) remains registered for pending
   plugin cells, with an OpenCode-specific diagnostic. The enabled OpenCode cells no longer

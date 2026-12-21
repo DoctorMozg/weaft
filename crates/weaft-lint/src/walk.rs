@@ -8,7 +8,6 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::config::path_prefix_matches;
 use crate::context::CheckedFile;
-use crate::context::entry_reads_path;
 use crate::discovery::{
     Discovered, Discovery, EVIDENCE_PATHS, Entry, FileKind, TABLE, classify_installed, is_evidence,
 };
@@ -114,6 +113,7 @@ pub fn collect(
         files: BTreeMap::new(),
         evidence_roots: BTreeSet::new(),
         native_links: BTreeSet::new(),
+        nested_checkouts: BTreeSet::new(),
     };
 
     if inputs.is_empty() {
@@ -216,7 +216,7 @@ struct Candidate {
     layout: Option<Discovered>,
     input: InputFile,
     relative_utf8: bool,
-    in_checkout: bool,
+    local: bool,
     legacy_prompt: bool,
 }
 
@@ -234,12 +234,12 @@ impl Candidate {
         let found = self
             .layout
             .take()
-            .or_else(|| self.in_checkout.then(|| discovery.classify(rel)).flatten());
+            .or_else(|| self.local.then(|| discovery.classify(rel)).flatten());
         if let Some(found) = found.filter(|found| found.automatic) {
             if hosts.is_some_and(|hosts| {
                 !hosts
                     .iter()
-                    .any(|host| entry_reads_path(host, found.entry, rel))
+                    .any(|host| discovery.reads_native_layout(host, found.entry, rel))
             }) {
                 return explicit.then_some(false);
             }
@@ -281,6 +281,36 @@ impl Candidate {
 }
 
 impl Collection {
+    fn skip_foreign_marketplace(
+        &mut self,
+        root: &Path,
+        candidate: &Candidate,
+        rel: &str,
+        hosts: Option<&[&str]>,
+    ) -> bool {
+        if !candidate.local || !candidate.relative_utf8 {
+            return false;
+        }
+        let Some((_, entry)) = self.discovery.local_marketplace(rel) else {
+            return false;
+        };
+        let target = candidate
+            .abs
+            .parent()
+            .and_then(|parent| checkout_boundary(root, parent).ok().flatten())
+            .and_then(|checkout| native_evidence_target(checkout, &candidate.abs));
+        if target.is_none_or(|(_, same_checkout)| same_checkout) {
+            return false;
+        }
+        if hosts.is_none_or(|hosts| entry.primary.is_some_and(|host| hosts.contains(&host))) {
+            self.skipped.push((
+                rel.to_owned(),
+                "marketplace index points outside its checkout",
+            ));
+        }
+        true
+    }
+
     fn inspect_link(
         &mut self,
         root: &Path,
@@ -352,6 +382,7 @@ struct Scan<'a> {
     files: BTreeMap<String, Candidate>,
     evidence_roots: BTreeSet<PathBuf>,
     native_links: BTreeSet<String>,
+    nested_checkouts: BTreeSet<String>,
 }
 
 /// Where a walk interprets installed paths and whether its start is inside a host layout.
@@ -367,6 +398,11 @@ impl Scan<'_> {
             return Ok(());
         }
         let boundary = checkout_boundary(self.root, directory)?.unwrap_or(self.root);
+        if let Some(relative) = relative_suffix(boundary, self.root)
+            .filter(|path| !path.as_os_str().is_empty() && path.to_str().is_some())
+        {
+            self.nested_checkouts.insert(slash_path(relative));
+        }
         for directory in directory.ancestors() {
             self.evidence_roots.insert(directory.to_owned());
             if directory == boundary || directory == self.root {
@@ -379,8 +415,8 @@ impl Scan<'_> {
     fn collect_evidence(&self) -> BTreeMap<String, io::Result<String>> {
         let mut evidence = BTreeMap::new();
         for (rel, candidate) in &self.files {
-            if candidate.in_checkout && candidate.relative_utf8 && is_evidence(rel) {
-                if let Some(read) = read_evidence(self.root, &candidate.abs) {
+            if candidate.local && candidate.relative_utf8 && is_evidence(rel) {
+                if let Some(read) = self.read_native_evidence(&candidate.abs, &candidate.abs) {
                     evidence.insert(rel.to_owned(), read);
                 }
             }
@@ -403,7 +439,7 @@ impl Scan<'_> {
                 {
                     continue;
                 }
-                if let Some(read) = read_evidence(self.root, &path) {
+                if let Some(read) = self.read_native_evidence(&path, directory) {
                     evidence.insert(rel, read);
                 }
             }
@@ -411,13 +447,28 @@ impl Scan<'_> {
         evidence
     }
 
+    fn read_native_evidence(&self, path: &Path, local_to: &Path) -> Option<io::Result<String>> {
+        let checkout = checkout_boundary(self.root, path.parent()?).ok()??;
+        // A probed vendor directory can itself be a separate checkout.
+        relative_suffix(local_to, checkout)?;
+        let resolved = native_evidence_path(checkout, path)?;
+        Some(fs::read_to_string(resolved))
+    }
+
     fn read_files(mut self, hosts: Option<&[&str]>) -> Result<Collection, ToolError> {
         let mut evidence = self.collect_evidence();
-        let mut discovery = Discovery::new(
+        let mut discovery = Discovery::native(
             evidence
                 .iter()
                 .map(|(path, text)| (path.as_str(), text.as_deref().ok())),
-            None,
+            std::mem::take(&mut self.nested_checkouts),
+            |checkout, parent, name| {
+                let checkout = self.root.join(checkout);
+                let skill = self.root.join(parent).join("skills").join(name);
+                checkout_boundary(&checkout, &skill)
+                    .is_ok_and(|boundary| boundary == Some(checkout.as_path()))
+                    && native_evidence_path(&checkout, &skill.join("SKILL.md")).is_some()
+            },
         );
         discovery.record_symlinks(std::mem::take(&mut self.native_links));
         let mut collection = Collection {
@@ -427,6 +478,11 @@ impl Scan<'_> {
             discovery,
         };
         for (rel, mut candidate) in std::mem::take(&mut self.files) {
+            if !evidence.contains_key(&rel)
+                && collection.skip_foreign_marketplace(self.root, &candidate, &rel, hosts)
+            {
+                continue;
+            }
             let Some(automatic) = candidate.select_layout(&rel, &collection.discovery, hosts)
             else {
                 continue;
@@ -528,10 +584,10 @@ impl Scan<'_> {
         {
             return Ok(());
         }
-        let in_checkout = relative_suffix(&abs, self.root).is_some()
-            && boundary.is_none_or(|boundary| boundary == self.root);
+        let local = relative_suffix(&abs, self.root).is_some()
+            && boundary.is_none_or(|checkout| relative_suffix(checkout, self.root).is_some());
         let relative_utf8 = relative.to_str().is_some();
-        if in_checkout && relative_utf8 {
+        if local && relative_utf8 && boundary.is_none_or(|checkout| checkout == self.root) {
             let link = match input {
                 InputFile::WalkedLink => true,
                 InputFile::WalkedRegular => false,
@@ -557,7 +613,7 @@ impl Scan<'_> {
             layout,
             input,
             relative_utf8,
-            in_checkout,
+            local,
             legacy_prompt: false,
         };
         if matches!(input, InputFile::Explicit) {
@@ -699,6 +755,23 @@ fn link_to_regular_file(path: &Path) -> io::Result<bool> {
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error),
     }
+}
+
+/// A linked manifest or skill marker must belong to its installed checkout.
+fn native_evidence_path(checkout: &Path, path: &Path) -> Option<PathBuf> {
+    let (resolved, same_checkout) = native_evidence_target(checkout, path)?;
+    same_checkout.then_some(resolved)
+}
+
+fn native_evidence_target(checkout: &Path, path: &Path) -> Option<(PathBuf, bool)> {
+    let checkout = checkout.canonicalize().ok()?;
+    let resolved = path.canonicalize().ok()?;
+    let parent = resolved.parent()?;
+    let same_checkout = relative_suffix(parent, &checkout).is_some()
+        && checkout_boundary(&checkout, parent).ok()? == Some(checkout.as_path());
+    link_to_regular_file(&resolved)
+        .ok()?
+        .then_some((resolved, same_checkout))
 }
 
 /// Verify a new layout source without accepting a target outside its scan root.

@@ -1,0 +1,21 @@
+{
+  "alpha": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "./scripts/session.sh",
+        "timeout": 5
+      },
+      {
+        "type": "command",
+        "command": "./scripts/record.sh",
+        "timeout": 7
+      },
+      {
+        "type": "command",
+        "command": "./scripts/session.sh",
+        "timeout": 5
+      }
+    ]
+  }
+}

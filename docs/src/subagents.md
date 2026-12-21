@@ -81,11 +81,14 @@ These findings stay warnings under `--strict`.
 
 ## Antigravity and Pi
 
-Antigravity emits subagent definitions with `subagent: true` and
-`mainAgent: false`. The compiled skill can reference `invoke_subagent`.
-Builds fail when an Antigravity subagent requests a tool restriction. The
-pinned runtime can add task-management and resource tools to a child, so the
-compiler withholds the restricted variant.
+Antigravity emits subagent definitions with `subagent: true` and `mainAgent`
+from the optional Boolean top-level `main_agent`, which defaults to `false`.
+Any other value is a `WLS015` error. The compiled skill can reference
+`invoke_subagent`. Antigravity reads `description` and `model` from
+`targets.antigravity`. A tool restriction or any other key there is a
+`WLC018` error that cannot be configured away: the pinned runtime can add
+task-management and resource tools to a child, so the compiler withholds the
+host and keeps building the others.
 
 With `targets.pi.subagents: pi-subagents-0.90.0`, Pi emits Markdown definitions
 for the unscoped `nicobailon/pi-subagents` extension. Use
@@ -100,13 +103,33 @@ For restricted Pi subagents, weaft maps `Read`, `Grep`, `Find`, and `Ls` to
 native tool names and clears the definition's extension fields. An explicit
 empty tool list stays empty. A nonempty list must include `Read` because the
 extension can add it when a launch selects lazy skills. An incompatible tool
-such as Bash fails the target. The runtime can add supervisor messaging,
+such as Bash fails the target. In `weaft lint` a Pi restriction is a
+configurable `WLC003` error that names the rejected leaf. The runtime can add supervisor messaging,
 and the deployment profile can apply agent overrides or required extensions.
 Verify the effective profile before installing a judge.
 
 `agent.tools` still contains authored tool names. Describe the operations in
 templates targeting Antigravity or Pi. The example above needs a revised tool
 list before building it for either host.
+
+## Codex
+
+Flat projects and collection-root roles emit `.codex/agents/<name>.toml`. Codex reads the rendered
+body from `developer_instructions`, the description from `description`, and authored model and effort
+pins from the effective Codex overrides.
+
+An eligible Codex package carries its own roles plus the local dependency roles reached by rendered
+`dispatch(role)` calls. Each prompt is plain Markdown at `roles/<name>.md` under the beneficiary
+package. The path uses the role name. The prompt contains the rendered body without frontmatter.
+Package dispatch passes the installed prompt in the child's opening `message`. Project dispatch
+selects the registered role by `agent_type`. Both routes carry applicable model and effort pins.
+Lint reports unread description positions on folded roles, including authored descriptions in
+inactive conditional blocks.
+
+Codex 0.173.0 is the package installation floor. C78 in ADR-0033 defines the separate installed
+runtime qualification. It checks `fork_context: false` on v1 or `fork_turns: "none"` and `task_name`
+on v2, along with pin controls, role prompt origin, child capacity and supported nesting for each
+claimed client and route. A missing required launch control stops dispatch.
 
 ## Unsupported hosts
 

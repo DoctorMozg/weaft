@@ -24,14 +24,14 @@ pub(crate) fn check(project_root: &Path, imports: &[TemplateImport]) -> Result<(
 /// Rules 1 and 2 for every entry, in manifest order; the first failure wins.
 pub(super) fn check_static(imports: &[TemplateImport]) -> Result<(), WeftError> {
     let minijinja_globals = minijinja::Environment::new();
-    let mut froms = BTreeMap::new();
+    let mut sources = BTreeMap::new();
     let mut names = BTreeMap::new();
     for (index, import) in imports.iter().enumerate() {
         let fail = |message: String| WeftError::TemplateImport {
             entry: index,
             message,
         };
-        check_from(import, index, &mut froms).map_err(fail)?;
+        check_from(import, index, &mut sources).map_err(fail)?;
         for name in &import.names {
             check_name(name, &import.from, &minijinja_globals).map_err(fail)?;
             if let Some(first) = names.get(name.as_str()) {
@@ -48,7 +48,7 @@ pub(super) fn check_static(imports: &[TemplateImport]) -> Result<(), WeftError> 
 fn check_from<'a>(
     import: &'a TemplateImport,
     index: usize,
-    froms: &mut BTreeMap<&'a str, usize>,
+    sources: &mut BTreeMap<&'a str, usize>,
 ) -> Result<(), String> {
     let from = import.from.as_str();
     if is_raw_variant(from) {
@@ -57,12 +57,12 @@ fn check_from<'a>(
     if from != OPS_MODULE && !is_fragment_path(from) {
         return Err(format!("invalid `from` `{from}`"));
     }
-    if let Some(first) = froms.get(from) {
+    if let Some(first) = sources.get(from) {
         return Err(format!(
             "duplicate `from` `{from}` (first declared in entry {first})"
         ));
     }
-    froms.insert(from, index);
+    sources.insert(from, index);
     if import.names.is_empty() {
         return Err(format!("`names` is empty for `{from}`"));
     }

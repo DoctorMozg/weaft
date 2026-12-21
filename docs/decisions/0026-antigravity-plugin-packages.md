@@ -182,6 +182,18 @@ Checks for implementation, through normal entry points:
 - Neighboring behavior: `weaft build --manifest-path examples/plugin-collection` is byte-identical to before, since it does not select Antigravity. The claude-code, cursor and codex manifest goldens in `package.rs` are unchanged under the key-list filter. Project-scope Antigravity output (`host_targets_cli.rs::antigravity_emits_modular_rules_skills_and_subagents`) is unchanged.
 - `crates/weaft-cli/tests/determinism.rs`: two-build byte identity, no absolute paths and sourcemap identity hold with `antigravity` in the two-plugin fixture.
 
+### Isolated handoff and installer bridge observations
+
+The skill-only `mz-handoff` v0.93.0 fixture passed strict validation on `agy` 1.6.1 for `t3=false` and `t3=true`. The installed interactive clear and compact results are recorded in [ADR-0042](0042-mozg-hook-runtime.md#explicit-handoff-on-agy-161).
+
+The Python installer at [v0.93.0](https://github.com/DoctorMozg/claude-pipelines/commit/030f3957e2846de1758897faa2ed00d2b10b4c95) accepted both compiler-emitted manifests in disposable profiles. It replaced the legacy handoff package under the existing owner and restored the baseline to the same install path with the original file bytes, modes and registry entry. Native discovery listed a single active handoff skill throughout replacement and showed the legacy hook group again after restore.
+
+Stopping the installer after it moved the staged tree but before writing the registry left the candidate tree paired with the baseline registry. The owner refused a normal overwrite of that state. With the profile offline, restoring the retained tree against the verified registry recovered the baseline bytes, modes and hook files and preserved unrelated registrations.
+
+The origin rehearsal detected the eligible handoff registration, the excluded `mz-rules` and `mz-orchestrate` registrations, and an unresolved path before replacement. The legacy `doctor` command exited zero even with those entries present. The rehearsal checked resolved paths against the pinned legacy roots and preserved an unrelated registration with the same suffix. This check ran in the test fixture. A rollout still needs the effective-profile preflight before calling the installer.
+
+These observations qualify the isolated handoff and replacement checks. The [merged port at `2b36dad`](https://github.com/DoctorMozg/mozg-pipelines-weaft/commit/2b36dad1b7a57d8a59149ed3061a98ab260e0c42) still emitted zero Antigravity packages in either T3 mode, with 714 restricted-agent findings and six hook qualification errors per build. The complete port still needs an installed candidate set and the activation sign-off. Restricted roles and unqualified hooks remain gated.
+
 ## Pros and Cons of the Options
 
 ### P1. Skills, subagents and hooks together (chosen)

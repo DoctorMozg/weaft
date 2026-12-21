@@ -37,7 +37,13 @@ The [SGO-177](https://linear.app/sgonai/issue/SGO-177/enable-and-validate-antigr
 | Handler failure | For SessionStart and PostToolUse, nonzero output was ignored. The turn and a later handler continued. The existing edit remained in place. |
 | Timeout | The adapter killed its timed-out child before the one-second-later host deadline. In an inverted-deadline control the host dropped the result, but the child finished. The host deadline alone provides no child-termination guarantee in this runtime. |
 
-The source's `startup|clear|compact` matcher still has unrepresented behavior. In particular, the handoff script uses `clear` for previous-terminal recovery and `compact` to mark a pending handoff. Matching the installed startup behavior does not preserve either branch. Keep these routes gated until the project approves an explicit disposition for those lifecycle effects. Package release still requires the exact installed-port qualification and sign-off in [ADR-0026](0026-antigravity-plugin-packages.md). Restricted agents remain subject to [ADR-0029](0029-antigravity-readonly-restrictions.md).
+The source's `startup|clear|compact` matcher still has unrepresented behavior. The handoff script uses `clear` for previous-terminal recovery and `compact` to mark a pending handoff. The adapter reports ordinary startup after `/clear` and sees no SessionStart event from `/compact`. Both automatic lifecycle routes remain gated. Package release still requires the exact installed-port qualification and sign-off in [ADR-0026](0026-antigravity-plugin-packages.md). Restricted agents remain subject to [ADR-0029](0029-antigravity-readonly-restrictions.md).
+
+## Explicit handoff on agy 1.6.1
+
+The [merged Mozg handoff change](https://github.com/DoctorMozg/mozg-pipelines-weaft/pull/2) saves a verified checkpoint before the user runs `/clear` or `/compact`. The installed `/mz-handoff:handoff` skill takes the exact worktree-relative path on resume.
+
+The skill-only v0.93.0 package passed in separate disposable Linux x86-64 profiles with interaction-data sharing off. Both `t3=false` and `t3=true` passed the native terminal checks. `/compact` kept the conversation ID and the checkpoint bytes. `/clear` opened a new conversation. Explicit resume recovered the expected next step from each saved path and claimed only the named checkpoint. Each fixture uninstalled cleanly. The automatic reminder still requires a verified compaction signal.
 
 ## Consequences
 Adapted packages require Python 3. The budget worker already uses it. Verify all 11 registrations across six builds, reporting unsupported cases separately. To roll back, disable routes and restore previous packages. Recover prior file edits separately from backups.

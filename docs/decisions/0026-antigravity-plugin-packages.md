@@ -190,9 +190,11 @@ The Python installer at [v0.93.0](https://github.com/DoctorMozg/claude-pipelines
 
 Stopping the installer after it moved the staged tree but before writing the registry left the candidate tree paired with the baseline registry. The owner refused a normal overwrite of that state. With the profile offline, restoring the retained tree against the verified registry recovered the baseline bytes, modes and hook files and preserved unrelated registrations.
 
-The origin rehearsal detected the eligible handoff registration, the excluded `mz-rules` and `mz-orchestrate` registrations, and an unresolved path before replacement. The legacy `doctor` command exited zero even with those entries present. The rehearsal checked resolved paths against the pinned legacy roots and preserved an unrelated registration with the same suffix. This check ran in the test fixture. A rollout still needs the effective-profile preflight before calling the installer.
+The origin rehearsal detected the eligible handoff registration, the excluded `mz-rules` and `mz-orchestrate` registrations, and an unresolved path before replacement. The legacy `doctor` command exited zero even with those entries present. The [port rollout preflight](https://github.com/DoctorMozg/mozg-pipelines-weaft/pull/3) reproduced this refusal before any profile or package changes. Its documented replacement sequence passed the same resolved profile to the pinned installer, preserved an unrelated registration with the same suffix, and replaced the complete `mz-workspace` package after the test profile was cleared of overlap. Both T3 modes passed.
 
 These observations qualify the isolated handoff and replacement checks. The [merged port at `2b36dad`](https://github.com/DoctorMozg/mozg-pipelines-weaft/commit/2b36dad1b7a57d8a59149ed3061a98ab260e0c42) still emitted zero Antigravity packages in either T3 mode, with 714 restricted-agent findings and six hook qualification errors per build. The complete port still needs an installed candidate set and the activation sign-off. Restricted roles and unqualified hooks remain gated.
+
+Building the 12 eligible packages separately produced one complete package in both T3 modes. `mz-workspace` passed strict validation, installed with all three skills and no agents or hooks, and uninstalled cleanly in fresh profiles. `mz-handoff` and `mz-memory` were held by hook qualification. The other nine had restricted-agent errors, including `mz-base` and `mz-knowledge`, which also had hook errors.
 
 ## Pros and Cons of the Options
 

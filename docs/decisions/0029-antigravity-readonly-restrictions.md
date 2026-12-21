@@ -270,7 +270,13 @@ subagent: true
 
 We installed the staged role from Mozg port `ae25332747e3e050d72c7af88b88a05df5282d55` in a fresh disposable native profile for each T3 mode. In both runs the default parent invoked the child by exact name. The child read the policy and synthetic input, sent the completed translation to the parent, and made zero calls to the registered MCP fixture. `/agents` omitted the role and `--agent` exited before starting a session. The native agent definition was byte-identical across the two T3 variants, with SHA-256 `2b5171baf1415bff9cc122055196c10d58d9fab3898235e9ea2830b48f9f2728`.
 
-This evidence covers the isolated native profile and the tested parent-child route. The authored portable grant is still `Read`. Compiler admission requires an authored authority for the messaging permission and an activation check under determination 9. The existing `WLC018` gate still applies during normal builds.
+This evidence covers the isolated native profile and the tested parent-child route.
+
+On 2026-12-22, `drmozg` approved staged compiler admission for this role on the tested Linux x86-64 runtime. Codex (`gpt-6.2-sol`) proposed the scope in response to the remaining Antigravity rollout work. The Mozg source explicitly grants `Read` and `SendMessage`. The existing Claude Code override keeps `Read`, and both Claude Code and Codex retain identical bytes and modes in both T3 builds.
+
+`weaft stage-antigravity-back-translator` checks the `agy` executable fingerprint, the exact authored authority and source files, and the compiled package inventory in a fresh private directory. The only package contents are the child role, its isolation policy and the manifest. The owner must verify the offline target profile, parent settings and active origin before installing under determination 9. A native staging result does not qualify the Python bridge or the full `/translate` workflow. Ordinary builds and ZIPs still enforce `WLC018` for restricted agents.
+
+Both compiler-staged variants passed strict native validation, installed with the exact staged bytes and modes, and uninstalled in clean profiles. The child used two reads and sent the expected translation to the invoking parent. Primary selection remained unavailable and the profile's MCP server received zero tool calls. The installed compiler-built role is identical in both variants, with SHA-256 `051fb2d89892a665968dc43bf45a0de95e25f13396334bb437a9f2c761b376ff`. The T3 variant carries its corresponding isolation policy.
 
 ## Pros and Cons of the Options
 

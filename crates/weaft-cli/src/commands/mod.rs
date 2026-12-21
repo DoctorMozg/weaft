@@ -1,5 +1,7 @@
 //! CLI subcommands and the small helpers they share.
 
+pub mod antigravity_back_translator;
+pub mod antigravity_handoff;
 pub mod antigravity_hook_packages;
 mod archive;
 pub mod build;

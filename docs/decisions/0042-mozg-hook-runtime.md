@@ -63,6 +63,8 @@ The native adapter emits `startup` as the effective source on this runtime. The 
 
 `weaft package-antigravity-hooks` stages exactly the four approved hook-only packages. It checks the source declarations, generated hook file, adapter, selected scripts, and their output modes before writing the set to a fresh directory. The packages use the existing plugin names and are for clean isolated profiles under the pinned install routes. The ordinary collection build and release controls still apply separately.
 
+On 2026-12-22, `drmozg` approved the combined handoff skill and six-hook bundle for clean native profiles and the tested managed hook-only baseline on Antigravity CLI 1.6.1. Codex (`gpt-6.2-sol`) proposed this scope in response to the remaining rollout work. `weaft package-antigravity-handoff` builds both T3 variants, checks the approved 72-file inventory including modes, and stages their identical payload. The Python owner recovered the exact hook-only generation after an interrupted replacement in both T3 cases. The installed bundle also passed live startup and Markdown checks through that owner. The approval excludes existing full Mozg profiles and the automatic clear and compact hooks.
+
 ## Consequences
 Adapted packages require Python 3. The budget worker already uses it. Verify all 11 registrations across six builds, reporting unsupported cases separately. To roll back, disable routes and restore previous packages. Recover prior file edits separately from backups.
 

@@ -51,18 +51,25 @@ type Members = BTreeMap<String, Vec<u8>>;
 
 pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
     let project = super::load(manifest)?;
+    let members = approved_members(&project)?;
+    stage(&args.out, &members)?;
+    let count = members
+        .keys()
+        .filter(|path| path.ends_with("/plugin.json"))
+        .count();
+    eprintln!(
+        "staged {count} approved Antigravity hook packages in {}",
+        args.out.display()
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
+pub(super) fn approved_members(project: &Project) -> miette::Result<Members> {
     let approval: Approval = serde_json::from_str(APPROVAL).into_diagnostic()?;
     if approval.packages.is_empty() {
         bail!("the Antigravity hook approval has no packages");
     }
-    let members = collect_packages(&project, &approval)?;
-    stage(&args.out, &members)?;
-    eprintln!(
-        "staged {} approved Antigravity hook packages in {}",
-        approval.packages.len(),
-        args.out.display()
-    );
-    Ok(ExitCode::SUCCESS)
+    collect_packages(project, &approval)
 }
 
 fn collect_packages(project: &Project, approval: &Approval) -> miette::Result<Members> {
@@ -193,7 +200,7 @@ fn collect_plugin(plugin: &Plugin, approval: &PackageApproval) -> miette::Result
     Ok(members)
 }
 
-fn inventory(members: &Members) -> String {
+pub(super) fn inventory(members: &Members) -> String {
     let mut inventory = String::new();
     for (path, bytes) in members {
         writeln!(
@@ -207,14 +214,23 @@ fn inventory(members: &Members) -> String {
     inventory
 }
 
-fn check_digest(subject: &str, bytes: &[u8], expected: &str) -> miette::Result<()> {
-    if format!("{:x}", Sha256::digest(bytes)) != expected {
+pub(super) fn check_digest(subject: &str, bytes: &[u8], expected: &str) -> miette::Result<()> {
+    let digest = format!("{:x}", Sha256::digest(bytes));
+    if digest != expected {
         bail!("{subject} does not match the approved fingerprint");
     }
     Ok(())
 }
 
-fn stage(out: &Path, members: &Members) -> miette::Result<()> {
+pub(super) fn stage(out: &Path, members: &Members) -> miette::Result<()> {
+    stage_bundle(out, members, &std::fs::DirBuilder::new())
+}
+
+pub(super) fn stage_bundle(
+    out: &Path,
+    members: &Members,
+    directory: &std::fs::DirBuilder,
+) -> miette::Result<()> {
     match std::fs::symlink_metadata(out) {
         Ok(_) => bail!("output already exists: {}", out.display()),
         Err(error) if error.kind() == ErrorKind::NotFound => {},
@@ -226,20 +242,21 @@ fn stage(out: &Path, members: &Members) -> miette::Result<()> {
         .unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(parent).into_diagnostic()?;
     let staging = tempfile::Builder::new()
-        .prefix(".weaft-antigravity-hooks-")
+        .prefix(".weaft-antigravity-")
         .tempdir_in(parent)
         .into_diagnostic()?;
     for (path, bytes) in members {
         let path = Path::new(path);
         super::write_member(staging.path(), path, bytes, file_mode(path))?;
     }
-    std::fs::create_dir(out)
+    directory
+        .create(out)
         .into_diagnostic()
         .wrap_err_with(|| format!("reserving new output directory {}", out.display()))?;
     if let Err(error) = std::fs::rename(staging.path().join("plugins"), out.join("plugins")) {
         let failure = Err(error)
             .into_diagnostic()
-            .wrap_err_with(|| format!("staging approved hook packages at {}", out.display()));
+            .wrap_err_with(|| format!("staging approved packages at {}", out.display()));
         return match std::fs::remove_dir(out) {
             Ok(()) => failure,
             Err(cleanup) => failure.wrap_err(format!(

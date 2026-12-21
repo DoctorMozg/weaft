@@ -37,6 +37,7 @@ All notable changes to this project are documented here. The format is based on
 
 #### Features
 
+- Add a fingerprint-checked `weaft package-antigravity-hooks` command for the six approved Mozg hooks ([PR #45](https://github.com/DoctorMozg/weaft/pull/45), [SGO-177](https://linear.app/sgonai/issue/SGO-177))
 - Add `WLC003` for fields a target cannot represent, `WLC004` for partial representation, and `WLC005` for unknown fields. All three stay warnings under `--strict` by default ([#9](https://github.com/DoctorMozg/weaft/pull/9))
 - Add a `lint:` block in `weaft.yaml` to set rule levels or suppress findings for specific artifacts in `weaft lint` ([#10](https://github.com/DoctorMozg/weaft/pull/10))
 - Add `weaft build --sourcemap` to write per-host sidecars at `<out>/.weaft/<host>.sourcemap.json` ([#11](https://github.com/DoctorMozg/weaft/pull/11))

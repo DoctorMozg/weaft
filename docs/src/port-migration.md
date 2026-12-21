@@ -118,6 +118,24 @@ ownership or remaining affected registrations. Retain the verified prior bundle
 and registry snapshot and rehearse recovery through the same owner.
 [ADR-0026](../decisions/0026-antigravity-plugin-packages.md)
 
+### Stage the approved Antigravity hooks
+
+Use the pinned Mozg source from [ADR-0042](../decisions/0042-mozg-hook-runtime.md#six-hook-publication-approval):
+
+```sh
+weaft --manifest-path /path/to/mozg-pipelines-weaft package-antigravity-hooks --out "$STAGE/agy-hooks"
+```
+
+The command writes four package directories under `agy-hooks/plugins/`. They contain
+the six approved hooks, their verified scripts and adapter, and native manifests.
+Both T3 modes use this same set. A fingerprint mismatch in any approved package
+holds the entire set before output is written. The output directory must be new.
+
+Install these packages only in a clean, isolated Antigravity CLI 1.6.1 profile.
+They reuse the existing plugin names, so installing them into a profile that has
+the full plugins can replace those installations. General Antigravity package
+builds and collection release promotion still follow their existing gates.
+
 ## Publish or restore a complete generation
 
 The port release wrapper stages default and T3 separately, checks both outcomes

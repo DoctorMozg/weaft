@@ -218,7 +218,7 @@ mod tests {
             "---\nname: extra\ndescription: Another agent\n---\nBody\n",
         );
         write(root, "plugins/extra/plugin.yaml", "version: 1.0.0\n");
-        let project = super::super::load(root).unwrap();
+        let project = super::super::load(&root.canonicalize().unwrap()).unwrap();
         let projected = handoff_project(&project).unwrap();
         let units = projected.units();
         assert!(units[0].artifacts().is_empty());

@@ -174,7 +174,7 @@ fn rejects_changes_to_the_approved_permission_profile() {
 #[test]
 fn a_matching_authored_profile_does_not_authorize_another_source() {
     let directory = tempfile::tempdir().unwrap();
-    let root = directory.path();
+    let root = directory.path().canonicalize().unwrap();
     fs::write(
         root.join("weaft.yaml"),
         "name: mozg-pipelines\nversion: 0.0.0\nplugins_dir: plugins\nparameters:\n  t3:\n    type: bool\n    default: false\n",
@@ -190,7 +190,7 @@ fn a_matching_authored_profile_does_not_authorize_another_source() {
         fs::write(path, contents).unwrap();
     }
 
-    let project = weaft_core::parse::load_project(root).unwrap();
+    let project = weaft_core::parse::load_project(&root).unwrap();
     let error = compile(project, false).unwrap_err();
     assert_eq!(
         error.to_string(),

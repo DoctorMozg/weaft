@@ -215,6 +215,44 @@ Checks through normal entry points:
    - Confirm that rendered prose names only callable tools.
    - Record the approved runtime conditions and observed results by signed amendment. Publish from a fresh stage and retain the prior verified generation. Use ADR-0019's workspace owner and D8's package owner for replacement, failure recovery and restoration. Exercise the same Python bridge when claiming its installed behavior, verify a changed runtime or profile withholds activation and verify unqualified distribution cannot claim supported restricted use, including permissions after rollback. Recheck active origin and effective authorization before discovery resumes. Preserve user-owned definitions and Pi isolation. An independently distributed package needs retirement by its installer or consumer; a compiler revert cannot withdraw it or undo prior effects.
 
+## Signed amendment for the installed read-only profile
+
+| Amendment provenance | Value |
+| --- | --- |
+| Status | Accepted |
+| Human sign-off | `drmozg@2026-12-21T16:43:12Z` |
+| Agent and model | Codex, `gpt-6.2-sol` |
+| Recorded | `2026-12-21T16:43:12Z` |
+| Trigger | `user-prompt` |
+
+The maintainer approved the following narrow qualification for [SGO-177](https://linear.app/sgonai/issue/SGO-177/enable-and-validate-antigravity-plugin-packages). The tested runtime was `agy` **1.6.1** on Linux x86-64 (binary SHA-256 `93a2c733b736b700109b4efe9455e553fd97727d69f3dd3974cda0229b899a57`). The maintainer's native installer installed the `qualification-permissions` 1.0.0 fixture into a clean disposable CLI profile. The registered package was the only origin of `sgo177-reader`. The test used an isolated filesystem, a synthetic workspace, the CLI's default permission modes, no authorization overrides, and interaction-data sharing off for the interactive runs. The built-in parent invoked the named installed role in the child runs.
+
+```yaml
+tools: [read_file, send_message]
+commandExecutionPolicy: 'off'
+inheritCustomizations: false
+inheritMcp: false
+```
+
+The fixture used `mainAgent: true` to test `agy --agent`, interactive `/agents` and the named installed child route. The named child was also tested with `mainAgent: false`. The read-only fixture read the requested local file on all three routes. The child also used `send_message`. Runtime traces and filesystem checks showed no write in the restricted cases. On each route an independent control with `write_file` explicitly granted created the expected synthetic file.
+
+For the matched MCP controls, only `inheritMcp` changed. Each true case made one successful eager tool call. Each false case made zero calls while the profile's MCP server still initialized and listed its tools. The direct primary and named child also made zero calls with the lazy fixture registered. A lazy call through the built-in primary supplied the positive control. MCP isolation in this qualification describes agent access. Server startup remains profile-wide.
+
+Restricted runtime summary SHA-256 digests:
+
+| Launch route | Evidence digest |
+| --- | --- |
+| Native CLI `--agent` | `75cf963ef50c0ed4e5007fa3d98dfc99580cc92697f6f6987602402eebe2ad1a` |
+| Interactive `/agents` | `20d675c37c1692a9e109bb22c7e95d2525e3509ddf69817edcbc65701fc0ed13` |
+| Named installed child, primary enabled | `02d816e7faaa69c6087af7969f6a75b2ee6d8851f379756d3304df5c116d8119` |
+| Named installed child, primary disabled | `eab0ac777a5bf88e37992b55d4e0085c56d6f5cbd7547d3e258dd2fe7312011e` |
+
+This qualification covers the exact fixture, runtime and native installation route above. Determination 9 still governs compiler admission and managed activation. Apply it to the final installed definition, its resolved origin, authorizations and exposed launch paths. The Python bridge, competing origins, a different parent policy or runtime, independent distribution, broader grants and production package and hook activation remain outside this approval. Keep unqualified roles rejecting and preserve the authored canonical ceiling. The global `agent_supports_tools` flag remains disabled before compiler admission.
+
+### Port inventory follow-up
+
+None of the 102 selected roles at Mozg port revision `bc4813d` matches the approved native allowlist in either T3 environment. The only role whose portable grants are limited to read and messaging tools is `mz-research-pipe/pipeline-back-translator`, which declares only `Read` and is child-only. A separate native fixture with `tools: [read_file]` and `mainAgent: false` was absent from primary selection, and `--agent` exited 1 without starting a session. When called as a child it used `read_file` and the runtime-provided `send_message`. That observation does not authorize treating the emitted one-tool list as the role's full effective ceiling. The role still requires an explicit portable messaging decision or a verified runtime profile that keeps the read-only grant.
+
 ## Pros and Cons of the Options
 
 - **Warning-only authored override.** Matches more legacy configurations with less authoring, but the warning cannot enforce the portable ceiling.

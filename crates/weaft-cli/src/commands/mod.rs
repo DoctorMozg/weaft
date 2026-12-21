@@ -1,5 +1,6 @@
 //! CLI subcommands and the small helpers they share.
 
+pub mod antigravity_hook_packages;
 mod archive;
 pub mod build;
 pub mod bundle_source;

@@ -87,6 +87,8 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/master' }}
       - run: cargo test --workspace --locked --no-fail-fast
+      - if: runner.os == 'Linux'
+        run: python3 crates/weaft-targets/tests/test_adapter.py
 
   package:
     name: package (crates)

@@ -1463,3 +1463,38 @@ fn flat_project_root_files_keep_their_preexisting_scope() {
     }
     assert_eq!(before, compile("after"));
 }
+
+#[test]
+fn templated_readme_uses_the_host_and_tracks_its_source() {
+    let project = Collection::new("codex");
+    project.root_file("README.md.j2", "Guide for {{ host.id }}.\n");
+    project
+        .cmd("build", "codex")
+        .arg("--sourcemap")
+        .assert()
+        .success();
+    let key = "plugins/review/README.md";
+    let expected = b"Guide for codex.\n";
+    assert_eq!(project.file(&format!("out/codex/{key}")), expected);
+    assert!(
+        project
+            .sidecar("codex")
+            .to_string()
+            .contains("README.md.j2")
+    );
+    assert_eq!(
+        project.zip("codex")[key].as_deref(),
+        Some(expected.as_slice())
+    );
+    let preview = project.cmd("preview", "codex").assert().success();
+    assert!(stdout(preview.get_output()).contains("Guide for codex."));
+}
+
+#[test]
+fn templated_readme_rejects_a_literal_sibling() {
+    let project = Collection::new("codex");
+    project.root_file("README.md", "Literal");
+    project.root_file("README.md.j2", "Template");
+    let out = project.cmd("build", "codex").assert().failure();
+    assert!(stderr(out.get_output()).contains("README.md.j2"));
+}

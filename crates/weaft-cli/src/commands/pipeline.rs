@@ -871,7 +871,7 @@ fn compile_unit_artifacts(
             continue;
         }
         if artifact.kind == ArtifactKind::Hook {
-            acc.publish_hooks(artifact, &resolved, &unit.project.root, target)?;
+            acc.publish_hooks(artifact, &resolved, unit, target)?;
             continue;
         }
         acc.render_with_companions((artifact, &view), &resolved, render, (input, target))?;
@@ -1352,10 +1352,10 @@ impl TargetAcc<'_> {
         &mut self,
         artifact: &Artifact,
         resolved: &Resolved<'_>,
-        project_root: &Path,
+        unit: Unit<'_>,
         target: &dyn Target,
     ) -> miette::Result<()> {
-        let source = source_entry(artifact, project_root)?;
+        let source = source_entry(artifact, &unit.project.root)?;
         let published = super::package::hooks::publish(
             artifact,
             target.capabilities(),
@@ -1372,10 +1372,59 @@ impl TargetAcc<'_> {
         } else {
             self.diags.extend(published.diags);
         }
-        if let Some(json) = published.json {
+        if let Some(output) = published.output {
+            if output.needs_adapter() {
+                self.plan_adapter(
+                    unit,
+                    resolved.host_id,
+                    output.adapter_scripts(),
+                    source.clone(),
+                )?;
+            }
+            let json = output.to_json();
             let file = target.emit_artifact(resolved, &artifact.frontmatter.name, json);
             self.push_emitted(resolved, file, source);
         }
+        Ok(())
+    }
+
+    fn plan_adapter(
+        &mut self,
+        unit: Unit<'_>,
+        host: &'static str,
+        scripts: &[String],
+        source: SourceEntry,
+    ) -> miette::Result<()> {
+        let plugin = unit.plugin.expect("adapted hooks require a plugin");
+        let adapter = Path::new("scripts/weaft-adapter.py");
+        let members: BTreeSet<_> = plugin
+            .root_files
+            .files
+            .select(host)
+            .filter_map(|(path, file)| file.map(|_| path))
+            .collect();
+        if members.contains(adapter) {
+            miette::bail!(
+                "{}: {} is reserved for adapted hooks",
+                plugin.name,
+                adapter.display()
+            );
+        }
+        for script in scripts {
+            if !members.contains(Path::new(script)) {
+                miette::bail!("{}: missing {host} hook script {script}", plugin.name);
+            }
+        }
+        self.companions.push(Companion {
+            path: package_root(&plugin.name).join(adapter),
+            plugin: Some(plugin.name.clone()),
+            source,
+            bytes: (self.mode != CompileMode::Tokens)
+                .then(|| weaft_targets::portable_hooks::COMMAND_ADAPTER.to_vec()),
+            mode: file_mode(adapter),
+            budget: None,
+            icon: false,
+        });
         Ok(())
     }
 
@@ -1635,7 +1684,7 @@ impl TargetAcc<'_> {
                     self.plan_plugin_file(
                         unit,
                         render,
-                        (source, &root.join(logical), logical),
+                        (source, &root.join(files::destination(logical)), logical),
                         &mut incidental_errors,
                     )?;
                 } else if included {

@@ -19,6 +19,23 @@ pub struct RootFiles {
     pub icon: Option<Icon>,
 }
 
+impl RootFiles {
+    fn add_readme(&mut self, file: CompanionFile, name: &str) -> Result<(), String> {
+        if name == "README.md" {
+            self.readme = Some(file);
+        } else {
+            // Sorted entries put the literal README before its template.
+            if self.readme.is_some() {
+                return Err("choose either README.md or README.md.j2".into());
+            }
+            self.files
+                .insert(Path::new(name), file.clone(), true, |_| None);
+            self.members.push(file);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Icon {
     pub source: CompanionFile,
@@ -32,8 +49,18 @@ impl Icon {
     }
 }
 
+/// Only the opt-in README template changes its package name.
+pub fn destination(path: &Path) -> &Path {
+    if path == Path::new("README.md.j2") {
+        Path::new("README.md")
+    } else {
+        path
+    }
+}
+
 pub fn renders_markdown(path: &Path) -> bool {
-    (path.starts_with("shared") || path.starts_with("references")) && markdown(path)
+    path == Path::new("README.md.j2")
+        || (path.starts_with("shared") || path.starts_with("references")) && markdown(path)
 }
 
 pub(super) fn discover(
@@ -70,7 +97,8 @@ pub(super) fn discover(
                 continue;
             }
         }
-        if name == "README.md" || icon_extension(&name).is_some() {
+        if matches!(name.as_ref(), "README.md" | "README.md.j2") || icon_extension(&name).is_some()
+        {
             let Some(target) = contained_visible(&canonical, &path).map_err(&error)? else {
                 continue;
             };
@@ -84,7 +112,7 @@ pub(super) fn discover(
                 continue;
             }
             if file.target.is_file() {
-                files.readme = Some(file);
+                files.add_readme(file, &name).map_err(&error)?;
                 continue;
             }
         }
@@ -96,7 +124,7 @@ pub(super) fn discover(
         warnings.push(Diagnostic::warning(
             &WLP021,
             format!(
-                "plugin `{plugin}`: `{}` is excluded from compiled host packages; recognized entries are kind folders, plugin.yaml, assets/, scripts/, shared/, references/, README.md and icon.<ext>",
+                "plugin `{plugin}`: `{}` is excluded from compiled host packages; recognized entries are kind folders, plugin.yaml, assets/, scripts/, shared/, references/, README.md or README.md.j2 and icon.<ext>",
                 relative_display(project, &path)
             ),
         ));

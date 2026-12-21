@@ -4,6 +4,7 @@ use crate::diag::Diagnostic;
 use crate::ir::{Artifact, Project, Unit};
 use crate::pipeline::resolve::{Placement, Scope, resolve};
 use crate::profiles;
+use crate::template_imports::OPS_MODULE;
 use crate::{overrides, params};
 use std::collections::BTreeSet;
 use weaft_hosts::capability::{self, HostCapabilities};
@@ -74,7 +75,7 @@ fn ops_import(part: &Part<'_>) -> bool {
     };
     let mut words = statement.split_whitespace();
     matches!(words.next(), Some("from" | "import"))
-        && words.next().and_then(literal) == Some("weaft/ops.j2")
+        && words.next().and_then(literal) == Some(OPS_MODULE)
 }
 
 fn literal(value: &str) -> Option<&str> {
@@ -150,11 +151,17 @@ fn verified_tool(host: &HostCapabilities, name: &str, in_agent: bool) -> Option<
 }
 
 fn check_artifact(unit: Unit<'_>, artifact: &Artifact) -> Vec<Diagnostic> {
-    if !artifact.body.contains("weaft/ops.j2") {
+    // A direct manifest import of the ops module opts every body in; wrapper-only ones do not.
+    let declared = unit
+        .info()
+        .template_imports
+        .iter()
+        .any(|import| import.from == OPS_MODULE);
+    if !declared && !artifact.body.contains(OPS_MODULE) {
         return Vec::new();
     }
     let parts: Vec<_> = parts(&artifact.body).collect();
-    if !parts.iter().any(ops_import) {
+    if !declared && !parts.iter().any(ops_import) {
         return Vec::new();
     }
     let hosts: Vec<_> = super::artifact_hosts(unit, &artifact.frontmatter.targets)
@@ -361,4 +368,44 @@ mod tests {
         project.artifacts[0].body = format!("{IMPORT}\n{TOOL_SWITCH}");
         assert!(check(&project).is_empty());
     }
+
+    // BEGIN SGO-175 TEMPLATE IMPORTS TESTS
+    #[test]
+    fn wlt007_activates_from_template_imports() {
+        let mut project = project(ArtifactKind::Skill, "", &["claude-code", "opencode"]);
+        project.artifacts[0].body = TOOL_SWITCH.to_owned();
+        let targets = project.info.targets.clone();
+        for (declaration, expected) in [
+            (
+                "template_imports:\n  - {from: weaft/ops.j2, names: [confirm]}\n",
+                1,
+            ),
+            (
+                "template_imports:\n  - {from: fragments/a.j2, names: [x]}\n",
+                0,
+            ),
+            ("", 0),
+        ] {
+            project.info = crate::ir::ProjectInfo {
+                targets: targets.clone(),
+                ..yaml_serde::from_str(&format!("name: demo\nversion: '0.1.0'\n{declaration}"))
+                    .unwrap()
+            };
+            let findings: Vec<_> = run(&project, true, &|_| true)
+                .into_iter()
+                .filter(|finding| finding.rule() == &rules::WLT007)
+                .collect();
+            assert_eq!(findings.len(), expected, "{declaration}");
+            if expected == 1 {
+                assert!(
+                    findings[0]
+                        .help
+                        .as_deref()
+                        .unwrap()
+                        .contains("tool(\"read_file\")")
+                );
+            }
+        }
+    }
+    // END SGO-175 TEMPLATE IMPORTS TESTS
 }

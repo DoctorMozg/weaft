@@ -22,6 +22,7 @@ use crate::ir::{Agent, Artifact, ProjectInfo, Skill, SkillMeta, Unit};
 use crate::params::ParamValues;
 use crate::parse::template_tags::{INCLUDE_GUARD, guard_includes};
 use crate::parse::{leading_frontmatter, parse_yaml, yaml_label, yaml_span};
+use crate::template_imports;
 use minijinja::value::{DynObject, Rest, ValueKind};
 use minijinja::{Environment, Error, ErrorKind, State, UndefinedBehavior, Value, context};
 use serde::Serialize;
@@ -513,6 +514,7 @@ fn project_view(project: &ProjectInfo) -> Value {
         plugins_dir: _,
         marketplace: _,
         model_profiles: _,
+        template_imports: _,
     } = project;
     context! {
         name => name,
@@ -615,7 +617,8 @@ fn render_skill_with_dispatch(
         (ArtifactKind::Skill, &skill.frontmatter.name),
         dispatch,
     );
-    let body = format!("{ASK_IMPORT}{DISPATCH_IMPORT}\n{}", skill.body);
+    let prelude = template_imports::prelude(&ctx.project.template_imports);
+    let body = format!("{ASK_IMPORT}{DISPATCH_IMPORT}{prelude}\n{}", skill.body);
     render_body(
         &env,
         (ctx.host.id, &skill.frontmatter.name),
@@ -674,7 +677,8 @@ fn render_agent_with_dispatch(
         host => host_view(ctx.host, ArtifactKind::Subagent),
         params => ctx.params,
     };
-    let body = format!("{ASK_IMPORT}{DISPATCH_IMPORT}\n{}", agent.body);
+    let prelude = template_imports::prelude(&ctx.project.template_imports);
+    let body = format!("{ASK_IMPORT}{DISPATCH_IMPORT}{prelude}\n{}", agent.body);
     let context = with_plugin(context, ctx.plugin);
     render_body(&env, (ctx.host.id, &agent.frontmatter.name), &body, context)
 }
@@ -702,10 +706,16 @@ fn render_instruction(
         params => ctx.params,
     };
     let context = with_plugin(context, ctx.plugin);
+    let prelude = template_imports::prelude(&ctx.project.template_imports);
+    let body = if prelude.is_empty() {
+        Cow::Borrowed(artifact.body.as_str())
+    } else {
+        Cow::Owned(format!("{prelude}{{# #}}{}", artifact.body))
+    };
     render_body(
         &env,
         (ctx.host.id, &artifact.frontmatter.name),
-        &artifact.body,
+        &body,
         context,
     )
 }
@@ -921,21 +931,19 @@ fn render_file_markdown(
     })?;
     let (when, body) = companion_header(source_path, source)?;
     let site = template.site(label);
-    let (mut env, body_template, context) = match template {
+    let (mut env, imports, context) = match template {
         FileTemplate::Skill { owner, context } => {
             let env = environment(skill_loader_root(&owner.source_path, ctx.source_dir), ctx)?;
-            // Separate the trimming import from the authored leading whitespace.
-            (
-                env,
-                format!("{ASK_IMPORT}{DISPATCH_IMPORT}{{# #}}{body}"),
-                context,
-            )
+            (env, format!("{ASK_IMPORT}{DISPATCH_IMPORT}"), context)
         },
         FileTemplate::Plugin { context } => {
             let env = render_environment(ctx.source_dir, ctx, Some((ctx.source_dir, true)))?;
-            (env, format!("{DISPATCH_IMPORT}{{# #}}{body}"), context)
+            (env, DISPATCH_IMPORT.to_owned(), context)
         },
     };
+    let prelude = template_imports::prelude(&ctx.project.template_imports);
+    // Separate the trimming imports from the authored leading whitespace.
+    let body_template = format!("{imports}{prelude}{{# #}}{body}");
     if let Some(when) = when {
         if !eval_when(&env, label, &when, ctx.host, ctx.params)? {
             return Ok(CompanionRender::Omitted { when });
@@ -986,6 +994,9 @@ fn install_dispatch(
     dispatch: Option<&DispatchRun>,
 ) {
     crate::operations::register(env, ctx, (kind, owner), dispatch);
+    if !ctx.project.template_imports.is_empty() {
+        template_imports::register(env, &ctx.project.template_imports);
+    }
     env.add_template(DISPATCH_NAME, DISPATCH_J2)
         .expect("built-in dispatch macro template must compile");
     if ctx.host.id == "codex" {
@@ -1145,6 +1156,7 @@ mod tests {
             targets: Targets::default(),
             parameters: BTreeMap::new(),
             model_profiles: BTreeMap::new(),
+            template_imports: Vec::new(),
             settings: None,
             mcp_servers: BTreeMap::new(),
             ignore: Vec::new(),
@@ -1738,6 +1750,22 @@ mod tests {
             assert!(source.to_string().contains("references/missing-pattern.md"));
         }
     }
+
+    // BEGIN SGO-175 TEMPLATE IMPORTS TESTS
+    #[test]
+    fn project_view_omits_template_imports() {
+        let info: ProjectInfo = yaml_serde::from_str(
+            "name: proj\nversion: 0.1.0\ntemplate_imports:\n  - {from: fragments/a.j2, names: [helper]}\n",
+        )
+        .unwrap();
+        // The manifest keeps the declaration; only the template view hides it.
+        let manifest = yaml_serde::to_string(&info).unwrap();
+        assert!(manifest.contains("template_imports"), "{manifest}");
+        let view = project_view(&info);
+        assert!(view.get_attr("template_imports").unwrap().is_undefined());
+        assert_eq!(view.get_attr("name").unwrap().as_str(), Some("proj"));
+    }
+    // END SGO-175 TEMPLATE IMPORTS TESTS
 }
 
 /// Kind-scoped template context: host-wide facts plus `host.kind.*` cell facts plus
@@ -1776,6 +1804,7 @@ mod v2_kind_scoped_context_tests {
             targets: Targets::default(),
             parameters: BTreeMap::new(),
             model_profiles: BTreeMap::new(),
+            template_imports: Vec::new(),
             settings: None,
             mcp_servers: BTreeMap::new(),
             ignore: Vec::new(),
@@ -1912,6 +1941,7 @@ mod skill_dir_loader_tests {
             targets: Targets::default(),
             parameters: BTreeMap::new(),
             model_profiles: BTreeMap::new(),
+            template_imports: Vec::new(),
             settings: None,
             mcp_servers: BTreeMap::new(),
             ignore: Vec::new(),

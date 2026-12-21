@@ -142,6 +142,9 @@ pub struct ProjectInfo {
     /// Explicit per-host selections for roles that opt into a model tier.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub model_profiles: crate::profiles::ModelProfiles,
+    /// Modules whose macros every prose body sees as bare names (ADR-0043). Root manifest only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub template_imports: Vec<crate::template_imports::TemplateImport>,
     /// Opaque host settings document (C-SOURCE-LAYOUT singleton). Carried verbatim and
     /// emitted by hosts whose `Settings` cell is native (e.g. `.claude/settings.json`).
     #[serde(default)]

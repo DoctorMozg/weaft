@@ -21,6 +21,7 @@ pub mod parse;
 pub mod pipeline;
 pub mod plugin;
 pub mod profiles;
+pub mod template_imports;
 
 pub use diag::{Diagnostic, Severity, WeftError};
 pub use ir::{

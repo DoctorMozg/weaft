@@ -355,6 +355,7 @@ fn discover_paths(
         root,
         canonical_unit: &walk.canonical_unit,
         fragments: &checked_fragments(unit)?,
+        declared: &declared_fragments(unit),
         files: &walk.inventory.files,
         sources,
     };
@@ -427,6 +428,15 @@ fn include_findings(
         }
     }
     findings
+}
+
+fn declared_fragments(unit: Unit<'_>) -> Vec<String> {
+    unit.info()
+        .template_imports
+        .iter()
+        .map(|import| import.from.clone())
+        .filter(|from| from.starts_with("fragments/"))
+        .collect()
 }
 
 fn checked_fragments(unit: Unit<'_>) -> Result<BTreeMap<String, PathBuf>, WeftError> {
@@ -624,6 +634,8 @@ struct IncludeScan<'a> {
     root: &'a Path,
     canonical_unit: &'a Path,
     fragments: &'a BTreeMap<String, PathBuf>,
+    /// Manifest-declared fragments, which every body reaches through its binding prelude.
+    declared: &'a [String],
     files: &'a [CompanionFile],
     sources: &'a SourceDiscovery,
 }
@@ -738,13 +750,20 @@ impl IncludeScan<'_> {
         (withheld, dynamic)
     }
 
-    fn scan(
+    /// The owner, then the declared fragments it reaches, then standalone Markdown companions.
+    fn roots(
         &self,
         owner: &Artifact,
         standalone: impl Fn(&Path) -> bool,
-    ) -> (BTreeMap<PathBuf, bool>, DynamicSites) {
+    ) -> VecDeque<(PathBuf, TemplateSource, bool)> {
         let mut pending =
             VecDeque::from([(owner.source_path.clone(), TemplateSource::Standalone, false)]);
+        pending.extend(
+            self.declared
+                .iter()
+                .filter_map(|name| self.target(name))
+                .map(|(path, _)| (path, TemplateSource::Reached, false)),
+        );
         pending.extend(
             self.files
                 .iter()
@@ -752,6 +771,15 @@ impl IncludeScan<'_> {
                 .filter(|path| markdown(path) && standalone(path))
                 .map(|path| (path.clone(), TemplateSource::Standalone, false)),
         );
+        pending
+    }
+
+    fn scan(
+        &self,
+        owner: &Artifact,
+        standalone: impl Fn(&Path) -> bool,
+    ) -> (BTreeMap<PathBuf, bool>, DynamicSites) {
+        let mut pending = self.roots(owner, standalone);
         let mut scanned = BTreeMap::<(PathBuf, TemplateSource), bool>::new();
         let mut withheld = BTreeMap::new();
         let mut dynamic = BTreeSet::new();
@@ -3070,4 +3098,52 @@ mod tests {
         );
     }
     // END D13 TOKEN COMPANION PROBE DISCOVERY FIXTURES
+
+    // BEGIN SGO-175 TEMPLATE IMPORTS TESTS
+    #[test]
+    fn omitted_companion_skips_template_imports() {
+        let tree = Tree::new(
+            "companion-template-imports-omitted",
+            concat!(
+                "parameters:\n  flag:\n    type: bool\n    default: false\n",
+                "template_imports:\n  - {from: fragments/h.j2, names: [helper]}\n",
+            ),
+        );
+        tree.file("fragments/h.j2", "{% set helper = \"x\" %}")
+            .file(
+                "skills/translate/SKILL.md",
+                "---\nname: translate\ndescription: Translate.\n---\nPlain",
+            )
+            .file(
+                "skills/translate/phases/gated.md",
+                "---\nwhen: params.flag\n---\nOn",
+            );
+        let project = tree.load().unwrap();
+        let unit = project.units()[0];
+        let owner = owner(unit);
+        let discovery = discover(owner, unit).unwrap();
+        let file = candidate(&discovery, "phases/gated.md");
+        let defaults = resolve(&unit.info().parameters, &[]).unwrap();
+        let context = RenderCtx::for_unit(unit, &CODEX, &defaults);
+        assert!(matches!(
+            render_companion(owner, file, &context).unwrap(),
+            CompanionRender::Omitted { when } if when == "params.flag"
+        ));
+        // Once the companion is active, the non-callable helper must fail its render.
+        let overrides = [("flag".into(), "true".into())];
+        let params = resolve(&unit.info().parameters, &overrides).unwrap();
+        let context = RenderCtx::for_unit(unit, &CODEX, &params);
+        match render_companion(owner, file, &context) {
+            Err(WeftError::Render { source, .. }) => {
+                assert_eq!(source.kind(), ErrorKind::InvalidOperation, "{source:?}");
+                assert_eq!(
+                    source.detail(),
+                    Some("template_imports[0]: `helper` from `fragments/h.j2` is not callable")
+                );
+            },
+            Err(other) => panic!("expected a render error, got {other:?}"),
+            Ok(_) => panic!("an active companion must evaluate the declared module"),
+        }
+    }
+    // END SGO-175 TEMPLATE IMPORTS TESTS
 }

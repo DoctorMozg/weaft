@@ -10,6 +10,7 @@ use crate::lint::{artifact_hosts, unit_hosts};
 use crate::overrides;
 use crate::pipeline::resolve::{Placement, Scope, resolve};
 use crate::plugin::files::renders_markdown;
+use crate::template_imports::fragment_closure;
 use std::collections::BTreeSet;
 use weaft_hosts::rules;
 
@@ -45,6 +46,7 @@ pub(super) fn check_with_conditions(
         add_companion_sources(*unit, sources, (host_view, conditions), &mut all_bodies);
         add_plugin_sources(*unit, sources, (host_view, conditions), &mut all_bodies);
     }
+    add_declared_fragments(project, &mut all_bodies);
     let declared: BTreeSet<&str> = units
         .iter()
         .flat_map(|unit| unit.info().parameters.keys())
@@ -153,6 +155,21 @@ fn add_plugin_sources(
             continue;
         };
         add_markdown(&file.authored, &bytes, bodies);
+    }
+}
+
+/// Declared fragments render into every body, so their closure counts as referencing code.
+fn add_declared_fragments(project: &Project, bodies: &mut String) {
+    // load_project rejects closure errors.
+    let Ok(closure) = fragment_closure(&project.root, &project.info.template_imports) else {
+        return;
+    };
+    for (_, path) in closure {
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        bodies.push_str(&text);
+        bodies.push('\n');
     }
 }
 

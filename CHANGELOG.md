@@ -50,6 +50,7 @@ All notable changes to this project are documented here. The format is based on
 - Add artifact overrides under `targets.<host>.when.<param>` for declared Boolean parameters (PR pending)
 - Emit Antigravity `mainAgent` from the optional Boolean subagent field `main_agent`, defaulting to `false` (PR pending)
 - Emit native Claude Code skill fields `argument-hint`, `disable-model-invocation` and `user-invocable` and subagent fields `effort`, `maxTurns`, `color`, `omitClaudeMd`, `memory` and `isolation` from canonical source keys (PR pending)
+- Add project-wide `template_imports` for portable operations and fragment macros ([project-wide imports](docs/src/portable-operations.md#project-wide-imports)) (PR pending)
 
 #### Changes
 
@@ -72,6 +73,8 @@ All notable changes to this project are documented here. The format is based on
 - Emit previously ignored overrides for Codex and Antigravity descriptions and Claude Code subagent tools ([override migration](docs/decisions/0031-conditional-frontmatter.md#compatibility-and-migration)) (PR pending)
 - Exit with status 1 from `weaft tokens` when validation rejects an agent ([rejected agent behavior](docs/src/rules/wlc018.md#why-it-matters)) (PR pending)
 - Require a selected `&OverrideView` in `map_fields` and `Target::validate_artifact` ([Rust caller migration](crates/weaft-core/src/pipeline/map.rs#L86)) (PR pending)
+- Require `template_imports: Vec::new()` in Rust `ProjectInfo` struct literals for projects without imports ([ADR-0043](docs/decisions/0043-project-template-imports.md#consequences)) (PR pending)
+- Add `WeftError::TemplateImport` to the public Rust error enum ([Rust API migration](docs/src/portable-operations.md#compiler-version-and-rollback)) (PR pending)
 
 | Old diagnostic code | New rule ID | PR |
 | --- | --- | --- |

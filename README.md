@@ -427,6 +427,7 @@ The full guide is an [mdBook](https://rust-lang.github.io/mdBook/) under
   targets differ.
 - [Subagents](docs/src/subagents.md) — the tool-allowlist vs. read-only dialects.
 - [Portable operations](docs/src/portable-operations.md) — operation reference and migration from vendor switches.
+  Declare helpers once for the project with [project-wide imports](docs/src/portable-operations.md#project-wide-imports).
 - [Plugin packages](docs/src/plugin-packages.md) — multi-plugin collections and per-host packages.
 - [Port migration](docs/src/port-migration.md) — build, install and restore a matched generation.
 - [Lint configuration](docs/src/lint-config.md) — `lint:` blocks, rule selectors, and suppressions.

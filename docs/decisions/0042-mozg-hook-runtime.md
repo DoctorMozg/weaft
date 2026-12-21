@@ -45,6 +45,14 @@ The [merged Mozg handoff change](https://github.com/DoctorMozg/mozg-pipelines-we
 
 The skill-only v0.93.0 package passed in separate disposable Linux x86-64 profiles with interaction-data sharing off. Both `t3=false` and `t3=true` passed the native terminal checks. `/compact` kept the conversation ID and the checkpoint bytes. `/clear` opened a new conversation. Explicit resume recovered the expected next step from each saved path and claimed only the named checkpoint. Each fixture uninstalled cleanly. The automatic reminder still requires a verified compaction signal.
 
+## Hook replay after managed rollout preflight
+
+On `agy` 1.6.1, all six registrations from [Mozg port `ae25332`](https://github.com/DoctorMozg/mozg-pipelines-weaft/commit/ae25332747e3e050d72c7af88b88a05df5282d55) passed in disposable replay packages through native install and the pinned v0.93.0 Python owner. The managed run passed the rollout preflight first. The installed commands, adapter and script bytes and modes matched the replay inventory. The fixtures carried no agents.
+
+Each of the four startup handlers ran once and delivered its context. A second turn in the same conversation ran none of them. The Markdown write and edit each ran the normalizer once, retained the requested file changes, and added missing frontmatter with a notice. The plain-text write stayed intact and ran no normalizer. All four fixtures were removed through the owner that installed them. Explicitly dropped handlers recorded no invocations.
+
+The two T3 modes use the same hook inputs. Neither full-port build emitted a package. The six hook qualification gates and all restricted-agent gates still applied. This replay verifies startup and successful Markdown file operations. Automatic clear and compact handling stays gated pending distinct lifecycle signals. Publication requires separate sign-off.
+
 ## Consequences
 Adapted packages require Python 3. The budget worker already uses it. Verify all 11 registrations across six builds, reporting unsupported cases separately. To roll back, disable routes and restore previous packages. Recover prior file edits separately from backups.
 

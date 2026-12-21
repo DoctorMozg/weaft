@@ -51,6 +51,10 @@ pub enum WeftError {
     #[diagnostic(code(weaft::project::template_imports))]
     TemplateImport { entry: usize, message: String },
 
+    #[error("shared_resources entry `{from}`: {message}")]
+    #[diagnostic(code(weaft::shared_resources))]
+    SharedResource { from: String, message: String },
+
     #[error("invalid frontmatter in {path}")]
     #[diagnostic(code(weaft::parse::frontmatter))]
     Frontmatter {

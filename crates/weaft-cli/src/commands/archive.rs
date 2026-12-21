@@ -1,3 +1,4 @@
+use super::gate::{ClaimProvenance, reservation_exempt};
 use icu_casemap::CaseMapper;
 use miette::{IntoDiagnostic, Result, WrapErr, bail, miette};
 use rawzip::ZipArchiveWriter;
@@ -118,17 +119,83 @@ fn is_windows_device(name: &str) -> bool {
     )
 }
 
-struct InventoryNode<'a> {
-    index: usize,
+struct InventoryClaim<'a> {
     spelling: &'a str,
     kind: EntryKind,
     origin: Option<ArchiveOrigin<'a>>,
+}
+
+struct InventoryNode<'a> {
+    index: usize,
+    claims: Vec<InventoryClaim<'a>>,
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct ArchiveOrigin<'a> {
     pub authored: &'a str,
     pub companion: bool,
+    pub provenance: ClaimProvenance<'a>,
+}
+
+fn origins_exempt(first: Option<ArchiveOrigin<'_>>, second: Option<ArchiveOrigin<'_>>) -> bool {
+    matches!(
+        (first, second),
+        (Some(first), Some(second)) if reservation_exempt(first.provenance, second.provenance)
+    )
+}
+
+impl<'a> InventoryNode<'a> {
+    fn record_claim(&mut self, name: &str, incoming: InventoryClaim<'a>) -> Result<()> {
+        let mut alias_conflict: Option<&InventoryClaim<'a>> = None;
+        let mut kind_conflict = false;
+        for existing in &self.claims {
+            if origins_exempt(existing.origin, incoming.origin) {
+                continue;
+            }
+            if existing.spelling != incoming.spelling {
+                let existing_companion = existing.origin.is_some_and(|source| source.companion);
+                if alias_conflict.is_none()
+                    || (existing_companion
+                        && !alias_conflict
+                            .and_then(|claim| claim.origin)
+                            .is_some_and(|source| source.companion))
+                {
+                    alias_conflict = Some(existing);
+                }
+            } else if existing.kind != incoming.kind {
+                kind_conflict = true;
+            }
+        }
+        if let Some(existing) = alias_conflict {
+            let error = miette!(
+                "archive path aliases {:?} and {:?} collide in {name:?}",
+                existing.spelling,
+                incoming.spelling
+            );
+            return Err(inventory_error(error, existing.origin, incoming.origin));
+        }
+        if kind_conflict {
+            bail!(
+                "archive file/directory conflict at {:?} in {name:?}",
+                incoming.spelling
+            );
+        }
+        if let Some(existing) = self.claims.iter_mut().find(|existing| {
+            existing.spelling == incoming.spelling
+                && existing.kind == incoming.kind
+                && existing.origin.map(|source| source.provenance)
+                    == incoming.origin.map(|source| source.provenance)
+        }) {
+            if incoming.origin.is_some_and(|source| source.companion)
+                && !existing.origin.is_some_and(|source| source.companion)
+            {
+                existing.origin = incoming.origin;
+            }
+        } else {
+            self.claims.push(incoming);
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn validate_inventory<'a>(
@@ -157,31 +224,26 @@ pub(super) fn validate_inventory_with_origins<'a>(
 
             let key = portable_path_key(spelling);
             let index = nodes.len() + 1;
-            let node = match nodes.entry((parent, key)) {
-                Entry::Vacant(entry) => entry.insert(InventoryNode {
-                    index,
-                    spelling,
-                    kind,
-                    origin,
-                }),
-                Entry::Occupied(entry) => entry.into_mut(),
+            let claim = InventoryClaim {
+                spelling,
+                kind,
+                origin,
             };
-            if node.spelling != spelling {
-                let error = miette!(
-                    "archive path aliases {:?} and {spelling:?} collide in {name:?}",
-                    node.spelling
-                );
-                return Err(inventory_error(error, node.origin, origin));
-            }
-            if node.kind != kind {
-                bail!("archive file/directory conflict at {spelling:?} in {name:?}");
-            }
-            if origin.is_some_and(|source| source.companion)
-                && !node.origin.is_some_and(|source| source.companion)
-            {
-                node.origin = origin;
-            }
-            parent = node.index;
+            parent = match nodes.entry((parent, key)) {
+                Entry::Vacant(entry) => {
+                    entry
+                        .insert(InventoryNode {
+                            index,
+                            claims: vec![claim],
+                        })
+                        .index
+                },
+                Entry::Occupied(mut entry) => {
+                    let node = entry.get_mut();
+                    node.record_claim(name, claim)?;
+                    node.index
+                },
+            };
         }
     }
     Ok(())

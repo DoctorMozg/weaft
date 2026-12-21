@@ -2,7 +2,7 @@
 //! referenced. A warning.
 
 use super::{Conditions, HostView, registered_host};
-use crate::companions::SourceDiscovery;
+use crate::companions::{SourceDiscovery, markdown};
 use crate::compile::companion_header;
 use crate::diag::Diagnostic;
 use crate::ir::{Project, Unit};
@@ -145,10 +145,18 @@ fn add_plugin_sources(
         return;
     };
     // Markdown has no variant families, so one eligible host covers all authored Markdown.
-    for (logical, source) in plugin.root_files.files.select(host.id) {
-        let Some(file) = source.filter(|file| {
-            renders_markdown(logical) && !sources.is_variant(&file.authored, &file.target)
-        }) else {
+    let local = plugin
+        .root_files
+        .files
+        .select(host.id)
+        .filter(|(logical, _)| renders_markdown(logical));
+    let shared = unit
+        .shared_resources()
+        .flat_map(|resource| resource.files.select(host.id))
+        .filter(|(logical, _)| markdown(logical));
+    for (_, source) in local.chain(shared) {
+        let Some(file) = source.filter(|file| !sources.is_variant(&file.authored, &file.target))
+        else {
             continue;
         };
         let Ok(bytes) = file.read_bytes() else {

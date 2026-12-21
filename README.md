@@ -209,7 +209,8 @@ For each supported target, weaft evaluates the expression using `host` and `para
 The result must be a Boolean. Syntax errors, undefined values that cause evaluation
 to fail, and non-Boolean results are errors. A false result omits the entire artifact,
 including its companions, assets, and any contribution to a merged file or package.
-Build, preview, and tokens accept `--param enable_review=true`. Lint uses declared defaults.
+Build, preview, tokens, and lint accept `--param enable_review=true`.
+Each invocation checks one set of parameter values.
 Use a fresh output directory when changing flags. A build leaves previously emitted files in place.
 
 ### Plugin READMEs and command hooks
@@ -317,7 +318,7 @@ Claude Code because it can still write.
 | --- | --- |
 | `weaft init <name>` | scaffold a new project (`--target` repeatable, `--minimal`, `--path`) |
 | `weaft build` | compile every skill + subagent for every supported target into `dist/` (`--target`, `--out`). Use `--sourcemap` to write source maps alongside the host directories. |
-| `weaft build --target <id> --zip` | compile a single host to `<out>/<id>.zip`. Incompatible with `--plugin` and `--sourcemap`. |
+| `weaft build --target <id> --zip` | compile a single host to `<out>/<id>.zip`. Collections that declare shared resources can filter packages with `--plugin`. Use directory builds for `--sourcemap`. |
 | `weaft bundle-source <dir> --out <zip>` | archive a curated source directory containing `weaft.yaml`. Write the ZIP outside the source directory. |
 | `weaft preview --target <id>` | render one target to stdout without writing files |
 | `weaft lint` | check required fields, targets, unused parameters, token budgets, and host capabilities (`--strict` fails on overflow). See [lint configuration](docs/src/lint-config.md) to silence advisory findings. |

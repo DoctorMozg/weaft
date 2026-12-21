@@ -14,7 +14,7 @@ mod unknown_field;
 pub mod unused;
 
 use crate::companions::SourceDiscovery;
-use crate::compile::artifact_enabled_for;
+use crate::compile::lint_artifact_enabled_for;
 use crate::diag::{Diagnostic, FieldPath, Severity, project_relative};
 use crate::ir::{Artifact, Project, ProjectInfo, Targets, Unit};
 use crate::pipeline::map::mapped_value_findings;
@@ -61,6 +61,8 @@ fn registered_host(host: &'static HostCapabilities) -> &'static HostCapabilities
 struct Conditions<'a> {
     disabled: HashSet<(&'a Path, &'static str)>,
     errors: Vec<Diagnostic>,
+    /// The `--param` overrides of the linted environment.
+    overrides: &'a [(String, String)],
 }
 
 impl<'a> Conditions<'a> {
@@ -69,11 +71,23 @@ impl<'a> Conditions<'a> {
         host_view: HostView<'_>,
         include: &dyn Fn(Option<&str>) -> bool,
     ) -> Self {
-        let mut conditions = Self::default();
+        Self::evaluate_with_params(project, host_view, include, &[])
+    }
+
+    /// A condition that reads a parameter whose override failed is skipped without a finding;
+    /// the parameter error itself is reported once by the budget pass.
+    fn evaluate_with_params(
+        project: &'a Project,
+        host_view: HostView<'_>,
+        include: &dyn Fn(Option<&str>) -> bool,
+        overrides: &'a [(String, String)],
+    ) -> Self {
+        let mut conditions = Self {
+            overrides,
+            ..Self::default()
+        };
         for unit in project.units() {
-            let Ok(values) = params::resolve(&unit.info().parameters, &[]) else {
-                continue;
-            };
+            let values = params::resolve_for_selection(&unit.info().parameters, overrides);
             let scope = Scope::for_unit(unit);
             for artifact in unit.artifacts() {
                 if artifact.frontmatter.when.is_none() {
@@ -83,9 +97,9 @@ impl<'a> Conditions<'a> {
                     .into_iter()
                     .map(host_view)
                 {
-                    match artifact_enabled_for(artifact, host, &values) {
-                        Ok(true) => continue,
-                        Ok(false) => {},
+                    match lint_artifact_enabled_for(artifact, host, &values) {
+                        Ok(Some(true)) => continue,
+                        Ok(Some(false) | None) => {},
                         Err(error) => {
                             if include(unit.plugin_name())
                                 || merged_contributor(unit, &resolve(artifact, host, scope))
@@ -131,10 +145,26 @@ pub fn collect_with_host_view(
     sources: &SourceDiscovery,
     host_view: HostView<'_>,
 ) -> Vec<Diagnostic> {
-    let mut conditions = Conditions::evaluate(project, host_view, include);
+    collect_with_params(project, strict, include, sources, host_view, &[])
+}
+
+/// [`collect_with_host_view`] for one environment: `overrides` are parsed `--param` values.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "additive to `collect_with_host_view`, whose public signature is kept"
+)]
+pub fn collect_with_params(
+    project: &Project,
+    strict: bool,
+    include: &dyn Fn(Option<&str>) -> bool,
+    sources: &SourceDiscovery,
+    host_view: HostView<'_>,
+    overrides: &[(String, String)],
+) -> Vec<Diagnostic> {
+    let mut conditions = Conditions::evaluate_with_params(project, host_view, include, overrides);
     let mut out = project.warnings.clone();
     out.extend(plugin::check(project));
-    out.extend(required::check(project));
+    out.extend(required::check_with_overrides(project, overrides));
     out.extend(targets::check_with_host_view(
         project,
         host_view,
@@ -142,7 +172,7 @@ pub fn collect_with_host_view(
     ));
     out.extend(layout::check(project));
     out.extend(ask_user::check(project));
-    out.extend(portable::check(project));
+    out.extend(portable::check_with_overrides(project, overrides));
     out.retain(|d| include(d.plugin.as_deref()));
     out.append(&mut conditions.errors);
     out.extend(field_findings(
@@ -275,7 +305,7 @@ fn keep_merged_field(
 }
 
 /// Select each included artifact's override block for every host that compiles it, with the
-/// unit's declared defaults. Excluded merge contributors retain only WLC016.
+/// unit's parameters. Excluded merge contributors retain only WLC016.
 fn effective_overrides(
     project: &Project,
     include: &dyn Fn(Option<&str>) -> bool,
@@ -287,10 +317,8 @@ fn effective_overrides(
         let plugin = unit.plugin_name();
         let included = include(plugin);
         let declared = &unit.info().parameters;
-        // An invalid declaration is reported as a parameter error, not through selection.
-        let Ok(params) = params::resolve(declared, &[]) else {
-            continue;
-        };
+        // A failed override is reported as a parameter error; selection skips what reads it.
+        let params = params::resolve_for_selection(declared, conditions.overrides);
         let scope = Scope::for_unit(unit);
         for artifact in unit.artifacts() {
             for host in artifact_hosts(unit, &artifact.frontmatter.targets)
@@ -312,8 +340,8 @@ fn effective_overrides(
                     artifact,
                     &resolved,
                     declared,
-                    &params,
-                    &BTreeSet::new(),
+                    &params.values,
+                    &params.unresolved,
                 );
                 out.extend(errors.into_iter().map(|d| {
                     d.with_plugin(plugin)
@@ -578,6 +606,7 @@ mod layout_registration_tests {
                 parameters: BTreeMap::new(),
                 model_profiles: BTreeMap::new(),
                 template_imports: Vec::new(),
+                shared_resources: Vec::new(),
                 settings: None,
                 mcp_servers: BTreeMap::new(),
                 ignore: Vec::new(),

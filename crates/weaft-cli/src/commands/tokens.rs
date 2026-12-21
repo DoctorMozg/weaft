@@ -18,6 +18,7 @@ use super::pipeline::{
     CompileInput, TokenInventory, admit_overrides, artifact_token_render_error,
     compile_token_roles, dependency_role_findings, finish_target_with_collisions,
     has_reference_roles, parse_overrides, restriction_finding, same_role_finding,
+    shared_name_findings,
 };
 use super::plugin_filter::{PluginArgs, PluginFilter};
 use super::report;
@@ -95,6 +96,7 @@ pub(super) fn run_with_targets(
 
         let mut findings = Vec::new();
         let selected = input.selected_project(host, &mut findings);
+        findings.extend(shared_name_findings(&project, Some(host.id)));
         let scoped = selected.as_ref().map(|project| input.for_project(project));
         let input = scoped.as_ref().unwrap_or(&input);
         rejected |= report(&findings).has_errors();

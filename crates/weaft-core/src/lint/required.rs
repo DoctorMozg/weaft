@@ -14,6 +14,14 @@ use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules;
 
 pub fn check(project: &Project) -> Vec<Diagnostic> {
+    check_with_overrides(project, &[])
+}
+
+/// [`check`] where conditional duplicates are selected with `--param` overrides.
+pub(super) fn check_with_overrides(
+    project: &Project,
+    overrides: &[(String, String)],
+) -> Vec<Diagnostic> {
     let mut out = Vec::new();
 
     if project.info.name.trim().is_empty() {
@@ -29,12 +37,12 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
         ));
     }
 
-    out.extend(super::per_unit(project, check_unit));
+    out.extend(super::per_unit(project, |unit| check_unit(unit, overrides)));
     out
 }
 
 /// Prose and duplicate checks for one unit: a name may repeat across plugins, not within one.
-fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
+fn check_unit(unit: Unit<'_>, overrides: &[(String, String)]) -> Vec<Diagnostic> {
     let mut out = Vec::new();
 
     for artifact in unit.artifacts() {
@@ -43,7 +51,7 @@ fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
             check_name_format(artifact, &mut out);
         }
     }
-    for (first, artifact) in duplicates(unit, &super::unit_hosts(unit), &[]) {
+    for (first, artifact) in duplicates(unit, &super::unit_hosts(unit), overrides) {
         let first_path = first.source_path.display();
         out.push(
             Diagnostic::error(
@@ -86,8 +94,8 @@ pub fn duplicates<'a>(
                 unit.info().targets.supports(host.id)
                     && [*first, artifact].iter().all(|item| {
                         matches!(
-                            crate::compile::artifact_enabled_for(item, host, &values.values),
-                            Ok(true)
+                            crate::compile::lint_artifact_enabled_for(item, host, values),
+                            Ok(Some(true))
                         )
                     })
             })
@@ -204,6 +212,7 @@ mod kind_aware_required_tests {
                 parameters: BTreeMap::new(),
                 model_profiles: BTreeMap::new(),
                 template_imports: Vec::new(),
+                shared_resources: Vec::new(),
                 settings: None,
                 mcp_servers: BTreeMap::new(),
                 ignore: Vec::new(),
@@ -309,6 +318,7 @@ mod duplicate_name_tests {
                 parameters: BTreeMap::new(),
                 model_profiles: BTreeMap::new(),
                 template_imports: Vec::new(),
+                shared_resources: Vec::new(),
                 settings: None,
                 mcp_servers: BTreeMap::new(),
                 ignore: Vec::new(),
@@ -405,6 +415,7 @@ mod name_format_tests {
                 parameters: BTreeMap::new(),
                 model_profiles: BTreeMap::new(),
                 template_imports: Vec::new(),
+                shared_resources: Vec::new(),
                 settings: None,
                 mcp_servers: BTreeMap::new(),
                 ignore: Vec::new(),

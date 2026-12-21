@@ -30,6 +30,8 @@ pub struct Collection {
     pub marketplace: Option<Marketplace>,
     /// Every plugin, sorted by name.
     pub plugins: Vec<Plugin>,
+    /// Validated package resources in manifest order.
+    pub shared_resources: Vec<crate::shared_resources::SharedResource>,
 }
 
 /// One plugin of a [`Collection`].
@@ -329,6 +331,7 @@ pub(crate) mod test_support {
             collection: Some(Collection {
                 plugins_dir: root.join("plugins"),
                 marketplace: None,
+                shared_resources: Vec::new(),
                 plugins,
             }),
             warnings: Vec::new(),

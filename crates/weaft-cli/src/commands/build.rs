@@ -45,7 +45,7 @@ pub struct Args {
     #[arg(long)]
     pub sourcemap: bool,
     /// Write HOST.zip in the output directory.
-    #[arg(long, requires = "target", conflicts_with_all = ["sourcemap", "names"])]
+    #[arg(long, requires = "target", conflicts_with = "sourcemap")]
     pub zip: bool,
     #[command(flatten)]
     pub plugins: PluginArgs,
@@ -68,6 +68,15 @@ pub(super) fn run_with_targets(
         ));
     }
     let project = super::load(manifest)?;
+    if args.zip && !args.plugins.names().is_empty() && project.info.shared_resources.is_empty() {
+        clap::Error::raw(
+            clap::error::ErrorKind::ArgumentConflict,
+            "the argument '--zip' cannot be used with '--plugin <NAME>'",
+        )
+        .print()
+        .into_diagnostic()?;
+        return Ok(ExitCode::from(2));
+    }
     let filter = PluginFilter::from_names(&project, args.plugins.names())?;
     let overrides = parse_overrides(&args.params)?;
     let targets = select_targets(&project, args.target.as_deref(), lookup);
@@ -257,6 +266,7 @@ fn build_zip(
             Some(ArchiveOrigin {
                 authored: claim.authored.unwrap_or("generated output"),
                 companion: claim.companion,
+                provenance: claim.provenance,
             }),
         )
     }));

@@ -306,6 +306,42 @@ extension and writes that destination to the manifest's `icon` field. See the
 for the release gate and other hosts. [WLP022](rules/wlp022.md) lists selected files
 that have no placement on a host where the plugin emits a package.
 
+## Shared resources
+
+Declare common package files once in the collection's `weaft.yaml`.
+
+```yaml
+shared_resources:
+  - from: resources/common
+    plugins: [review, release]
+```
+
+Each listed plugin gets the visible files under its installed `shared/` directory
+on hosts that support plugin-root files. A package anchor is still required. A
+Markdown file renders with the recipient's `plugin`, `host`, and `params`, and
+uses that recipient's dispatch scope. Resolve local includes from `from` and
+put compile-only templates in project `fragments/`.
+
+Use a project-relative directory disjoint from other shared sources and from
+the plugin, artifact, fragment, and asset roots. Validation rejects links and
+special files throughout the source tree, including hidden descendants. Hidden
+files and directories are excluded from shipping and local includes. Raw files
+retain their bytes and use the installed path to determine executable modes.
+
+With `--plugin`, excluded plugins reserve their output paths against other
+plugins. Run the release build unfiltered to check all recipients' active
+local and shared files together, for both directory output and host ZIPs.
+Run `weaft lint --param t3=false` and `weaft lint --param t3=true` when your
+project ships both environments.
+
+Pin a supporting compiler before replacing physical copies. Verify the
+expected shared paths in each host output before publication. To roll back,
+restore each copy, its include paths and executable modes, remove the shared
+declaration, and switch the source bundle and compiler together.
+
+See [ADR-0044](../decisions/0044-shared-package-resources-and-lint-environments.md)
+for validation, diagnostics and Rust API changes.
+
 ## Per-host raw file variants
 
 For a raw skill companion or package-root file under `scripts/`, `shared/` or

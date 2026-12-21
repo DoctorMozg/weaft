@@ -51,6 +51,9 @@ All notable changes to this project are documented here. The format is based on
 - Emit Antigravity `mainAgent` from the optional Boolean subagent field `main_agent`, defaulting to `false` (PR pending)
 - Emit native Claude Code skill fields `argument-hint`, `disable-model-invocation` and `user-invocable` and subagent fields `effort`, `maxTurns`, `color`, `omitClaudeMd`, `memory` and `isolation` from canonical source keys (PR pending)
 - Add project-wide `template_imports` for portable operations and fragment macros ([project-wide imports](docs/src/portable-operations.md#project-wide-imports), [PR #43](https://github.com/DoctorMozg/weaft/pull/43), [SGO-175](https://linear.app/sgonai/issue/SGO-175/make-predefined-template-operations-reusable-across-environments))
+- Declare common package files once with `shared_resources` and render them for each recipient ([ADR-0044](docs/decisions/0044-shared-package-resources-and-lint-environments.md), [SGO-176](https://linear.app/sgonai/issue/SGO-176/share-package-resources-and-lint-every-build-profile)) ([PR #44](https://github.com/DoctorMozg/weaft/pull/44))
+- Accept repeatable `--param KEY=VALUE` in `weaft lint` ([SGO-176](https://linear.app/sgonai/issue/SGO-176/share-package-resources-and-lint-every-build-profile)) ([PR #44](https://github.com/DoctorMozg/weaft/pull/44))
+- Filter host ZIPs with `--plugin` for collections that declare shared resources ([SGO-176](https://linear.app/sgonai/issue/SGO-176/share-package-resources-and-lint-every-build-profile)) ([PR #44](https://github.com/DoctorMozg/weaft/pull/44))
 
 #### Changes
 
@@ -75,6 +78,7 @@ All notable changes to this project are documented here. The format is based on
 - Require a selected `&OverrideView` in `map_fields` and `Target::validate_artifact` ([Rust caller migration](crates/weaft-core/src/pipeline/map.rs#L86)) (PR pending)
 - Require `template_imports: Vec::new()` in Rust `ProjectInfo` struct literals for projects without imports ([ADR-0043](docs/decisions/0043-project-template-imports.md#consequences), [PR #43](https://github.com/DoctorMozg/weaft/pull/43), [SGO-175](https://linear.app/sgonai/issue/SGO-175/make-predefined-template-operations-reusable-across-environments))
 - Add `WeftError::TemplateImport` to the public Rust error enum ([Rust API migration](docs/src/portable-operations.md#compiler-version-and-rollback), [PR #43](https://github.com/DoctorMozg/weaft/pull/43), [SGO-175](https://linear.app/sgonai/issue/SGO-175/make-predefined-template-operations-reusable-across-environments))
+- Require `shared_resources` in Rust `ProjectInfo` and `Collection` literals and add `WeftError::SharedResource` to exhaustive error matches ([Rust callers](docs/src/port-migration.md#rust-callers), [SGO-176](https://linear.app/sgonai/issue/SGO-176/share-package-resources-and-lint-every-build-profile)) ([PR #44](https://github.com/DoctorMozg/weaft/pull/44))
 
 | Old diagnostic code | New rule ID | PR |
 | --- | --- | --- |

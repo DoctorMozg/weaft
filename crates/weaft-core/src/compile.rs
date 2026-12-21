@@ -19,17 +19,18 @@ use crate::diag::WeftError;
 use crate::dispatch::{DispatchRun, DispatchSite, RoleLookup};
 use crate::fs::{CompanionFile, normalize_root};
 use crate::ir::{Agent, Artifact, ProjectInfo, Skill, SkillMeta, Unit};
-use crate::params::ParamValues;
+use crate::params::{ParamValues, SelectionParams};
 use crate::parse::template_tags::{INCLUDE_GUARD, guard_includes};
 use crate::parse::{leading_frontmatter, parse_yaml, yaml_label, yaml_span};
 use crate::template_imports;
-use minijinja::value::{DynObject, Rest, ValueKind};
+use minijinja::value::{DynObject, Enumerator, Object, Rest, ValueKind};
 use minijinja::{Environment, Error, ErrorKind, State, UndefinedBehavior, Value, context};
 use serde::Serialize;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use walkdir::WalkDir;
 use weaft_hosts::capability::{Disposition, HostCapabilities, KindCapabilities, by_id, known_ids};
@@ -515,6 +516,7 @@ fn project_view(project: &ProjectInfo) -> Value {
         marketplace: _,
         model_profiles: _,
         template_imports: _,
+        shared_resources: _,
     } = project;
     context! {
         name => name,
@@ -849,7 +851,7 @@ pub fn render_plugin_markdown(
     file: &CompanionFile,
     ctx: &RenderCtx<'_>,
 ) -> Result<CompanionRender, WeftError> {
-    render_plugin_markdown_with_dispatch(file, ctx, None)
+    render_plugin_markdown_with_dispatch(file, ctx.source_dir, ctx, None)
 }
 
 /// Render plugin-root Markdown with access to eligible roles in the plugin.
@@ -858,13 +860,24 @@ pub fn render_plugin_markdown_scoped(
     ctx: &RenderCtx<'_>,
     lookup: &RoleLookup<'_>,
 ) -> Result<CompanionRender, WeftError> {
+    render_shared_markdown_scoped(file, ctx.source_dir, ctx, lookup)
+}
+
+/// Render shared Markdown in its consumer's context with includes rooted at the shared source.
+pub fn render_shared_markdown_scoped(
+    file: &CompanionFile,
+    root: &Path,
+    ctx: &RenderCtx<'_>,
+    lookup: &RoleLookup<'_>,
+) -> Result<CompanionRender, WeftError> {
     lookup.render(ctx, |dispatch| {
-        render_plugin_markdown_with_dispatch(file, ctx, dispatch)
+        render_plugin_markdown_with_dispatch(file, root, ctx, dispatch)
     })
 }
 
 fn render_plugin_markdown_with_dispatch(
     file: &CompanionFile,
+    root: &Path,
     ctx: &RenderCtx<'_>,
     dispatch: Option<&DispatchRun>,
 ) -> Result<CompanionRender, WeftError> {
@@ -887,7 +900,7 @@ fn render_plugin_markdown_with_dispatch(
         (source, &label),
         &bytes,
         ctx,
-        FileTemplate::Plugin { context },
+        FileTemplate::Plugin { context, root },
         dispatch,
     )
 }
@@ -906,7 +919,7 @@ fn check_standalone_markdown(file: &CompanionFile, ctx: &RenderCtx<'_>) -> Resul
 
 enum FileTemplate<'a> {
     Skill { owner: &'a Artifact, context: Value },
-    Plugin { context: Value },
+    Plugin { context: Value, root: &'a Path },
 }
 
 impl<'a> FileTemplate<'a> {
@@ -936,8 +949,8 @@ fn render_file_markdown(
             let env = environment(skill_loader_root(&owner.source_path, ctx.source_dir), ctx)?;
             (env, format!("{ASK_IMPORT}{DISPATCH_IMPORT}"), context)
         },
-        FileTemplate::Plugin { context } => {
-            let env = render_environment(ctx.source_dir, ctx, Some((ctx.source_dir, true)))?;
+        FileTemplate::Plugin { context, root } => {
+            let env = render_environment(root, ctx, Some((root, true)))?;
             (env, DISPATCH_IMPORT.to_owned(), context)
         },
     };
@@ -1074,12 +1087,81 @@ pub fn artifact_enabled_for(
     eval_when(&env, &label, when, host, params)
 }
 
+/// Lint still evaluates independent guards after an override fails coercion.
+pub fn lint_artifact_enabled_for(
+    artifact: &Artifact,
+    host: &HostCapabilities,
+    values: &SelectionParams,
+) -> Result<Option<bool>, WeftError> {
+    if values.unresolved.is_empty() {
+        return artifact_enabled_for(artifact, host, &values.values).map(Some);
+    }
+    if !artifact.frontmatter.targets.supports(host.id) {
+        return Ok(Some(false));
+    }
+    let Some(when) = artifact.frontmatter.when.as_deref() else {
+        return Ok(Some(true));
+    };
+    let unresolved_read = Arc::new(AtomicBool::new(false));
+    let params = Value::from_object(GuardParams {
+        known: values.values.clone(),
+        unresolved: values.unresolved.clone(),
+        unresolved_read: unresolved_read.clone(),
+    });
+    let env = expression_environment(host.id);
+    let label = artifact.source_path.display().to_string();
+    let result = eval_when_value(&env, &label, when, host, &params);
+    if unresolved_read.load(Ordering::Relaxed) {
+        Ok(None)
+    } else {
+        result.map(Some)
+    }
+}
+
+#[derive(Debug)]
+struct GuardParams {
+    known: ParamValues,
+    unresolved: BTreeSet<String>,
+    unresolved_read: Arc<AtomicBool>,
+}
+
+impl Object for GuardParams {
+    fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+        let key = key.as_str()?;
+        if self.unresolved.contains(key) {
+            self.unresolved_read.store(true, Ordering::Relaxed);
+        }
+        self.known.get(key).map(Value::from_serialize)
+    }
+
+    fn enumerate(self: &Arc<Self>) -> Enumerator {
+        // A whole-map operation can observe keys that failed to resolve.
+        self.unresolved_read.store(true, Ordering::Relaxed);
+        let keys = self
+            .known
+            .keys()
+            .map(|key| Value::from(key.as_str()))
+            .collect::<Vec<_>>();
+        Enumerator::Iter(Box::new(keys.into_iter()))
+    }
+}
+
 fn eval_when(
     env: &Environment<'static>,
     label: &str,
     when: &str,
     host: &HostCapabilities,
     params: &ParamValues,
+) -> Result<bool, WeftError> {
+    eval_when_value(env, label, when, host, &Value::from_serialize(params))
+}
+
+fn eval_when_value(
+    env: &Environment<'static>,
+    label: &str,
+    when: &str,
+    host: &HostCapabilities,
+    params: &Value,
 ) -> Result<bool, WeftError> {
     let value = env
         .compile_expression_owned(when.to_owned())
@@ -1157,6 +1239,7 @@ mod tests {
             parameters: BTreeMap::new(),
             model_profiles: BTreeMap::new(),
             template_imports: Vec::new(),
+            shared_resources: Vec::new(),
             settings: None,
             mcp_servers: BTreeMap::new(),
             ignore: Vec::new(),
@@ -1805,6 +1888,7 @@ mod v2_kind_scoped_context_tests {
             parameters: BTreeMap::new(),
             model_profiles: BTreeMap::new(),
             template_imports: Vec::new(),
+            shared_resources: Vec::new(),
             settings: None,
             mcp_servers: BTreeMap::new(),
             ignore: Vec::new(),
@@ -1942,6 +2026,7 @@ mod skill_dir_loader_tests {
             parameters: BTreeMap::new(),
             model_profiles: BTreeMap::new(),
             template_imports: Vec::new(),
+            shared_resources: Vec::new(),
             settings: None,
             mcp_servers: BTreeMap::new(),
             ignore: Vec::new(),

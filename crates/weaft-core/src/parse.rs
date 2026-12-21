@@ -43,6 +43,7 @@ pub fn load_project_observing(
         span: yaml_span(&e, &src),
         src,
     })?;
+    crate::template_imports::check(&root, &info.template_imports)?;
     if info.plugins_dir.is_some() {
         let root = if root.as_os_str().is_empty() {
             PathBuf::from(".")

@@ -2470,6 +2470,7 @@ mod tests {
             targets: Targets::default(),
             parameters,
             model_profiles: BTreeMap::new(),
+            template_imports: Vec::new(),
             settings: None,
             mcp_servers: BTreeMap::new(),
             ignore: Vec::new(),

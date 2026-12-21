@@ -15,6 +15,8 @@ status: accepted
 human_signoff: drmozg@2026-12-15T16:01:42Z
 <!-- mz-gov:agdr end -->
 
+Extended by [ADR-0043](0043-project-template-imports.md): the root `weaft.yaml` can declare `template_imports`, which bind selected helpers as bare names in every prose body. Explicit imports in a template still take precedence.
+
 ## Context and decision drivers
 
 Mozg repeats vendor choices in templates, agent metadata and scripts. A host may support subagents while a particular reviewer is excluded. We need deterministic output for seven hosts, explicit loss of behavior and no runtime dependency for Markdown.

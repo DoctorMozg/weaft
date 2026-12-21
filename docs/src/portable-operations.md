@@ -1,10 +1,11 @@
 # Portable operations
 
-Import helpers from `weaft/ops.j2` in a skill, subagent or instruction template.
-weaft checks the selected host profile and project inventory at build time and
-renders instructions for the agent to follow. The host makes runtime decisions
-about installed tools, permissions and model access. Existing `ask` and
-`host.supports` remain available.
+Import helpers from `weaft/ops.j2` in a skill, subagent or instruction template,
+or declare them once for the whole project with
+[`template_imports`](#project-wide-imports). At build time, weaft checks the
+selected host profile and project inventory and renders instructions for the
+agent. The host makes runtime decisions about installed tools, permissions
+and model access. Existing `ask` and `host.supports` remain available.
 
 ## Migrate a vendor switch
 
@@ -45,6 +46,172 @@ weaft build --manifest-path examples/portable-operations --out /tmp/weaft-triage
 The [triage example](../../examples/portable-operations/README.md) shows
 approval followed by advisory delegation and an optional project-authored T3
 route.
+
+## Project-wide imports
+
+Declare shared helpers once in the root `weaft.yaml`. Rendered templates can
+then call them by their bare names
+([ADR-0043](../decisions/0043-project-template-imports.md)).
+
+```yaml
+# weaft.yaml
+name: demo
+version: 0.1.0
+targets:
+  supported: [claude-code, codex]
+parameters:
+  t3:
+    type: bool
+    default: false
+    description: Route plan approval through T3 Code.
+template_imports:
+  - from: weaft/ops.j2
+    names: [delegate, remember, supports]
+  - from: fragments/approvals.j2
+    names: [approve_plan]
+```
+
+Each entry binds `names` from the module at `from`. The field belongs to the
+root manifest only. Plugins in a collection inherit it, and putting it in a
+`plugin.yaml` is a manifest error. It stays out of the template's `project`
+view.
+
+### Share a T3 approval wrapper
+
+A project fragment can wrap a stock helper under its public name. This one
+imports the original `approve_plan` under the private alias `_base` and adds a
+T3 step when the `t3` parameter is on:
+
+```jinja
+{# fragments/approvals.j2 #}
+{%- from "weaft/ops.j2" import approve_plan as _base -%}
+{%- macro approve_plan(question="Approve this plan?", action="") -%}
+{%- if params.t3 -%}
+Show the plan with `{{ "mcp__t3-code__send_to_user" if host.id == "claude-code" else "send_to_user" }}` before asking.
+{% endif -%}
+{%- if caller is defined -%}{{ _base(question, caller=caller) }}{%- else -%}{{ _base(question, action) }}{%- endif -%}
+{%- endmacro -%}
+```
+
+A skill then needs no import at all:
+
+```jinja
+---
+name: build
+description: Build a feature.
+---
+{{ approve_plan() }}
+```
+
+Set the project parameter with `--param`.
+
+```sh
+weaft build --manifest-path . --param t3=true
+weaft build --manifest-path . --param t3=false
+```
+
+With `t3=true`, the Claude Code skill gets
+``Show the plan with `mcp__t3-code__send_to_user` before asking.``
+ahead of the usual approval question, and the Codex skill names `send_to_user`.
+With `t3=false`, both get the plain question.
+
+### Precedence and scope
+
+- An explicit import in a template wins. A body with
+  `{% from "weaft/ops.j2" import approve_plan %}` uses the stock helper.
+- Each declared module is evaluated on its own, in manifest order, before any
+  name is bound. One module never sees another module's alias or names, so the
+  wrapper's `_base` stays private.
+- Templates the body includes or imports see the bound names, the same as any
+  other variable in that render.
+- Every selected name has to be exported by its own module and callable, in
+  every render that applies the prelude, even where the body never calls it.
+  A missing or non-callable export fails the render with
+  ``template_imports[1]: `approve_plan` is not exported by `fragments/approvals.j2` ``
+  or ``…is not callable``.
+
+The bound names reach skills, subagents, instructions, skill companions and
+rendered plugin Markdown, README templates included. Raw files, frontmatter,
+`when:` conditions and dropped commands don't get them. An omitted companion
+never evaluates a declared module.
+
+Declared modules see `ask` and `dispatch` exactly where an explicitly imported
+module would:
+
+| Entry point | `ask` | `dispatch` |
+| --- | --- | --- |
+| Skill, subagent, skill companion | yes | yes |
+| Rendered plugin Markdown | no (the usual plugin-Markdown error) | yes |
+| Instruction | no | no |
+
+### Names and paths
+
+`load_project` checks every entry before anything renders. A failure reads
+``template_imports[<entry>]: <message>`` with code `weaft::project::template_imports`.
+
+- `names` must be a non-empty list of identifiers. The compiler rejects private names
+  starting with `_`, `ask` and `dispatch` (reserved for their existing imports),
+  the context names `skill`, `agent`, `project`, `host`, `params` and `plugin`,
+  Jinja words such as `loop`, `caller`, `self`, `true`, `none`, `in` and `not`,
+  compiler globals such as `range`, `dict`, `namespace`, `debug`, `host_is`
+  and `weaft_codex_dispatch`, and any name declared twice.
+- From `weaft/ops.j2`, only the public operations documented in the
+  [operation reference](#operation-reference) are allowed.
+- A project module must be a regular file under `fragments/`, written as
+  `fragments/` followed by segments of letters, digits, `.`, `_` and `-`.
+  The compiler rejects `.` and `..` segments, raw `##` variants, duplicate
+  `from` values, files guarded by `when:`, and include cycles.
+- No symlinks. Every path component from `fragments` down, the directory
+  itself included, must be a real directory or file, for the declared module
+  and for each `fragments/` file it reaches through a literal `include`,
+  `import`, `from` or `extends`. A link fails with
+  `template_imports[1]: symlink: fragments/link.j2`.
+
+These rules hold for flat projects and collections alike. A literal
+`fragments/` dependency must exist at load time, even when its include uses
+`ignore missing`. Dynamic targets still use the normal template loader.
+
+### Lint scope
+
+- [WLT002](rules/wlt002.md) reads declared fragments and the `fragments/` files
+  they reach, so a parameter used only inside a wrapper counts as used.
+- [WLT004](rules/wlt004.md) and [WLT005](rules/wlt005.md) scan declared
+  fragments for every skill, as if each skill imported them explicitly.
+- [WLT007](rules/wlt007.md) covers every artifact of the project and its
+  plugins once `weaft/ops.j2` itself is declared. Declaring only project
+  fragments leaves its scope unchanged.
+- [WLT006](rules/wlt006.md) fallback warnings still appear at render time.
+  WLC006 and WLC007 still inspect direct question usage in each body.
+
+### Compiler version and rollback
+
+Pin a weaft release that supports `template_imports` in CI, in the
+`DoctorMozg/weaft` Action and on every machine that builds. Older compilers don't reject the
+unknown key. They ignore it, and every bare call that a render reaches fails
+with `unknown function`.
+
+To roll back:
+
+1. Restore the explicit `{% from … import … %}` lines in every template that
+   uses a declared name.
+2. Check shared fragments and conditional branches too. A call that only runs
+   under one parameter value or host is easy to miss.
+3. Remove `template_imports` from `weaft.yaml`.
+4. Rebuild every host and parameter profile you publish and compare the output.
+
+Rust code that builds `weaft_core::ir::ProjectInfo` with a struct literal has
+to add the new public field. `ProjectInfo` has no `Default`, so write it out:
+
+```rust,ignore
+let info = ProjectInfo {
+    // ...existing fields...
+    template_imports: Vec::new(),
+};
+```
+
+Projects loaded through `load_project` need no change.
+Rust code that exhaustively matches `WeftError` must also handle
+`WeftError::TemplateImport { entry, message }`.
 
 ## Support and availability
 

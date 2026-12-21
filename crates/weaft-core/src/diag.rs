@@ -47,6 +47,10 @@ pub enum WeftError {
         label: String,
     },
 
+    #[error("template_imports[{entry}]: {message}")]
+    #[diagnostic(code(weaft::project::template_imports))]
+    TemplateImport { entry: usize, message: String },
+
     #[error("invalid frontmatter in {path}")]
     #[diagnostic(code(weaft::parse::frontmatter))]
     Frontmatter {

@@ -209,6 +209,26 @@ print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additi
         self.assertEqual(payload["source"], "startup")
         self.assertEqual(payload["session_id"], "local-agy-session")
 
+    def test_antigravity_appends_context_to_the_current_tool_result(self) -> None:
+        for matcher, tool, current in [
+            ("Write", "write_file", ""),
+            ("Edit", "edit_file", "Edited ✓\n\nEarlier hook\n"),
+        ]:
+            with self.subTest(tool=tool):
+                self.event = {
+                    "hookEventName": "PostToolUse",
+                    "conversationId": "local-agy-session",
+                    "cwd": str(self.cwd),
+                    "toolCall": {"name": tool, "id": "call", "args": {"Path": "a.md"}},
+                    "result": current,
+                }
+                result = self.invoke(host="antigravity", matcher=matcher, event="PostToolUse")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                prefix = current + "\n\n" if current else ""
+                self.assertEqual(json.loads(result.stdout), {
+                    "overwriteResult": prefix + str(self.cwd / "a.md"),
+                })
+
     def test_antigravity_edit_candidate_success_and_failure(self) -> None:
         self.handler("""
 from pathlib import Path

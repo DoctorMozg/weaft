@@ -10,7 +10,7 @@ import sys
 import time
 from collections import Counter
 from pathlib import Path
-from typing import NamedTuple, TypedDict
+from typing import NamedTuple, TypedDict, cast
 
 
 class HookInput(TypedDict, total=False):
@@ -313,7 +313,10 @@ def main() -> int:
                 {"systemMessage": {"systemMessage": context}} for context in contexts
             ]}))
         elif contexts:
-            raise ValueError("Antigravity PostToolUse cannot add context independently of the tool result")
+            # The incoming result may already include changes from earlier hooks.
+            current = cast(str, native["result"])
+            parts = [current, *contexts] if current else contexts
+            print(json.dumps({"overwriteResult": "\n\n".join(parts)}))
         elif not failures:
             print("{}")
     elif contexts:

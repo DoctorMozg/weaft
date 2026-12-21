@@ -247,7 +247,10 @@ Codex 0.179.0 was tested with session startup, `UserPromptSubmit`, wildcard
 destination. This route does not reproduce general-purpose file tool inputs.
 Use an explicit `{"drop": true}` route for unsupported events. For example,
 a prompt cannot supply a completed answer. Antigravity adapters are available
-for replay only pending live CLI verification and package approval.
+for replay and workspace tests only pending package approval. On Antigravity,
+`SessionStart` injects context through `injectSteps`. For Markdown writes and
+edits, `PostToolUse` appends context to the current tool result using
+`overwriteResult`. A silent handler leaves the result untouched.
 
 ## Same source, different output
 

@@ -212,6 +212,46 @@ including its companions, assets, and any contribution to a merged file or packa
 Build, preview, and tokens accept `--param enable_review=true`. Lint uses declared defaults.
 Use a fresh output directory when changing flags. A build leaves previously emitted files in place.
 
+### Plugin READMEs and command hooks
+
+Use `README.md.j2` at the plugin root to render `README.md` with `host` and
+`params`. For example, wrap T3 instructions in `{% if params.t3 %}…{% endif %}`.
+A plain `README.md` is copied verbatim. Supplying both files is an error.
+
+To run a Claude command hook on Codex, opt in on the handler in `hooks/hooks.json`.
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{
+      "matcher": "startup|clear|compact",
+      "hooks": [{
+        "type": "command",
+        "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/start.sh",
+        "targets": {"codex": {"adapt": true}}
+      }]
+    }]
+  }
+}
+```
+
+Claude keeps the original command. Codex receives one `scripts/weaft-adapter.py`
+per opted-in plugin. It requires Python 3.10+ and a directly executable shell
+script under `scripts/`. The adapter supplies Claude-style JSON on stdin,
+sets `CLAUDE_PLUGIN_ROOT`, `CLAUDE_PROJECT_DIR` and `CLAUDE_CODE_SESSION_ID`,
+and returns `additionalContext`. Shell expressions and command arguments are rejected.
+
+Codex 0.179.0 was tested with session startup, `UserPromptSubmit`, wildcard
+`PostToolUse` and successful local `apply_patch` events. Adapted `Edit` and
+`Write` handlers receive a file path once per distinct surviving Markdown
+destination. This route does not reproduce general-purpose file tool inputs.
+Use an explicit `{"drop": true}` route for unsupported events. For example,
+a prompt cannot supply a completed answer. Antigravity adapters are available
+for replay and workspace tests only pending package approval. On Antigravity,
+`SessionStart` injects context through `injectSteps`. For Markdown writes and
+edits, `PostToolUse` appends context to the current tool result using
+`overwriteResult`. A silent handler leaves the result untouched.
+
 ## Same source, different output
 
 This is weaft's whole reason to exist — each demo below is **one** source file, compiled into

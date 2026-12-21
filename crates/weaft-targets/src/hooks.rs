@@ -4,6 +4,7 @@
 //! Each handler resolves its explicit `targets.<host>` action first, then identity. There is no
 //! implicit remap: a handler with no verified route is a host-local error.
 
+use crate::portable_hooks::{RouteMode, command_route, command_script};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use weaft_core::hooks::{HookDocument, HookEvent, HookGroup, HookHandler, JsonValue, RouteAction};
@@ -33,9 +34,20 @@ pub struct HookTranslation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TranslatedHooks {
     document: JsonValue,
+    adapter_scripts: Vec<String>,
 }
 
 impl TranslatedHooks {
+    #[must_use]
+    pub fn needs_adapter(&self) -> bool {
+        !self.adapter_scripts.is_empty()
+    }
+
+    #[must_use]
+    pub fn adapter_scripts(&self) -> &[String] {
+        &self.adapter_scripts
+    }
+
     /// Deterministic JSON bytes via [`encode_json`]: 2-space indented, object members in output
     /// order, number literals verbatim, trailing newline.
     #[must_use]
@@ -69,6 +81,9 @@ pub enum RouteOutcome {
         matcher: Option<String>,
     },
     Dropped,
+    Adapted {
+        event: String,
+    },
 }
 
 /// A host-local translation failure for one handler, group, event or envelope.
@@ -116,9 +131,29 @@ pub fn translate(
     dialect: &HookDialect,
     ctx: &HookContext<'_>,
 ) -> Result<HookTranslation, Vec<HookTranslationError>> {
+    translate_with_mode(doc, dialect, ctx, RouteMode::Package)
+}
+
+/// Translate for isolated replay only. Candidate commands require pinned evidence before publication.
+pub fn translate_candidate(
+    doc: &HookDocument,
+    dialect: &HookDialect,
+    ctx: &HookContext<'_>,
+) -> Result<HookTranslation, Vec<HookTranslationError>> {
+    translate_with_mode(doc, dialect, ctx, RouteMode::Replay)
+}
+
+fn translate_with_mode(
+    doc: &HookDocument,
+    dialect: &HookDialect,
+    ctx: &HookContext<'_>,
+    mode: RouteMode,
+) -> Result<HookTranslation, Vec<HookTranslationError>> {
     let mut translator = Translator {
         dialect,
         ctx,
+        mode,
+        adapters: Vec::new(),
         events: Vec::new(),
         notices: Vec::new(),
         advisories: Vec::new(),
@@ -133,9 +168,18 @@ pub fn translate(
     for event in &doc.events {
         translator.event(event);
     }
-    let output = translator
-        .envelope(doc)
-        .map(|document| TranslatedHooks { document });
+    let output = translator.envelope(doc).map(|document| {
+        let mut adapter_scripts = Vec::new();
+        for registration in translator.adapters {
+            if !adapter_scripts.contains(&registration.script) {
+                adapter_scripts.push(registration.script);
+            }
+        }
+        TranslatedHooks {
+            document,
+            adapter_scripts,
+        }
+    });
     if !translator.errors.is_empty() {
         return Err(translator.errors);
     }
@@ -182,7 +226,17 @@ enum GroupState {
     Failed,
 }
 
+struct AdapterRegistration {
+    event: &'static str,
+    native_matcher: Option<&'static str>,
+    matcher: String,
+    script: String,
+    timeout: u64,
+}
+
 struct Translator<'a, 'd> {
+    mode: RouteMode,
+    adapters: Vec<AdapterRegistration>,
     dialect: &'a HookDialect,
     ctx: &'a HookContext<'a>,
     events: Vec<OutEvent<'d>>,
@@ -265,6 +319,7 @@ impl<'d> Translator<'_, 'd> {
                     .find(|(host, _)| host == self.ctx.host)
                     .map(|(_, action)| action);
                 match action {
+                    Some(RouteAction::Adapt) => self.adapted(&site),
                     Some(RouteAction::Drop) => self.notice(&site, RouteOutcome::Dropped),
                     Some(RouteAction::Move { event: to }) if *to != event.name => {
                         self.moved(&site, to);
@@ -342,6 +397,128 @@ impl<'d> Translator<'_, 'd> {
         if let (GroupState::Ready, Some(fields)) = (&*state, self.fields(site, rule)) {
             self.events[e].groups[g].handlers.push(fields);
         }
+    }
+
+    fn adapted(&mut self, site: &Site<'_, 'd>) {
+        if let Err(reason) = self.adapt_command(site) {
+            self.error(&site.pointer, reason);
+        }
+    }
+
+    fn adapt_command(&mut self, site: &Site<'_, 'd>) -> Result<(), String> {
+        let source_matcher = site.group.matcher.as_deref().unwrap_or_default();
+        let (event, native_matcher, matcher) =
+            command_route(self.mode, self.ctx.host, site.event, source_matcher)?;
+        if self.ctx.plugin.is_none() {
+            return Err("`adapt: true` requires a plugin command handler".into());
+        }
+        let script = Self::adapted_script(site, native_matcher.is_some())?;
+        let outcome = RouteOutcome::Adapted {
+            event: event.to_owned(),
+        };
+        let timeout = Self::adapter_timeout(site)?;
+        let native_timeout = timeout
+            .checked_add(1)
+            .ok_or("adapter timeout exceeds host range")?;
+        if let Some(existing) = self.adapters.iter().find(|registration| {
+            registration.event == event
+                && registration.script == script
+                && (registration.native_matcher.is_none()
+                    || native_matcher.is_none()
+                    || registration.native_matcher == native_matcher)
+        }) {
+            if existing.matcher == matcher && existing.timeout == timeout {
+                self.notice(site, outcome);
+                return Ok(());
+            }
+            return Err(format!(
+                "overlapping adapter registrations for {event} and {script:?} differ in matcher or timeout"
+            ));
+        }
+        let fields = self.adapter_fields(site, &matcher, script, (timeout, native_timeout));
+        let rule = self
+            .dialect
+            .event(event)
+            .ok_or_else(|| format!("host is missing event {event}"))?;
+        self.push_routed(rule, native_matcher.map(str::to_owned), fields, site);
+        self.adapters.push(AdapterRegistration {
+            event,
+            native_matcher,
+            matcher,
+            script: script.to_owned(),
+            timeout,
+        });
+        self.notice(site, outcome);
+        Ok(())
+    }
+
+    fn adapter_fields(
+        &self,
+        site: &Site<'_, 'd>,
+        matcher: &str,
+        script: &str,
+        (timeout, native_timeout): (u64, u64),
+    ) -> Fields {
+        let root = if self.ctx.host == "antigravity" {
+            "."
+        } else {
+            "${CLAUDE_PLUGIN_ROOT}"
+        };
+        let command = format!(
+            "python3 \"{root}/scripts/weaft-adapter.py\" {} '{}' '{matcher}' '{script}' {timeout}",
+            self.ctx.host, site.event
+        );
+        let mut fields = vec![
+            ("type".to_owned(), JsonValue::String("command".into())),
+            ("command".to_owned(), JsonValue::String(command)),
+            (
+                "timeout".to_owned(),
+                JsonValue::Number(native_timeout.to_string()),
+            ),
+        ];
+        if self.ctx.host == "codex" {
+            if let Some(message) = site.handler.get("statusMessage") {
+                fields.push(("statusMessage".into(), message.clone()));
+            }
+        }
+        fields
+    }
+
+    fn adapted_script(site: &Site<'_, 'd>, file_route: bool) -> Result<&'d str, String> {
+        let source_matcher = site.group.matcher.as_deref().unwrap_or_default();
+        if site.handler.handler_type() != "command" {
+            return Err("`adapt: true` requires a plugin command handler".into());
+        }
+        if !site.group.extra.is_empty() {
+            return Err("adapter cannot preserve unknown hook group controls".into());
+        }
+        for (key, value) in &site.handler.fields {
+            match key.as_str() {
+                "type" | "command" | "timeout" | "statusMessage" => {},
+                "if" if file_route
+                    && matches!(source_matcher, "Edit" | "Write")
+                    && *value == JsonValue::String(format!("{source_matcher}(//**/*.md)")) => {},
+                _ => return Err(format!("adapter cannot preserve handler field `{key}`")),
+            }
+        }
+        let Some(JsonValue::String(command)) = site.handler.get("command") else {
+            return Err("adapter requires a command".into());
+        };
+        command_script(command)
+    }
+
+    fn adapter_timeout(site: &Site<'_, 'd>) -> Result<u64, String> {
+        match site.handler.get("timeout") {
+            Some(JsonValue::Number(value)) => value.parse::<u64>().ok(),
+            _ => match CLAUDE_CODE_HOOKS.event(site.event).map(|rule| rule.timeout) {
+                Some(HookTimeout::Seconds(seconds)) => Some(u64::from(seconds)),
+                _ => None,
+            },
+        }
+        .filter(|seconds| *seconds > 0)
+        .ok_or_else(|| {
+            "adapter requires a positive timeout in seconds; set an explicit `timeout`".into()
+        })
     }
 
     fn moved(&mut self, site: &Site<'_, 'd>, to: &str) {
@@ -817,6 +994,138 @@ mod tests {
 
     const SRC: &str = "plugins/p/hooks/hooks.json";
     const H: &str = "/hooks/Stop/0/hooks/0";
+
+    #[test]
+    fn antigravity_adapted_patch_is_gated_until_package_evidence() {
+        let src = MZ_KNOWLEDGE.replace(
+            r#""type": "command""#,
+            r#""type": "command", "targets": {"antigravity": {"adapt": true}}"#,
+        );
+        let errors = errors("antigravity", Some("knowledge"), &src);
+        assert_eq!(errors.len(), 3);
+        assert!(
+            errors
+                .iter()
+                .all(|error| error.reason.contains("pinned host evidence"))
+        );
+        let caps = capability::by_id("antigravity").unwrap();
+        let ctx = HookContext {
+            host: caps.id,
+            plugin: Some("knowledge"),
+            source_path: Path::new(SRC),
+        };
+        let output = translate_candidate(&doc(&src), caps.hook_dialect.unwrap(), &ctx)
+            .unwrap()
+            .output
+            .unwrap();
+        let native: serde_json::Value = serde_json::from_str(&output.to_json()).unwrap();
+        let patch = native["knowledge"]["PostToolUse"].as_array().unwrap();
+        assert_eq!(patch.len(), 2);
+        assert_eq!(patch[0]["matcher"], "write_file");
+        assert_eq!(patch[1]["matcher"], "edit_file");
+        assert_eq!(patch[1]["hooks"][0]["timeout"], 601);
+    }
+
+    fn candidate(src: &str) -> Result<HookTranslation, Vec<HookTranslationError>> {
+        let caps = capability::by_id("codex").unwrap();
+        let ctx = HookContext {
+            host: caps.id,
+            plugin: Some("knowledge"),
+            source_path: Path::new(SRC),
+        };
+        translate_candidate(&doc(src), caps.hook_dialect.unwrap(), &ctx)
+    }
+
+    #[test]
+    fn candidate_coalesces_edit_and_write_and_preserves_claude_controls() {
+        let src = MZ_KNOWLEDGE.replace(
+            r#""type": "command""#,
+            r#""type": "command", "timeout": 15, "targets": {"codex": {"adapt": true}}"#,
+        );
+        let output = candidate(&src).unwrap().output.unwrap();
+        assert_eq!(
+            ok("codex", Some("knowledge"), &src).output.as_ref(),
+            Some(&output)
+        );
+        assert!(output.needs_adapter());
+        assert_eq!(
+            output.adapter_scripts(),
+            [
+                "scripts/frontmatter-normalize.sh",
+                "scripts/vault-context.sh",
+            ]
+        );
+        let native: serde_json::Value = serde_json::from_str(&output.to_json()).unwrap();
+        let patch = native["hooks"]["PostToolUse"].as_array().unwrap();
+        assert_eq!(patch.len(), 1);
+        assert_eq!(patch[0]["matcher"], "apply_patch");
+        assert_eq!(patch[0]["hooks"][0]["timeout"], 16);
+        assert_eq!(
+            patch[0]["hooks"][0]["command"],
+            r#"python3 "${CLAUDE_PLUGIN_ROOT}/scripts/weaft-adapter.py" codex 'PostToolUse' 'Edit|Write' 'scripts/frontmatter-normalize.sh' 15"#
+        );
+        let claude = ok("claude-code", Some("knowledge"), &src).output.unwrap();
+        assert!(!claude.needs_adapter());
+        assert!(claude.to_json().contains("Write(//**/*.md)"));
+        assert!(!claude.to_json().contains("adapt"));
+    }
+
+    #[test]
+    fn candidate_rejects_unsupported_events_and_shell_commands() {
+        for (event, matcher, script, message) in [
+            (
+                "PostToolUse",
+                "AskUserQuestion",
+                "ok.sh",
+                "no candidate adapter",
+            ),
+            ("Stop", "", "ok.sh", "no candidate adapter"),
+            ("SessionEnd", "", "ok.sh", "no candidate adapter"),
+            (
+                "PostToolUse",
+                "Edit",
+                "../escape.sh",
+                "direct plugin script",
+            ),
+            (
+                "PostToolUse",
+                "Edit",
+                "ok.sh; other.sh",
+                "direct plugin script",
+            ),
+        ] {
+            let doc = serde_json::json!({"hooks": {event: [{
+                "matcher": matcher,
+                "hooks": [{
+                    "type": "command",
+                    "command": format!(r#""${{CLAUDE_PLUGIN_ROOT}}"/scripts/{script}"#),
+                    "timeout": 10,
+                    "targets": {"codex": {"adapt": true}},
+                }]
+            }]}});
+            let errors = candidate(&doc.to_string()).unwrap_err();
+            assert!(errors[0].reason.contains(message), "{}", errors[0]);
+        }
+    }
+
+    #[test]
+    fn candidate_rejects_conflicting_patch_timeouts() {
+        let src = MZ_KNOWLEDGE
+            .replacen(
+                r#""type": "command""#,
+                r#""type": "command", "timeout": 1, "targets": {"codex": {"adapt": true}}"#,
+                1,
+            )
+            .replace(
+                r#""type": "command"
+"#,
+                r#""type": "command", "targets": {"codex": {"adapt": true}}"#,
+            );
+        let errors = candidate(&src).unwrap_err();
+        assert!(
+            errors[0].reason.contains("conflicting") || errors[0].reason.contains("overlapping")
+        );
+    }
 
     const MZ_MEMORY: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),

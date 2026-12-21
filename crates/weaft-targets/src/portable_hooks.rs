@@ -1,10 +1,13 @@
-//! Replay-only adapters for portable command hooks (ADR-0038).
+//! Portable command hooks and packaged Claude compatibility adapter (ADRs 0038 and 0042).
 
 use std::collections::{HashMap, HashSet, hash_map::Entry};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+
+/// Bundled in each plugin that opts into command adaptation.
+pub const COMMAND_ADAPTER: &[u8] = include_bytes!("portable_hooks/adapter.py");
 
 const CODEX_WRAPPER: &str = include_str!("portable_hooks/codex-post-tool.json");
 const CODEX_COMMAND_TIMEOUT: Duration = Duration::from_secs(600);
@@ -23,6 +26,91 @@ pub struct AdapterRequest<'a> {
     pub matchers: &'a [&'a str],
     pub handler: &'a str,
     pub timeout: Duration,
+}
+
+/// Candidate command hook destination and adapter matcher.
+pub(crate) fn command_route(
+    mode: RouteMode,
+    host: &str,
+    event: &str,
+    matcher: &str,
+) -> Result<(&'static str, Option<&'static str>, String), String> {
+    let route = match (host, event) {
+        ("codex", "PostToolUse")
+            if matcher
+                .split('|')
+                .all(|name| matches!(name, "Edit" | "Write")) =>
+        {
+            ("PostToolUse", Some("apply_patch"), "Edit|Write".into())
+        },
+        ("codex", "PostToolUse") if matches!(matcher, "" | "*") => {
+            ("PostToolUse", None, "*".into())
+        },
+        ("codex", "SessionStart")
+            if matches!(matcher, "" | "*")
+                || matcher.split('|').all(|name| {
+                    matches!(name, "startup" | "resume" | "clear" | "compact" | "fork")
+                }) =>
+        {
+            ("SessionStart", None, matcher.into())
+        },
+        ("codex", "UserPromptSubmit") if matches!(matcher, "" | "*") => {
+            ("UserPromptSubmit", None, "*".into())
+        },
+        ("antigravity", "PostToolUse") if matcher == "Edit" => {
+            ("PostToolUse", Some("edit_file"), "Edit".into())
+        },
+        ("antigravity", "PostToolUse") if matcher == "Write" => {
+            ("PostToolUse", Some("write_file"), "Write".into())
+        },
+        ("antigravity", "SessionStart")
+            if matches!(matcher, "" | "*")
+                || (matcher.split('|').any(|name| name == "startup")
+                    && matcher.split('|').all(|name| {
+                        matches!(name, "startup" | "resume" | "clear" | "compact" | "fork")
+                    })) =>
+        {
+            ("SessionStart", None, matcher.into())
+        },
+        _ => {
+            return Err(format!(
+                "{host} {event} matcher {matcher:?} has no candidate adapter; use an explicit eligible route or `drop: true`"
+            ));
+        },
+    };
+    // Codex 0.179.0 was exercised with an isolated marketplace install and context round trip.
+    if mode == RouteMode::Package && host != "codex" {
+        return Err(format!(
+            "{host} {event} requires pinned host evidence and sign-off before packaging"
+        ));
+    }
+    Ok(route)
+}
+
+pub(crate) fn command_script(command: &str) -> Result<&str, String> {
+    let rooted = command
+        .strip_prefix(r#""${CLAUDE_PLUGIN_ROOT}"/"#)
+        .or_else(|| command.strip_prefix("${CLAUDE_PLUGIN_ROOT}/"))
+        .or_else(|| {
+            command
+                .strip_prefix(r#""${CLAUDE_PLUGIN_ROOT}/"#)
+                .and_then(|rest| rest.strip_suffix('"'))
+        });
+    if let Some(path) = rooted.filter(|path| {
+        path.starts_with("scripts/")
+            && Path::new(path).extension().is_some_and(|ext| ext == "sh")
+            && path.split('/').all(|part| {
+                !matches!(part, "" | "." | "..")
+                    && part.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
+                    })
+            })
+    }) {
+        return Ok(path);
+    }
+    Err(format!(
+        "expected a direct plugin script command under scripts/, got {command:?}"
+    ))
 }
 
 /// Portable event identity, independent of similarly timed host events.

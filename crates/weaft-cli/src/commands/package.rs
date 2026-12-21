@@ -270,7 +270,7 @@ pub(crate) mod hooks {
     /// One host's translation of one hooks.json: the bytes to emit, if any handler survives, and the
     /// route notices, advisories or host-local errors it produced.
     pub(crate) struct Published {
-        pub json: Option<String>,
+        pub output: Option<weaft_targets::hooks::TranslatedHooks>,
         pub diags: Vec<Diagnostic>,
     }
 
@@ -302,12 +302,12 @@ pub(crate) mod hooks {
                         .map(|advisory| translation_advisory(advisory, &ctx)),
                 );
                 Published {
-                    json: translation.output.map(|output| output.to_json()),
+                    output: translation.output,
                     diags,
                 }
             },
             Err(errors) => Published {
-                json: None,
+                output: None,
                 diags: errors
                     .iter()
                     .map(|error| translation_failure(error, &doc, dialect))
@@ -322,6 +322,7 @@ pub(crate) mod hooks {
             .as_ref()
             .map_or_else(String::new, |matcher| format!(" matcher `{matcher}`"));
         let outcome = match &notice.outcome {
+            RouteOutcome::Adapted { event } => format!("adapted to `{event}`"),
             RouteOutcome::Moved { event } => format!("moved to `{event}`"),
             RouteOutcome::Replaced {
                 event,
@@ -409,7 +410,7 @@ pub(crate) mod hooks {
         let (action, to) = match route(handler, host)? {
             RouteAction::Move { event } => (TransitionAction::Move, event),
             RouteAction::Replace { event, .. } => (TransitionAction::Replace, event),
-            RouteAction::Drop => return None,
+            RouteAction::Drop | RouteAction::Adapt => return None,
         };
         dialect.transition(action, event, to)?.hint
     }
@@ -510,7 +511,7 @@ pub(crate) mod hooks {
     fn unknown_event(action: &RouteAction) -> Option<&str> {
         let event = match action {
             RouteAction::Move { event } | RouteAction::Replace { event, .. } => event,
-            RouteAction::Drop => return None,
+            RouteAction::Drop | RouteAction::Adapt => return None,
         };
         let known = capability::all()
             .iter()

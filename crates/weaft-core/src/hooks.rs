@@ -77,6 +77,7 @@ pub enum RouteAction {
         event: String,
     },
     Drop,
+    Adapt,
     Replace {
         event: String,
         matcher: Option<String>,
@@ -459,14 +460,23 @@ impl Parser<'_> {
                         ),
                     ));
                 }
-                let action = self.route(action, &pointer_push(pointer, host))?;
+                let route_pointer = pointer_push(pointer, host);
+                let action = self.route(action, &route_pointer)?;
+                if action == RouteAction::Adapt && !matches!(host.as_str(), "codex" | "antigravity")
+                {
+                    return Err(self.error(
+                        &route_pointer,
+                        "`adapt: true` is only available for codex and antigravity",
+                    ));
+                }
                 Ok((host.clone(), action))
             })
             .collect()
     }
 
     fn route(&self, value: &JsonValue, pointer: &str) -> Result<RouteAction, HookSourceError> {
-        const SHAPE: &str = "a route needs exactly one of `event`, `drop: true` or `replace`";
+        const SHAPE: &str =
+            "a route needs exactly one of `event`, `drop: true`, `replace` or `adapt: true`";
         let members = self.object(value, pointer, "a route")?;
         let [(key, member)] = members else {
             return Err(self.error(pointer, SHAPE));
@@ -477,6 +487,7 @@ impl Parser<'_> {
                 event: event.clone(),
             }),
             ("drop", JsonValue::Bool(true)) => Ok(RouteAction::Drop),
+            ("adapt", JsonValue::Bool(true)) => Ok(RouteAction::Adapt),
             ("replace", _) => self.replace(member, &member_pointer),
             _ => Err(self.error(&member_pointer, SHAPE)),
         }
@@ -783,6 +794,7 @@ mod tests {
                         let action = match action {
                             RouteAction::Move { event } => format!("move {event}"),
                             RouteAction::Drop => "drop".to_owned(),
+                            RouteAction::Adapt => "adapt".to_owned(),
                             RouteAction::Replace {
                                 event,
                                 matcher,
@@ -937,6 +949,28 @@ mod tests {
             assert!(matches!(
                 &handler.routes[2].1, RouteAction::Move { event } if event == "Stop"
             ));
+        }
+
+        #[test]
+        fn adapt_requires_true_and_a_supported_host() {
+            let (doc, _) = parse(&with_targets(
+                r#"{"codex": {"adapt": true}, "antigravity": {"adapt": true}}"#,
+            ));
+            let routes = &doc.events[0].groups[0].handlers[0].routes;
+            assert!(
+                routes
+                    .iter()
+                    .all(|(_, action)| *action == RouteAction::Adapt)
+            );
+
+            for invalid in [
+                r#"{"codex": {"adapt": false}}"#,
+                r#"{"codex": {"adapt": true, "drop": true}}"#,
+                r#"{"claude-code": {"adapt": true}}"#,
+            ] {
+                let error = parse_err(&with_targets(invalid));
+                assert!(error.message.contains("adapt: true"));
+            }
         }
 
         #[test]

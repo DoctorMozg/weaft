@@ -2656,3 +2656,49 @@ mod linked_destinations {
         );
     }
 }
+
+const ADAPTED: &str = r#"{"hooks":{"SessionStart":[{"matcher":"startup|clear|compact","hooks":[
+    {"type":"command","command":"\"${CLAUDE_PLUGIN_ROOT}\"/scripts/start.sh","targets":{"codex":{"adapt":true}}}
+]}]}}"#;
+
+#[test]
+fn adapted_commands_ship_only_with_the_target_plugin() {
+    let project = Collection::new(BOTH, "");
+    project.plugin("memo", ADAPTED, &["start.sh"]);
+    succeeded(&project.run(&["build", "--out", "out"]), "adapted package");
+    let adapter = "plugins/memo/scripts/weaft-adapter.py";
+    assert!(!project.exists(&format!("out/claude-code/{adapter}")));
+    let installed = project.read(&format!("out/codex/{adapter}"));
+    let hooks = text(&project.read(&format!("out/codex/{MEMO_HOOKS}")));
+    assert!(hooks.contains("scripts/weaft-adapter.py"));
+    succeeded(
+        &project.run(&["build", "--zip", "--target", "codex", "--out", "zip"]),
+        "ZIP",
+    );
+    let members = read_stored_zip(&project.root().join("zip/codex.zip"));
+    assert_eq!(members[adapter].as_ref(), Some(&installed));
+    assert_eq!(
+        zip_modes(&project.read("zip/codex.zip"))[adapter],
+        0o100_755
+    );
+}
+
+#[test]
+fn adapter_requires_handler_and_reserved_path() {
+    for scripts in [&[][..], &["start.sh", "weaft-adapter.py"][..]] {
+        let project = Collection::new("codex", "");
+        project.plugin("memo", ADAPTED, scripts);
+        let result = project.run(&["build", "--out", "out"]);
+        assert!(!result.status.success());
+        assert!(
+            stderr(&result).contains(if scripts.is_empty() {
+                "start.sh"
+            } else {
+                "weaft-adapter.py"
+            }),
+            "{}",
+            stderr(&result)
+        );
+        assert!(!project.exists(&format!("out/codex/{MEMO_HOOKS}")));
+    }
+}

@@ -156,6 +156,23 @@ hooks into a package with root `plugin.json` and `hooks.json`. The manifest requ
 version and references `assets/logo.{ext}` when an icon is selected. Its package writer
 produces no publisher index.
 
+### Approved Mozg Antigravity bundles
+
+`weaft package-antigravity-hooks --out <new-dir>` builds the four approved hook-only packages.
+`weaft package-antigravity-handoff --out <new-dir>` adds the explicit handoff skill and verifies
+that the default and T3 variants have the same approved inventory. Both commands take the Mozg
+source project via `--manifest-path` and refuse modified or unapproved output. The combined
+bundle is approved for clean native profiles and replacement of the exact managed hook-only
+baseline on Antigravity CLI 1.6.1 for Linux x86-64. Full Mozg profile replacement is outside that
+scope. See the [hook approval](../decisions/0042-mozg-hook-runtime.md#six-hook-publication-approval).
+
+`weaft stage-antigravity-back-translator --agy <executable> --out <new-dir>` writes the exact
+compiled child package to private local staging. Pass `--t3` for the verified T3 variant. Before
+installing, the owner checks the profile, parent settings and active definition origin under
+[ADR-0029](../decisions/0029-antigravity-readonly-restrictions.md#back-translator-parent-reply).
+
+### Full Antigravity package activation
+
 Public activation requires two pieces of evidence.
 
 1. Run the [ADR-0026 confirmation checks](../decisions/0026-antigravity-plugin-packages.md#confirmation)

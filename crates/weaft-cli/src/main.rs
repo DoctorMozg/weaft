@@ -37,6 +37,10 @@ enum Command {
     BundleSource(commands::bundle_source::Args),
     /// Stage the four approved Antigravity hook-only packages in a new directory.
     PackageAntigravityHooks(commands::antigravity_hook_packages::Args),
+    /// Stage the approved Antigravity handoff skill and hook bundle.
+    PackageAntigravityHandoff(commands::antigravity_handoff::Args),
+    /// Stage the approved child-only back-translator for its pinned Antigravity runtime.
+    StageAntigravityBackTranslator(commands::antigravity_back_translator::Args),
     /// Run lint passes over the project.
     Lint(commands::lint::Args),
     /// Report token usage per target (counts are tokenizer approximations).
@@ -66,6 +70,12 @@ fn main() -> ExitCode {
         Command::BundleSource(args) => commands::bundle_source::run(&args),
         Command::PackageAntigravityHooks(args) => {
             commands::antigravity_hook_packages::run(manifest, &args)
+        },
+        Command::PackageAntigravityHandoff(args) => {
+            commands::antigravity_handoff::run(manifest, &args)
+        },
+        Command::StageAntigravityBackTranslator(args) => {
+            commands::antigravity_back_translator::run(manifest, &args)
         },
         Command::Lint(args) => commands::lint::run(manifest, &args),
         Command::Tokens(args) => commands::tokens::run(manifest, &args),

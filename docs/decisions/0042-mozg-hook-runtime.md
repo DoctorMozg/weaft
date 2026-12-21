@@ -51,7 +51,15 @@ On `agy` 1.6.1, all six registrations from [Mozg port `ae25332`](https://github.
 
 Each of the four startup handlers ran once and delivered its context. A second turn in the same conversation ran none of them. The Markdown write and edit each ran the normalizer once, retained the requested file changes, and added missing frontmatter with a notice. The plain-text write stayed intact and ran no normalizer. All four fixtures were removed through the owner that installed them. Explicitly dropped handlers recorded no invocations.
 
-The two T3 modes use the same hook inputs. Neither full-port build emitted a package. The six hook qualification gates and all restricted-agent gates still applied. This replay verifies startup and successful Markdown file operations. Automatic clear and compact handling stays gated pending distinct lifecycle signals. Publication requires separate sign-off.
+The two T3 modes use the same hook inputs. Neither full-port build emitted a package. The six hook qualification gates and all restricted-agent gates still applied. This replay verifies startup and successful Markdown file operations. Automatic clear and compact handling stays gated pending distinct lifecycle signals.
+
+## Six-hook publication approval
+
+`drmozg` approved publication of the six qualified behaviors on 2026-12-21. This approval covers `mz-base`, `mz-handoff`, `mz-knowledge`, and `mz-memory` on ordinary startup, plus `mz-knowledge` after a successful Markdown write or edit. It applies to Antigravity CLI 1.6.1 on Linux x86-64, the verified native and managed install routes, and unchanged inputs in either T3 mode.
+
+The [approval fingerprint record](0042-antigravity-hook-approval.json) binds the receiving events, source declarations, emitted replay commands, adapter, and installed scripts and modes. The replay bundle digest hashes one UTF-8 line per file, sorted by its package-relative path, in the form `<octal mode> <lowercase SHA-256> <path>\n`. This inventory includes the generated `hooks.json` and every file under `scripts/`, including the adapter. The minimal test manifest is outside the hook fingerprint.
+
+The native adapter emits `startup` as the effective source on this runtime. The approval grants no separate `/clear`, `/compact`, or Stop behavior. Restricted roles remain fail-closed under [ADR-0029](0029-antigravity-readonly-restrictions.md). This approval satisfies the hook sign-off for the listed behaviors. Antigravity package activation and promotion of a complete default and T3 release remain subject to [ADR-0026](0026-antigravity-plugin-packages.md) and [ADR-0028](0028-hook-routes-and-release-publication.md). A replay fixture does not qualify as a release candidate.
 
 ## Consequences
 Adapted packages require Python 3. The budget worker already uses it. Verify all 11 registrations across six builds, reporting unsupported cases separately. To roll back, disable routes and restore previous packages. Recover prior file edits separately from backups.

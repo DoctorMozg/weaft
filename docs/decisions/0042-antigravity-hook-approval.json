@@ -1,0 +1,84 @@
+{
+  "issue": "SGO-177",
+  "approval": {
+    "by": "drmozg",
+    "recorded_at": "2026-12-21T18:30:19Z",
+    "scope": "six recorded hook behaviors only"
+  },
+  "port_commit": "ae25332747e3e050d72c7af88b88a05df5282d55",
+  "compiler_base": "a513c76",
+  "runtime": {
+    "version": "1.6.1",
+    "platform": "linux-x86_64",
+    "sha256": "93a2c733b736b700109b4efe9455e553fd97727d69f3dd3974cda0229b899a57"
+  },
+  "install_routes": [
+    "native in a clean profile",
+    "Python owner v0.93.0 after rollout preflight"
+  ],
+  "t3_modes": [
+    false,
+    true
+  ],
+  "adapter_sha256": "b1fe36589317ba9719371c3d381a2bf5212fea55474baa4699d4b0191a8a4829",
+  "packages": {
+    "mz-base": {
+      "hook_source_sha256": "2bc66e025270e56f36791f7ce7b3856ca8f2ae63e1d3180635d1961d0e452c85",
+      "emitted_hooks_sha256": "1119bed2b0986f307ba41985776311e57df081f003028e454eda485ac79abcc3",
+      "replay_files_sha256": "8187f916a18fdd42d0960741d5983238bcbfde0978c013309a0515ae2a65158c",
+      "approved_routes": [
+        {
+          "event": "SessionStart",
+          "scope": "startup",
+          "script": "scripts/worker-budget-hook.sh"
+        }
+      ]
+    },
+    "mz-handoff": {
+      "hook_source_sha256": "0b8edd8d4c245522e8591713df5ed440c7c0b738fb8968e7c97a42837b706696",
+      "emitted_hooks_sha256": "e5563c9cee206187f2939575eedecfff7f5ae26892f007928757b47dac49d91d",
+      "replay_files_sha256": "3a0d42673da50f641fce6f4e7c9d8389e9f4b3ec6f726394a7409e685883833c",
+      "approved_routes": [
+        {
+          "event": "SessionStart",
+          "scope": "startup",
+          "script": "scripts/handoff-session.sh"
+        }
+      ]
+    },
+    "mz-knowledge": {
+      "hook_source_sha256": "91d7491f7181001544a3178898ae8ac6790354546630e48859877ed2af9bd30e",
+      "emitted_hooks_sha256": "d9b18ff62c5e1940bf8597f9cc065f2f9c7aaa6d4be770752c4e96738363bdec",
+      "replay_files_sha256": "e2dc209465ab1cebfee44965b4b5abb822094a7fb094f93bb4baf951885f8dc9",
+      "approved_routes": [
+        {
+          "event": "SessionStart",
+          "scope": "startup",
+          "script": "scripts/vault-context.sh"
+        },
+        {
+          "event": "PostToolUse",
+          "scope": "write_file",
+          "script": "scripts/frontmatter-normalize.sh"
+        },
+        {
+          "event": "PostToolUse",
+          "scope": "edit_file",
+          "script": "scripts/frontmatter-normalize.sh"
+        }
+      ]
+    },
+    "mz-memory": {
+      "hook_source_sha256": "646bdf9783f9d7f928ad5c1121d96cd480e55e6ce912423b2278224fa5e1e8d0",
+      "emitted_hooks_sha256": "086c6c53a65980729bf8d68d0f6ccb5bdee0e70f2c4fdf32840d58154b36eec1",
+      "replay_files_sha256": "4d811047007491767c8f9fd65033b17a8e77e9e99b03198805acb24948ce5d6e",
+      "approved_routes": [
+        {
+          "event": "SessionStart",
+          "scope": "startup",
+          "script": "scripts/memory-inject.sh"
+        }
+      ]
+    }
+  }
+}

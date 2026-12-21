@@ -251,7 +251,26 @@ This qualification covers the exact fixture, runtime and native installation rou
 
 ### Port inventory follow-up
 
-None of the 102 selected roles at Mozg port revision `bc4813d` matches the approved native allowlist in either T3 environment. The only role whose portable grants are limited to read and messaging tools is `mz-research-pipe/pipeline-back-translator`, which declares only `Read` and is child-only. A separate native fixture with `tools: [read_file]` and `mainAgent: false` was absent from primary selection, and `--agent` exited 1 without starting a session. When called as a child it used `read_file` and the runtime-provided `send_message`. That observation does not authorize treating the emitted one-tool list as the role's full effective ceiling. The role still requires an explicit portable messaging decision or a verified runtime profile that keeps the read-only grant.
+None of the 102 selected roles at Mozg port revision `bc4813d` matches the approved native allowlist in either T3 environment. The only role whose portable grants are limited to read and messaging tools is `mz-research-pipe/pipeline-back-translator`, which declares only `Read` and is child-only. A separate native fixture with `tools: [read_file]` and `mainAgent: false` was absent from primary selection, and `--agent` exited 1 without starting a session. When called as a child it used `read_file` and the runtime-provided `send_message`.
+
+### Back-translator parent reply
+
+On Antigravity CLI 1.6.1, the installed back-translator still used implicit `send_message` with `tools: [read_file]` and `excludeDefaultComponents: true`. A two-file workspace fixture reproduced this without a plugin. The maintainer accepted use of messaging for this role's reply to its parent on 2026-12-22.
+
+The native staging profile declares the effective permissions explicitly.
+
+```yaml
+tools: [read_file, send_message]
+commandExecutionPolicy: 'off'
+inheritCustomizations: false
+inheritMcp: false
+mainAgent: false
+subagent: true
+```
+
+We installed the staged role from Mozg port `ae25332747e3e050d72c7af88b88a05df5282d55` in a fresh disposable native profile for each T3 mode. In both runs the default parent invoked the child by exact name. The child read the policy and synthetic input, sent the completed translation to the parent, and made zero calls to the registered MCP fixture. `/agents` omitted the role and `--agent` exited before starting a session. The native agent definition was byte-identical across the two T3 variants, with SHA-256 `2b5171baf1415bff9cc122055196c10d58d9fab3898235e9ea2830b48f9f2728`.
+
+This evidence covers the isolated native profile and the tested parent-child route. The authored portable grant is still `Read`. Compiler admission requires an authored authority for the messaging permission and an activation check under determination 9. The existing `WLC018` gate still applies during normal builds.
 
 ## Pros and Cons of the Options
 

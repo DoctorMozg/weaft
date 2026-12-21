@@ -23,6 +23,22 @@ Follow ADR-0038 for file edits. Call the normalizer once per distinct successful
 
 Keep T3 in project templates. Allow README.md.j2 to render to README.md, reject both files together and keep plain README.md literal.
 
+## Installed hook observations on agy 1.6.1
+
+The [SGO-177](https://linear.app/sgonai/issue/SGO-177/enable-and-validate-antigravity-plugin-packages) replay used the Antigravity translator and the shipped adapter at compiler base `a513c76`. It installed replay-only hook packages for `mz-base`, `mz-handoff`, `mz-knowledge` and `mz-memory` from Mozg port revision `bc4813d`. The packages contained the translated hook files and byte-identical port scripts with minimal fixture manifests. Strict validation, native installation and removal passed in a disposable Linux x86-64 profile. The normal package translator continued to reject all six unapproved registrations.
+
+| Case | Installed behavior |
+| --- | --- |
+| New conversation | The four SessionStart scripts ran once each. Budget, handoff, vault and memory context reached the agent. |
+| Resume | Resuming the same conversation left the startup-handler count at one. |
+| `/compact` | The command completed in the original conversation and emitted no SessionStart event. |
+| `/clear` | The next turn used a new conversation. The native SessionStart payload had the same fields as ordinary startup and no source discriminator. The adapter passed `startup` to the scripts. |
+| Markdown write and edit | The real normalizer ran once per successful tool call and updated the note. The plain-text control stayed untouched. An unsuccessful edit delivered a native error and ran no adapter handler. |
+| Handler failure | For SessionStart and PostToolUse, nonzero output was ignored. The turn and a later handler continued. The existing edit remained in place. |
+| Timeout | The adapter killed its timed-out child before the one-second-later host deadline. In an inverted-deadline control the host dropped the result, but the child finished. The host deadline alone provides no child-termination guarantee in this runtime. |
+
+The source's `startup|clear|compact` matcher still has unrepresented behavior. In particular, the handoff script uses `clear` for previous-terminal recovery and `compact` to mark a pending handoff. Matching the installed startup behavior does not preserve either branch. Keep these routes gated until the project approves an explicit disposition for those lifecycle effects. Package release still requires the exact installed-port qualification and sign-off in [ADR-0026](0026-antigravity-plugin-packages.md). Restricted agents remain subject to [ADR-0029](0029-antigravity-readonly-restrictions.md).
+
 ## Consequences
 Adapted packages require Python 3. The budget worker already uses it. Verify all 11 registrations across six builds, reporting unsupported cases separately. To roll back, disable routes and restore previous packages. Recover prior file edits separately from backups.
 

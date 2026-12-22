@@ -1,7 +1,7 @@
 //! Private staging of the qualified Antigravity workspace workflow.
 
 pub use super::antigravity_private::Args;
-use super::antigravity_private::{self, HOST, Members, ReadReplyTarget};
+use super::antigravity_private::{self, HOST, Members, ReadReplyTarget, SourcePin};
 use miette::{bail, miette};
 use std::path::Path;
 use std::process::ExitCode;
@@ -26,30 +26,31 @@ const SKILLS: [(&str, &str); 3] = [
         "plugins/mz-workspace/skills/workspace-scan/SKILL.md",
     ),
 ];
-const SOURCES: [(&str, &str); 6] = [
-    (
-        "weaft.yaml",
-        "e84e22d6ef752b8948b44a5814fdc16aaa41bdb085995a48e85f99d40e483433",
-    ),
+const SOURCES: [SourcePin; 5] = [
     (
         "plugins/mz-workspace/plugin.yaml",
         "15da8a583b5acc3ed6a5d806c61938ad07fdb6ed48eb232766a45899070932a5",
+        None,
     ),
     (
         ROLE_FILE,
         "462fb0d4c55d834ea9f6b72d9b50e01b3a33a7b213067c1b050c8bfa1820389f",
+        None,
     ),
     (
         SKILLS[0].1,
         "3153c41d2f2c7229304cf138465dd8c2ee85811db4e9e6ef51d36cbfb4e4a3c1",
+        Some("d98e25dce2c6680cdf3f74e69efefa634f56ef9bae8533eae91877e3597a15d0"),
     ),
     (
         SKILLS[1].1,
         "dbc44d71b8069c68aaab57e1cc274eeec3b2ce9a66f7579ecc762eb0578ee9c3",
+        Some("e6df78a35a9788c7b4f0bb5fe3fb1c1d0ffee28a21ae8ffdda2017c6e6da32a5"),
     ),
     (
         SKILLS[2].1,
         "1f030717af5e749ba08c6235f93514cccb8cf264a2e423174cc83e77721ce9e7",
+        Some("7794829bc410e71c7f260db9b13db651a4b3bc015dae17aac47a3117074b575f"),
     ),
 ];
 const OUTPUT: [&str; 2] = [

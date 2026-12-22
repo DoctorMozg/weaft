@@ -4,7 +4,9 @@ use crate::dispatch::DispatchRun;
 use crate::ir::Project;
 use crate::pipeline::emit::output_path;
 use crate::pipeline::resolve::{Scope, resolve};
+use crate::profiles::{ModelProfiles, ModelTier};
 use crate::{Diagnostic, WeftError, fs, lint};
+use minijinja::value::Kwargs;
 use minijinja::{Environment, Error, ErrorKind, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -172,6 +174,7 @@ struct Site {
     name: String,
     kind: ArtifactKind,
     dispatch: Option<DispatchRun>,
+    model_profiles: ModelProfiles,
 }
 
 impl Site {
@@ -234,8 +237,47 @@ impl Site {
             .map_err(invalid)
     }
 
+    fn tier_model(&self, tier: &str) -> Result<String, Error> {
+        let key: ModelTier = yaml_serde::from_value(tier.into())
+            .map_err(|_| invalid(format!("unknown model tier {tier:?}")))?;
+        if key == ModelTier::Inherit {
+            return Ok("inherit".into());
+        }
+        self.model_profiles
+            .get(&key)
+            .and_then(|hosts| hosts.get(self.host.id))
+            .and_then(|profile| profile.model.as_ref())
+            .filter(|model| {
+                !model.is_empty() && *model != "inherit" && !model.chars().any(char::is_whitespace)
+            })
+            .cloned()
+            .ok_or_else(|| {
+                invalid(format!(
+                    "{}: no model mapping for tier {tier:?}",
+                    self.host.id
+                ))
+            })
+    }
+
     fn location(&self, name: &str, scope: &str) -> Result<String, Error> {
-        if scope == "plugin" {
+        if name == "skill_dir" && scope == "runtime" && self.kind != ArtifactKind::Skill {
+            return Err(invalid("skill_dir requires a skill"));
+        }
+        if name == "plugin_root" && scope == "runtime" && self.owner.is_none() {
+            return Err(invalid("plugin_root requires a plugin"));
+        }
+        if name == "plugin_manifest" && scope == "relative" {
+            if self.owner.is_none() {
+                return Err(invalid("plugin_manifest requires a plugin"));
+            }
+            return self
+                .host
+                .package
+                .and_then(|p| p.manifest_path)
+                .map(str::to_owned)
+                .ok_or_else(|| invalid(format!("no manifest for {}", self.host.id)));
+        }
+        if scope == "plugin" && matches!(name, "plugin_root" | "plugin_manifest") {
             let plugin = self
                 .owner
                 .as_deref()
@@ -346,6 +388,7 @@ pub(crate) fn register(
         name: name.to_owned(),
         kind,
         dispatch: dispatch.cloned(),
+        model_profiles: ctx.project.model_profiles.clone(),
     });
     let s = site.clone();
     env.add_function("_ops_supports", move |op: &str| s.supports(op));
@@ -355,12 +398,33 @@ pub(crate) fn register(
     let s = site.clone();
     env.add_function("_ops_warn", move |message: String| s.warn(message));
     let s = site.clone();
-    env.add_function("_ops_tool", move |name: &str| {
+    env.add_function("_ops_tool", move |name: &str, kwargs: Kwargs| {
+        let fallback: Option<String> = kwargs.get("fallback")?;
+        kwargs.assert_all_used()?;
         s.tool(name)?
+            .map(str::to_owned)
+            .or(fallback)
             .ok_or_else(|| invalid(format!("{id}: unavailable tool {name:?}")))
     });
     let s = site.clone();
+    env.add_function("_ops_tool_label", move |name: &str, kwargs: Kwargs| {
+        let fallback: Option<String> = kwargs.get("fallback")?;
+        kwargs.assert_all_used()?;
+        s.supports(name)?;
+        let label = match (s.host.id, name) {
+            ("antigravity", "ask_user") => Some("ask_question"),
+            ("antigravity", "tool_search") => Some("tool_search"),
+            _ => operations::tool_name(&s.host, name),
+        };
+        label
+            .map(str::to_owned)
+            .or(fallback)
+            .ok_or_else(|| invalid(format!("{id}: no tool label for {name:?}")))
+    });
+    let s = site.clone();
     env.add_function("_ops_profile", move |role: Option<&str>| s.profile(role));
+    let s = site.clone();
+    env.add_function("_ops_tier_model", move |tier: &str| s.tier_model(tier));
     let s = site.clone();
     env.add_function("_ops_location", move |name: &str, scope: &str| {
         s.location(name, scope)

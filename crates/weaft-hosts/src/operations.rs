@@ -41,6 +41,7 @@ pub const OPERATIONS: &[&str] = &[
     "delegate_worktree",
     "parallel",
     "background",
+    "launch_mode",
     "wait",
     "handoff",
     "send_message",
@@ -79,6 +80,8 @@ pub const OPERATIONS: &[&str] = &[
     "web_search",
     "web_fetch",
     "ask_user",
+    "tool_label",
+    "tool_search",
     "subagent",
     "discover_tool",
     "mcp_tool",
@@ -131,6 +134,7 @@ pub fn support(host: &HostCapabilities, name: &str, in_agent: bool) -> Option<Su
         {
             Adapted
         },
+        "send_message" => Unverified,
         "resume_agent" if !in_agent && host.id == "antigravity" => Adapted,
         "skill_path" | "skill_dir" if !in_agent => Adapted,
         "plugin_manifest" if host.package.and_then(|p| p.manifest_path).is_some() => Adapted,
@@ -160,11 +164,12 @@ pub fn support(host: &HostCapabilities, name: &str, in_agent: bool) -> Option<Su
         "session_start" | "session_end" | "before_prompt" | "before_tool" | "after_tool"
         | "after_file_change" | "after_question" | "before_compact" | "after_compact"
         | "agent_start" | "agent_stop" | "turn_end" | "asset_path" | "read_asset" => Unsupported,
-        "notify" | "confirm" | "handoff" | "plan" | "task_create" | "task_start"
-        | "task_update" | "task_get" | "task_list" | "task_stop" | "task_done" | "task_blocked"
-        | "enter_plan_mode" | "approve_plan" | "require_approval" | "checkpoint"
-        | "save_context" | "restore_context" | "summarize_context" | "remember"
-        | "invoke_skill" | "invoke_command" | "readonly" | "restrict_tools" => Prose,
+        "launch_mode" | "tool_label" | "notify" | "confirm" | "handoff" | "plan"
+        | "task_create" | "task_start" | "task_update" | "task_get" | "task_list" | "task_stop"
+        | "task_done" | "task_blocked" | "enter_plan_mode" | "approve_plan"
+        | "require_approval" | "checkpoint" | "save_context" | "restore_context"
+        | "summarize_context" | "remember" | "invoke_skill" | "invoke_command" | "readonly"
+        | "restrict_tools" => Prose,
         name if tool_name(host, name).is_some() => Native,
         name if OPERATIONS.contains(&name) => Unverified,
         _ => return None,
@@ -197,6 +202,12 @@ fn delegation_support(host: &HostCapabilities, operation: &str, in_agent: bool) 
 /// Host configuration paths, distinct from the compiler's output layouts.
 pub fn location(host: &str, name: &str, scope: &str) -> Option<&'static str> {
     match (host, name, scope) {
+        ("claude-code", "plugin_root", "runtime") => Some("${CLAUDE_PLUGIN_ROOT}"),
+        ("codex" | "antigravity", "plugin_root", "runtime") => Some("${PLUGIN_ROOT}"),
+        ("claude-code", "skill_dir", "runtime") => Some("${CLAUDE_SKILL_DIR}"),
+        ("codex" | "antigravity", "skill_dir", "runtime") => {
+            Some("<directory containing this SKILL.md>")
+        },
         ("claude-code", "instructions_path", "project") => Some("CLAUDE.md"),
         ("claude-code", "instructions_path", "user") => Some("~/.claude/CLAUDE.md"),
         ("codex" | "agents-md" | "opencode" | "antigravity", "instructions_path", "project") => {
@@ -257,6 +268,9 @@ pub fn tool_name(host: &HostCapabilities, name: &str) -> Option<&'static str> {
             ("claude-code", "shell") => Some("Bash"),
             ("claude-code", "web_search") => Some("WebSearch"),
             ("claude-code", "web_fetch") => Some("WebFetch"),
+            ("claude-code", "send_message") => Some("SendMessage"),
+            ("claude-code", "tool_search") => Some("ToolSearch"),
+            ("claude-code", "task_create") => Some("TaskCreate"),
             ("opencode" | "pi", "read_file") => Some("read"),
             ("opencode", "search_text") => Some("grep"),
             ("opencode" | "pi", "edit_file") => Some("edit"),
@@ -264,10 +278,13 @@ pub fn tool_name(host: &HostCapabilities, name: &str) -> Option<&'static str> {
             ("pi", "shell") => Some("bash"),
             ("opencode", "web_fetch") => Some("webfetch"),
             ("codex", "edit_file") => Some("apply_patch"),
+            ("codex", "send_message") => Some("send_input"),
             ("antigravity", "read_file") => Some("read_file"),
             ("antigravity", "edit_file") => Some("edit_file"),
             ("antigravity", "shell") => Some("run_command"),
             ("antigravity", "web_search") => Some("search_web"),
+            ("antigravity", "send_message") => Some("send_message"),
+            ("antigravity", "task_create") => Some("update_steps"),
             _ => None,
         },
     }

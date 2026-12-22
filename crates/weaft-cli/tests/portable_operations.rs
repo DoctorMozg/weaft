@@ -443,3 +443,113 @@ Skill={{ available("skill", "inspect") | lower }} Role={{ available("subagent", 
             )));
     }
 }
+
+const PACKAGED_OPS_MANIFEST: &str = r"name: portable-ops
+version: 0.1.0
+plugins_dir: plugins
+targets: {supported: [claude-code, codex]}
+marketplace: {name: portable-ops, owner: {name: Example}}
+template_imports:
+  - from: weaft/ops.j2
+    names: [plugin_root, plugin_manifest, skill_dir, model, launch_mode, supports, tool, tool_label]
+model_profiles:
+  advanced:
+    claude-code: {model: opus}
+    codex: {model: gpt-6.2-sol}
+";
+
+const PACKAGED_OPS_SKILL: &str = r#"---
+name: workflow
+description: Run a workflow.
+---
+Package: {{ plugin_root() }}.
+Installed package: {{ plugin_root(scope="runtime") }}.
+Installed skill: {{ skill_dir(scope="runtime") }}.
+Manifest: {{ plugin_manifest(scope="relative") }}.
+Requested pin: {{ model(tier="advanced") }}.
+Wait: {{ launch_mode("foreground") }}.
+Notify: {{ tool_label("send_message") }}.
+Messaging capability: {{ "available" if supports("send_message") else "unavailable" }}.
+Discover: {{ tool("tool_search", fallback="tool search") }}.
+"#;
+
+#[test]
+fn installed_paths_and_explicit_tiers_render_from_project_ops() {
+    let root = tempdir().unwrap();
+    fs::write(root.path().join("weaft.yaml"), PACKAGED_OPS_MANIFEST).unwrap();
+    let plugin = root.path().join("plugins/workflow");
+    fs::create_dir_all(plugin.join("skills/workflow")).unwrap();
+    fs::write(
+        plugin.join("plugin.yaml"),
+        "version: 0.1.0\ndescription: Run a workflow.\nauthor: {name: Example}\n",
+    )
+    .unwrap();
+    fs::write(plugin.join("skills/workflow/SKILL.md"), PACKAGED_OPS_SKILL).unwrap();
+    for (host, terms) in [
+        (
+            "claude-code",
+            [
+                "${CLAUDE_PLUGIN_ROOT}",
+                "${CLAUDE_SKILL_DIR}",
+                ".claude-plugin/plugin.json",
+                "opus",
+                "run_in_background: false",
+                "SendMessage",
+                "Messaging capability: unavailable",
+                "ToolSearch",
+            ],
+        ),
+        (
+            "codex",
+            [
+                "${PLUGIN_ROOT}",
+                "<directory containing this SKILL.md>",
+                ".codex-plugin/plugin.json",
+                "gpt-6.2-sol",
+                "wait for each subagent to finish",
+                "send_input",
+                "Messaging capability: available",
+                "tool search",
+            ],
+        ),
+    ] {
+        let result = weaft(&root, "preview")
+            .args(["--target", host])
+            .assert()
+            .success();
+        let content = String::from_utf8_lossy(&result.get_output().stdout);
+        assert!(content.contains("Package: plugins/workflow."), "{content}");
+        for term in terms {
+            assert!(
+                content.contains(term),
+                "{host} did not render {term}: {content}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unsupported_runtime_forms_and_invalid_tier_selections_fail_closed() {
+    for (invocation, error) in [
+        (r#"model(tier="advanced")"#, "no model mapping"),
+        (r#"model("reviewer", tier="advanced")"#, "role or tier"),
+        (
+            r#"tool("invented", fallback="not a tool")"#,
+            "unknown operation",
+        ),
+        (r#"tool("send_message")"#, "unavailable tool"),
+        (r#"plugin_root(scope="unverified")"#, "unknown"),
+        (r#"launch_mode("unverified")"#, "unknown launch mode"),
+    ] {
+        let root = project(
+            "cursor",
+            &format!(
+                "{{% from \"weaft/ops.j2\" import model, tool, plugin_root, launch_mode %}}\n{{{{ {invocation} }}}}"
+            ),
+        );
+        weaft(&root, "preview")
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains(error));
+    }
+}

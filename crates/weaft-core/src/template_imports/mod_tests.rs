@@ -113,8 +113,8 @@ fn ops_public_matches_module_source() {
         .map(ToString::to_string)
         .collect();
     assert_eq!(exported, declared);
-    assert_eq!(exported.len(), 60);
-    assert_eq!(OPS_PUBLIC.len(), 55);
+    assert_eq!(exported.len(), 62);
+    assert_eq!(OPS_PUBLIC.len(), 57);
     assert!(
         OPS_PUBLIC.windows(2).all(|pair| pair[0] < pair[1]),
         "OPS_PUBLIC must be sorted and unique"

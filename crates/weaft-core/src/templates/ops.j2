@@ -1,6 +1,7 @@
 {% from "weaft/dispatch.j2" import dispatch %}
 {% set supports = _ops_supports %}
 {% set tool = _ops_tool %}
+{% set tool_label = _ops_tool_label %}
 {% set available = _ops_available %}
 {% macro skill_path(name) %}{{ _ops_lookup("skill",name,"path") }}{% endmacro %}
 {% macro delegate(role, task="", fallback="error", independent=false, model=none, effort=none, context="fresh", isolation="shared", provider="native", inputs=none) -%}
@@ -60,7 +61,9 @@ Use the skill `{{ name }}` at `{{ _ops_lookup("skill",name,"invoke") }}`{% if ar
 {% macro invoke_command(name, args="") -%}
 Invoke `{{ name }}` from `{{ _ops_lookup("command",name,"invoke") }}`{% if args %} with {{ args }}{% endif %}.
 {%- endmacro %}
-{% macro skill_dir() %}{{ _ops_lookup("skill",skill.name,"dir") }}{% endmacro %}
+{% macro skill_dir(scope="output") -%}
+{{ _ops_lookup("skill",skill.name,"dir") if scope == "output" else _ops_location("skill_dir",scope) }}
+{%- endmacro %}
 {% macro asset_path(path) %}{{ _ops_lookup("asset",path,"path") }}{% endmacro %}
 {% macro read_asset(path, fallback="error") -%}
 {%- if fallback not in ["embed","omit","error"] %}{{ _ops_error("invalid asset fallback: " ~ fallback) }}{% endif -%}
@@ -77,7 +80,15 @@ Run the bundled script at `{{ asset_path(path) }}`{% if args %} with separate ar
 {% macro require_mcp(server) %}Verify that the configured MCP server `{{ _ops_lookup("mcp",server,"path") }}` is connected before continuing. Stop if unavailable.{% endmacro %}
 {% macro mcp_tool(server,name) %}{{ require_mcp(server) }} Resolve `{{ name }}` on that server using its advertised name.{% endmacro %}
 {% macro arguments() %}{{ "$ARGUMENTS" if host.id == "claude-code" else "the user's request" }}{% endmacro %}
-{% macro model(role=none) %}{{ _ops_profile(role).model or "inherit" }}{% endmacro %}
+{% macro model(role=none, tier=none) -%}
+{%- if role is not none and tier is not none -%}
+{{ _ops_error("model requires either a role or tier") }}
+{%- elif tier is not none -%}
+{{ _ops_tier_model(tier) }}
+{%- else -%}
+{{ _ops_profile(role).model or "inherit" }}
+{%- endif -%}
+{%- endmacro %}
 {% macro model_tier(role=none) %}{{ _ops_profile(role).tier }}{% endmacro %}
 {% macro reasoning_effort(role=none) %}{{ _ops_profile(role).effort or "inherit" }}{% endmacro %}
 
@@ -85,8 +96,26 @@ Run the bundled script at `{{ asset_path(path) }}`{% if args %} with separate ar
 {% macro rules_dir() %}{{ _ops_location("rules_dir","project") }}{% endmacro %}
 {% macro skills_dir() %}{{ _ops_location("skills_dir","project") }}{% endmacro %}
 {% macro memory_dir() %}{{ _ops_location("memory_dir","project") }}{% endmacro %}
-{% macro plugin_root() %}{{ _ops_location("plugin_root","plugin") }}{% endmacro %}
-{% macro plugin_manifest() %}{{ _ops_location("plugin_manifest","plugin") }}{% endmacro %}
+{% macro plugin_root(scope="output") -%}
+{{ _ops_location("plugin_root","plugin" if scope == "output" else scope) }}
+{%- endmacro %}
+{% macro plugin_manifest(scope="output") -%}
+{{ _ops_location("plugin_manifest","plugin" if scope == "output" else scope) }}
+{%- endmacro %}
+
+{% macro launch_mode(mode) -%}
+{%- if mode not in ["foreground","background"] -%}
+{{ _ops_error("unknown launch mode " ~ mode) }}
+{%- elif host.id == "claude-code" -%}
+run_in_background: {{ "false" if mode == "foreground" else "true" }}
+{%- elif host.id == "codex" -%}
+{{ "wait for each subagent to finish before ending the turn" if mode == "foreground" else "run subagents concurrently" }}
+{%- elif host.id == "antigravity" -%}
+{{ "wait for each subagent to complete before ending the turn" if mode == "foreground" else "run subagents concurrently in the background" }}
+{%- else -%}
+{{ _ops_error("launch mode unavailable") }}
+{%- endif -%}
+{%- endmacro %}
 
 {% macro _lifecycle(operation) -%}
 {% if not supports(operation) %}{{ _ops_error(operation ~ " requires verified agent lifecycle support") }}{% endif %}

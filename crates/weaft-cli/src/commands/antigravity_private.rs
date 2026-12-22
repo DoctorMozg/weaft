@@ -20,7 +20,13 @@ use weaft_targets::{EmittedFile, PluginPackage, Target};
 
 pub(super) const HOST: &str = ANTIGRAVITY.id;
 const RUNTIME: &str = "93a2c733b736b700109b4efe9455e553fd97727d69f3dd3974cda0229b899a57";
+const MANIFESTS: [&str; 2] = [
+    "e84e22d6ef752b8948b44a5814fdc16aaa41bdb085995a48e85f99d40e483433",
+    "c9d15caedca4e95da32181571a3f6d04842e5306638aa4b0f254e171513edb40",
+];
 pub(super) type Members = BTreeMap<String, Vec<u8>>;
+// Each changed source has a separate digest for the manifest that selects it.
+pub(super) type SourcePin = (&'static str, &'static str, Option<&'static str>);
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -90,19 +96,29 @@ pub(super) fn stage(
     stage_bundle(output, members, &directory)
 }
 
-pub(super) fn verify_source(project: &Project, sources: &[(&str, &str)]) -> miette::Result<()> {
-    for (relative, expected) in sources {
-        let source = project.root.join(relative);
-        if source.canonicalize().into_diagnostic()? != source {
-            bail!("unexpected origin for approved source {}", source.display());
-        }
-        check_digest(
-            relative,
-            &std::fs::read(source).into_diagnostic()?,
-            expected,
-        )?;
+pub(super) fn verify_source(project: &Project, sources: &[SourcePin]) -> miette::Result<()> {
+    let manifest = format!("{:x}", Sha256::digest(read_source(project, "weaft.yaml")?));
+    let revision = MANIFESTS
+        .iter()
+        .position(|expected| *expected == manifest)
+        .ok_or_else(|| miette::miette!("weaft.yaml does not match the approved fingerprint"))?;
+    for &(relative, original, migrated) in sources {
+        let expected = if revision == 0 {
+            original
+        } else {
+            migrated.unwrap_or(original)
+        };
+        check_digest(relative, &read_source(project, relative)?, expected)?;
     }
     Ok(())
+}
+
+fn read_source(project: &Project, relative: &str) -> miette::Result<Vec<u8>> {
+    let source = project.root.join(relative);
+    if source.canonicalize().into_diagnostic()? != source {
+        bail!("unexpected origin for approved source {}", source.display());
+    }
+    std::fs::read(source).into_diagnostic()
 }
 
 pub(super) fn compile(

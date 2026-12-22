@@ -277,6 +277,13 @@ keeps the existing question behavior.
   `require_mcp(server)` resolves a configured server and asks the agent to verify
   the connection. `mcp_tool(server, name)` also asks it to resolve the server's
   advertised tool name.
+- `tool(name, fallback=none)` resolves a verified tool for the render context or
+  prints the supplied fallback text. `tool_label(name, fallback=none)` names a
+  native tool in prose, including when it cannot be used in the current context.
+  Labels and fallbacks leave tool grants and capability checks unchanged.
+- `launch_mode("foreground")` or `launch_mode("background")` renders the
+  corresponding flag or wait instruction for Claude Code, Codex, or Antigravity.
+  Check the actual launch schema and verify completion separately.
 
 ### Paths and assets
 
@@ -292,6 +299,12 @@ keeps the existing question behavior.
   locations. Unknown locations fail resolution. Plugin helpers require a plugin
   context. On Antigravity, `instructions_path()` points to the workspace's root
   `AGENTS.md`. The compiler's native rule-file layout is `.agents/rules/`.
+- Use `plugin_root(scope="runtime")` and `skill_dir(scope="runtime")` for commands
+  described in an installed plugin or skill. Claude Code uses its native
+  substitutions. Codex and Antigravity emit a reference the workflow must
+  resolve to the installed location before issuing a command.
+  `plugin_manifest(scope="relative")` returns the manifest path within its package.
+  The default scope continues to return compiler output locations.
 
 ### Questions, permissions and workflow
 
@@ -349,6 +362,10 @@ order. Effort resolves independently and currently has native profile fields on
 Claude Code and Codex. `model(role=none)`, `model_tier(role=none)` and
 `reasoning_effort(role=none)` read the same resolved profile used for metadata.
 Omit the role when calling them from that subagent's template.
+`model(tier="advanced")` reads the current host's explicit project mapping for
+instruction text. It requires a mapping, except for `inherit`, and cannot be
+combined with a role. This lookup leaves the role's emitted pin and launcher
+checks unchanged.
 
 A delegation-time model or effort must agree with the emitted selection. Check
 late requests against the installed pin, inherited constraints and launch schema

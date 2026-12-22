@@ -281,7 +281,8 @@ keeps the existing question behavior.
 - `instructions_path(scope="project")`, `rules_dir()`, `skills_dir()`,
   `memory_dir()`, `plugin_root()` and `plugin_manifest()` resolve registered
   locations. Unknown locations fail resolution. Plugin helpers require a plugin
-  context.
+  context. On Antigravity, `instructions_path()` points to the workspace's root
+  `AGENTS.md`. The compiler's native rule-file layout is `.agents/rules/`.
 
 ### Questions, permissions and workflow
 

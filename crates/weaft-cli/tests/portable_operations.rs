@@ -253,6 +253,19 @@ fn codex_lifecycle_requires_completed_receipts() {
 }
 
 #[test]
+fn antigravity_project_instructions_use_root_agents_md() {
+    let root = project(
+        "antigravity",
+        r#"{% from "weaft/ops.j2" import instructions_path, supports %}
+{% if supports("instructions_path") %}Project instructions: {{ instructions_path() }}{% endif %}"#,
+    );
+    weaft(&root, "preview")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Project instructions: AGENTS.md"));
+}
+
+#[test]
 fn instructions_import_the_same_portable_library_as_skills() {
     let root = project("codex", "Inspect.");
     fs::create_dir(root.path().join("instructions")).unwrap();

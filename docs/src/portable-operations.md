@@ -253,7 +253,16 @@ keeps the existing question behavior.
   do ordinary work itself when the role or delegation is unavailable. Independent
   work or a specified model, effort or input list requires delegation.
   The portable route accepts a native provider, fresh context and a shared
-  checkout. Other providers, inherited context and worktree isolation fail.
+  checkout by default. Other providers and inherited context fail.
+  `supports("delegate_worktree")` reports native worktree launch support for
+  top-level Claude Code. `isolation="worktree"` renders instructions for a
+  native `Agent` launch with that option. The caller must verify the Git checkout,
+  unchanged approved HEAD, existing effective `worktree.baseRef: head` setting,
+  and native creation without a replacing hook. weaft leaves runtime settings and permissions
+  untouched. Unsupported hosts and subagent callers fail at render time.
+  A shared checkout or inline execution cannot satisfy a worktree request.
+  Claude Code 2.1.352 was tested with the approved HEAD and a different remote
+  default commit. [Claude Code worktree behavior](https://code.claude.com/docs/en/worktrees#choose-the-base-branch).
 - `parallel(tasks=[], fallback="error")` also accepts a call block.
   `fallback="sequential"` opts into collecting results one at a time.
   `background(role, task)`, `wait(agents)`, `send_message(agent, message)`,

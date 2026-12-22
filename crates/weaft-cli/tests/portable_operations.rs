@@ -147,6 +147,90 @@ fn inline_fallback_cannot_satisfy_independent_review() {
 }
 
 #[test]
+fn required_worktree_explains_the_missing_launch_contract() {
+    let root = project(
+        "codex, antigravity",
+        r#"{% from "weaft/ops.j2" import delegate %}
+{{ delegate("reviewer", "Check the revision", isolation="worktree", fallback="inline") }}"#,
+    );
+    reviewer(&root);
+
+    for host in ["codex", "antigravity"] {
+        weaft(&root, "build")
+            .args(["--target", host])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains(host))
+            .stderr(predicate::str::contains("reviewer: worktree isolation"))
+            .stderr(predicate::str::contains("verified launcher"))
+            .stderr(predicate::str::is_match("No shared\\s+(?:│\\s+)?or inline fallback").unwrap());
+    }
+    assert!(!root.path().join("dist").exists());
+}
+
+#[test]
+fn claude_worktree_uses_native_agent_and_requires_the_approved_base() {
+    let root = project(
+        "claude-code",
+        r#"{% from "weaft/ops.j2" import delegate, supports %}
+{% if supports("delegate_worktree") %}Native worktree supported.{% endif %}
+{{ delegate("reviewer", "Check the revision", isolation="worktree") }}"#,
+    );
+    reviewer(&root);
+
+    weaft(&root, "preview")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Native worktree supported."))
+        .stdout(predicate::str::contains("`Agent`"))
+        .stdout(predicate::str::contains("`isolation: \"worktree\"`"))
+        .stdout(predicate::str::contains("`worktree.baseRef`"))
+        .stdout(predicate::str::contains("approved commit"))
+        .stdout(predicate::str::contains("Check the revision"));
+}
+
+#[test]
+fn worktree_delegation_cannot_fall_back_to_inline_work() {
+    let root = project(
+        "claude-code",
+        r#"{% from "weaft/ops.j2" import delegate %}
+{{ delegate("missing-reviewer", "Check the revision", isolation="worktree", fallback="inline") }}"#,
+    );
+
+    weaft(&root, "preview")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "missing-reviewer: required subagent",
+        ))
+        .stderr(predicate::str::contains("unavailable"));
+}
+
+#[test]
+fn worktree_delegation_is_unverified_inside_a_claude_agent() {
+    let root = project("claude-code", "A starter skill.");
+    reviewer(&root);
+    fs::write(
+        root.path().join("agents/reviewer.md"),
+        r#"---
+name: reviewer
+description: Review a change.
+---
+{% from "weaft/ops.j2" import delegate %}
+{{ delegate("other-reviewer", "Review the plan", isolation="worktree") }}
+"#,
+    )
+    .unwrap();
+
+    weaft(&root, "preview")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "other-reviewer: worktree isolation",
+        ));
+}
+
+#[test]
 fn unknown_operation_is_a_render_error() {
     let root = project(
         "claude-code",

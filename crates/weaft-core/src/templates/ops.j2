@@ -9,29 +9,37 @@
 {%- endif -%}
 {%- set body = caller() if caller is defined else task -%}
 {%- if not body|trim %}{{ _ops_error("missing task for " ~ role) }}{% endif -%}
-{%- if provider != "native" or isolation != "shared" or context != "fresh" -%}
+{%- if provider != "native" or context != "fresh" -%}
 {{ _ops_error("unverified provider, checkout or context for " ~ role ~ ": " ~ provider ~ "/" ~ isolation ~ "/" ~ context) }}
+{%- elif isolation == "worktree" and not supports("delegate_worktree") -%}
+{{ _ops_error(role ~ ": worktree isolation requires a verified launcher for this host. No shared or inline fallback is available.") }}
 {%- elif available("subagent",role) and (supports("delegate") or (host.id == "codex" and plugin is defined and agent is defined)) -%}
 {%- set path = _ops_lookup("subagent",role,"invoke") -%}
 {%- set pin = _ops_profile(role) -%}
 {%- if model and model != pin.tier and model != pin.model %}{{ _ops_error("model conflict for " ~ role ~ ": " ~ model) }}{% endif -%}
 {%- if effort and effort != pin.effort %}{{ _ops_error("effort conflict for " ~ role ~ ": " ~ effort) }}{% endif -%}
 Compare any later user request against installed pins, inherited constraints and the actual launch schema before spawning. Stop on a conflict or an unverifiable requirement.
+{% if isolation == "worktree" -%}
+Record the approved Git checkout and its current HEAD as the approved commit. Require the existing effective `worktree.baseRef` setting to be `head`, and verify that no custom worktree hook replaces native creation. Leave settings and permissions untouched. Stop if the launcher, checkout or base cannot be verified or HEAD changes before launch.
+{% endif -%}
 {% if host.id == "codex" -%}
 {{ dispatch(role) }}
 {% endif -%}
 {% if agent is defined and plugin is defined and host.id == "codex" -%}
 Stop unless the live runtime confirms nested delegation depth, child tool availability and fresh context. Use the verified nested launcher to start
 {%- else -%}
-Use `{{ tool("subagent") }}` to start
+Use `{{ tool("delegate_worktree" if isolation == "worktree" else "subagent") }}` to start
 {%- endif %} a fresh {% if independent %}independent {% endif %}`{{ role }}` subagent ({{ path }}). Verify the launch schema, effective permissions and role before dispatch. Stop if the requested context or selection cannot be honored.
+{% if isolation == "worktree" -%}
+Pass `isolation: "worktree"` in the native launch call. Treat a shared checkout or a failed isolated launch as an incomplete result. Before accepting a change, verify the launcher-reported checkout belongs to the approved repository, is separate from the parent checkout and started at the approved commit.
+{% endif -%}
 {% if pin.model %}Requested model: {{ pin.model }}. {% endif %}{% if pin.effort %}Reasoning effort: {{ pin.effort }}. {% endif %}{% if host.id != "codex" and pin.tier == "flagship" %}Require explicit user selection of the flagship tier before dispatch. {% endif %}
 {% if inputs is not none %}Pass only these inputs: {{ inputs | join(", ") }}.
 {% endif %}Task: {{ body }}
 Require a completed result. Missing or partial results leave this task incomplete.
 {%- elif independent -%}
 {{ _ops_error("independent delegation unavailable for " ~ role) }}
-{%- elif fallback == "inline" and model is none and effort is none and inputs is none -%}
+{%- elif isolation == "shared" and fallback == "inline" and model is none and effort is none and inputs is none -%}
 {{ _ops_warn("using inline fallback for " ~ role) }}Perform this task yourself: {{ body }}
 {%- else -%}
 {{ _ops_error(role ~ ": required subagent unavailable") }}

@@ -38,6 +38,7 @@ pub const OPERATIONS: &[&str] = &[
     "notify",
     "confirm",
     "delegate",
+    "delegate_worktree",
     "parallel",
     "background",
     "wait",
@@ -119,11 +120,7 @@ pub fn support(host: &HostCapabilities, name: &str, in_agent: bool) -> Option<Su
             Native => Adapted,
             support => support,
         },
-        "delegate" | "subagent" if !host.supports_subagents => Unsupported,
-        "delegate" | "subagent" if in_agent => Unverified,
-        "delegate" | "subagent" if host.id == "codex" => Adapted,
-        "delegate" | "subagent" if host.subagent_tool.is_some() => Native,
-        "delegate" | "subagent" => Unverified,
+        "delegate" | "subagent" | "delegate_worktree" => delegation_support(host, name, in_agent),
         "parallel" | "background" | "wait" | "send_message" | "resume_agent" | "cancel_agent"
             if !host.supports_subagents =>
         {
@@ -172,6 +169,29 @@ pub fn support(host: &HostCapabilities, name: &str, in_agent: bool) -> Option<Su
         name if OPERATIONS.contains(&name) => Unverified,
         _ => return None,
     })
+}
+
+fn delegation_support(host: &HostCapabilities, operation: &str, in_agent: bool) -> Support {
+    if !host.supports_subagents {
+        return Support::Unsupported;
+    }
+    if in_agent {
+        return Support::Unverified;
+    }
+    if operation == "delegate_worktree" {
+        return if host.id == "claude-code" {
+            Support::Native
+        } else {
+            Support::Unverified
+        };
+    }
+    if host.id == "codex" {
+        Support::Adapted
+    } else if host.subagent_tool.is_some() {
+        Support::Native
+    } else {
+        Support::Unverified
+    }
 }
 
 /// Host configuration paths, distinct from the compiler's output layouts.
@@ -230,6 +250,7 @@ pub fn tool_name(host: &HostCapabilities, name: &str) -> Option<&'static str> {
         "subagent" if host.id == "codex" => Some("spawn_agent"),
         "subagent" => host.subagent_tool,
         name => match (host.id, name) {
+            ("claude-code", "delegate_worktree") => Some("Agent"),
             ("claude-code", "read_file") => Some("Read"),
             ("claude-code", "search_text") => Some("Grep"),
             ("claude-code", "edit_file") => Some("Edit"),

@@ -179,7 +179,9 @@ pub fn location(host: &str, name: &str, scope: &str) -> Option<&'static str> {
     match (host, name, scope) {
         ("claude-code", "instructions_path", "project") => Some("CLAUDE.md"),
         ("claude-code", "instructions_path", "user") => Some("~/.claude/CLAUDE.md"),
-        ("codex" | "agents-md" | "opencode", "instructions_path", "project") => Some("AGENTS.md"),
+        ("codex" | "agents-md" | "opencode" | "antigravity", "instructions_path", "project") => {
+            Some("AGENTS.md")
+        },
         ("codex", "instructions_path", "user") => Some("~/.codex/AGENTS.md"),
         ("antigravity", "instructions_path", "user") => Some("~/.gemini/config/AGENTS.md"),
         ("claude-code", "rules_dir", "project") => Some(".claude/rules"),

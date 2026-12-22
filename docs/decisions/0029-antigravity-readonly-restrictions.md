@@ -278,6 +278,12 @@ On 2026-12-22, `drmozg` approved staged compiler admission for this role on the 
 
 Both compiler-staged variants passed strict native validation, installed with the exact staged bytes and modes, and uninstalled in clean profiles. The child used two reads and sent the expected translation to the invoking parent. Primary selection remained unavailable and the profile's MCP server received zero tool calls. The installed compiler-built role is identical in both variants, with SHA-256 `051fb2d89892a665968dc43bf45a0de95e25f13396334bb437a9f2c761b376ff`. The T3 variant carries its corresponding isolation policy.
 
+### Workspace evidence worker
+
+The native qualification used `workspace-init`, `workspace-scan`, and `workspace-query` with the exact `mz-workspace/workspace-evidence-reviewer` child. The parent created the workspace graph and selected the checked-in evidence files. The worker used the same native read-and-reply profile above. In the two synthetic checkouts it read the paths supplied by the parent and returned evidence for each repository. The workflow retained its snapshot and reported incomplete coverage when the typed worker was unavailable. It also withheld a tracked symlink that resolved into another checkout. The read tool's grant applies at the native capability level. The scope of named evidence files is a workflow rule.
+
+The maintainer authorized proceeding with workspace qualification and private staging. `weaft stage-antigravity-workspace` checks the pinned Linux x86-64 Antigravity CLI 1.6.1 executable, the authored source files, the exact child permission shape, and the full compiled package inventory. It writes a fresh private directory and keeps the installed-profile check with its owner. The qualified route is clean native staging under determination 9. Managed replacement and public build or archive admission require separate qualification and approval.
+
 ## Pros and Cons of the Options
 
 - **Warning-only authored override.** Matches more legacy configurations with less authoring, but the warning cannot enforce the portable ceiling.

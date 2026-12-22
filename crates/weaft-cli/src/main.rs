@@ -41,6 +41,8 @@ enum Command {
     PackageAntigravityHandoff(commands::antigravity_handoff::Args),
     /// Stage the approved child-only back-translator for its pinned Antigravity runtime.
     StageAntigravityBackTranslator(commands::antigravity_back_translator::Args),
+    /// Privately stage the qualified workspace skills and child-only worker.
+    StageAntigravityWorkspace(commands::antigravity_workspace::Args),
     /// Run lint passes over the project.
     Lint(commands::lint::Args),
     /// Report token usage per target (counts are tokenizer approximations).
@@ -76,6 +78,9 @@ fn main() -> ExitCode {
         },
         Command::StageAntigravityBackTranslator(args) => {
             commands::antigravity_back_translator::run(manifest, &args)
+        },
+        Command::StageAntigravityWorkspace(args) => {
+            commands::antigravity_workspace::run(manifest, &args)
         },
         Command::Lint(args) => commands::lint::run(manifest, &args),
         Command::Tokens(args) => commands::tokens::run(manifest, &args),

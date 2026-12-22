@@ -1912,7 +1912,8 @@ impl PathCheck<'_> {
         for line in prose {
             let definition = link_definition(&line.text)
                 .filter(|(label, _)| reference_labels.contains(label))
-                .map(|(_, path)| path);
+                .map(|(_, path)| path)
+                .filter(|path| !has_elision(path));
             for target in prose_paths(&line.text).into_iter().chain(definition) {
                 if !seen.insert(target) {
                     continue;
@@ -2029,9 +2030,19 @@ fn within(path: &str, root: &str) -> bool {
             .is_some_and(|suffix| suffix.starts_with('/'))
 }
 
+fn path_without_suffix(path: &str) -> &str {
+    path.split_once(['#', '?']).map_or(path, |(path, _)| path)
+}
+
+fn has_elision(path: &str) -> bool {
+    path.contains("...")
+        && path_without_suffix(path)
+            .split('/')
+            .any(|segment| segment == "...")
+}
+
 fn concrete_path(path: &str) -> Option<String> {
-    let path = path.split_once('#').map_or(path, |(path, _)| path);
-    let path = path.split_once('?').map_or(path, |(path, _)| path);
+    let path = path_without_suffix(path);
     if path.is_empty()
         || path.starts_with(['/', '~', '#'])
         || path.contains([':', '<', '>', '{', '}', '*', '$', '\\', '&'])
@@ -2058,19 +2069,138 @@ fn concrete_path(path: &str) -> Option<String> {
     (!path.starts_with('/') && !path.contains(['\\', ':', '\0'])).then_some(path)
 }
 
+const BARE_PATH_PUNCTUATION: [char; 7] = ['`', '\'', '"', '*', ',', '.', ';'];
+
+fn starts_with_root_marker(path: &str) -> bool {
+    ROOT_MARKERS
+        .iter()
+        .any(|(prefix, _)| path.starts_with(prefix))
+}
+
+fn bare_rooted_path(part: &str) -> Option<&str> {
+    let part = part.trim_start_matches(BARE_PATH_PUNCTUATION);
+    let path = part.trim_end_matches(BARE_PATH_PUNCTUATION);
+    let suffix = &part[path.len()..];
+    // A terminal elision would otherwise look like a concrete parent path.
+    let terminal_elision = path.ends_with('/')
+        && suffix.starts_with("...")
+        && !suffix.starts_with("....")
+        && path_without_suffix(path) == path;
+    (starts_with_root_marker(path) && !terminal_elision && !has_elision(path)).then_some(path)
+}
+
+fn code_elision_at(code: &str, candidate: &str) -> bool {
+    let source = code.as_bytes().as_ptr_range();
+    if !source.contains(&candidate.as_ptr()) {
+        return false;
+    }
+    let offset = candidate.as_ptr().addr() - source.start.addr();
+    // An elision in another whitespace-delimited argument cannot suppress this candidate.
+    let path = code[offset..].split_whitespace().next().unwrap_or_default();
+    has_elision(path)
+}
+
+fn quoted_rooted_paths(code: &str) -> impl Iterator<Item = (&str, &str)> {
+    let separates_words =
+        |ch: char| ch.is_whitespace() || matches!(ch, ';' | '|' | '&' | '(' | ')');
+    quote_spans(code).into_iter().filter_map(move |range| {
+        // Adjacent text may extend a quoted fragment into a larger path.
+        if !code[..range.start]
+            .chars()
+            .next_back()
+            .is_none_or(separates_words)
+            || !code[range.end..].chars().next().is_none_or(separates_words)
+        {
+            return None;
+        }
+        let quoted = &code[range];
+        let mut chars = quoted.chars();
+        chars.next();
+        chars.next_back();
+        let path = chars.as_str();
+        let relative = ROOT_MARKERS
+            .iter()
+            .find_map(|(prefix, _)| path.strip_prefix(prefix))?;
+        let trailing_backslashes = path.len() - path.trim_end_matches('\\').len();
+        if trailing_backslashes % 2 != 0 {
+            return None;
+        }
+        // Only the portion used to check the file can claim its bare references.
+        concrete_path(relative).map(|_| (path_without_suffix(quoted), path))
+    })
+}
+
+fn in_quoted_path(quotes: &[&str], path: &str) -> bool {
+    let address = path.as_ptr().addr();
+    let index = quotes.partition_point(|quote| quote.as_ptr().addr() + quote.len() <= address);
+    quotes
+        .get(index)
+        .is_some_and(|quote| quote.as_ptr().addr() <= address)
+}
+
 fn prose_paths(line: &str) -> Vec<&str> {
     let spans = code_spans(line);
+    let may_have_elisions = line.contains("...");
     let mut found = Vec::new();
+    let mut quoted_paths = Vec::new();
     for &(_, _, code) in &spans {
         let path = code.strip_prefix("./").unwrap_or(code);
-        if path.starts_with("references/")
-            || ROOT_MARKERS
-                .iter()
-                .any(|(prefix, _)| path.starts_with(prefix))
+        let elided = may_have_elisions && has_elision(path);
+        // A span with spaces may be one path or several arguments. Keep the whole candidate.
+        if (path.starts_with("references/") || starts_with_root_marker(path))
+            && (!elided || path.contains(char::is_whitespace))
         {
             found.push(code);
         }
+        let first_quote = quoted_paths.len();
+        let mut quoted_elision = false;
+        if may_have_elisions && code.contains("...") {
+            for (quoted, path) in quoted_rooted_paths(code) {
+                quoted_paths.push(quoted);
+                if has_elision(path) {
+                    quoted_elision = true;
+                } else {
+                    found.push(path);
+                }
+            }
+        }
+        let quotes = &quoted_paths[first_quote..];
+        if elided || quoted_elision {
+            found.extend(
+                code.split_whitespace()
+                    .filter_map(bare_rooted_path)
+                    .filter(|path| !in_quoted_path(quotes, path)),
+            );
+        }
     }
+    let elided_link_starts = collect_link_paths(line, &spans, &mut found);
+    if !may_have_elisions {
+        found.extend(line.split_whitespace().filter_map(bare_rooted_path));
+        return found;
+    }
+    for path in line.split_whitespace().filter_map(bare_rooted_path) {
+        let address = path.as_ptr().addr();
+        let offset = address - line.as_ptr().addr();
+        let span = spans.partition_point(|&(_, end, _)| end <= offset);
+        if spans
+            .get(span)
+            .is_some_and(|&(_, _, code)| code_elision_at(code, path))
+            || in_quoted_path(&quoted_paths, path)
+            || elided_link_starts.binary_search(&address).is_ok()
+        {
+            continue;
+        }
+        found.push(path);
+    }
+    found
+}
+
+fn collect_link_paths<'a>(
+    line: &'a str,
+    spans: &[(usize, usize, &str)],
+    found: &mut Vec<&'a str>,
+) -> Vec<usize> {
+    let mut elided_starts = Vec::new();
     let quotations = quote_spans(line);
     for (index, _) in line.match_indices("](") {
         if quotations.iter().any(|quote| quote.contains(&index))
@@ -2083,19 +2213,14 @@ fn prose_paths(line: &str) -> Vec<&str> {
         }
         let tail = line[index + 2..].trim_start();
         if let Some(target) = link_destination(tail) {
-            found.push(target);
+            if has_elision(target) {
+                elided_starts.push(target.as_ptr().addr());
+            } else {
+                found.push(target);
+            }
         }
     }
-    for part in line.split_whitespace() {
-        let path = part.trim_matches(['`', '\'', '"', '*', ',', '.', ';']);
-        if ROOT_MARKERS
-            .iter()
-            .any(|(prefix, _)| path.starts_with(prefix))
-        {
-            found.push(path);
-        }
-    }
-    found
+    elided_starts
 }
 
 fn link_definition(line: &str) -> Option<(String, &str)> {

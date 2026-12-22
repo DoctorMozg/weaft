@@ -171,6 +171,12 @@ compiled child package to private local staging. Pass `--t3` for the verified T3
 installing, the owner checks the profile, parent settings and active definition origin under
 [ADR-0029](../decisions/0029-antigravity-readonly-restrictions.md#back-translator-parent-reply).
 
+`weaft stage-antigravity-workspace --agy <executable> --out <new-dir>` privately stages
+the three `mz-workspace` skills and their child-only evidence worker. Pass `--t3` for the
+T3 variant. Both commands check the qualified Linux x86-64 Antigravity CLI 1.6.1 executable
+and refuse output that differs from the pinned package inventory. Use the workspace stage
+with a clean native test profile under the [workspace qualification](../decisions/0029-antigravity-readonly-restrictions.md#workspace-evidence-worker).
+
 ### Full Antigravity package activation
 
 Public activation requires two pieces of evidence.

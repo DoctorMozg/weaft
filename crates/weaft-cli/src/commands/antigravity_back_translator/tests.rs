@@ -1,5 +1,5 @@
 use super::{
-    HOST, PLUGIN_FILE, POLICY_FILE, ROLE, ROLE_FILE, STAGING_HOST, StagingTarget, compile,
+    HOST, PLUGIN_FILE, POLICY_FILE, ROLE, ROLE_FILE, STAGING_HOST, STAGING_TARGET, compile,
 };
 use std::fs;
 use weaft_core::diag::{Diagnostic, FieldPath};
@@ -76,7 +76,7 @@ fn approved_profile_is_child_only_and_only_staged() {
     let (_directory, project) = fixture(AUTHORED);
     let artifact = &project.artifacts[0];
     let view = view(&project, artifact);
-    assert!(StagingTarget.preflight(artifact, &view).is_empty());
+    assert!(STAGING_TARGET.preflight(artifact, &view).is_empty());
 
     let resolved = resolve(
         artifact,
@@ -85,8 +85,13 @@ fn approved_profile_is_child_only_and_only_staged() {
             plugin: Some("mz-research-pipe"),
         },
     );
-    let mapped = map_fields(&resolved, artifact, &view, StagingTarget.field_transforms());
-    let framed = StagingTarget.frame_artifact(&resolved, mapped, &artifact.body);
+    let mapped = map_fields(
+        &resolved,
+        artifact,
+        &view,
+        STAGING_TARGET.field_transforms(),
+    );
+    let framed = STAGING_TARGET.frame_artifact(&resolved, mapped, &artifact.body);
     let (_installed_directory, installed) = fixture(&framed);
     let fields = &installed.artifacts[0].frontmatter.fields;
     assert_eq!(fields.get("subagent"), Some(&true.into()));
@@ -167,7 +172,7 @@ fn rejects_changes_to_the_approved_permission_profile() {
         ),
     ] {
         let (_directory, project) = fixture(&AUTHORED.replace(original, changed));
-        asserts_denial(&StagingTarget, &project, &path);
+        asserts_denial(&STAGING_TARGET, &project, &path);
     }
 }
 

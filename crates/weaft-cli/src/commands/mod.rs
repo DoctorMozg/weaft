@@ -3,6 +3,8 @@
 pub mod antigravity_back_translator;
 pub mod antigravity_handoff;
 pub mod antigravity_hook_packages;
+mod antigravity_private;
+pub mod antigravity_workspace;
 mod archive;
 pub mod build;
 pub mod bundle_source;

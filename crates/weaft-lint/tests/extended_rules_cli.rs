@@ -304,6 +304,20 @@ fn paths_with_nested_elision_segments_do_not_warn() {
     );
 }
 
+#[test]
+fn closing_punctuation_after_a_path_is_not_part_of_it() {
+    assert_native_and_emitted_references(
+        concat!(
+            "Shared rules (see `<PLUGIN_ROOT>/shared/worker.md`).\n",
+            "Shared rules (see <PLUGIN_ROOT>/shared/worker.md).\n",
+            "Shared rules [see `<PLUGIN_ROOT>/shared/worker.md`]!\n",
+            "Versioned notes (<PLUGIN_ROOT>/shared/notes(v2).md).\n",
+            "Gone (see `<PLUGIN_ROOT>/shared/missing.md`)."
+        ),
+        &["Local artifact reference `<PLUGIN_ROOT>/shared/missing.md` does not exist"],
+    );
+}
+
 fn assert_native_and_emitted_references(body: &str, expected: &[&str]) {
     let path = "plugins/inspect/skills/check/SKILL.md";
     for (prefix, args) in [
@@ -318,6 +332,10 @@ fn assert_native_and_emitted_references(body: &str, expected: &[&str]) {
         tree.file(
             &format!("{prefix}plugins/inspect/shared/worker.md"),
             "# Worker\n",
+        );
+        tree.file(
+            &format!("{prefix}plugins/inspect/shared/notes(v2).md"),
+            "# Notes\n",
         );
         tree.file(
             &format!("{prefix}plugins/inspect/working file.md"),

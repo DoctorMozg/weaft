@@ -2077,9 +2077,29 @@ fn starts_with_root_marker(path: &str) -> bool {
         .any(|(prefix, _)| path.starts_with(prefix))
 }
 
+/// Strips sentence punctuation, keeping a closing bracket only when the path opened it.
+fn trim_path_end(mut path: &str) -> &str {
+    loop {
+        let trimmed = path.trim_end_matches(BARE_PATH_PUNCTUATION);
+        let closes = |open: char, close: char| {
+            trimmed.matches(close).count() > trimmed.matches(open).count()
+        };
+        let next = match trimmed.chars().next_back() {
+            Some(')') if closes('(', ')') => &trimmed[..trimmed.len() - 1],
+            Some(']') if closes('[', ']') => &trimmed[..trimmed.len() - 1],
+            Some('!' | '?' | ':') => &trimmed[..trimmed.len() - 1],
+            _ => trimmed,
+        };
+        if next.len() == path.len() {
+            return path;
+        }
+        path = next;
+    }
+}
+
 fn bare_rooted_path(part: &str) -> Option<&str> {
     let part = part.trim_start_matches(BARE_PATH_PUNCTUATION);
-    let path = part.trim_end_matches(BARE_PATH_PUNCTUATION);
+    let path = trim_path_end(part);
     let suffix = &part[path.len()..];
     // A terminal elision would otherwise look like a concrete parent path.
     let terminal_elision = path.ends_with('/')

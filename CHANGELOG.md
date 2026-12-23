@@ -144,6 +144,10 @@ All notable changes to this project are documented here. The format is based on
 - Remove the preview banner from `weaft-lint --version` and stabilize `--sourcemap` CLI help ([#19](https://github.com/DoctorMozg/weaft/pull/19))
 - Report Codex instruction-chain failures as `WLX005` errors in default scans ([#19](https://github.com/DoctorMozg/weaft/pull/19))
 
+#### Fixes
+
+- Stop `WLX006` from reporting an existing file when its path is followed by `)`, `]`, `!`, `?` or `:` ([PR #53](https://github.com/DoctorMozg/weaft/pull/53), [SGO-202](https://linear.app/sgonai/issue/SGO-202))
+
 ## [0.1.0] - 2026-05-29
 
 ### Features

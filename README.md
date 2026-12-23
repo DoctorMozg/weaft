@@ -14,7 +14,7 @@
   <a href="https://github.com/DoctorMozg/weaft/releases"><img src="https://img.shields.io/github/v/release/DoctorMozg/weaft?sort=semver&amp;logo=github&amp;label=release&amp;style=flat" alt="GitHub release" /></a>
   <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-1.85%2B-A44716?style=flat&amp;logo=rust" alt="Rust: 1.85+" /></a>
   <a href="docs/src/introduction.md"><img src="https://img.shields.io/badge/docs-mdBook-1D5EAA?style=flat" alt="docs: mdBook" /></a>
-  <a href="docs/src/capability-matrix.md"><img src="https://img.shields.io/badge/targets-5-6445A3?style=flat" alt="targets: 5" /></a>
+  <a href="docs/src/capability-matrix.md"><img src="https://img.shields.io/badge/targets-7-6445A3?style=flat" alt="targets: 7" /></a>
   <a href="#commands"><img src="https://img.shields.io/badge/Compile%20%2B%20lint-126B67?style=flat" alt="Compile + lint" /></a>
   <a href="#license"><img src="https://img.shields.io/badge/license-MIT-1D5EAA?style=flat" alt="License: MIT" /></a>
 </p>
@@ -30,7 +30,7 @@ own UI and runs agents read-only. **weaft** keeps **one** source project and com
 host, branching on a capability matrix so every target gets output adapted to what it can
 actually do — different instructions and different frontmatter, not a renamed file.
 
-> **Status:** v0.1. Targets include `claude-code`, `cursor`, `agents-md`,
+> **Status:** pre-1.0, preparing v0.2.0. Targets include `claude-code`, `cursor`, `agents-md`,
 > `opencode`, `codex`, `antigravity`, and `pi`. Antigravity emits project rules,
 > skills, and unrestricted subagents. Pi emits skills and supports subagents
 > through an explicit manifest opt-in. Antigravity package support is pending
@@ -104,8 +104,11 @@ for that target with a warning.
 
 ### Install
 
-Every release ships both executables, `weaft` and `weaft-lint`, for Linux (x64 and arm64, static
-musl), macOS 11 or later (x64 and arm64) and Windows (x64 and arm64):
+> **Not available yet:** the prebuilt binaries, `install.sh` and the GitHub Action start with
+> v0.2.0. Until it is released, [build from source](#build-from-source).
+
+Every release from v0.2.0 on ships both executables, `weaft` and `weaft-lint`, for Linux
+(x64 and arm64, static musl), macOS 11 or later (x64 and arm64) and Windows (x64 and arm64):
 
 ```bash
 curl -fsSL https://github.com/DoctorMozg/weaft/releases/latest/download/install.sh | bash

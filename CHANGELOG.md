@@ -16,22 +16,22 @@ All notable changes to this project are documented here. The format is based on
 
 #### Features
 
-- Publish GitHub Release archives holding `weaft` and `weaft-lint` for Linux (x64, arm64; static musl), macOS (x64, arm64) and Windows (x64, arm64), with SHA-256 sidecars (PR pending)
-- Publish `@doctormozg/weaft` on npm, with one optional platform package per target (PR pending)
-- Publish `weaft` on PyPI as platform wheels plus a `py3-none-any` fallback that runs a native binary from `PATH` (PR pending)
-- Publish `weaft-hosts`, `weaft-lint`, `weaft-core`, `weaft-targets` and `weaft-cli` on crates.io (PR pending)
-- Add `install.sh` and a `DoctorMozg/weaft` GitHub Action that installs both binaries (PR pending)
-- Add CI for formatting, clippy, docs, MSRV 1.85, tests on Linux, macOS and Windows, crate packaging, npm and PyPI packaging, cargo-deny, typos and shellcheck (PR pending)
+- Publish GitHub Release archives holding `weaft` and `weaft-lint` for Linux (x64, arm64; static musl), macOS (x64, arm64) and Windows (x64, arm64), with SHA-256 sidecars ([PR #22](https://github.com/DoctorMozg/weaft/pull/22), [SGO-10](https://linear.app/sgonai/issue/SGO-10))
+- Publish `@doctormozg/weaft` on npm, with one optional platform package per target ([PR #22](https://github.com/DoctorMozg/weaft/pull/22), [SGO-10](https://linear.app/sgonai/issue/SGO-10))
+- Publish `weaft` on PyPI as platform wheels plus a `py3-none-any` fallback that runs a native binary from `PATH` ([PR #22](https://github.com/DoctorMozg/weaft/pull/22), [SGO-10](https://linear.app/sgonai/issue/SGO-10))
+- Publish `weaft-hosts`, `weaft-lint`, `weaft-core`, `weaft-targets` and `weaft-cli` on crates.io ([PR #22](https://github.com/DoctorMozg/weaft/pull/22), [SGO-10](https://linear.app/sgonai/issue/SGO-10))
+- Add `install.sh` and a `DoctorMozg/weaft` GitHub Action that installs both binaries ([PR #22](https://github.com/DoctorMozg/weaft/pull/22), [SGO-10](https://linear.app/sgonai/issue/SGO-10))
+- Add CI for formatting, clippy, docs, MSRV 1.85, tests on Linux, macOS and Windows, crate packaging, npm and PyPI packaging, cargo-deny, typos and shellcheck ([PR #22](https://github.com/DoctorMozg/weaft/pull/22), [SGO-10](https://linear.app/sgonai/issue/SGO-10))
 
 #### Fixes
 
-- Update `serde_json` to 1.0.157, clearing three RustSec advisories against 1.0.150 (PR pending)
-- Replace `serde_yaml_ng` with `yaml_serde` 0.10.7, dropping the unmaintained `unsafe-libyaml` (RUSTSEC-2024-0449); emitted YAML is byte-identical (PR pending)
-- Update `pin-project-lite` from the yanked 0.2.17 to 0.2.19 (PR pending)
+- Update `serde_json` to 1.0.157, clearing three RustSec advisories against 1.0.150 ([PR #22](https://github.com/DoctorMozg/weaft/pull/22), [SGO-10](https://linear.app/sgonai/issue/SGO-10))
+- Replace `serde_yaml_ng` with `yaml_serde` 0.10.7, dropping the unmaintained `unsafe-libyaml` (RUSTSEC-2024-0449); emitted YAML is byte-identical ([PR #22](https://github.com/DoctorMozg/weaft/pull/22), [SGO-10](https://linear.app/sgonai/issue/SGO-10))
+- Update `pin-project-lite` from the yanked 0.2.17 to 0.2.19 ([PR #22](https://github.com/DoctorMozg/weaft/pull/22), [SGO-10](https://linear.app/sgonai/issue/SGO-10))
 
 #### Changes
 
-- Version every crate at the shared workspace version 0.2.0; `weaft-cli`, `weaft-core` and `weaft-targets` move from 0.1.0 (PR pending)
+- Version every crate at the shared workspace version 0.2.0; `weaft-cli`, `weaft-core` and `weaft-targets` move from 0.1.0 ([PR #22](https://github.com/DoctorMozg/weaft/pull/22), [SGO-10](https://linear.app/sgonai/issue/SGO-10))
 
 ### weaft (weaft-cli, weaft-core)
 
@@ -45,16 +45,16 @@ All notable changes to this project are documented here. The format is based on
 - Add `WLC003` for fields a target cannot represent, `WLC004` for partial representation, and `WLC005` for unknown fields. All three stay warnings under `--strict` by default ([#9](https://github.com/DoctorMozg/weaft/pull/9))
 - Add a `lint:` block in `weaft.yaml` to set rule levels or suppress findings for specific artifacts in `weaft lint` ([#10](https://github.com/DoctorMozg/weaft/pull/10))
 - Add `weaft build --sourcemap` to write per-host sidecars at `<out>/.weaft/<host>.sourcemap.json` ([#11](https://github.com/DoctorMozg/weaft/pull/11))
-- Add `when:` headers on Markdown skill companions and on `.md` files under a plugin's `shared/` and `references/` folders; a file whose condition is false is not emitted for that host, while plugin `scripts/` and `README.md` stay raw and keep the header as text (PR pending)
-- Add `##host` file variants (such as `run##codex.sh`) that replace the plain file on one host (PR pending)
-- Ship plugin-root `scripts/`, `shared/`, `references/` and `README.md` in plugin packages on hosts whose package spec enables plugin files (Claude Code and Codex) (PR pending)
-- Place the plugin icon at `.claude-plugin/icon.<ext>` for Claude Code; Codex, Cursor and OpenCode get no icon (PR pending)
-- Add rules `WLC015` (companion-skipped), `WLT003` (empty-render, configurable as `empty_render`), `WLT004` (dynamic-include) and `WLT005` (conditional-include) (PR pending)
-- Add rules `WLP019` (malformed-variant-name), `WLP020` (missing-variant-fallback), `WLP021` (plugin-entry-skipped) and `WLP022` (plugin-files-skipped) (PR pending)
-- Add rules `WLC016` (conditional-override), `WLC017` (model-value-unmapped), `WLC018` (antigravity-restriction) and `WLS015` (main-agent-type) (PR pending)
-- Add artifact overrides under `targets.<host>.when.<param>` for declared Boolean parameters (PR pending)
-- Emit Antigravity `mainAgent` from the optional Boolean subagent field `main_agent`, defaulting to `false` (PR pending)
-- Emit native Claude Code skill fields `argument-hint`, `disable-model-invocation` and `user-invocable` and subagent fields `effort`, `maxTurns`, `color`, `omitClaudeMd`, `memory` and `isolation` from canonical source keys (PR pending)
+- Add `when:` headers on Markdown skill companions and on `.md` files under a plugin's `shared/` and `references/` folders; a file whose condition is false is not emitted for that host, while plugin `scripts/` and `README.md` stay raw and keep the header as text ([PR #39](https://github.com/DoctorMozg/weaft/pull/39), [SGO-93](https://linear.app/sgonai/issue/SGO-93))
+- Add `##host` file variants (such as `run##codex.sh`) that replace the plain file on one host ([PR #39](https://github.com/DoctorMozg/weaft/pull/39), [SGO-93](https://linear.app/sgonai/issue/SGO-93))
+- Ship plugin-root `scripts/`, `shared/`, `references/` and `README.md` in plugin packages on hosts whose package spec enables plugin files (Claude Code and Codex) ([PR #39](https://github.com/DoctorMozg/weaft/pull/39), [SGO-93](https://linear.app/sgonai/issue/SGO-93))
+- Place the plugin icon at `.claude-plugin/icon.<ext>` for Claude Code; Codex, Cursor and OpenCode get no icon ([PR #39](https://github.com/DoctorMozg/weaft/pull/39), [SGO-93](https://linear.app/sgonai/issue/SGO-93))
+- Add rules `WLC015` (companion-skipped), `WLT003` (empty-render, configurable as `empty_render`), `WLT004` (dynamic-include) and `WLT005` (conditional-include) ([PR #39](https://github.com/DoctorMozg/weaft/pull/39), [SGO-93](https://linear.app/sgonai/issue/SGO-93))
+- Add rules `WLP019` (malformed-variant-name), `WLP020` (missing-variant-fallback), `WLP021` (plugin-entry-skipped) and `WLP022` (plugin-files-skipped) ([PR #39](https://github.com/DoctorMozg/weaft/pull/39), [SGO-93](https://linear.app/sgonai/issue/SGO-93))
+- Add rules `WLC016` (conditional-override), `WLC017` (model-value-unmapped), `WLC018` (antigravity-restriction) and `WLS015` (main-agent-type) ([PR #39](https://github.com/DoctorMozg/weaft/pull/39), [SGO-93](https://linear.app/sgonai/issue/SGO-93))
+- Add artifact overrides under `targets.<host>.when.<param>` for declared Boolean parameters ([PR #39](https://github.com/DoctorMozg/weaft/pull/39), [SGO-93](https://linear.app/sgonai/issue/SGO-93))
+- Emit Antigravity `mainAgent` from the optional Boolean subagent field `main_agent`, defaulting to `false` ([PR #39](https://github.com/DoctorMozg/weaft/pull/39), [SGO-93](https://linear.app/sgonai/issue/SGO-93))
+- Emit native Claude Code skill fields `argument-hint`, `disable-model-invocation` and `user-invocable` and subagent fields `effort`, `maxTurns`, `color`, `omitClaudeMd`, `memory` and `isolation` from canonical source keys ([PR #39](https://github.com/DoctorMozg/weaft/pull/39), [SGO-93](https://linear.app/sgonai/issue/SGO-93))
 - Add project-wide `template_imports` for portable operations and fragment macros ([project-wide imports](docs/src/portable-operations.md#project-wide-imports), [PR #43](https://github.com/DoctorMozg/weaft/pull/43), [SGO-175](https://linear.app/sgonai/issue/SGO-175/make-predefined-template-operations-reusable-across-environments))
 - Declare common package files once with `shared_resources` and render them for each recipient ([ADR-0044](docs/decisions/0044-shared-package-resources-and-lint-environments.md), [SGO-176](https://linear.app/sgonai/issue/SGO-176/share-package-resources-and-lint-every-build-profile)) ([PR #44](https://github.com/DoctorMozg/weaft/pull/44))
 - Accept repeatable `--param KEY=VALUE` in `weaft lint` ([SGO-176](https://linear.app/sgonai/issue/SGO-176/share-package-resources-and-lint-every-build-profile)) ([PR #44](https://github.com/DoctorMozg/weaft/pull/44))
@@ -64,10 +64,10 @@ All notable changes to this project are documented here. The format is based on
 
 - Pin the private Antigravity workspace, back-translator and handoff stagers to the Mozg port 0.93.0 sources and outputs ([#54](https://github.com/DoctorMozg/weaft/pull/54), [SGO-205](https://linear.app/sgonai/issue/SGO-205))
 - Stabilize `weaft build --sourcemap` CLI help and documentation ([#19](https://github.com/DoctorMozg/weaft/pull/19))
-- Ship directory-skill companion files, which ADR-0007 left unemitted, next to `SKILL.md` on hosts that support skill assets: `.md` companions render as templates and other files are copied as is (PR pending)
-- Set an explicit mode on every host file `weaft build` writes: companion, plugin and skill asset files get 0755 for a `scripts` path component or `.sh` suffix and 0644 otherwise, compiled artifacts get 0644; ZIP archives always record the mode, directory builds apply it on Unix only, and source-map sidecars and `weaft init` files keep the default mode (PR pending)
-- Show skill `assets/`, skill companion and plugin files in `weaft preview`, print binary files as a byte count, and add a row for each file a `when:` header omitted (PR pending)
-- Admit Codex `model_reasoning_effort` values `low`, `medium`, `high` and `xhigh` (`xhigh` added), the efforts every bundled model advertises from Codex 0.173.0 to 0.177.4; other values are omitted with `WLC017` (PR pending)
+- Ship directory-skill companion files, which ADR-0007 left unemitted, next to `SKILL.md` on hosts that support skill assets: `.md` companions render as templates and other files are copied as is ([PR #39](https://github.com/DoctorMozg/weaft/pull/39), [SGO-93](https://linear.app/sgonai/issue/SGO-93))
+- Set an explicit mode on every host file `weaft build` writes: companion, plugin and skill asset files get 0755 for a `scripts` path component or `.sh` suffix and 0644 otherwise, compiled artifacts get 0644; ZIP archives always record the mode, directory builds apply it on Unix only, and source-map sidecars and `weaft init` files keep the default mode ([PR #39](https://github.com/DoctorMozg/weaft/pull/39), [SGO-93](https://linear.app/sgonai/issue/SGO-93))
+- Show skill `assets/`, skill companion and plugin files in `weaft preview`, print binary files as a byte count, and add a row for each file a `when:` header omitted ([PR #39](https://github.com/DoctorMozg/weaft/pull/39), [SGO-93](https://linear.app/sgonai/issue/SGO-93))
+- Admit Codex `model_reasoning_effort` values `low`, `medium`, `high` and `xhigh` (`xhigh` added), the efforts every bundled model advertises from Codex 0.173.0 to 0.177.4; other values are omitted with `WLC017` ([PR #39](https://github.com/DoctorMozg/weaft/pull/39), [SGO-93](https://linear.app/sgonai/issue/SGO-93))
 
 #### Breaking changes
 
@@ -75,13 +75,13 @@ All notable changes to this project are documented here. The format is based on
 - Emit `disallowedTools: [Write, Edit, NotebookEdit]` for Claude Code subagents with `readonly: true`, restricting those tools at runtime ([#9](https://github.com/DoctorMozg/weaft/pull/9))
 - Emit `background: true` for Claude Code subagents with `is_background: true`, running those subagents in the background ([#9](https://github.com/DoctorMozg/weaft/pull/9))
 - Move the `capability`, `kind`, `budget`, `tokens`, and `serfmt` imports from `weaft_core` to `weaft_hosts` ([#7](https://github.com/DoctorMozg/weaft/pull/7))
-- Reserve `when` under every artifact `targets.<host>` block ([override migration](docs/decisions/0031-conditional-frontmatter.md#compatibility-and-migration)) (PR pending)
-- Reject subagent `model` values other than YAML strings or null at parse time ([subagent source](docs/src/subagents.md#one-source), [model migration](docs/decisions/0030-model-aliases-and-codex-pins.md#consequences)) (PR pending)
-- Withhold the host with `WLC016` for subagent `targets.claude-code.tools: []` or whitespace-only descriptions in supported override positions ([override validation](docs/src/rules/wlc016.md#what-it-checks)) (PR pending)
-- Reject Antigravity subagent override fields other than `description` and `model` with `WLC018`, including fields in inactive `when` branches ([restriction migration](docs/src/rules/wlc018.md#example)) (PR pending)
-- Emit previously ignored overrides for Codex and Antigravity descriptions and Claude Code subagent tools ([override migration](docs/decisions/0031-conditional-frontmatter.md#compatibility-and-migration)) (PR pending)
-- Exit with status 1 from `weaft tokens` when validation rejects an agent ([rejected agent behavior](docs/src/rules/wlc018.md#why-it-matters)) (PR pending)
-- Require a selected `&OverrideView` in `map_fields` and `Target::validate_artifact` ([Rust caller migration](crates/weaft-core/src/pipeline/map.rs#L86)) (PR pending)
+- Reserve `when` under every artifact `targets.<host>` block ([override migration](docs/decisions/0031-conditional-frontmatter.md#compatibility-and-migration)) ([PR #39](https://github.com/DoctorMozg/weaft/pull/39), [SGO-93](https://linear.app/sgonai/issue/SGO-93))
+- Reject subagent `model` values other than YAML strings or null at parse time ([subagent source](docs/src/subagents.md#one-source), [model migration](docs/decisions/0030-model-aliases-and-codex-pins.md#consequences)) ([PR #39](https://github.com/DoctorMozg/weaft/pull/39), [SGO-93](https://linear.app/sgonai/issue/SGO-93))
+- Withhold the host with `WLC016` for subagent `targets.claude-code.tools: []` or whitespace-only descriptions in supported override positions ([override validation](docs/src/rules/wlc016.md#what-it-checks)) ([PR #39](https://github.com/DoctorMozg/weaft/pull/39), [SGO-93](https://linear.app/sgonai/issue/SGO-93))
+- Reject Antigravity subagent override fields other than `description` and `model` with `WLC018`, including fields in inactive `when` branches ([restriction migration](docs/src/rules/wlc018.md#example)) ([PR #39](https://github.com/DoctorMozg/weaft/pull/39), [SGO-93](https://linear.app/sgonai/issue/SGO-93))
+- Emit previously ignored overrides for Codex and Antigravity descriptions and Claude Code subagent tools ([override migration](docs/decisions/0031-conditional-frontmatter.md#compatibility-and-migration)) ([PR #39](https://github.com/DoctorMozg/weaft/pull/39), [SGO-93](https://linear.app/sgonai/issue/SGO-93))
+- Exit with status 1 from `weaft tokens` when validation rejects an agent ([rejected agent behavior](docs/src/rules/wlc018.md#why-it-matters)) ([PR #39](https://github.com/DoctorMozg/weaft/pull/39), [SGO-93](https://linear.app/sgonai/issue/SGO-93))
+- Require a selected `&OverrideView` in `map_fields` and `Target::validate_artifact` ([Rust caller migration](crates/weaft-core/src/pipeline/map.rs#L86)) ([PR #39](https://github.com/DoctorMozg/weaft/pull/39), [SGO-93](https://linear.app/sgonai/issue/SGO-93))
 - Require `template_imports: Vec::new()` in Rust `ProjectInfo` struct literals for projects without imports ([ADR-0043](docs/decisions/0043-project-template-imports.md#consequences), [PR #43](https://github.com/DoctorMozg/weaft/pull/43), [SGO-175](https://linear.app/sgonai/issue/SGO-175/make-predefined-template-operations-reusable-across-environments))
 - Add `WeftError::TemplateImport` to the public Rust error enum ([Rust API migration](docs/src/portable-operations.md#compiler-version-and-rollback), [PR #43](https://github.com/DoctorMozg/weaft/pull/43), [SGO-175](https://linear.app/sgonai/issue/SGO-175/make-predefined-template-operations-reusable-across-environments))
 - Require `shared_resources` in Rust `ProjectInfo` and `Collection` literals and add `WeftError::SharedResource` to exhaustive error matches ([Rust callers](docs/src/port-migration.md#rust-callers), [SGO-176](https://linear.app/sgonai/issue/SGO-176/share-package-resources-and-lint-every-build-profile)) ([PR #44](https://github.com/DoctorMozg/weaft/pull/44))
@@ -118,7 +118,7 @@ All notable changes to this project are documented here. The format is based on
 #### Changes
 
 - Document compiler plugin diagnostics `WLP001`–`WLP015` ([#19](https://github.com/DoctorMozg/weaft/pull/19))
-- Add an optional sorted `omitted` array (`path`, `source_path`, `when`) to version 1 source maps; maps without omissions are byte-identical to before (PR pending)
+- Add an optional sorted `omitted` array (`path`, `source_path`, `when`) to version 1 source maps; maps without omissions are byte-identical to before ([PR #39](https://github.com/DoctorMozg/weaft/pull/39), [SGO-93](https://linear.app/sgonai/issue/SGO-93))
 
 ### weaft-lint
 

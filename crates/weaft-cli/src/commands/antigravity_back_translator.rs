@@ -1,7 +1,7 @@
 //! Private compilation of the Antigravity role qualified in ADR-0029.
 
 pub use super::antigravity_private::Args;
-use super::antigravity_private::{self, HOST, Members, ReadReplyTarget};
+use super::antigravity_private::{self, HOST, Members, ReadReplyTarget, SourcePin};
 use super::pipeline::unit_params;
 use miette::{bail, miette};
 use std::path::Path;
@@ -17,22 +17,21 @@ const ROLE_FILE: &str = "plugins/mz-research-pipe/agents/pipeline-back-translato
 const PLUGIN_FILE: &str = "plugins/mz-research-pipe/plugin.yaml";
 const POLICY: &str = "shared/review-isolation.md";
 const POLICY_FILE: &str = "plugins/mz-research-pipe/shared/review-isolation.md";
-const SOURCE: [(&str, &str); 4] = [
-    (
-        "weaft.yaml",
-        "e84e22d6ef752b8948b44a5814fdc16aaa41bdb085995a48e85f99d40e483433",
-    ),
+const SOURCE: [SourcePin; 3] = [
     (
         PLUGIN_FILE,
         "410f6cea1db125b84825345ce2f3ab652b05d6a6bfcd49d7903e230f14359319",
+        None,
     ),
     (
         ROLE_FILE,
         "ed5a0ff1460983908b1cb3568e441d490b902ea9aba8f632451c195bfa3e5546",
+        Some("8d1a6c8e962d949744ad34861e9b002eca51027512d8a542eee0262aadd76162"),
     ),
     (
         POLICY_FILE,
         "d683efcf2c263a57181d1d7911256443999f0e01be15f57b4d9016cf86664454",
+        Some("a387a5016717c7719c72e190b4e51f457dc6497639f17d49d0bc9f526bdfdec5"),
     ),
 ];
 const OUTPUT: [&str; 2] = [

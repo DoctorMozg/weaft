@@ -37,6 +37,8 @@ All notable changes to this project are documented here. The format is based on
 
 #### Features
 
+- Add installed path, explicit model tier, native tool label and launch mode operations ([PR #51](https://github.com/DoctorMozg/weaft/pull/51), [SGO-175](https://linear.app/sgonai/issue/SGO-175))
+- Qualify the Mozg operations manifest for private Antigravity workspace and back-translator staging ([PR #51](https://github.com/DoctorMozg/weaft/pull/51), [SGO-177](https://linear.app/sgonai/issue/SGO-177))
 - Support native worktree delegation for top-level Claude Code with the approved Git HEAD ([PR #50](https://github.com/DoctorMozg/weaft/pull/50), [SGO-178](https://linear.app/sgonai/issue/SGO-178))
 - Add a fingerprint-checked `weaft package-antigravity-hooks` command for the six approved Mozg hooks ([PR #45](https://github.com/DoctorMozg/weaft/pull/45), [SGO-177](https://linear.app/sgonai/issue/SGO-177))
 - Add `WLC003` for fields a target cannot represent, `WLC004` for partial representation, and `WLC005` for unknown fields. All three stay warnings under `--strict` by default ([#9](https://github.com/DoctorMozg/weaft/pull/9))

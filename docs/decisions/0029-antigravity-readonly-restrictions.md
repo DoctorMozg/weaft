@@ -284,6 +284,12 @@ The native qualification used `workspace-init`, `workspace-scan`, and `workspace
 
 The maintainer authorized proceeding with workspace qualification and private staging. `weaft stage-antigravity-workspace` checks the pinned Linux x86-64 Antigravity CLI 1.6.1 executable, the authored source files, the exact child permission shape, and the full compiled package inventory. It writes a fresh private directory and keeps the installed-profile check with its owner. The qualified route is clean native staging under determination 9. Managed replacement and public build or archive admission require separate qualification and approval.
 
+### Mozg operations migration
+
+On 2026-12-22, `drmozg` authorized qualifying the new Mozg manifest while keeping restricted roles gated. Codex (`gpt-6.2-sol`) proposed the source fingerprint update for the port's move to predefined operations. Each accepted manifest selects its exact set of authored source fingerprints.
+
+Mozg port `b3171247204e1b688e6724da965e3c9c57729e36` stages the previously qualified back-translator and workspace inventories byte for byte with T3 disabled and enabled. All four packages passed strict validation on the pinned runtime. Changed manifests and changed sources were rejected before staging. Both routes retain their original output fingerprints and child permission checks. The clean native qualification above applies to those same installed bytes. Public builds, ZIPs and managed replacement remain outside this approval.
+
 ## Pros and Cons of the Options
 
 - **Warning-only authored override.** Matches more legacy configurations with less authoring, but the warning cannot enforce the portable ceiling.

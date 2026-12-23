@@ -24,7 +24,7 @@ pub struct TemplateImport {
 /// The built-in operations module.
 pub const OPS_MODULE: &str = "weaft/ops.j2";
 
-/// The 55 importable names of `weaft/ops.j2`, sorted.
+/// The importable names of `weaft/ops.j2`, sorted.
 pub const OPS_PUBLIC: &[&str] = &[
     "approve_plan",
     "arguments",
@@ -43,6 +43,7 @@ pub const OPS_PUBLIC: &[&str] = &[
     "instructions_path",
     "invoke_command",
     "invoke_skill",
+    "launch_mode",
     "mcp_tool",
     "memory_dir",
     "model",
@@ -80,6 +81,7 @@ pub const OPS_PUBLIC: &[&str] = &[
     "task_stop",
     "task_update",
     "tool",
+    "tool_label",
     "wait",
 ];
 

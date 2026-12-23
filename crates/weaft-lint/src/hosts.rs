@@ -11,6 +11,7 @@ pub use weaft_hosts::kind::ArtifactKind;
 pub use weaft_hosts::rules;
 pub use weaft_hosts::serfmt::SerFormat;
 pub use weaft_hosts::sourcemap::{SourceMap, SourceMapError, fnv1a64_hex};
+pub(crate) use weaft_hosts::variants::variant_path;
 
 /// Previously accepted host IDs and their canonical replacements.
 pub const HOST_ALIASES: &[(&str, &str)] = &[];

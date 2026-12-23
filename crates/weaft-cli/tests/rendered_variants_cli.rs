@@ -17,6 +17,38 @@ const EMITTED_SKILL: &str = "skills/review/SKILL.md";
 const SKILL_HEADER: &str = "---\nname: review\ndescription: Canonical description.\ntargets:\n  claude-code: {allowed_tools: [Read]}\n---\n";
 const MANIFEST: &str = "name: rendered-fixture\nversion: 0.1.0\nplugins_dir: plugins\ntargets: {supported: [claude-code, codex]}\nmarketplace: {name: fixture-market, owner: {name: Fixture}}\nparameters:\n  t3: {type: bool, default: false}\n";
 
+#[test]
+fn authoring_lint_recognizes_logical_reference_names() {
+    let project = Project::new();
+    project.write(
+        "weaft.yaml",
+        format!("{MANIFEST}lint: {{profiles: [authoring]}}\n"),
+    );
+    project.skill("See [details](references/details.md).\n");
+    for (name, body) in [
+        ("details.md", "Default detail."),
+        ("details##codex.md", "Codex detail."),
+        ("unused##codex.md", "Unreferenced detail."),
+    ] {
+        project.plugin(&format!("skills/authored/references/{name}"), body);
+    }
+    let lint = project.cmd("lint").output().unwrap();
+    assert!(
+        lint.status.success(),
+        "{}",
+        String::from_utf8_lossy(&lint.stderr)
+    );
+    let diagnostics = String::from_utf8_lossy(&lint.stderr);
+    assert!(
+        diagnostics.contains("Reference `references/unused##codex.md` is unreferenced"),
+        "{diagnostics}"
+    );
+    assert!(
+        !diagnostics.contains("Reference `references/details##codex.md` is unreferenced"),
+        "{diagnostics}"
+    );
+}
+
 struct Project {
     scratch: Scratch,
 }

@@ -2599,7 +2599,15 @@ fn companion_findings(
 }
 
 fn reference_is_used(skill: &str, relative: &str, assets: &[Companion]) -> bool {
-    references_companion(skill, relative)
+    let logical = crate::hosts::variant_path(Path::new(relative))
+        .ok()
+        .flatten()
+        .map(|(path, _)| {
+            path.to_string_lossy()
+                .replace(std::path::MAIN_SEPARATOR, "/")
+        });
+    let reference = logical.as_deref().unwrap_or(relative);
+    references_companion(skill, reference)
         || assets
             .iter()
             .filter(|other| other.relative != relative)
@@ -2607,7 +2615,7 @@ fn reference_is_used(skill: &str, relative: &str, assets: &[Companion]) -> bool 
                 other
                     .contents
                     .as_ref()
-                    .is_none_or(|contents| references_companion(contents, relative))
+                    .is_none_or(|contents| references_companion(contents, reference))
             })
 }
 

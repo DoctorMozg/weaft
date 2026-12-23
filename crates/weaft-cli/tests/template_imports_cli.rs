@@ -122,7 +122,7 @@ fn declared_module_sees_ask_and_dispatch() {
             text.contains("Use the `AskUserQuestion` tool to ask the user: \"hi\"."),
             "declared={declared}\n{text}"
         );
-        assert!(text.contains("True"), "declared={declared}\n{text}");
+        assert!(text.contains("true"), "declared={declared}\n{text}");
         outputs.push(text);
     }
     assert_eq!(outputs[0], outputs[1]);

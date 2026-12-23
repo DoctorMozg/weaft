@@ -825,8 +825,10 @@ mod tests {
     }
 
     #[test]
-    fn background_warns_only_for_antigravity_under_default_selection() {
-        let actual = subagent_findings("is_background: true", &[]);
+    fn background_warns_only_for_antigravity() {
+        assert!(subagent_findings("is_background: true", &[]).is_empty());
+        let actual =
+            subagent_findings("is_background: true", &weaft_hosts::capability::known_ids());
         assert_eq!(actual.len(), 1, "{actual:?}");
         assert_finding(&actual[0], &WLC003, &["is_background", "antigravity"]);
     }

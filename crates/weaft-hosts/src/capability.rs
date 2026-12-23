@@ -42,6 +42,9 @@ pub struct HostCapabilities {
     /// Whether `weaft init` scaffolds this host by default. Data flag so the CLI
     /// default set is derived from the registry, not a hardcoded id list (C-REGISTRY).
     pub init_default: bool,
+    /// Whether a project with no `targets.supported` list builds this host (ADR-0019).
+    #[serde(skip)]
+    pub implicit_target: bool,
 
     // --- Skill features ---
     /// Does the host support a tool allowlist in skill frontmatter?
@@ -923,6 +926,7 @@ pub const CLAUDE_CODE: HostCapabilities = HostCapabilities {
     id: "claude-code",
     display_name: "Claude Code",
     init_default: true,
+    implicit_target: true,
     supports_tool_allowlist: true,
     supports_per_skill_model: true,
     supports_assets: true,
@@ -956,6 +960,7 @@ pub const CURSOR: HostCapabilities = HostCapabilities {
     id: "cursor",
     display_name: "Cursor",
     init_default: true,
+    implicit_target: true,
     supports_tool_allowlist: false,
     supports_per_skill_model: false,
     supports_assets: false,
@@ -992,6 +997,7 @@ pub const AGENTS_MD: HostCapabilities = HostCapabilities {
     id: "agents-md",
     display_name: "AGENTS.md (generic)",
     init_default: false,
+    implicit_target: true,
     supports_tool_allowlist: false,
     supports_per_skill_model: false,
     supports_assets: false,
@@ -1020,6 +1026,7 @@ pub const OPENCODE: HostCapabilities = HostCapabilities {
     id: "opencode",
     display_name: "opencode",
     init_default: false,
+    implicit_target: true,
     supports_tool_allowlist: false,
     supports_per_skill_model: false,
     // No documented mechanism for bundling/loading skill-sibling files on opencode's side.
@@ -1052,6 +1059,7 @@ pub const CODEX: HostCapabilities = HostCapabilities {
     id: "codex",
     display_name: "OpenAI Codex",
     init_default: false,
+    implicit_target: true,
     supports_tool_allowlist: false,
     supports_per_skill_model: false,
     // Agent Skills standard: a skill dir may bundle scripts/, references/, assets/.
@@ -1093,6 +1101,7 @@ pub const ANTIGRAVITY: HostCapabilities = HostCapabilities {
     id: "antigravity",
     display_name: "Antigravity",
     init_default: false,
+    implicit_target: false,
     supports_tool_allowlist: false,
     supports_per_skill_model: false,
     supports_assets: true,
@@ -1122,6 +1131,7 @@ pub const PI: HostCapabilities = HostCapabilities {
     id: "pi",
     display_name: "Pi",
     init_default: false,
+    implicit_target: false,
     supports_tool_allowlist: false,
     supports_per_skill_model: false,
     supports_assets: true,

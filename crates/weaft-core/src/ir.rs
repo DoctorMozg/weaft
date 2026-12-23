@@ -263,8 +263,8 @@ impl Targets {
         capability::by_id(id)
     }
 
-    /// Is this artifact compiled for `target_id`? If `supported` is empty, the artifact
-    /// is considered to support every target the project supports.
+    /// Does this list allow `target_id`? An empty list allows every target; which ones a project
+    /// builds by default is [`crate::lint::info_hosts`]'s decision.
     pub fn supports(&self, target_id: &str) -> bool {
         self.supported.is_empty() || self.supported.iter().any(|t| t == target_id)
     }

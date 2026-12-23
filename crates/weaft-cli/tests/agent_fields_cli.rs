@@ -6349,7 +6349,7 @@ mod shipment_regressions {
                 .iter()
                 .map(|host| host.id)
                 .collect::<Vec<_>>(),
-            weaft_hosts::capability::known_ids(),
+            ["claude-code", "cursor", "agents-md", "opencode", "codex"],
         );
         let fixture = Fixture::new(
             "fx3-host-order",

@@ -234,7 +234,7 @@ fn shared_markdown_uses_each_recipient_and_its_include_root() {
         };
         assert_eq!(
             String::from_utf8(bytes).unwrap().trim_end(),
-            format!("{recipient}/codex/False\nFrom shared source.")
+            format!("{recipient}/codex/false\nFrom shared source.")
         );
         assert!(matches!(render("hidden.md"), Err(WeftError::Render { .. })));
         assert!(matches!(

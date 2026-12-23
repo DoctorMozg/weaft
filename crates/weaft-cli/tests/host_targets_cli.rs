@@ -484,20 +484,52 @@ fn collection_mode_drops_both_targets_even_with_pi_subagents_enabled() {
 }
 
 #[test]
-fn implicit_targets_include_both_hosts_while_init_defaults_exclude_them() {
-    let fixture = Fixture::new("all-hosts", "");
+fn antigravity_and_pi_build_only_when_a_project_lists_them() {
+    let fixture = Fixture::new("implicit-hosts", "");
     fixture.prompt(SKILL, "review", "", "Review files.");
+    // Antigravity rejects this restriction, so an implicit build would fail.
+    fixture.prompt(REVIEWER, "reviewer", "readonly: true\n", "Review files.");
     for (settings, out) in [("", "omitted"), ("targets: {supported: []}\n", "empty")] {
         fixture.manifest(settings);
         fixture.build(out).assert().success();
-        assert!(fixture.built_path(out, PI_SKILL).is_file());
-        assert!(
-            fixture
-                .built_path(out, "antigravity/.agents/skills/review/SKILL.md")
-                .is_file()
+        let mut built: Vec<_> = fs::read_dir(fixture.built_path(out, ""))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        built.sort();
+        assert_eq!(
+            built,
+            ["agents-md", "claude-code", "codex", "cursor", "opencode"]
         );
+        fixture.cmd("lint").assert().success();
     }
 
+    fs::remove_file(fixture.0.join(REVIEWER)).unwrap();
+    fixture.manifest("targets: {supported: [claude-code, antigravity, pi]}\n");
+    fixture.build("listed").assert().success();
+    assert!(fixture.built_path("listed", PI_SKILL).is_file());
+    assert!(
+        fixture
+            .built_path("listed", "antigravity/.agents/skills/review/SKILL.md")
+            .is_file()
+    );
+}
+
+#[test]
+fn an_explicit_target_builds_a_host_the_project_does_not_list() {
+    let fixture = Fixture::new("explicit-host", "");
+    fixture.prompt(SKILL, "review", "", "Review files.");
+    fixture
+        .build("dist")
+        .args(["--target", "pi"])
+        .assert()
+        .success();
+    assert!(fixture.built_path("dist", PI_SKILL).is_file());
+}
+
+#[test]
+fn init_defaults_exclude_antigravity_and_pi() {
+    let fixture = Fixture::new("init-hosts", "");
     Command::cargo_bin("weaft")
         .unwrap()
         .current_dir(&fixture.0)

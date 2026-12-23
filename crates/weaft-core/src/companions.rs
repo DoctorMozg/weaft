@@ -1355,12 +1355,12 @@ mod tests {
         for (host, host_line, ask) in [
             (
                 &CODEX,
-                "codex/native/True",
+                "codex/native/true",
                 "Ask the user before crossing the sandbox boundary; Codex gates approvals itself. Ask the user: \"Which language?\".",
             ),
             (
                 &CLAUDE_CODE,
-                "claude-code/native/True",
+                "claude-code/native/true",
                 "Use the `AskUserQuestion` tool to ask the user: \"Which language?\".",
             ),
         ] {

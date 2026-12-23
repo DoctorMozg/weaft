@@ -365,15 +365,26 @@ declaration, and switch the source bundle and compiler together.
 See [ADR-0044](../decisions/0044-shared-package-resources-and-lint-environments.md)
 for validation, diagnostics and Rust API changes.
 
-## Per-host raw file variants
+## Per-host file variants
 
 For a raw skill companion or package-root file under `scripts/`, `shared/` or
 `references/`, place `##<host-id>` before the final extension or after an
 extensionless name. For example, `scripts/run##codex.sh` takes the place of
 `scripts/run.sh` on Codex. Other hosts use the plain file when present.
 Without a matching variant or plain file, hosts that could ship it report
-[WLP020](rules/wlp020.md). Markdown destinations and include-only families cannot
-use variants. [WLP019](rules/wlp019.md) describes the naming errors.
+[WLP020](rules/wlp020.md). Raw variant families cannot be used as template
+dependencies. [WLP019](rules/wlp019.md) describes the naming errors.
+
+The same naming works for rendered Markdown in directory skills, plugin
+`shared/` and `references/`, opt-in plugin READMEs, and project `fragments/`.
+For example, `phases/run##codex.md` overrides `phases/run.md`, and
+`README.md##codex.j2` overrides `README.md.j2`. Declare `SKILL.md` once and
+include `phases/run.md` to vary the body while preserving its metadata.
+Refer to the logical name in `include`, `import`, `from`, `extends`, and
+`template_imports`. A selected standalone Markdown file whose `when:` is false
+is omitted. A path reached by a literal skill include stays out of the package
+along with its siblings. Plugin-root Markdown keeps its standalone placement.
+Declared shared-resource roots retain their raw variant rules.
 
 Directory builds and host ZIPs use the selected bytes at the logical path. A file
 with a `scripts/` component relative to its skill or plugin, or a name ending in

@@ -96,7 +96,7 @@ fn check_name(name: &str, from: &str, minijinja: &minijinja::Environment) -> Res
     Ok(())
 }
 
-/// A `/`-separated segment containing `##` names a raw per-host variant, never a module.
+/// Manifest imports use logical names, so reject source paths containing a variant marker.
 pub(super) fn is_raw_variant(path: &str) -> bool {
     path.split('/').any(|segment| segment.contains("##"))
 }

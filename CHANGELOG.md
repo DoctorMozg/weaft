@@ -37,6 +37,7 @@ All notable changes to this project are documented here. The format is based on
 
 #### Features
 
+- Select rendered Markdown and project fragment `##host` variants by logical path ([PR #52](https://github.com/DoctorMozg/weaft/pull/52), [SGO-199](https://linear.app/sgonai/issue/SGO-199))
 - Add installed path, explicit model tier, native tool label and launch mode operations ([PR #51](https://github.com/DoctorMozg/weaft/pull/51), [SGO-175](https://linear.app/sgonai/issue/SGO-175))
 - Qualify the Mozg operations manifest for private Antigravity workspace and back-translator staging ([PR #51](https://github.com/DoctorMozg/weaft/pull/51), [SGO-177](https://linear.app/sgonai/issue/SGO-177))
 - Support native worktree delegation for top-level Claude Code with the approved Git HEAD ([PR #50](https://github.com/DoctorMozg/weaft/pull/50), [SGO-178](https://linear.app/sgonai/issue/SGO-178))

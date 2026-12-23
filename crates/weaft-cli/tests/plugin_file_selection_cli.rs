@@ -1039,8 +1039,8 @@ fn excluded_malformed_alias_does_not_claim_a_selected_fragment() {
 
 #[test]
 #[cfg(unix)]
-fn excluded_markdown_destination_alias_does_not_claim_a_selected_fragment() {
-    assert_excluded_alias_makes_no_claim("shared/unused##codex.md", "../partials/shared.j2");
+fn excluded_invalid_markdown_variant_alias_does_not_claim_a_selected_fragment() {
+    assert_excluded_alias_makes_no_claim("shared/unused##codx.md", "../partials/shared.j2");
     assert_excluded_alias_makes_no_claim(
         "skills/other/extra/SKILL##codex.md",
         "../../../partials/shared.j2",

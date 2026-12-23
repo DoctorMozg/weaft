@@ -14,3 +14,4 @@ pub mod rules;
 pub mod serfmt;
 pub mod sourcemap;
 pub mod tokens;
+pub mod variants;

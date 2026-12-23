@@ -1,6 +1,6 @@
 //! Discover plugin-root support files before host placement or template rendering.
 
-use crate::companions::{VariantInventory, markdown};
+use crate::companions::{VariantInventory, markdown, variant_path};
 use crate::compile::relative_display;
 use crate::diag::{Diagnostic, WeftError};
 use crate::fs::{CompanionFile, has_hidden_component, walk_companions};
@@ -23,6 +23,13 @@ impl RootFiles {
     fn add_readme(&mut self, file: CompanionFile, name: &str) -> Result<(), String> {
         if name == "README.md" {
             self.readme = Some(file);
+        } else if variant_path(Path::new(name))
+            .is_ok_and(|variant| variant.is_some_and(|(logical, _)| !renders_markdown(&logical)))
+        {
+            self.files.reject(
+                Path::new(name),
+                "README variants must use README.md##<host-id>.j2".into(),
+            );
         } else {
             // Sorted entries put the literal README before its template.
             if self.readme.is_some() {
@@ -97,8 +104,7 @@ pub(super) fn discover(
                 continue;
             }
         }
-        if matches!(name.as_ref(), "README.md" | "README.md.j2") || icon_extension(&name).is_some()
-        {
+        if is_readme(&name) || icon_extension(&name).is_some() {
             let Some(target) = contained_visible(&canonical, &path).map_err(&error)? else {
                 continue;
             };
@@ -130,6 +136,12 @@ pub(super) fn discover(
         ));
     }
     Ok(files)
+}
+
+fn is_readme(name: &str) -> bool {
+    matches!(name, "README.md" | "README.md.j2")
+        || Path::new(name).extension().is_some_and(|ext| ext == "j2")
+            && (name.starts_with("README.md##") || name.starts_with("README##"))
 }
 
 fn icon_extension(name: &str) -> Option<&str> {

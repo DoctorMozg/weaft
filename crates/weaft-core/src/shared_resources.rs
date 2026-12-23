@@ -4,7 +4,7 @@ use crate::companions::VariantInventory;
 use crate::compile::relative_display;
 use crate::diag::{Diagnostic, WeftError};
 use crate::fs::{CompanionFile, has_hidden_component};
-use crate::plugin::{discover::ROOT_SOURCES, files::renders_markdown};
+use crate::plugin::discover::ROOT_SOURCES;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs::{self, Metadata};
@@ -260,8 +260,7 @@ fn discover(
             authored: authored.to_path_buf(),
             target,
         };
-        let logical = Path::new(DESTINATION).join(relative);
-        files.insert(relative, file.clone(), renders_markdown(&logical), |_| None);
+        files.insert(relative, file.clone(), false, |_| None);
         members.push(file);
     }
     if members.is_empty() {

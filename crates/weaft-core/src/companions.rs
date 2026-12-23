@@ -19,11 +19,13 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+pub use weaft_hosts::variants::variant_path;
 
 #[derive(Debug, Default)]
 pub struct CompanionDiscovery {
     pub variants: VariantInventory<CompanionCandidate>,
     pub findings: Vec<CompanionFinding>,
+    pub(crate) include_only_markdown: Vec<CompanionFile>,
 }
 
 #[derive(Debug)]
@@ -78,12 +80,23 @@ struct VariantMember {
 struct VariantScope {
     members: BTreeMap<PathBuf, VariantMember>,
     marked_targets: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
+    rendered: BTreeMap<PathBuf, VariantFamily<PathBuf>>,
 }
 
 impl VariantScope {
-    fn admit(&mut self, file: &CompanionFile, class_root: &Path, require_utf8: bool) {
+    fn admit(&mut self, file: &CompanionFile, class_root: &Path, skill: bool, require_utf8: bool) {
         let relative = project_relative(class_root, &file.authored);
-        self.admit_relative(file, class_root, relative, require_utf8);
+        let renderable = if skill {
+            markdown(relative)
+        } else {
+            crate::plugin::files::renders_markdown(relative)
+                || variant_path(relative).is_ok_and(|variant| {
+                    variant.is_some_and(|(logical, _)| {
+                        crate::plugin::files::renders_markdown(&logical)
+                    })
+                })
+        };
+        self.admit_relative(file, class_root, relative, (require_utf8, renderable));
     }
 
     fn admit_relative(
@@ -91,11 +104,12 @@ impl VariantScope {
         file: &CompanionFile,
         class_root: &Path,
         relative: &Path,
-        require_utf8: bool,
+        (require_utf8, renderable): (bool, bool),
     ) {
         let marked = relative.iter().any(has_variant_marker);
+        let claim = variant_claim(relative, renderable);
         // A malformed spelling makes no claim on the file it points to (ADR-0024 determination 4).
-        if marked && variant_claim(relative, false).is_ok() {
+        if marked && claim.is_ok() {
             self.marked_targets
                 .entry(file.target.clone())
                 .or_default()
@@ -103,6 +117,17 @@ impl VariantScope {
         }
         if require_utf8 && relative.to_str().is_none() {
             return;
+        }
+        if let Some(claim) = claim.ok().filter(|_| renderable) {
+            let (logical, host) = claim.map_or_else(
+                || (relative.to_path_buf(), None),
+                |(logical, host)| (logical, Some(host)),
+            );
+            self.rendered
+                .entry(class_root.join(logical))
+                .or_default()
+                .entry(host)
+                .or_insert_with(|| file.authored.clone());
         }
         self.members.insert(
             file.authored.clone(),
@@ -160,6 +185,13 @@ pub struct SourceDiscovery {
     probe: Option<Arc<ProbeScope>>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TemplateSelection<'a> {
+    Ordinary,
+    Missing,
+    Selected(&'a Path),
+}
+
 #[cfg(test)]
 thread_local! {
     /// Walks started on this thread, so tests can pin how often a command rediscovers sources.
@@ -178,14 +210,14 @@ impl SourceDiscovery {
                     let logical = Path::new(crate::shared_resources::DESTINATION).join(relative);
                     snapshot
                         .scope
-                        .admit_relative(file, &resource.root, &logical, false);
+                        .admit_relative(file, &resource.root, &logical, (false, false));
                 }
             }
         }
         for unit in project.units() {
             if let Some(plugin) = unit.plugin {
                 for file in &plugin.root_files.members {
-                    snapshot.scope.admit(file, unit.source_dir(), false);
+                    snapshot.scope.admit(file, unit.source_dir(), false, false);
                 }
             }
             for root in unit
@@ -196,7 +228,7 @@ impl SourceDiscovery {
                 if let Ok(walk) = &walk {
                     if walk.errors.is_empty() {
                         for file in &walk.inventory.files {
-                            snapshot.scope.admit(file, root, false);
+                            snapshot.scope.admit(file, root, true, false);
                         }
                     }
                 }
@@ -319,7 +351,7 @@ impl SourceDiscovery {
             return result;
         }
         for file in &walk.inventory.files {
-            probe.scope.admit(file, root, true);
+            probe.scope.admit(file, root, true, true);
         }
         result.sources.probe = Some(Arc::new(probe));
         match discover_paths(
@@ -341,6 +373,56 @@ impl SourceDiscovery {
             .get(root)
             .expect("directory skill belongs to the discovered project")
             .as_ref()
+    }
+
+    fn rendered_family(&self, logical: &Path) -> Option<&VariantFamily<PathBuf>> {
+        let scope = self
+            .probe
+            .as_ref()
+            .filter(|probe| logical.starts_with(&probe.root))
+            .map_or(&self.snapshot.scope, |probe| &probe.scope);
+        scope
+            .rendered
+            .get(logical)
+            .filter(|family| family.keys().any(Option::is_some))
+    }
+
+    pub(crate) fn select_template(
+        &self,
+        logical: &Path,
+        host: &'static str,
+    ) -> TemplateSelection<'_> {
+        match self.rendered_family(logical) {
+            None => TemplateSelection::Ordinary,
+            Some(family) => variant_for_host(family, host)
+                .map_or(TemplateSelection::Missing, |path| {
+                    TemplateSelection::Selected(path)
+                }),
+        }
+    }
+
+    pub(crate) fn is_selected_markdown(
+        &self,
+        authored: &Path,
+        target: &Path,
+        host: &'static str,
+    ) -> bool {
+        if target.file_name().is_some_and(has_variant_marker) {
+            let authored_path = authored
+                .parent()
+                .and_then(|parent| parent.canonicalize().ok())
+                .zip(authored.file_name())
+                .map(|(parent, name)| parent.join(name));
+            if authored_path.as_deref() != Some(target) {
+                return false;
+            }
+        }
+        let logical = match variant_path(authored.file_name().map_or(authored, Path::new)) {
+            Ok(Some((logical, _))) => Cow::Owned(authored.with_file_name(logical)),
+            Ok(None) => Cow::Borrowed(authored),
+            Err(_) => return false,
+        };
+        self.select_template(&logical, host) == TemplateSelection::Selected(authored)
     }
 }
 
@@ -393,20 +475,18 @@ fn discover_paths(
         let path = &file.authored;
         let relative = project_relative(root, path);
         let renderable = markdown(relative);
-        // Let the variant grammar diagnose marked paths before checking display encoding.
-        if relative.to_str().is_none() && !withheld.contains_key(path) {
-            let error = || WeftError::Read {
-                path: path.clone(),
-                source: Error::new(ErrorKind::InvalidData, "companion path is not UTF-8"),
-            };
+        let included = withheld.contains_key(path);
+        if renderable && included {
+            discovery.include_only_markdown.push(file.clone());
+        }
+        if let Some(error) =
+            companion_path_error(relative, path, errors.is_some()).filter(|_| !included)
+        {
             if let Some(errors) = errors.as_deref_mut() {
-                if variant_claim(relative, renderable).is_ok() {
-                    errors.push(error());
-                    continue;
-                }
-            } else if variant_path(relative).is_ok() {
-                return Err(error());
+                errors.push(error);
+                continue;
             }
+            return Err(error);
         }
         variants.insert(
             relative,
@@ -425,6 +505,20 @@ fn discover_paths(
         );
     }
     Ok(discovery)
+}
+
+fn companion_path_error(relative: &Path, path: &Path, probing: bool) -> Option<WeftError> {
+    // Let the variant grammar diagnose marked paths before checking display encoding.
+    if relative.to_str().is_some() || variant_path(relative).is_err() {
+        return None;
+    }
+    if probing && variant_claim(relative, markdown(relative)).is_err() {
+        return None;
+    }
+    Some(WeftError::Read {
+        path: path.to_path_buf(),
+        source: Error::new(ErrorKind::InvalidData, "companion path is not UTF-8"),
+    })
 }
 
 fn include_findings(
@@ -460,7 +554,7 @@ fn declared_fragments(unit: Unit<'_>) -> Vec<String> {
         .collect()
 }
 
-fn checked_fragments(unit: Unit<'_>) -> Result<BTreeMap<String, PathBuf>, WeftError> {
+fn checked_fragments(unit: Unit<'_>) -> Result<VariantInventory<PathBuf>, WeftError> {
     let root = &unit.project.root;
     check_fragment_root(root, unit.project.info.plugins_dir.is_some()).map_err(|source| {
         WeftError::Read {
@@ -468,7 +562,16 @@ fn checked_fragments(unit: Unit<'_>) -> Result<BTreeMap<String, PathBuf>, WeftEr
             source,
         }
     })?;
-    Ok(fragment_files(root)?.into_iter().collect())
+    fragment_variants(root)
+}
+
+pub(crate) fn fragment_variants(root: &Path) -> Result<VariantInventory<PathBuf>, WeftError> {
+    let mut fragments = VariantInventory::default();
+    for (_, path) in fragment_files(root)? {
+        let name = project_relative(root, &path).to_path_buf();
+        fragments.insert(&name, path, true, |_| None);
+    }
+    Ok(fragments)
 }
 
 fn project_relative<'a>(root: &Path, path: &'a Path) -> &'a Path {
@@ -483,8 +586,17 @@ pub(crate) fn markdown(path: &Path) -> bool {
 /// Files with the same logical destination share a fallback and host-specific alternatives.
 #[derive(Debug, Clone)]
 pub struct VariantInventory<T> {
-    families: BTreeMap<PathBuf, BTreeMap<Option<&'static str>, T>>,
+    families: BTreeMap<PathBuf, VariantFamily<T>>,
     pub errors: Vec<MalformedVariant>,
+}
+
+type VariantFamily<T> = BTreeMap<Option<&'static str>, T>;
+
+pub(crate) fn variant_for_host<'a, T>(
+    members: &'a VariantFamily<T>,
+    host: &'static str,
+) -> Option<&'a T> {
+    members.get(&Some(host)).or_else(|| members.get(&None))
 }
 
 impl<T> Default for VariantInventory<T> {
@@ -503,6 +615,17 @@ pub struct MalformedVariant {
 }
 
 impl<T> VariantInventory<T> {
+    pub(crate) fn family(&self, path: &Path) -> Option<&VariantFamily<T>> {
+        self.families.get(path)
+    }
+    pub(crate) fn is_varied(&self, path: &Path) -> bool {
+        self.family(path)
+            .is_some_and(|family| family.keys().any(Option::is_some))
+    }
+
+    pub(crate) fn authored_members(&self) -> impl Iterator<Item = &T> {
+        self.families.values().flat_map(BTreeMap::values)
+    }
     pub fn diagnostics<'a>(
         &'a self,
         unit: Unit<'a>,
@@ -538,7 +661,7 @@ impl<T> VariantInventory<T> {
         }
     }
 
-    fn reject(&mut self, path: &Path, reason: String) {
+    pub(crate) fn reject(&mut self, path: &Path, reason: String) {
         self.errors.push(MalformedVariant {
             authored: path.to_path_buf(),
             reason,
@@ -556,6 +679,9 @@ impl<T> VariantInventory<T> {
             Ok(Some((logical, host))) => {
                 if let Some(included) = [path, logical.as_path()].into_iter().find_map(include_only)
                 {
+                    if renderable {
+                        return;
+                    }
                     self.reject(path, format!(
                         "variant family for `{}` uses include-only file `{}`; use a separate include path",
                         logical.display(), included.display()
@@ -588,82 +714,39 @@ impl<T> VariantInventory<T> {
 
     /// Return logical destinations in order, including absent families for fallback diagnostics.
     pub fn select(&self, host: &'static str) -> impl Iterator<Item = (&Path, Option<&T>)> {
-        self.families.iter().map(move |(path, sources)| {
-            (
-                path.as_path(),
-                sources.get(&Some(host)).or_else(|| sources.get(&None)),
-            )
-        })
+        self.families
+            .iter()
+            .map(move |(path, sources)| (path.as_path(), variant_for_host(sources, host)))
     }
 }
 
 /// The variant claim of a source name, rejecting the destinations of ADR-0024 determination 3.
-fn variant_claim(path: &Path, renderable: bool) -> Result<Option<(PathBuf, &'static str)>, String> {
+pub(crate) fn variant_claim(
+    path: &Path,
+    renderable: bool,
+) -> Result<Option<(PathBuf, &'static str)>, String> {
     let Some((logical, host)) = variant_path(path)? else {
         return Ok(None);
     };
-    if markdown(&logical) {
-        let hint = if renderable {
-            "; use `{{ host.id }}` in its body"
-        } else {
-            ""
-        };
+    if logical
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case("SKILL.md"))
+    {
+        return Err("SKILL.md is a reserved entry point; vary an included body instead".into());
+    }
+    if markdown(&logical) && !renderable {
         return Err(format!(
-            "Markdown destination `{}` cannot have variants{hint}",
+            "Markdown destination `{}` cannot have variants",
             logical.display()
         ));
     }
     Ok(Some((logical, host)))
 }
 
-/// Return the stripped name only when the source uses the registry's canonical variant spelling.
-pub fn variant_path(path: &Path) -> Result<Option<(PathBuf, &'static str)>, String> {
-    if path
-        .parent()
-        .is_some_and(|parent| parent.iter().any(has_variant_marker))
-    {
-        return Err("variant markers are only allowed in file names".into());
-    }
-    let Some(name) = path.file_name().filter(|name| has_variant_marker(name)) else {
-        return Ok(None);
-    };
-    let name = name.to_str().ok_or("variant file name is not UTF-8")?;
-    let Some((stem, suffix)) = name.split_once("##") else {
-        return Ok(None);
-    };
-    if stem.is_empty() || suffix.contains("##") {
-        return Err("expected a nonempty stem and exactly one variant marker".into());
-    }
-    let (id, extension) = suffix
-        .find('.')
-        .map_or((suffix, ""), |dot| suffix.split_at(dot));
-    let host = weaft_hosts::capability::by_id(id).ok_or_else(|| {
-        let ids = weaft_hosts::capability::known_ids();
-        format!(
-            "unknown variant host `{id}`; expected one of: {}",
-            ids.join(", ")
-        )
-    })?;
-    let dest = format!("{stem}{extension}");
-    let dest_path = Path::new(&dest);
-    let canonical = match dest_path.extension().and_then(|ext| ext.to_str()) {
-        Some(ext) => format!(
-            "{}##{}.{ext}",
-            dest_path.file_stem().expect("file stem").to_string_lossy(),
-            host.id
-        ),
-        None => format!("{dest}##{}", host.id),
-    };
-    if name != canonical {
-        return Err(format!("noncanonical variant spelling; use `{canonical}`"));
-    }
-    Ok(Some((path.with_file_name(dest), host.id)))
-}
-
 struct IncludeScan<'a> {
     root: &'a Path,
     canonical_unit: &'a Path,
-    fragments: &'a BTreeMap<String, PathBuf>,
+    fragments: &'a VariantInventory<PathBuf>,
     /// Manifest-declared fragments, which every body reaches through its binding prelude.
     declared: &'a [String],
     files: &'a [CompanionFile],
@@ -700,30 +783,39 @@ impl TemplateSource {
 }
 
 impl IncludeScan<'_> {
-    fn target(&self, name: &str) -> Option<(PathBuf, bool)> {
+    fn targets(&self, name: &str) -> Vec<(PathBuf, bool)> {
         if name == ASK_NAME {
             // The built-in ask template has no source references and shadows a local file.
-            return None;
+            return Vec::new();
         }
-        if let Some(fragment) = self.fragments.get(name) {
-            return Some((fragment.clone(), false));
+        if let Some(family) = self.fragments.family(Path::new(name)) {
+            return family.values().map(|path| (path.clone(), false)).collect();
         }
-        let local = safe_join(self.root, name)?;
+        let Some(local) = safe_join(self.root, name) else {
+            return Vec::new();
+        };
+        if let Some(family) = self.sources.rendered_family(&local) {
+            return family.values().map(|path| (path.clone(), true)).collect();
+        }
         if self
             .files
             .binary_search_by(|file| file.authored.cmp(&local))
             .is_ok()
         {
-            return Some((local, true));
+            return vec![(local, true)];
         }
         if !local.is_file() {
-            return None;
+            return Vec::new();
         }
         // A visible alias to a hidden file can load as a template without becoming a candidate.
-        let target = std::fs::canonicalize(&local).ok()?;
-        target
-            .starts_with(self.canonical_unit)
-            .then_some((local, false))
+        if local
+            .canonicalize()
+            .is_ok_and(|target| target.starts_with(self.canonical_unit))
+        {
+            vec![(local, false)]
+        } else {
+            Vec::new()
+        }
     }
 
     fn source<'a>(
@@ -742,7 +834,11 @@ impl IncludeScan<'_> {
             canonical = path.canonicalize().ok()?;
             &canonical
         };
-        if self.sources.is_variant(path, target)
+        let rendered = path
+            .file_name()
+            .and_then(|name| variant_path(Path::new(name)).ok().flatten())
+            .is_some_and(|(_, host)| self.sources.is_selected_markdown(path, target, host));
+        if (self.sources.is_variant(path, target) && !rendered)
             || self.sources.rejected_marker(path, target).is_some()
         {
             return None;
@@ -791,7 +887,7 @@ impl IncludeScan<'_> {
         pending.extend(
             self.declared
                 .iter()
-                .filter_map(|name| self.target(name))
+                .flat_map(|name| self.targets(name))
                 .map(|(path, _)| (path, TemplateSource::Reached, false)),
         );
         pending.extend(
@@ -842,19 +938,20 @@ impl IncludeScan<'_> {
                                 source[block].trim().to_owned(),
                             ));
                         }
-                        let Some((target, companion)) = name.and_then(|name| self.target(&name))
-                        else {
+                        let Some(name) = name else {
                             continue;
                         };
                         let conditional = conditional_parent || depth > 0;
                         let mode = TemplateSource::for_dependency(tag);
-                        if mode == TemplateSource::Included && companion {
-                            withheld
-                                .entry(target.clone())
-                                .and_modify(|all| *all &= conditional)
-                                .or_insert(conditional);
+                        for (target, companion) in self.targets(&name) {
+                            if mode == TemplateSource::Included && companion {
+                                withheld
+                                    .entry(target.clone())
+                                    .and_modify(|all| *all &= conditional)
+                                    .or_insert(conditional);
+                            }
+                            pending.push_back((target, mode, conditional));
                         }
-                        pending.push_back((target, mode, conditional));
                     },
                     _ => {},
                 }
@@ -2680,7 +2777,7 @@ mod tests {
         use std::os::unix::fs::symlink;
 
         let tree = tree("token-probe-distinct-errors", "Parent skill.");
-        tree.file("skills/translate/m-invalid##codex.md", "Malformed variant.")
+        tree.file("skills/translate/m-invalid##codx.md", "Malformed variant.")
             .file("skills/translate/z-readable.md", "Useful notes.");
         let root = tree.root().join("skills/translate");
         let broken = root.join("a-dangling.txt");
@@ -2701,12 +2798,8 @@ mod tests {
                 probe.discovery.variants.errors
             );
         };
-        assert_eq!(variant.authored, Path::new("m-invalid##codex.md"));
-        assert!(
-            variant
-                .reason
-                .contains("Markdown destination `m-invalid.md` cannot have variants")
-        );
+        assert_eq!(variant.authored, Path::new("m-invalid##codx.md"));
+        assert!(variant.reason.contains("unknown variant host `codx`"));
         assert_eq!(
             selected_probe_paths(&probe.discovery),
             [Path::new("z-readable.md")]

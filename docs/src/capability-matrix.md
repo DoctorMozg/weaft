@@ -56,10 +56,9 @@ aggregate token budget at runtime, so host-side totals can differ. Modular rule
 includes resolve from the emitted rule directory. Keep each rule independently
 readable because cross-file order is unspecified.
 
-Omitted or empty `targets.supported` selects every registered host, including
-Antigravity and Pi. To reproduce the previous emitting set on a fresh output tree,
-pin `[claude-code, cursor, agents-md, opencode, codex]`. `weaft init` still defaults
-to Claude Code and Cursor.
+Omitted or empty `targets.supported` selects Claude Code, Cursor, AGENTS.md, OpenCode
+and Codex. Antigravity and Pi build only when the project lists them or `--target`
+names them. `weaft init` lists Claude Code and Cursor.
 
 ## Plugin-scope disposition
 

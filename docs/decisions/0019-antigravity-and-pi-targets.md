@@ -65,3 +65,38 @@ Retain the previous deployment generation, including exact managed bytes, link t
 Extends ADR 0003's capability registry and RFD 0001's deferred Antigravity mapping. Consumes the runtime host tree contract in ADR 0017. Uses the emitted discovery safeguards from the extended lint ADR.
 
 Sources: [Antigravity discovery](https://antigravity.google/docs/customization-discovery/), [Antigravity rules](https://antigravity.google/docs/rules/), [Antigravity custom agents](https://antigravity.google/docs/subagents/), [Pi skills](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md), [pi-subagents v0.90.0](https://github.com/nicobailon/pi-subagents/tree/v0.90.0).
+
+## Amendment: Antigravity and Pi are listed explicitly (2026-12-23)
+
+<!-- mz-gov:agdr-amendment start -->
+agdr_id: agdr-adr-0019-amendment-2026-12-23
+timestamp: 2026-12-23T19:42:03Z
+agent: Claude Code
+model: claude-opus-5-6
+trigger: user-prompt
+status: accepted
+human_signoff: drmozg@2026-12-23
+<!-- mz-gov:agdr-amendment end -->
+
+This replaces the rule in **Target selection** that an omitted or empty `targets.supported` selects
+all hosts. It now selects `claude-code`, `cursor`, `agents-md`, `opencode` and `codex`. Antigravity and
+Pi build only when the project lists them, or when `--target` names them. Confirmation 1 checks both
+forms against the five-host set.
+
+**Why.** Under the original rule, a v0.1.0 project without a list failed to build after an upgrade if it
+had a subagent with `tools` or `readonly`, because Antigravity rejects those restrictions with `WLC018`.
+The quickstart example without its list showed this. Upgrading should not break a build for a host the
+project never asked for.
+
+**Options.**
+
+| Option | Result |
+| --- | --- |
+| Keep selecting every host | No code change. Existing projects fail until they add a list. |
+| Select every host and turn the implicit `WLC018` into a warning | Builds pass, but an unasked-for host is silently incomplete. |
+| Leave Antigravity and Pi out of the implicit set (chosen) | Existing projects keep building. Projects that want the two hosts add them to the list. |
+
+**Consequences.** Each host declares whether it is implicit in `HostCapabilities::implicit_target`, so a
+new host has to make the choice. A plugin or artifact cannot add Antigravity or Pi on its own: its list
+only narrows the project's hosts. `targets.pi` options without `pi` in the project list have no effect
+unless the build passes `--target pi`. Adding a host to the implicit set later is a breaking change.

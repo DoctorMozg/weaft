@@ -24,11 +24,15 @@ use crate::parse::template_tags::{INCLUDE_GUARD, guard_includes};
 use crate::parse::{leading_frontmatter, parse_yaml, yaml_label, yaml_span};
 use crate::template_imports;
 use minijinja::value::{DynObject, Enumerator, Object, Rest, ValueKind};
-use minijinja::{Environment, Error, ErrorKind, State, UndefinedBehavior, Value, context};
+use minijinja::{
+    Environment, Error, ErrorKind, Output, State, UndefinedBehavior, Value, context,
+    escape_formatter,
+};
 use serde::Serialize;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -479,8 +483,54 @@ fn render_environment(
 fn expression_environment(host: &'static str) -> Environment<'static> {
     let mut env = Environment::new();
     env.set_undefined_behavior(UndefinedBehavior::Strict);
+    env.set_formatter(format_value);
     env.add_function("host_is", move |ids: Rest<String>| host_matches(host, &ids));
     env
+}
+
+/// Prints literals in the lowercase form templates write them in. MiniJinja 2.24 switched to
+/// Python's `True`, `False` and `None`, which would change every existing project's output.
+fn format_value(out: &mut Output<'_>, state: &State<'_, '_>, value: &Value) -> Result<(), Error> {
+    match value.kind() {
+        ValueKind::Bool
+        | ValueKind::None
+        | ValueKind::Seq
+        | ValueKind::Iterable
+        | ValueKind::Map => {
+            escape_formatter(out, state, &Value::from(format!("{:?}", Lowercase(value))))
+        },
+        _ => escape_formatter(out, state, value),
+    }
+}
+
+/// A value printed as MiniJinja prints it, except for the case of its literals.
+struct Lowercase<'a>(&'a Value);
+
+impl fmt::Debug for Lowercase<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let value = self.0;
+        match value.kind() {
+            ValueKind::Bool => f.write_str(if value.is_true() { "true" } else { "false" }),
+            ValueKind::None => f.write_str("none"),
+            ValueKind::Map => {
+                let mut map = f.debug_map();
+                for key in value.try_iter().into_iter().flatten() {
+                    let item = value.get_item(&key).unwrap_or_default();
+                    map.entry(&Lowercase(&key), &Lowercase(&item));
+                }
+                map.finish()
+            },
+            // An iterable without a length may be a stream, which printing must not consume.
+            ValueKind::Seq | ValueKind::Iterable if value.len().is_some() => {
+                let mut list = f.debug_list();
+                for item in value.try_iter().into_iter().flatten() {
+                    list.entry(&Lowercase(&item));
+                }
+                list.finish()
+            },
+            _ => fmt::Debug::fmt(value, f),
+        }
+    }
 }
 
 fn host_matches(host: &str, ids: &[String]) -> Result<bool, Error> {
@@ -1384,6 +1434,39 @@ mod tests {
         assert_eq!(cursor, "GATE");
     }
 
+    /// Every expected line is the v0.1.0 binary's output for the same template.
+    #[test]
+    fn printed_values_keep_lowercase_literals() {
+        for (body, expected) in [
+            ("{{ true }} {{ false }} {{ none }}", "true false none"),
+            ("{{ 1 == 1 }} {{ 1 in [2] }}", "true false"),
+            (
+                r#"{{ [true, none, "a", 1.0, 2] }}"#,
+                r#"[true, none, "a", 1.0, 2]"#,
+            ),
+            (
+                r#"{{ {"k": true, "n": {"x": none}} }}"#,
+                r#"{"k": true, "n": {"x": none}}"#,
+            ),
+            (
+                "{{ [[true], (none,)] }} {{ {true: 1} }}",
+                "[[true], [none]] {true: 1}",
+            ),
+            ("{{ [] }} {{ {} }} {{ range(3) }}", "[] {} [0, 1, 2]"),
+            (r#"{{ ["a\"b\nc'"] }}"#, r#"["a\"b\nc'"]"#),
+            ("{{ [true] | reverse }}", "[true]"),
+            ("{% set y %}{{ true }}{% endset %}{{ y ~ '!' }}", "true!"),
+            ("{{ 'True' }} {{ ['None'] }}", r#"True ["None"]"#),
+        ] {
+            let rendered = render_skill(
+                &skill(body),
+                &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
+            )
+            .unwrap();
+            assert_eq!(rendered, expected, "{body}");
+        }
+    }
+
     #[test]
     fn undefined_capability_is_error() {
         let s = skill("{{ host.nonexistent_field }}");
@@ -1860,7 +1943,7 @@ mod tests {
             let body = r#"{{ host_is("claude-code", "codex") }}/{{ host_is("claude-code") }}"#;
             assert_eq!(
                 render_loaded("companion-host-is-body", body, "", &CODEX).unwrap(),
-                "True/False"
+                "true/false"
             );
 
             let body = r#"{{ host_is("codex", "codx") }}"#;

@@ -377,17 +377,18 @@ pub fn apply_config_rules(project: &Project, findings: &mut Vec<Diagnostic>) {
     config::apply_rules_only(project, findings);
 }
 
-/// The hosts a project targets: its declared `supported` list, or all known hosts if
+/// The hosts a project targets: its declared `supported` list, or every implicit target if
 /// the list is empty. Unknown ids are skipped here (reported by [`targets::check`]).
 pub fn project_hosts(project: &Project) -> Vec<&'static HostCapabilities> {
     info_hosts(&project.info)
 }
 
-/// The hosts one `ProjectInfo` targets; an empty `supported` list means every known host.
+/// The hosts one `ProjectInfo` targets; an empty `supported` list means every implicit target.
 pub fn info_hosts(info: &ProjectInfo) -> Vec<&'static HostCapabilities> {
     if info.targets.supported.is_empty() {
         capability::all()
             .iter()
+            .filter(|host| host.implicit_target)
             .filter_map(|host| info.targets.host(host.id))
             .collect()
     } else {

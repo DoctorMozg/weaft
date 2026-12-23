@@ -196,6 +196,10 @@ mod tests {
             ["codex"]
         );
         assert!(supported("", "{}").unwrap().is_empty());
+        assert_eq!(
+            config_message(supported("", "targets: {supported: [pi]}").unwrap_err()),
+            "targets.supported names `pi`, which the project does not support"
+        );
         let err = supported("", "targets: {supported: [nope]}").unwrap_err();
         assert!(config_message(err).contains("`nope`"));
     }

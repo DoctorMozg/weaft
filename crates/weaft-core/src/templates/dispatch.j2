@@ -1,5 +1,5 @@
 {% macro dispatch(role) -%}
-{%- if host.id == "claude-code" or host.id == "antigravity" -%}
+{%- if host.id == "claude-code" or host.id == "antigravity" or (host.id == "pi" and host.supports_subagents) -%}
 Use `{{ host.subagent_tool }}` to delegate the task to the `{{ role }}` subagent.
 {%- elif host.id == "codex" -%}
 {%- set launch = weaft_codex_dispatch(role) -%}

@@ -94,6 +94,10 @@ All notable changes to this project are documented here. The format is based on
 - Print merged files in `weaft preview` as `build` writes them, and exit with status 1 on errors ([775651c](https://github.com/DoctorMozg/weaft/commit/775651cb4202ea307c62092ca9da1f9f3edbf8c2))
 - Keep trailing newlines from template bodies, includes and fragments in the output ([PR #28](https://github.com/DoctorMozg/weaft/pull/28), [SGO-93](https://linear.app/sgonai/issue/SGO-93))
 
+#### Fixes
+
+- Render the `subagent` launch text from `dispatch` on Pi when the project selects the subagent extension ([PR #60](https://github.com/DoctorMozg/weaft/pull/60), [SGO-210](https://linear.app/sgonai/issue/SGO-210))
+
 #### Breaking changes
 
 - Replace finding codes in stderr with `WL` IDs. Scripts that match the old codes must use the IDs below ([#8](https://github.com/DoctorMozg/weaft/pull/8))
@@ -115,6 +119,9 @@ All notable changes to this project are documented here. The format is based on
 - Print `True`, `False` and `None` when a template converts a value with `~`, `join`, `string` or `format`; values printed directly or inside lists and maps stay lowercase ([PR #34](https://github.com/DoctorMozg/weaft/pull/34), [PR #57](https://github.com/DoctorMozg/weaft/pull/57), [SGO-10](https://linear.app/sgonai/issue/SGO-10))
 - Reject Markdown files under `hooks/`; declare hooks in `hooks/hooks.json` ([PR #39](https://github.com/DoctorMozg/weaft/pull/39), [SGO-93](https://linear.app/sgonai/issue/SGO-93))
 - Render existing `.md` files in skill directories as templates: undefined values or literal `{{`, `{%` and `{#` can fail the build, as can frontmatter keys other than `when` ([PR #39](https://github.com/DoctorMozg/weaft/pull/39), [SGO-93](https://linear.app/sgonai/issue/SGO-93))
+- Reject unknown top-level keys in `weaft.yaml`, which were ignored before ([PR #60](https://github.com/DoctorMozg/weaft/pull/60), [SGO-210](https://linear.app/sgonai/issue/SGO-210))
+- Exit with status 1 from `build`, `preview` and `tokens` when an artifact's `targets.supported` names an unknown host; the artifact was skipped before ([PR #60](https://github.com/DoctorMozg/weaft/pull/60), [SGO-210](https://linear.app/sgonai/issue/SGO-210))
+- Add `WeftError::UnknownArtifactTarget` to the public Rust error enum ([PR #60](https://github.com/DoctorMozg/weaft/pull/60), [SGO-210](https://linear.app/sgonai/issue/SGO-210))
 
 | Old diagnostic code | New rule ID | PR |
 | --- | --- | --- |

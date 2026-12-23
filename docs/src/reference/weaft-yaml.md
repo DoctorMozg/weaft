@@ -27,9 +27,18 @@ Only `name` and `version` are required. `weaft lint` reports an empty value for 
 
 ## Unknown keys
 
-An unknown top-level key is ignored without a warning. A misspelled `parameter:` builds cleanly and
-does nothing. A key that is known but malformed fails with `invalid weaft.yaml` and a source
-excerpt, for example:
+An unknown top-level key fails every command that reads the project. The error names the key and lists
+the accepted ones. For a misspelled `parameter:`:
+
+```text
+× invalid weaft.yaml
+ 1 │ name: fx
+   · ┬
+   · ╰── unknown field `parameter`, expected one of `name`, `version`, `description`, ...
+```
+
+The excerpt points at the start of the file, so search for the key by name. A key that is known but
+malformed fails the same way, with the excerpt on the key itself:
 
 ```text
  4 │   p: {type: float}
@@ -115,7 +124,8 @@ targets:
 `supported` lists the hosts to build. Without it a project builds `claude-code`, `cursor`,
 `agents-md`, `opencode` and `codex`. `antigravity` and `pi` build only when listed here or named by
 `--target`. An unknown ID, in `supported` or as a key under `targets`, is a
-[WLF002](../rules/wlf002.md) error from `weaft lint` and an `unknown target` error from `build`.
+[WLF002](../rules/wlf002.md) error from `weaft lint`. `build` rejects one in `supported` with an
+`unknown target` error and ignores one used as a key.
 
 The only project-level host block the compiler reads is `targets.pi.subagents`. Its single accepted
 value is `pi-subagents-0.90.0`, which turns on Pi subagents. Any other `pi` key or value fails to

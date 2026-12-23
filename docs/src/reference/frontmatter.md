@@ -183,7 +183,7 @@ No keys beyond the common ones. Every host drops the command kind today, so each
 | Override key no host reads | [WLC005](../rules/wlc005.md) | ``unknown field `targets.claude-code.allowed-tools```, help names `allowed_tools` |
 | Key some host reads, but not this one | [WLC003](../rules/wlc003.md) | `does not emit the authored `model` field for `codex`` |
 | Key written in the wrong place | [WLC003](../rules/wlc003.md) or [WLC005](../rules/wlc005.md) | top-level `allowed_tools` is WLC003 on every host, top-level `argument_hint` is WLC005 |
-| Host ID that does not exist | [WLF002](../rules/wlf002.md) | error |
+| Host ID that does not exist | [WLF002](../rules/wlf002.md) | error; in `targets.supported` it also fails `build`, `preview` and `tokens` |
 
 These are warnings and stay warnings under `--strict`. Command and merged instruction files are
 not checked for unknown keys. A misspelled top-level key within edit distance 2 of a known key gets a

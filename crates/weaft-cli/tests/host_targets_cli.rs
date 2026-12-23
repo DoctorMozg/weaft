@@ -342,6 +342,88 @@ fn pi_unknown_extension_is_a_manifest_error_in_each_command() {
 }
 
 #[test]
+fn pi_dispatch_follows_the_subagent_extension() {
+    for (tag, settings, expected) in [
+        (
+            "pi-dispatch-base",
+            PI,
+            "Subagent dispatch is unavailable on pi.",
+        ),
+        (
+            "pi-dispatch-extension",
+            PI_EXT,
+            "Use `subagent` to delegate the task to the `reviewer` subagent.",
+        ),
+    ] {
+        let fixture = Fixture::new(tag, settings);
+        fixture.prompt(REVIEWER, "reviewer", "", "Review files.");
+        fixture.prompt(SKILL, "review", "", "{{ dispatch(\"reviewer\") }}");
+        fixture.build("dist").assert().success();
+        let skill = fixture.read("dist", PI_SKILL);
+        assert!(skill.contains(expected), "{tag}: {skill}");
+    }
+}
+
+#[test]
+fn unknown_manifest_keys_fail_in_each_command() {
+    let fixture = Fixture::new("manifest-key", "parameter: {tone: {type: string}}\n");
+    fixture.prompt(SKILL, "review", "", "Review files.");
+    for command in ["build", "preview", "lint", "tokens"] {
+        fixture.cmd(command).assert().failure().stderr(
+            predicate::str::contains("unknown field `parameter`")
+                .and(predicate::str::contains("`parameters`")),
+        );
+    }
+    assert!(!fixture.0.join("dist").exists());
+}
+
+#[test]
+fn unknown_manifest_key_is_reported_next_to_a_malformed_lint_block() {
+    let fixture = Fixture::new("manifest-key-lint", "lint: {a: 1, a: 2}\nparameter: {}\n");
+    fixture
+        .cmd("lint")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("unknown field `parameter`"));
+}
+
+#[test]
+fn unknown_artifact_targets_fail_before_output() {
+    let typo = "targets: {supported: [claude-code, cursr]}\n";
+    let flat = Fixture::new("artifact-target", "");
+    flat.prompt(SKILL, "review", typo, "Review files.");
+    let collection = Fixture::new("plugin-artifact-target", "plugins_dir: plugins\n");
+    collection.prompt(
+        "plugins/tools/skills/review/SKILL.md",
+        "review",
+        typo,
+        "Review files.",
+    );
+    for fixture in [&flat, &collection] {
+        for command in ["build", "preview", "tokens"] {
+            for selection in [&[][..], &["--target", "claude-code"]] {
+                fixture
+                    .cmd(command)
+                    .args(selection)
+                    .assert()
+                    .failure()
+                    .stderr(
+                        predicate::str::contains("unknown target: cursr")
+                            .and(predicate::str::contains("skill `review`"))
+                            .and(predicate::str::contains("known targets: claude-code")),
+                    );
+            }
+        }
+        fixture
+            .cmd("lint")
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("WLF002").and(predicate::str::contains("cursr")));
+        assert!(!fixture.0.join("dist").exists());
+    }
+}
+
+#[test]
 fn antigravity_and_pi_reject_unrepresentable_readonly_tool_constraints() {
     for (tag, settings, host, agent, lint_rule) in [
         (

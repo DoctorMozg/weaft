@@ -142,6 +142,7 @@ impl Project {
 /// Contents of `weaft.yaml`: project-wide metadata, target config, shared parameters, and
 /// the manifest-only singleton config (`settings` / `mcp_servers` / `ignore` / `plugin`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProjectInfo {
     pub name: String,
     pub version: String,

@@ -10,6 +10,7 @@ cd my-project
 This creates `weaft.yaml`, `skills/hello.md`, `agents/reviewer.md`, and
 `fragments/footer.md.j2`. Claude Code and Cursor are the default targets. Use
 `--target` to choose the supported hosts or `--minimal` for just a manifest and one skill.
+See [Targets](./targets/index.md) for what each host receives.
 
 ## Build
 
@@ -37,6 +38,8 @@ weaft tokens  --manifest-path .
 weaft lint    --manifest-path .
 weaft targets
 ```
+
+The [command reference](./reference/cli.md) lists every option and exit code.
 
 `weaft lint` checks your `weaft.yaml` source project. Install the standalone
 `weaft-lint` from the root of your weaft checkout with

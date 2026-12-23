@@ -429,6 +429,11 @@ The full guide is an [mdBook](https://rust-lang.github.io/mdBook/) under
 - [Quickstart](docs/src/quickstart.md) — from clone to compiled `dist/`.
 - [The capability matrix](docs/src/capability-matrix.md) — every `{{ host.* }}` field and how
   targets differ.
+- [Targets](docs/src/targets/index.md) — what each of the seven hosts receives, drops and limits.
+- [Operation reference](docs/src/operations/index.md) — every portable operation with its output per host.
+- [`weaft` commands](docs/src/reference/cli.md), [`weaft.yaml`](docs/src/reference/weaft-yaml.md),
+  [frontmatter](docs/src/reference/frontmatter.md) and
+  [template context](docs/src/reference/template-context.md) — options, keys and values.
 - [Subagents](docs/src/subagents.md) — the tool-allowlist vs. read-only dialects.
 - [Portable operations](docs/src/portable-operations.md) — operation reference and migration from vendor switches.
   Declare helpers once for the project with [project-wide imports](docs/src/portable-operations.md#project-wide-imports).

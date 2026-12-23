@@ -85,6 +85,7 @@ All notable changes to this project are documented here. The format is based on
 #### Changes
 
 - Pin the private Antigravity workspace, back-translator and handoff stagers to the Mozg port 0.93.0 sources and outputs ([#54](https://github.com/DoctorMozg/weaft/pull/54), [SGO-205](https://linear.app/sgonai/issue/SGO-205))
+- Add reference pages for portable operations, targets, commands, config files, frontmatter, template values and hooks ([PR #59](https://github.com/DoctorMozg/weaft/pull/59), [SGO-209](https://linear.app/sgonai/issue/SGO-209))
 - Stabilize `weaft build --sourcemap` CLI help and documentation ([#19](https://github.com/DoctorMozg/weaft/pull/19))
 - Ship directory-skill companion files, which ADR-0007 left unemitted, next to `SKILL.md` on hosts that support skill assets: `.md` companions render as templates and other files are copied as is ([PR #39](https://github.com/DoctorMozg/weaft/pull/39), [SGO-93](https://linear.app/sgonai/issue/SGO-93))
 - Set an explicit mode on every host file `weaft build` writes: companion, plugin and skill asset files get 0755 for a `scripts` path component or `.sh` suffix and 0644 otherwise, compiled artifacts get 0644; ZIP archives always record the mode, directory builds apply it on Unix only, and source-map sidecars and `weaft init` files keep the default mode ([PR #39](https://github.com/DoctorMozg/weaft/pull/39), [SGO-93](https://linear.app/sgonai/issue/SGO-93))

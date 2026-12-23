@@ -125,10 +125,15 @@ error[WLF002 invalid-target-id]: unknown target id `cursr` (weaft.yaml)
 1 error(s), 0 warning(s)
 ```
 
-An unknown ID inside one artifact's frontmatter behaves differently. `weaft build` still
-succeeds and the artifact is skipped, so a typo can go unnoticed. `weaft lint` reports
-`WLF002` for the ID, and for an unknown `targets.<id>` override key, and `WLC002` when the
-artifact then matches no host. Run `weaft lint` in CI.
+An unknown ID in one artifact's `targets.supported` fails the same way, also with `--target`, and
+the message names the artifact:
+
+```text
+× unknown target: cursr (skill `review`)
+```
+
+An unknown `targets.<id>` override key is different. `weaft build` ignores it, and only
+`weaft lint` reports `WLF002`. Run `weaft lint` in CI.
 
 ## Compare the hosts
 

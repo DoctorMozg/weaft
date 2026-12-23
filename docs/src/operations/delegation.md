@@ -187,13 +187,14 @@ launch text. `delegate` on Codex embeds this output.
 dispatch(role)
 ```
 
-Claude Code and Antigravity:
+Claude Code, Antigravity, and Pi with the [subagent extension](../targets/pi.md):
 
 ```text
 Use `Task` to delegate the task to the `reviewer` subagent.
 ```
 
-On Antigravity the tool is `invoke_subagent`. Cursor, OpenCode, Agents.md and Pi print a fixed line instead:
+On Antigravity the tool is `invoke_subagent`, on Pi `subagent`. Cursor, OpenCode, Agents.md and Pi without
+the extension print a fixed line instead:
 
 ```text
 Subagent dispatch is unavailable on cursor.
@@ -222,7 +223,7 @@ Inside a Codex plugin package the checklist instead reads the role prompt from t
 [Subagents](../subagents.md#codex). Pinned models and efforts add `model` and `reasoning_effort` fields and
 matching stop conditions.
 
-Failure: on Codex, an unknown, excluded or ambiguous role is a build error. On Claude Code and Antigravity
+Failure: on Codex, an unknown, excluded or ambiguous role is a build error. On Claude Code, Antigravity and Pi
 the role name is not checked, so a typo renders as is. `dispatch` is not available in instructions.
 
 ## `handoff`

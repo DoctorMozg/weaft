@@ -24,7 +24,7 @@ there is no `name` key.
 
 ## Unknown keys
 
-Unlike `weaft.yaml`, this file rejects unknown keys, in the file and inside `targets`, `author` and
+Like `weaft.yaml`, this file rejects unknown keys. The check also covers keys inside `targets`, `author` and
 `targets.codex.interface`. The error lists every accepted key:
 
 ```text

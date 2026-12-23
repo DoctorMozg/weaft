@@ -4,6 +4,7 @@
 //! findings, which are collected rather than thrown, use the lighter [`Diagnostic`]
 //! struct with a [`Severity`].
 
+use crate::ir::Artifact;
 use miette::SourceSpan;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -112,6 +113,15 @@ pub enum WeftError {
         help: String,
     },
 
+    #[error("unknown target: {id} ({kind} `{name}`)")]
+    #[diagnostic(code(weaft::target::unknown), help("{help}"))]
+    UnknownArtifactTarget {
+        id: String,
+        kind: &'static str,
+        name: String,
+        help: String,
+    },
+
     #[error("capability matrix error: {host} folds {from} into {into}, which is not a native kind")]
     #[diagnostic(
         code(weaft::capability::fold_chain),
@@ -179,19 +189,33 @@ pub enum WeftError {
 }
 
 impl WeftError {
-    /// Build an [`WeftError::UnknownTarget`] whose help lists every registered host id, derived
-    /// from [`weaft_hosts::capability::known_ids`]. Centralizing construction here keeps the single
-    /// source of the id list (C-REGISTRY): callers pass only the offending id.
+    /// Build an [`WeftError::UnknownTarget`] whose help lists every registered host id.
     #[must_use]
     pub fn unknown_target(id: impl Into<String>) -> Self {
         WeftError::UnknownTarget {
             id: id.into(),
-            help: format!(
-                "known targets: {}",
-                weaft_hosts::capability::known_ids().join(", ")
-            ),
+            help: known_targets_help(),
         }
     }
+
+    /// Like [`Self::unknown_target`], for an id declared in an artifact's own `targets.supported`.
+    #[must_use]
+    pub fn unknown_artifact_target(id: impl Into<String>, artifact: &Artifact) -> Self {
+        WeftError::UnknownArtifactTarget {
+            id: id.into(),
+            kind: artifact.kind.serde_name(),
+            name: artifact.frontmatter.name.clone(),
+            help: known_targets_help(),
+        }
+    }
+}
+
+/// Derived from the registry so the list can't drift from the matrix (C-REGISTRY).
+fn known_targets_help() -> String {
+    format!(
+        "known targets: {}",
+        weaft_hosts::capability::known_ids().join(", ")
+    )
 }
 
 /// Severity of a collected lint finding.

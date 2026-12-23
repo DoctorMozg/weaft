@@ -20,10 +20,11 @@ use weaft_targets::{EmittedFile, PluginPackage, Target};
 
 pub(super) const HOST: &str = ANTIGRAVITY.id;
 const RUNTIME: &str = "93a2c733b736b700109b4efe9455e553fd97727d69f3dd3974cda0229b899a57";
-const MANIFESTS: [&str; 3] = [
+const MANIFESTS: [&str; 4] = [
     "e84e22d6ef752b8948b44a5814fdc16aaa41bdb085995a48e85f99d40e483433",
     "c9d15caedca4e95da32181571a3f6d04842e5306638aa4b0f254e171513edb40",
     "73a0d9121cce1b5ee8da87ea4ebb46b428ebfcad27eeadccb50e6ceaaf446913",
+    "6060a66bb3331b75dc715bb414292900c27bff5c967257ce3f0286c2164d124a",
 ];
 pub(super) type Members = BTreeMap<String, Vec<u8>>;
 // Digests follow manifest order. The last digest carries forward if the source is unchanged.

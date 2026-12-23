@@ -100,7 +100,8 @@ version` in `Cargo.toml`.
    cargo refuses to resolve a stale pin. Run `cargo check` to refresh `Cargo.lock`.
 2. Rename `## [Unreleased]` in `CHANGELOG.md` to `## [X.Y.Z] - YYYY-MM-DD`. Use one
    line per change with a PR link and a task link when one exists. The release workflow
-   refuses a stable tag without that heading.
+   refuses a stable tag without that heading. For v0.2.0, also remove the "Not available yet"
+   note from the README's install section and update its status line.
 3. Merge to `master` with CI green, then push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
    A `-suffix` tag (for example `v0.3.0-rc.1`) is a prerelease. It skips the changelog check,
    publishes to npm under `next`, stays out of `releases/latest`, and leaves the `v0` major tag

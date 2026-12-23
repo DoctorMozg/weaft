@@ -20,7 +20,12 @@ const POLICY_FILE: &str = "plugins/mz-research-pipe/shared/review-isolation.md";
 const SOURCE: [SourcePin; 3] = [
     (
         PLUGIN_FILE,
-        &["410f6cea1db125b84825345ce2f3ab652b05d6a6bfcd49d7903e230f14359319"],
+        &[
+            "410f6cea1db125b84825345ce2f3ab652b05d6a6bfcd49d7903e230f14359319",
+            "410f6cea1db125b84825345ce2f3ab652b05d6a6bfcd49d7903e230f14359319",
+            "410f6cea1db125b84825345ce2f3ab652b05d6a6bfcd49d7903e230f14359319",
+            "c445a53d7a07e0417be6b62886049405534b29fb5028e6510feec108ec64a855",
+        ],
     ),
     (
         ROLE_FILE,
@@ -39,8 +44,8 @@ const SOURCE: [SourcePin; 3] = [
     ),
 ];
 const OUTPUT: [&str; 2] = [
-    "88796e2b61e76a5ad7baa69034e32ff85c8bb9e7af9038faef561ac035cb29a1",
-    "9e9a38a9e4024c79352ba694b780468c3f0794fed5832d951c5f6df6b9d31893",
+    "b288d3586776cd193f785b19ecf375f8518da094913bf0c758b36fcc477646e5",
+    "808ad8afc5f0380645c666f9be8cc06b7ae376e085108c2c3215dc8fca67ca01",
 ];
 const PACKAGE_PATHS: [&str; 3] = [
     ROLE_FILE,

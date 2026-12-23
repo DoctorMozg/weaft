@@ -29,7 +29,12 @@ const SKILLS: [(&str, &str); 3] = [
 const SOURCES: [SourcePin; 5] = [
     (
         "plugins/mz-workspace/plugin.yaml",
-        &["15da8a583b5acc3ed6a5d806c61938ad07fdb6ed48eb232766a45899070932a5"],
+        &[
+            "15da8a583b5acc3ed6a5d806c61938ad07fdb6ed48eb232766a45899070932a5",
+            "15da8a583b5acc3ed6a5d806c61938ad07fdb6ed48eb232766a45899070932a5",
+            "15da8a583b5acc3ed6a5d806c61938ad07fdb6ed48eb232766a45899070932a5",
+            "761ea27be3b9851b254a95a6912cf0bb4a7841dd6289f2debb50f3ae1fddc618",
+        ],
     ),
     (
         ROLE_FILE,
@@ -58,8 +63,8 @@ const SOURCES: [SourcePin; 5] = [
     ),
 ];
 const OUTPUT: [&str; 2] = [
-    "7d821092585ac85be9f83d9f336a84b41102c783443f4f8eb909ddec35680da8",
-    "dbf2d1edbff4c6518f5f63da887a679bd5b16519b32dd8ec402c4d00798d3413",
+    "f74fb33bf342cce0a94b9e3a0e12a430ef19b93bbf2a81253d0ecb95d47b4645",
+    "a2709f48bd8602c72993bacc003c15c6a1b0a3d4decc43037aebff8d15f0df6f",
 ];
 
 static WORKSPACE_HOST: HostCapabilities = {

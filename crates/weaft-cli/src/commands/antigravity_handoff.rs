@@ -22,7 +22,7 @@ use weaft_targets::{EmittedFile, PluginPackage, Target};
 const HANDOFF_PLUGIN: &str = "mz-handoff";
 const SKILL_SOURCE: &str = "plugins/mz-handoff/skills/handoff/SKILL.md";
 const MANIFEST: &str = "plugins/mz-handoff/plugin.json";
-const APPROVED_INVENTORY: &str = "f7384a719323b619739f901551b59596aa16f7358890f4b00ac3ecd5ce6a36a2";
+const APPROVED_INVENTORY: &str = "90db83d55fa3bd42a3a5c83395003b4b17a17d11f0b3b99cf6ecc128444078ab";
 
 static HANDOFF: HostCapabilities = {
     let mut host = ANTIGRAVITY;

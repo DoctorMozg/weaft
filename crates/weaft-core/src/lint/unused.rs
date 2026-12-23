@@ -2,16 +2,25 @@
 //! referenced. A warning.
 
 use super::{Conditions, HostView, registered_host};
-use crate::companions::{SourceDiscovery, markdown};
-use crate::compile::companion_header;
+use crate::companions::{
+    SourceDiscovery, TemplateSelection, VariantInventory, fragment_variants, markdown,
+    variant_for_host,
+};
+use crate::compile::{check_fragment_root, companion_header};
 use crate::diag::Diagnostic;
+use crate::fs::{CompanionFile, has_variant_marker};
 use crate::ir::{Project, Unit};
 use crate::lint::{artifact_hosts, unit_hosts};
 use crate::overrides;
+use crate::parse::template_tags::{Blocks, literal_name, split_tag};
 use crate::pipeline::resolve::{Placement, Scope, resolve};
 use crate::plugin::files::renders_markdown;
 use crate::template_imports::fragment_closure;
-use std::collections::BTreeSet;
+use minijinja::Environment;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use weaft_hosts::capability::HostCapabilities;
+use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules;
 
 pub fn check(project: &Project, sources: &SourceDiscovery) -> Vec<Diagnostic> {
@@ -33,20 +42,13 @@ pub(super) fn check_with_conditions(
     // by one plugin is not flagged, and one declared in several places is reported once. This
     // project-wide union is intentional (plan M5).
     let units = project.units();
-    let mut all_bodies = String::new();
-    for artifact in units.iter().flat_map(|unit| unit.artifacts()) {
-        if let Some(when) = artifact.frontmatter.when.as_deref() {
-            all_bodies.push_str(when);
-            all_bodies.push('\n');
-        }
-        all_bodies.push_str(&artifact.body);
-        all_bodies.push('\n');
-    }
+    let mut references = References::new(project);
     for unit in &units {
-        add_companion_sources(*unit, sources, (host_view, conditions), &mut all_bodies);
-        add_plugin_sources(*unit, sources, (host_view, conditions), &mut all_bodies);
+        add_artifact_sources(*unit, (host_view, conditions), &mut references);
+        add_companion_sources(*unit, sources, (host_view, conditions), &mut references);
+        add_plugin_sources(*unit, sources, (host_view, conditions), &mut references);
     }
-    add_declared_fragments(project, &mut all_bodies);
+    add_declared_fragments(project, &mut references.bodies);
     let declared: BTreeSet<&str> = units
         .iter()
         .flat_map(|unit| unit.info().parameters.keys())
@@ -65,7 +67,7 @@ pub(super) fn check_with_conditions(
         .collect();
 
     for name in declared {
-        if !references_param(&all_bodies, name) && !selectors.contains(name) {
+        if !references_param(&references.bodies, name) && !selectors.contains(name) {
             out.push(
                 Diagnostic::warning(
                     &rules::WLT002,
@@ -81,18 +83,123 @@ pub(super) fn check_with_conditions(
     out
 }
 
+struct References {
+    bodies: String,
+    fragments: Option<FragmentReferences>,
+}
+
+impl References {
+    fn new(project: &Project) -> Self {
+        Self {
+            bodies: String::new(),
+            fragments: FragmentReferences::new(project),
+        }
+    }
+
+    fn follow_fragments(&mut self, body: &str, hosts: impl IntoIterator<Item = &'static str>) {
+        if let Some(fragments) = &mut self.fragments {
+            for host in hosts {
+                fragments.follow(body, host, &mut self.bodies);
+            }
+        }
+    }
+}
+
+struct FragmentReferences {
+    inventory: VariantInventory<PathBuf>,
+    seen: BTreeSet<(&'static str, PathBuf)>,
+    expressions: Environment<'static>,
+}
+
+impl FragmentReferences {
+    fn new(project: &Project) -> Option<Self> {
+        check_fragment_root(&project.root, project.is_collection()).ok()?;
+        let inventory = fragment_variants(&project.root).ok()?;
+        if !inventory
+            .authored_members()
+            .any(|path| path.file_name().is_some_and(has_variant_marker))
+        {
+            return None;
+        }
+        Some(Self {
+            inventory,
+            seen: BTreeSet::new(),
+            expressions: Environment::new(),
+        })
+    }
+
+    fn follow(&mut self, body: &str, host: &'static str, bodies: &mut String) {
+        for block in Blocks::for_inventory(body) {
+            let (tag, argument) = split_tag(&body[block]);
+            if !matches!(tag, "include" | "import" | "from" | "extends") {
+                continue;
+            }
+            let Some(name) = literal_name(&self.expressions, tag, argument) else {
+                continue;
+            };
+            let Some(family) = self.inventory.family(Path::new(&name)) else {
+                continue;
+            };
+            let Some(path) = variant_for_host(family, host) else {
+                continue;
+            };
+            if !self.seen.insert((host, path.clone())) {
+                continue;
+            }
+            let Ok(source) = std::fs::read_to_string(path) else {
+                continue;
+            };
+            // Unvaried fragments can lead to variants without changing legacy lint findings.
+            if family.keys().any(Option::is_some) {
+                add_text(&source, bodies);
+            }
+            self.follow(&source, host, bodies);
+        }
+    }
+}
+
+fn add_artifact_sources(
+    unit: Unit<'_>,
+    (host_view, conditions): (HostView<'_>, &Conditions<'_>),
+    references: &mut References,
+) {
+    let scope = Scope::for_unit(unit);
+    for artifact in unit.artifacts() {
+        if let Some(when) = artifact.frontmatter.when.as_deref() {
+            add_text(when, &mut references.bodies);
+        }
+        add_text(&artifact.body, &mut references.bodies);
+        if references.fragments.is_none()
+            || !matches!(
+                artifact.kind,
+                ArtifactKind::Skill | ArtifactKind::Subagent | ArtifactKind::Instruction
+            )
+        {
+            continue;
+        }
+        let hosts = artifact_hosts(unit, &artifact.frontmatter.targets)
+            .into_iter()
+            .map(host_view)
+            .filter(|host| {
+                conditions.includes(artifact, host) && resolve(artifact, host, scope).writes_file()
+            })
+            .map(|host| host.id);
+        references.follow_fragments(&artifact.body, hosts);
+    }
+}
+
 fn add_companion_sources(
     unit: Unit<'_>,
     sources: &SourceDiscovery,
     (host_view, conditions): (HostView<'_>, &Conditions<'_>),
-    bodies: &mut String,
+    references: &mut References,
 ) {
     let scope = Scope::for_unit(unit);
     for skill in unit.skills() {
-        let Some(host) = artifact_hosts(unit, &skill.frontmatter.targets)
+        let hosts: Vec<_> = artifact_hosts(unit, &skill.frontmatter.targets)
             .into_iter()
             .map(host_view)
-            .find(|host| {
+            .filter(|host| {
                 let resolved = resolve(skill, host, scope);
                 conditions.includes(skill, host)
                     && host.supports_assets
@@ -100,38 +207,78 @@ fn add_companion_sources(
                     && !resolved.layout.merge
                     && resolved.layout.path_template.ends_with("/{name}/SKILL.md")
             })
-        else {
+            .collect();
+        if hosts.is_empty() {
             continue;
-        };
+        }
         // The compile pass reports discovery and header errors with the owning host.
         let Ok(discovered) = sources.companions(skill, unit, false) else {
             continue;
         };
-        for (_, candidate) in discovered.variants.select(host.id) {
-            let Some(candidate) = candidate.filter(|candidate| {
-                candidate.is_markdown()
-                    && !sources.is_variant(&candidate.file.authored, &candidate.file.target)
-            }) else {
-                continue;
-            };
-            let Ok(bytes) = candidate.read_bytes() else {
-                continue;
-            };
-            add_markdown(&candidate.source_path, &bytes, bodies);
+        let files = hosts.iter().flat_map(|host| {
+            discovered
+                .variants
+                .select(host.id)
+                .filter_map(|(logical, candidate)| candidate.filter(|_| markdown(logical)))
+                .map(|candidate| (host.id, &candidate.file))
+        });
+        add_markdown_sources(files, sources, references);
+        add_include_only_sources(
+            &discovered.include_only_markdown,
+            &hosts,
+            sources,
+            references,
+        );
+    }
+}
+
+fn add_include_only_sources(
+    files: &[CompanionFile],
+    hosts: &[&HostCapabilities],
+    sources: &SourceDiscovery,
+    references: &mut References,
+) {
+    for file in files {
+        let selected: Vec<_> = hosts
+            .iter()
+            .filter(|host| sources.is_selected_markdown(&file.authored, &file.target, host.id))
+            .map(|host| host.id)
+            .collect();
+        let follow_ordinary = references.fragments.is_some()
+            && !sources.is_variant(&file.authored, &file.target)
+            && hosts.first().is_some_and(|host| {
+                sources.select_template(&file.authored, host.id) == TemplateSelection::Ordinary
+            });
+        if selected.is_empty() && !follow_ordinary {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&file.target) else {
+            continue;
+        };
+        if selected.is_empty() {
+            references.follow_fragments(&text, hosts.iter().map(|host| host.id));
+        } else {
+            add_text(&text, &mut references.bodies);
+            references.follow_fragments(&text, selected);
         }
     }
+}
+
+fn markdown_source(sources: &SourceDiscovery, file: &CompanionFile, host: &'static str) -> bool {
+    !sources.is_variant(&file.authored, &file.target)
+        || sources.is_selected_markdown(&file.authored, &file.target, host)
 }
 
 fn add_plugin_sources(
     unit: Unit<'_>,
     sources: &SourceDiscovery,
     (host_view, conditions): (HostView<'_>, &Conditions<'_>),
-    bodies: &mut String,
+    references: &mut References,
 ) {
     let Some(plugin) = unit.plugin else {
         return;
     };
-    let host = unit_hosts(unit).into_iter().map(host_view).find(|host| {
+    let hosts = unit_hosts(unit).into_iter().map(host_view).filter(|host| {
         host.package.is_some_and(|spec| spec.plugin_files)
             && unit.artifacts().iter().any(|artifact| {
                 let resolved = resolve(artifact, host, Scope::for_unit(unit));
@@ -141,28 +288,41 @@ fn add_plugin_sources(
                     && matches!(resolved.placement, Placement::Package | Placement::Inline)
             })
     });
-    let Some(host) = host else {
-        return;
-    };
-    // Markdown has no variant families, so one eligible host covers all authored Markdown.
-    let local = plugin
-        .root_files
-        .files
-        .select(host.id)
-        .filter(|(logical, _)| renders_markdown(logical));
-    let shared = unit
-        .shared_resources()
-        .flat_map(|resource| resource.files.select(host.id))
-        .filter(|(logical, _)| markdown(logical));
-    for (_, source) in local.chain(shared) {
-        let Some(file) = source.filter(|file| !sources.is_variant(&file.authored, &file.target))
-        else {
-            continue;
-        };
-        let Ok(bytes) = file.read_bytes() else {
-            continue;
-        };
-        add_markdown(&file.authored, &bytes, bodies);
+    let files = hosts.flat_map(|host| {
+        let local = plugin
+            .root_files
+            .files
+            .select(host.id)
+            .filter(|(logical, _)| renders_markdown(logical));
+        let shared = unit
+            .shared_resources()
+            .flat_map(|resource| resource.files.select(host.id))
+            .filter(|(logical, _)| markdown(logical));
+        local
+            .chain(shared)
+            .filter_map(move |(_, source)| source.map(|file| (host.id, file)))
+    });
+    add_markdown_sources(files, sources, references);
+}
+
+fn add_markdown_sources<'a>(
+    files: impl Iterator<Item = (&'static str, &'a CompanionFile)>,
+    sources: &SourceDiscovery,
+    references: &mut References,
+) {
+    let mut readers = BTreeMap::new();
+    for (host, file) in files {
+        if markdown_source(sources, file, host) {
+            let (_, hosts) = readers
+                .entry(&file.authored)
+                .or_insert_with(|| (file, Vec::new()));
+            hosts.push(host);
+        }
+    }
+    for (file, hosts) in readers.into_values() {
+        if let Ok(bytes) = file.read_bytes() {
+            add_markdown(&file.authored, &bytes, hosts, references);
+        }
     }
 }
 
@@ -176,12 +336,11 @@ fn add_declared_fragments(project: &Project, bodies: &mut String) {
         let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
         };
-        bodies.push_str(&text);
-        bodies.push('\n');
+        add_text(&text, bodies);
     }
 }
 
-fn add_markdown(path: &std::path::Path, bytes: &[u8], bodies: &mut String) {
+fn add_markdown(path: &Path, bytes: &[u8], hosts: Vec<&'static str>, references: &mut References) {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return;
     };
@@ -189,10 +348,14 @@ fn add_markdown(path: &std::path::Path, bytes: &[u8], bodies: &mut String) {
         return;
     };
     if let Some(when) = when {
-        bodies.push_str(&when);
-        bodies.push('\n');
+        add_text(&when, &mut references.bodies);
     }
-    bodies.push_str(body);
+    add_text(body, &mut references.bodies);
+    references.follow_fragments(body, hosts);
+}
+
+fn add_text(text: &str, bodies: &mut String) {
+    bodies.push_str(text);
     bodies.push('\n');
 }
 
@@ -332,6 +495,89 @@ mod conditional_reference_tests {
             ]
         );
     }
+
+    #[test]
+    fn selected_markdown_variants_count_in_skill_and_package_sources() {
+        let tree = Tree::collection(
+            "variant-parameter-references",
+            concat!(
+                "targets: {supported: [claude-code, codex]}\n",
+                "parameters:\n",
+                "  companion: {type: bool}\n",
+                "  included: {type: bool}\n",
+                "  inactive: {type: bool}\n",
+                "  reference: {type: bool}\n",
+                "  readme: {type: bool}\n",
+                "  unrelated: {type: bool}\n",
+            ),
+        );
+        tree.file("plugins/alpha/plugin.yaml", PLUGIN)
+            .file(
+                "plugins/alpha/skills/example/SKILL.md",
+                "---\nname: example\ndescription: Skill.\n---\n{% include 'body.md' %}\n",
+            )
+            .file("plugins/alpha/skills/example/body.md", "Fallback.\n")
+            .file(
+                "plugins/alpha/skills/example/body##codex.md",
+                "{{ params.included }}\n",
+            )
+            .file(
+                "plugins/alpha/skills/example/guide##codex.md",
+                "{{ params.companion }}\n",
+            )
+            .file(
+                "plugins/alpha/skills/example/guide##antigravity.md",
+                "{{ params.inactive }}\n",
+            )
+            .file("plugins/alpha/references/guide.md", "Fallback.\n")
+            .file(
+                "plugins/alpha/references/guide##codex.md",
+                "{{ params.reference }}\n",
+            )
+            .file("plugins/alpha/README.md.j2", "Fallback.\n")
+            .file("plugins/alpha/README.md##codex.j2", "{{ params.readme }}\n")
+            .file("fragments/unrelated##codex.j2", "{{ params.unrelated }}\n");
+
+        assert_eq!(
+            unused(&tree),
+            [
+                "parameter `inactive` is declared but never referenced",
+                "parameter `unrelated` is declared but never referenced",
+            ]
+        );
+    }
+
+    #[test]
+    fn ordinary_fragment_dependencies_count_only_selected_variants() {
+        let tree = Tree::new(
+            "fragment-variant-parameter-references",
+            concat!(
+                "targets: {supported: [codex]}\n",
+                "parameters:\n",
+                "  fallback: {type: bool}\n",
+                "  legacy: {type: bool}\n",
+                "  selected: {type: bool}\n",
+            ),
+        );
+        tree.file(
+            "skills/example.md",
+            "---\nname: example\ndescription: Skill.\n---\n{% include 'fragments/wrapper.j2' %}\n",
+        )
+        .file(
+            "fragments/wrapper.j2",
+            "{{ params.legacy }} {% include 'fragments/body.j2' %}\n",
+        )
+        .file("fragments/body.j2", "{{ params.fallback }}\n")
+        .file("fragments/body##codex.j2", "{{ params.selected }}\n");
+
+        assert_eq!(
+            unused(&tree),
+            [
+                "parameter `fallback` is declared but never referenced",
+                "parameter `legacy` is declared but never referenced",
+            ]
+        );
+    }
 }
 
 #[cfg(test)]
@@ -351,7 +597,7 @@ mod tests {
         use crate::plugin::test_support::{collection_project, prose};
         use weaft_hosts::kind::ArtifactKind;
         let mut project = collection_project(
-            std::path::Path::new("/tmp/unused-units"),
+            Path::new("/tmp/unused-units"),
             &[
                 (
                     "alpha",

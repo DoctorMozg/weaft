@@ -20,13 +20,14 @@ use weaft_targets::{EmittedFile, PluginPackage, Target};
 
 pub(super) const HOST: &str = ANTIGRAVITY.id;
 const RUNTIME: &str = "93a2c733b736b700109b4efe9455e553fd97727d69f3dd3974cda0229b899a57";
-const MANIFESTS: [&str; 2] = [
+const MANIFESTS: [&str; 3] = [
     "e84e22d6ef752b8948b44a5814fdc16aaa41bdb085995a48e85f99d40e483433",
     "c9d15caedca4e95da32181571a3f6d04842e5306638aa4b0f254e171513edb40",
+    "73a0d9121cce1b5ee8da87ea4ebb46b428ebfcad27eeadccb50e6ceaaf446913",
 ];
 pub(super) type Members = BTreeMap<String, Vec<u8>>;
-// Each changed source has a separate digest for the manifest that selects it.
-pub(super) type SourcePin = (&'static str, &'static str, Option<&'static str>);
+// Digests follow manifest order. The last digest carries forward if the source is unchanged.
+pub(super) type SourcePin = (&'static str, &'static [&'static str]);
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -102,12 +103,8 @@ pub(super) fn verify_source(project: &Project, sources: &[SourcePin]) -> miette:
         .iter()
         .position(|expected| *expected == manifest)
         .ok_or_else(|| miette::miette!("weaft.yaml does not match the approved fingerprint"))?;
-    for &(relative, original, migrated) in sources {
-        let expected = if revision == 0 {
-            original
-        } else {
-            migrated.unwrap_or(original)
-        };
+    for &(relative, digests) in sources {
+        let expected = digests[revision.min(digests.len() - 1)];
         check_digest(relative, &read_source(project, relative)?, expected)?;
     }
     Ok(())

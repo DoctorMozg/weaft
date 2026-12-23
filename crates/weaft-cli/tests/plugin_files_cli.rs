@@ -328,7 +328,7 @@ fn malformed_variant_names_are_host_attributed_before_selection() {
         ("scripts/x##.sh", None),
         ("scripts/tools##codex/run.sh", None),
         ("scripts/x##codex.tar.gz", None),
-        ("references/r##codex.md", Some("{{ host.id }}")),
+        ("references/r##codx.md", Some("unknown variant host")),
         ("scripts/r##codex.md", None),
         ("skills/review/extra/SKILL##codex.md", None),
     ] {

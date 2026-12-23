@@ -149,13 +149,23 @@ fn raw_variant_error(name: &str, target: &Path) -> Error {
 fn template_loader(
     loader_root: &Path,
     containment_root: Option<(PathBuf, bool)>,
-    sources: SourceDiscovery,
-    project_root: PathBuf,
+    ctx: &RenderCtx<'_>,
 ) -> impl Fn(&str) -> Result<Option<String>, Error> + Send + Sync + 'static {
+    use crate::companions::TemplateSelection::{Missing, Ordinary, Selected};
+
     let loader_root = loader_root.to_path_buf();
+    let sources = ctx.sources.clone();
+    let project_root = ctx.project_root.to_path_buf();
+    let host = ctx.host.id;
     move |name| {
         let Some(candidate) = safe_join(&loader_root, name) else {
             return Ok(None);
+        };
+        let selected = sources.select_template(&candidate, host);
+        let candidate = match selected {
+            Selected(path) => path.to_path_buf(),
+            Missing => return Ok(None),
+            Ordinary => candidate,
         };
         let target = match candidate.canonicalize() {
             Ok(path) => path,
@@ -172,24 +182,13 @@ fn template_loader(
             },
         };
         if let Some((root, plugin_file)) = &containment_root {
-            let root = normalize_root(root).canonicalize().map_err(|err| {
-                Error::new(
-                    ErrorKind::InvalidOperation,
-                    "could not resolve template unit",
-                )
-                .with_source(err)
-            })?;
-            if !target.starts_with(&root) {
-                let message = if *plugin_file {
-                    let target = relative_display(root.parent().unwrap_or(&root), &target);
-                    format!("template `{name}` resolves outside the plugin to `{target}`")
-                } else {
-                    format!("resolves outside the project: `{name}`")
-                };
-                return Err(Error::new(ErrorKind::InvalidOperation, message));
-            }
+            check_template_target(root, *plugin_file, &target, name)?;
         }
-        if sources.is_variant(&candidate, &target) {
+        if aliases_marked_fragment(&project_root, &target)
+            || (sources.is_variant(&candidate, &target)
+                && !(matches!(selected, Selected(_))
+                    && sources.is_selected_markdown(&candidate, &target, host)))
+        {
             return Err(raw_variant_error(
                 name,
                 variant_label(&project_root, &target),
@@ -200,6 +199,41 @@ fn template_loader(
         }
         read_contained_template(&target)
     }
+}
+
+fn check_template_target(
+    root: &Path,
+    plugin: bool,
+    target: &Path,
+    name: &str,
+) -> Result<(), Error> {
+    let root = normalize_root(root).canonicalize().map_err(|err| {
+        Error::new(
+            ErrorKind::InvalidOperation,
+            "could not resolve template unit",
+        )
+        .with_source(err)
+    })?;
+    if target.starts_with(&root) {
+        return Ok(());
+    }
+    let message = if plugin {
+        let target = relative_display(root.parent().unwrap_or(&root), target);
+        format!("template `{name}` resolves outside the plugin to `{target}`")
+    } else {
+        format!("resolves outside the project: `{name}`")
+    };
+    Err(Error::new(ErrorKind::InvalidOperation, message))
+}
+
+fn aliases_marked_fragment(project_root: &Path, target: &Path) -> bool {
+    target.iter().any(crate::fs::has_variant_marker)
+        && project_root
+            .join("fragments")
+            .canonicalize()
+            .ok()
+            .and_then(|root| target.strip_prefix(root).ok())
+            .is_some_and(|relative| relative.iter().any(crate::fs::has_variant_marker))
 }
 
 fn read_contained_template(candidate: &Path) -> Result<Option<String>, Error> {
@@ -228,6 +262,8 @@ fn prepare_template(source: Cow<'_, str>) -> Cow<'_, str> {
 enum DeferredFragment {
     Guarded(String),
     Variant(PathBuf),
+    Selected(PathBuf),
+    Unavailable,
     Rejected(RejectedCompanionInclude),
 }
 
@@ -240,25 +276,49 @@ fn register_fragments(
     ctx: &RenderCtx<'_>,
 ) -> Result<BTreeMap<String, DeferredFragment>, WeftError> {
     let mut deferred = BTreeMap::new();
-    for (name, path) in fragment_files(ctx.project_root)? {
+    let families = crate::companions::fragment_variants(ctx.project_root)?;
+    if let Some(error) = families.errors.first() {
+        let name = relative_display(ctx.project_root, &error.authored);
+        let source = Error::new(ErrorKind::InvalidOperation, error.reason.clone())
+            .with_source(RawVariantInclude);
+        return Err(render_error(ctx.host.id, &name, source));
+    }
+    for path in families.authored_members() {
+        let name = relative_display(ctx.project_root, path);
+        if name.contains("##") {
+            deferred.insert(name, DeferredFragment::Variant(path.clone()));
+        }
+    }
+    for (logical, selected) in families.select(ctx.host.id) {
+        let name = relative_display(Path::new(""), logical);
+        if families.is_varied(logical) {
+            let entry = selected.map_or(DeferredFragment::Unavailable, |path| {
+                DeferredFragment::Selected(path.clone())
+            });
+            deferred.insert(name, entry);
+            continue;
+        }
+        let path = selected.expect("ordinary fragment has a fallback");
         let target = path.canonicalize().map_err(|source| WeftError::Read {
             path: path.clone(),
             source,
         })?;
-        if ctx.sources.is_variant(&path, &target) {
+        if ctx.sources.is_variant(path, &target) {
             let label = variant_label(ctx.project_root, &target).to_path_buf();
             deferred.insert(name, DeferredFragment::Variant(label));
             continue;
         }
         if let Some(rejected) = ctx
             .sources
-            .rejected_template(ctx.project_root, &path, &target)
+            .rejected_template(ctx.project_root, path, &target)
         {
             deferred.insert(name, DeferredFragment::Rejected(rejected));
             continue;
         }
-        let body =
-            std::fs::read_to_string(&target).map_err(|source| WeftError::Read { path, source })?;
+        let body = std::fs::read_to_string(&target).map_err(|source| WeftError::Read {
+            path: path.clone(),
+            source,
+        })?;
         if declares_when(&body) {
             // Diagnose a reached annotation even when the annotated body does not parse.
             deferred.insert(name, DeferredFragment::Guarded(body));
@@ -373,12 +433,7 @@ fn render_environment(
     let containment_root = local_boundary
         .map(|(path, plugin_file)| (path.to_owned(), plugin_file))
         .or_else(|| enforce_containment.then(|| (project_root.to_owned(), false)));
-    let loader = template_loader(
-        loader_root,
-        containment_root,
-        ctx.sources.clone(),
-        project_root.to_path_buf(),
-    );
+    let loader = template_loader(loader_root, containment_root, ctx);
     let annotations = Arc::new(Mutex::new(BTreeSet::new()));
     let loader_annotations = Arc::clone(&annotations);
     env.set_loader(move |name| {
@@ -398,6 +453,10 @@ fn render_environment(
                 return Err(rejected.clone().into_template_error());
             },
             Some(DeferredFragment::Guarded(body)) => Some(Cow::Borrowed(body.as_str())),
+            Some(DeferredFragment::Selected(path)) => {
+                read_contained_template(path)?.map(Cow::Owned)
+            },
+            Some(DeferredFragment::Unavailable) => None,
             None => loader(name)?.map(Cow::Owned),
         };
         Ok(source.map(|body| {
@@ -906,7 +965,11 @@ fn render_plugin_markdown_with_dispatch(
 }
 
 fn check_standalone_markdown(file: &CompanionFile, ctx: &RenderCtx<'_>) -> Result<(), WeftError> {
-    if ctx.sources.is_variant(&file.authored, &file.target) {
+    if ctx.sources.is_variant(&file.authored, &file.target)
+        && !ctx
+            .sources
+            .is_selected_markdown(&file.authored, &file.target, ctx.host.id)
+    {
         let label = relative_display(ctx.project_root, &file.authored);
         return Err(render_error(
             ctx.host.id,

@@ -20,18 +20,22 @@ const POLICY_FILE: &str = "plugins/mz-research-pipe/shared/review-isolation.md";
 const SOURCE: [SourcePin; 3] = [
     (
         PLUGIN_FILE,
-        "410f6cea1db125b84825345ce2f3ab652b05d6a6bfcd49d7903e230f14359319",
-        None,
+        &["410f6cea1db125b84825345ce2f3ab652b05d6a6bfcd49d7903e230f14359319"],
     ),
     (
         ROLE_FILE,
-        "ed5a0ff1460983908b1cb3568e441d490b902ea9aba8f632451c195bfa3e5546",
-        Some("8d1a6c8e962d949744ad34861e9b002eca51027512d8a542eee0262aadd76162"),
+        &[
+            "ed5a0ff1460983908b1cb3568e441d490b902ea9aba8f632451c195bfa3e5546",
+            "8d1a6c8e962d949744ad34861e9b002eca51027512d8a542eee0262aadd76162",
+        ],
     ),
     (
         POLICY_FILE,
-        "d683efcf2c263a57181d1d7911256443999f0e01be15f57b4d9016cf86664454",
-        Some("a387a5016717c7719c72e190b4e51f457dc6497639f17d49d0bc9f526bdfdec5"),
+        &[
+            "d683efcf2c263a57181d1d7911256443999f0e01be15f57b4d9016cf86664454",
+            "a387a5016717c7719c72e190b4e51f457dc6497639f17d49d0bc9f526bdfdec5",
+            "0a4280fc0cb11c911f796536dc8634f25072b77cab7d2e99652e3d5951bdfd09",
+        ],
     ),
 ];
 const OUTPUT: [&str; 2] = [

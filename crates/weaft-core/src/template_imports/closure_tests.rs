@@ -48,6 +48,63 @@ fn closure_follows_literal_deps() {
 }
 
 #[test]
+fn closure_collects_authored_host_siblings_and_their_dependencies() {
+    let tree = Tree::new("template-imports-host-closure", "");
+    tree.file("fragments/a.j2", &include("fragments/shared.j2"))
+        .file("fragments/a##codex.j2", &include("fragments/local.j2"))
+        .file("fragments/shared.j2", "Fallback")
+        .file("fragments/local##codex.j2", "Codex only")
+        .file("fragments/unused##claude-code.j2", "Unrelated");
+    let names: Vec<_> = fragment_closure(tree.root(), &declared("fragments/a.j2"))
+        .unwrap()
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "fragments/a##codex.j2",
+            "fragments/a.j2",
+            "fragments/local##codex.j2",
+            "fragments/shared.j2",
+        ]
+    );
+    // Other hosts have no member, but the declaration names a real family.
+    check(tree.root(), &declared("fragments/local.j2")).unwrap();
+}
+
+#[test]
+fn closure_checks_cycles_on_each_hosts_own_selection() {
+    let tree = Tree::new("template-imports-host-closure-cycles", "");
+    tree.file("fragments/a.j2", "Default A")
+        .file("fragments/a##codex.j2", &include("fragments/b.j2"))
+        .file("fragments/b.j2", "Default B")
+        .file("fragments/b##claude-code.j2", &include("fragments/a.j2"));
+    check(tree.root(), &declared("fragments/a.j2")).unwrap();
+    tree.file("fragments/b##codex.j2", &include("fragments/a.j2"));
+    assert_eq!(
+        closure_error(&tree, "fragments/a.j2"),
+        "cycle: fragments/a.j2 -> fragments/b.j2 -> fragments/a.j2"
+    );
+}
+
+#[test]
+fn closure_rejects_guarded_members_and_absent_dependency_families() {
+    let tree = Tree::new("template-imports-host-closure-guard", "");
+    tree.file("fragments/a.j2", "Fallback")
+        .file("fragments/a##codex.j2", "---\nwhen: params.t3\n---\nCodex");
+    assert_eq!(
+        closure_error(&tree, "fragments/a.j2"),
+        "guarded by `when:`: fragments/a##codex.j2"
+    );
+    tree.file("fragments/a##codex.j2", &include("fragments/missing.j2"));
+    assert_eq!(
+        closure_error(&tree, "fragments/a.j2"),
+        "does not exist: fragments/missing.j2"
+    );
+}
+
+#[test]
 fn closure_rejects_cycle_missing_invalid() {
     let two = Tree::new("template-imports-closure-cycle-two", "");
     two.file("fragments/a.j2", &include("fragments/b.j2"))

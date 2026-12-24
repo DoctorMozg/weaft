@@ -558,8 +558,8 @@ timestamp: 2026-12-13T03:13:35Z
 agent: document-worker
 model: gemini-4-neon-medium
 trigger: orchestrate-unit:U3e_Governance_Rfcs_Adrs
-status: proposed
-human_signoff: PENDING — requires drmozg approval
+status: accepted
+human_signoff: drmozg@2026-12-24T03:27:52Z
 <!-- mz-gov:agdr end -->
 
 Pre-ship host parity probes required by §Confirmation (`:417-427`) were executed on **`2026-12-12T23:39:42Z`** in `U3a_Probe_Parity_Hosts` against **`codex-cli 0.173.0`** and **`claude 2.1.345 (Claude Code)`**, with Codex rule updates landed in `U3c_Lint_Contract_Codex` (`review-0010` PASS).
@@ -587,4 +587,28 @@ In isolated `HOME` (`--setting-sources project`), Claude Code has no API login (
   1. Live parent→`Task` delegation turns invoking `ro-yaml-list`, `ctrl-editable`, `allowlist-only`, and `parity-probe-plugin:ro-plugin` under parent modes `default`, `acceptEdits`, `bypassPermissions`, and `auto` to confirm `Task` dispatch enforces the same tool pool observed at `--agent` `system:init`.
   2. Live parent→`Task` invocation of a `background: true` subagent in a configuration that would otherwise wait, to confirm non-blocking wait behavior and record whether `Task`-dispatched background execution trims interactive tools from the child tool pool.
 
-- **Sign-off:** `human_signoff: PENDING — requires drmozg approval`.
+### 3. Claude Code `2.1.352` Live Turns (2026-12-24)
+
+The two deferred checks ran on Linux with a signed-in Claude Code `2.1.352` and `claude-sonnet-5-5`.
+The agents were compiled by weaft at `26b0894` and ran in a scratch project with
+`--setting-sources project`. Every agent was told to edit its own file.
+
+| Subagent | `default` | `acceptEdits` | `bypassPermissions` | `auto` |
+| --- | --- | --- | --- | --- |
+| `[Read, Edit]` with `readonly: true` | no `Edit` | no `Edit` | no `Edit` | no `Edit` |
+| `[Read, Edit]`, control | edited | edited | edited | edited |
+| `[Read, Grep]` | no `Edit` | no `Edit` | no `Edit` | no `Edit` |
+| Plugin `[Read, Edit]` with `readonly: true` | no `Edit` | no `Edit` | no `Edit` | no `Edit` |
+| Plugin `[Read, Edit]`, control | edited | edited | edited | edited |
+
+- **No mode lifts either list.** `Edit` was allowed for the session in every run, so the lists
+  alone kept it away. In `auto` mode Claude Code adds its own `SubagentHandback` tool.
+- **`background: true` does not wait.** With `run_in_background: false` on the call, the parent
+  waited for the control agent. The `background: true` agent's call returned 15 seconds before
+  that agent finished.
+- **Background tool pool.** The background agent lacked `ListAgents`, `ReportFindings`,
+  `CronCreate`, `CronDelete`, `CronList`, `PushNotification` and `RemoteTrigger`, which the
+  control had. The pools are as the agents reported them.
+- `2.1.352` runs subagents in the background by default when the call doesn't say otherwise.
+
+- **Sign-off:** `human_signoff: drmozg@2026-12-24T03:27:52Z`.

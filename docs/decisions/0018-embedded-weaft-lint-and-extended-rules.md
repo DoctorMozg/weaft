@@ -158,3 +158,16 @@ Older compilers reject `dependencies` because the source manifest denies unknown
 - Human sign-off `drmozg@2026-12-13T12:27:36Z`.
 - Reviewed by four Codex lenses with no blockers in iteration 3.
 - The recording uses ADR 0018 because the host and source ZIP decision already uses ADR 0017.
+
+## Dependency install evidence (2026-12-24)
+
+The live install fixtures for the compiler's `dependencies` field passed on Linux with Claude
+Code `2.1.352` in an isolated `CLAUDE_CONFIG_DIR`. weaft at `26b0894` compiled the packages, and
+each one passed `claude plugin validate --strict`.
+
+- **Same marketplace.** Installing `consumer`, which declares `dependencies: [base]`, also
+  installed and enabled `base`.
+- **Another marketplace.** `outside` declares `base@ma`. With `base@ma` already enabled at user
+  scope it installed without errors, and no `allowCrossMarketplaceDependenciesOn` was added.
+- **Removal.** `consumer` 1.1.0 dropped the declaration. After the update and removing `base`,
+  `consumer` still loaded with its skill and no plugin errors.

@@ -230,3 +230,14 @@ Checks for implementation, through normal entry points:
 - Marker co-shipment and port acceptance: [ADR-0024](0024-per-host-script-variants.md) supplies the selector used by plugin-level file placement and its advisory. The base walker can land before this selector is enabled.
 - Amends: ADR-0012 item 2 (`../decisions/0012-plugin-collections.md`): extends the entries a plugin directory may hold
 - Amends: ADR-0013 §2 and §3 (`../decisions/0013-plugin-packages.md`): extends `PackageSpec` and package contents
+
+## Claude icon evidence (2026-12-24)
+
+Claude Code `2.1.352` accepted `.claude-plugin/icon.png` in a package compiled by weaft at
+`26b0894`. Both `claude plugin validate --strict` and `--strict --profile directory` passed on a
+package with a 512x512 PNG icon, a README and a license. The directory profile is the local part of
+the directory's checks. Nothing was submitted to the directory itself.
+
+The validator also says the directory refuses SVG and WebP icons, wants a square PNG or JPEG of 512
+to 2048 px, and has a 2 MB limit. Determination 1 allows SVG and WebP, based on earlier
+research.

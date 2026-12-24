@@ -592,8 +592,8 @@ timestamp: 2026-12-13T03:13:35Z
 agent: document-worker
 model: gemini-4-neon-medium
 trigger: orchestrate-unit:U3e_Governance_Rfcs_Adrs
-status: proposed
-human_signoff: PENDING — requires drmozg approval
+status: accepted
+human_signoff: drmozg@2026-12-24T03:27:07Z
 <!-- mz-gov:agdr end -->
 
 The Codex config pre-ship checks required by §Confirmation (`:470-476`) were executed live on **`2026-12-12T23:39:42Z`** against **`codex-cli 0.173.0`** in isolated scratch repositories via `codex debug prompt-input "ping"` (`U3a_Probe_Parity_Hosts`) and integrated in `U3c_Lint_Contract_Codex` (`review-0010` PASS):
@@ -606,4 +606,4 @@ The Codex config pre-ship checks required by §Confirmation (`:470-476`) were ex
 | Symlinked `AGENTS.md` | Regular-file symlink loaded its target; dangling `AGENTS.override.md` was skipped in favor of `AGENTS.md`; looping symlink and unreadable (`chmod 000`) targets dropped all project docs (see [ADR-0015](0015-claude-readonly-background-lint-suppression-codex-symlinks.md) amendment). | **Yes** (`WLX005` promoted to `Severity::Error` / `Basis::Hard` in `U3c`, `checked_on: "2026-12-12"`). |
 
 - **Outcome:** No behavioral discrepancies were found across the four Codex checks; no `WLB004` downgrade or discrepancy caveat is needed.
-- **Sign-off:** `human_signoff: PENDING — requires drmozg approval`.
+- **Sign-off:** `human_signoff: drmozg@2026-12-24T03:27:07Z`.

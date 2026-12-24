@@ -102,6 +102,10 @@ If a skill survives on a host without companion placement, the compiler reports
 [`WLC015`](./rules/wlc015.md) and skips its companions. A dropped skill uses its existing
 placement warning.
 
+[`read_companion`](./operations/files-and-paths.md#read_companion) follows this table. It refers to
+the file on the hosts above and copies its text into the skill on every other host that builds the
+skill. Antigravity and Pi build no plugin skills, so the call never runs there.
+
 ## Using it in templates
 
 ```jinja

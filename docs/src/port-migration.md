@@ -170,6 +170,11 @@ Pass that view to `map_fields`, `Target::preflight` and
 resolved host-relative `icon_path` from its final inventory, or `None` when
 there is no icon.
 
+After rendering a skill, `RenderCtx::take_copied_companions(&skill)` returns one entry per
+companion file that a [`read_companion`](operations/files-and-paths.md#read_companion) call copied into
+it, each with an optional `CompanionFinding` raised by the copied text. Leave those files out of
+your skipped-companion count, as `WLC015` does. `render_scoped` needs no extra wiring.
+
 Update implementations and callers of `Target::package_files` to pass the
 selected `&HostCapabilities` before the package slice and marketplace.
 Use that same host view when writing the manifest and index. The return type

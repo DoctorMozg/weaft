@@ -98,7 +98,8 @@ matrix as data.
     directory skill's loader root is its own directory (`phases/…` includes); `fragments/`
     resolves from the project root. Bare calls to the built-in operations
     (`templates/{ask,ops,workflow}.j2`) need no import: `template_imports/resolve.rs`
-    rewrites them when a template loads (ADR-0046).
+    rewrites them when a template loads (ADR-0046). `read_companion.rs` refers to a skill's
+    companion file where the host ships it and copies the text elsewhere (ADR-0047).
   - `pipeline/`: `resolve` (disposition per artifact × host, switched by `Scope::Project` vs
     `Scope::Package`), `map` (canonical fields → host-keyed fields via `field_map` +
     `FieldTransformSet`), and `emit` (path from the layout template).

@@ -299,7 +299,7 @@ support level. It is a guard for authors who assume the macro blocks anything:
 ```text
   × template render failed for claude-code: e
   ├─▶ invalid operation: claude-code: readonly requires host enforcement; this
-  │   operation emits instructions only (in weaft/ops.j2:198)
+  │   operation emits instructions only (in weaft/ops.j2:199)
   ╰─▶ portable operation failed
 ```
 

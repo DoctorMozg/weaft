@@ -170,7 +170,7 @@ An ID that is not one of `claude-code`, `cursor`, `agents-md`, `opencode`, `code
 
 ## Macros and imports
 
-The 59 built-in operations are callable by bare name in every rendered body, with no import:
+The 60 built-in operations are callable by bare name in every rendered body, with no import:
 `delegate`, `skill_path`, `supports`, `ask(question, options=[], multi=false, subagent=false, fallback=none)`,
 `dispatch(role)` and the rest. This holds in skills, subagents, instructions, skill companions, plugin
 Markdown and the fragments they include. See [Portable operations](../portable-operations.md#calling-operations)
@@ -206,7 +206,7 @@ The loader root depends on the artifact:
 
 Path segments that start with `.` and paths with a backslash never resolve, so `../x` is a not-found error. A missing target reads `template not found: tried to include non-existing template "phases/nope.md"`. Inside a collection, includes may not resolve outside the plugin, and the error says `resolves outside the project` or `resolves outside the plugin`.
 
-A directory skill that includes `phases/one.md` also ships that file as a companion on hosts that carry companions. On hosts that do not, such as Cursor, the include is inlined and the companion is skipped with [WLC015](../rules/wlc015.md).
+A literal include copies the file's text into the skill on every host, and the file itself never ships as a companion, even on hosts that carry companions. To refer to the file where it ships and copy it elsewhere, use [`read_companion`](../operations/files-and-paths.md#read_companion). The [companion guide](../plugin-packages.md#choosing-how-to-use-a-companion) compares the two.
 
 ### `##host` variants
 

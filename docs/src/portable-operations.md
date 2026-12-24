@@ -60,7 +60,7 @@ if you have one, and the built-in operation otherwise.
 ```
 
 The first call runs the macro above, because this file defines `notify`. The
-second runs the built-in `confirm`. All 59 operations in the
+second runs the built-in `confirm`. All 60 operations in the
 [operation reference](#operation-reference) work this way, `ask` and `dispatch`
 included.
 
@@ -230,7 +230,7 @@ These rules hold for flat projects and collections alike. A literal
   they reach, so a parameter used only inside a wrapper counts as used.
 - [WLT004](rules/wlt004.md) and [WLT005](rules/wlt005.md) scan declared
   fragments for every skill, as if each skill imported them explicitly.
-- [WLT007](rules/wlt007.md) checks a body that calls one of the 57 public
+- [WLT007](rules/wlt007.md) checks a body that calls one of the 58 public
   operations by name, imports `weaft/ops.j2`, or sits in a project whose
   `template_imports` declares `weaft/ops.j2`. The declaration covers every
   artifact of the project and its plugins. Removing it narrows the rule to

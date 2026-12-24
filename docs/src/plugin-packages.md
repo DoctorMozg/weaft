@@ -299,6 +299,26 @@ A path under `scripts/` or a file name ending in `.sh` gets mode `0755`. Other f
 get mode `0644`. The same mode is recorded in host ZIPs and applied to Unix builds.
 Companion path collisions with compiled files or assets block writes for the affected host.
 
+### Choosing how to use a companion
+
+Three tools bring a file into a skill. They differ in whether the text is copied, what the file
+sees, and whether it ships.
+
+| | `{% include "phases/run.md" %}` | `{{ read_companion("phases/run.md") }}` | `{{ read_asset("schema.json") }}` |
+| --- | --- | --- | --- |
+| Where the file lives | Beside `SKILL.md` | Beside `SKILL.md` | The shared `assets/` folder |
+| On a host that ships companions | Copies the text | Refers to the file | Refers to the asset |
+| On a host that doesn't | Copies the text | Copies the text | Fails, unless `fallback` is `embed` or `omit` |
+| What the file sees | The skill's variables, including `{% set %}` | Only the host and `params`, like a shipped companion | Nothing: the file isn't rendered |
+| Does the file ship | No | Yes, where the call refers | Yes, where assets ship |
+| `when:` header | No | Yes | No |
+
+A reference tells the agent to open a file, and an agent can skip reading it. Instructions that
+must always apply belong in the skill itself or in an `{% include %}`. Use `read_companion` for
+phases the agent can load when it reaches them. A file that is both included and passed to
+`read_companion` is a build error. See [`read_companion`](operations/files-and-paths.md#read_companion)
+for the errors, and [`read_asset`](operations/files-and-paths.md#read_asset) for assets.
+
 Preview shows omissions in path order. With `--sourcemap`, a host's v1 source map lists
 selected companions with their authored path and emitted-byte digest. Its optional
 `omitted` array records the output path, authored path, and false expression for each

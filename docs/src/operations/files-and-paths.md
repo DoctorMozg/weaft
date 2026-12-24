@@ -36,6 +36,7 @@ for the levels.
 | `skill_dir` | adapted / unverified | adapted / unverified | adapted / unverified | adapted / unverified | adapted / unverified | adapted / unverified | adapted / unverified |
 | `asset_path` | adapted | unsupported | unsupported | unsupported | adapted | adapted | adapted |
 | `read_asset` | adapted | unsupported | unsupported | unsupported | adapted | adapted | adapted |
+| `read_companion` | adapted / unsupported | prose / unsupported | prose / unsupported | prose / unsupported | adapted / unsupported | adapted / unsupported | adapted / unsupported |
 | `run_script` | unverified | unverified | unverified | unverified | unverified | unverified | unverified |
 | `instructions_path` | adapted | unverified | adapted | adapted | adapted | adapted | unverified |
 | `rules_dir` | adapted | adapted | unverified | unverified | unverified | adapted | unverified |
@@ -158,6 +159,97 @@ value fails with `invalid asset fallback`. `embed` also fails with `missing asse
 file does not exist in `assets/`. An unavailable asset with `fallback="error"` fails as shown for
 [`asset_path`](#asset_path). Subagents always take the fallback, because they cannot address assets.
 
+## `read_companion`
+
+Refers the agent to a file beside the skill's `SKILL.md`, or copies the file's text into the skill
+when the host doesn't ship it.
+
+```jinja
+read_companion(path)
+```
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `path` | required | Path of a Markdown companion, relative to the skill's directory. It can be computed. For a `##host` variant, use the plain name. |
+
+```jinja
+## Research
+{{ read_companion("phases/research.md") }}
+```
+
+Claude Code ships `phases/research.md` next to the skill and refers to it:
+
+```text
+## Research
+Read `phases/research.md` in this skill's directory.
+```
+
+Cursor emits one rule file with no place for companions, so the rendered text of the file lands
+in the rule:
+
+```text
+## Research
+Read the diff and list the files it touches.
+```
+
+| Scope | Refers to the file | Copies the text in | Skill isn't built |
+| --- | --- | --- | --- |
+| Project | Claude Code, Codex, Antigravity, Pi | Cursor, OpenCode, AGENTS.md | none |
+| Plugin collection | Claude Code, Codex | Cursor, OpenCode, AGENTS.md | Antigravity, Pi |
+
+The rule is the same one that decides where a skill's companions ship, so the two can't disagree.
+Copied text is rendered the way a shipped companion is, in the skill's context and with the host's
+parameters. Variables the skill sets with `{% set %}` aren't visible, and headings aren't shifted,
+so put the call on its own line. Companions can call `read_companion` too. Copying raises no
+[WLT006](../rules/wlt006.md), and `weaft tokens` and the token budget count copied text as part of
+the skill, while a referred file isn't counted.
+
+An agent can skip reading a referred file. Instructions that must always apply belong in the
+skill itself or in an `{% include %}`. The call only protects its own path: a copied companion that
+says "run `scripts/check.sh`" or links to a neighbor in plain Markdown still points at a file that
+isn't there. [Choosing how to use a companion](../plugin-packages.md#choosing-how-to-use-a-companion)
+compares it with `{% include %}` and `read_asset`.
+
+`supports("read_companion")` is true where a call in this skill would refer to the file. In a
+directory skill, false means the call copies the text, so there is nothing to guard. Anywhere else
+it is false and the call fails. In `weaft targets --operations` the main table shows `adapted` where
+the call refers and `prose` where it copies, and the subagent table shows `unsupported`.
+
+The build fails, on every host that renders the call, when:
+
+- the file doesn't exist, isn't Markdown or has no variant for the host;
+- its `when:` condition is false there, so put the call behind the same condition;
+- the file is also the target of a literal `{% include %}`, because included files don't ship;
+- the call isn't in a directory skill, its companions or a fragment they use;
+- companions that copy each other form a loop. Hosts that refer to files allow the loop.
+
+```text
+  × template render failed for cursor: review
+  ├─▶ invalid operation: cursor: no companion `phases/resarch.md` in skill
+  │   `review` (in weaft/ops.j2:75)
+  ╰─▶ portable operation failed
+```
+
+```text
+  × template render failed for claude-code: review
+  ├─▶ invalid operation: claude-code: `phases/research.md` is also the target
+  │   of an `{% include %}`, so it doesn't ship; use one of the two for every
+  │   use of this file (in weaft/ops.j2:75)
+  ╰─▶ portable operation failed
+```
+
+```text
+  × template render failed for claude-code: flat
+  ├─▶ invalid operation: claude-code: read_companion works only in a directory
+  │   skill, its companions and the fragments they use (in weaft/ops.j2:75)
+  ╰─▶ portable operation failed
+```
+
+A call to a missing file therefore fails on Claude Code too, not only where the text is copied.
+Calling it twice for one file copies the text twice. [WLC015](../rules/wlc015.md) leaves out
+copied companions, and [WLT002](../rules/wlt002.md) counts every parameter in the skill's Markdown
+companions as used.
+
 ## `run_script`
 
 Tells the agent to run a bundled script.
@@ -234,7 +326,7 @@ and Pi write skills too but have no registered `skills_dir`. A host with no loca
 ```text
   × template render failed for cursor: probe
   ├─▶ invalid operation: cursor: unknown project location for skills_dir (in
-  │   weaft/ops.j2:97)
+  │   weaft/ops.j2:98)
   ╰─▶ portable operation failed
 ```
 

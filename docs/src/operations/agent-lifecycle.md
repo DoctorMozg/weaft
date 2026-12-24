@@ -49,7 +49,7 @@ The failure is the same for each operation:
 ```text
 × template render failed for claude-code: review
 ├─▶ invalid operation: claude-code: wait requires verified agent lifecycle
-│   support (in weaft/ops.j2:121)
+│   support (in weaft/ops.j2:122)
 ╰─▶ portable operation failed
 ```
 

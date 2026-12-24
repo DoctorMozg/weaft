@@ -40,7 +40,7 @@ detect_target() {
 fetch() {
   local url="$1" dest="$2"
   if command -v curl >/dev/null 2>&1; then
-    curl --proto '=https' --tlsv1.2 -fsSL -o "$dest" "$url"
+    curl --proto '=https' --tlsv1.2 --retry 5 -fsSL -o "$dest" "$url"
   elif command -v wget >/dev/null 2>&1; then
     wget --secure-protocol=TLSv1_2 -qO "$dest" "$url"
   else
@@ -107,8 +107,9 @@ extract_archive() {
   case "$archive" in
     *.tar.gz) tar -xzf "$archive" -C "$scratch_dir" ;;
     *.zip)
-      command -v unzip >/dev/null 2>&1 || { echo "error: unzip required for Windows archives" >&2; exit 1; }
-      unzip -q "$archive" -d "$scratch_dir"
+      # Git Bash may lack unzip and its GNU tar can't read ZIP, but Windows' own tar.exe can.
+      "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "$archive")" \
+        -C "$(cygpath -w "$scratch_dir")"
       ;;
   esac
   # A planted symlink could redirect the install below to an attacker-chosen path.

@@ -59,8 +59,11 @@ runs:
           echo "::error::Action ref $REF names no release. Add 'version: vX.Y.Z' to pin the binary."
           exit 1
         fi
-        curl --proto '=https' --tlsv1.2 -fsSL \
-          "https://raw.githubusercontent.com/DoctorMozg/weaft/${REF}/install.sh" | bash
+        # GitHub answers 429 under load. A file, not a pipe, so a retry never runs a partial script.
+        installer="$RUNNER_TEMP/weaft-install.sh"
+        curl --proto '=https' --tlsv1.2 --retry 5 -fsSL -o "$installer" \
+          "https://raw.githubusercontent.com/DoctorMozg/weaft/${REF}/install.sh"
+        bash "$installer"
         echo "$WEAFT_INSTALL_DIR" >> "$GITHUB_PATH"
 
     - name: Run weaft

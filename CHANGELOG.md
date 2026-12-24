@@ -25,6 +25,8 @@ All notable changes to this project are documented here. The format is based on
 
 #### Fixes
 
+- Extract the Windows archive in `install.sh` with the system `tar.exe`, so Git Bash without `unzip` can install ([PR #66](https://github.com/DoctorMozg/weaft/pull/66), [SGO-10](https://linear.app/sgonai/issue/SGO-10))
+- Retry failed downloads in `install.sh` and the GitHub Action, including HTTP 429 ([PR #66](https://github.com/DoctorMozg/weaft/pull/66), [SGO-10](https://linear.app/sgonai/issue/SGO-10))
 - Update `serde_json` to 1.0.157, clearing three RustSec advisories against 1.0.150 ([PR #22](https://github.com/DoctorMozg/weaft/pull/22), [SGO-10](https://linear.app/sgonai/issue/SGO-10))
 - Replace `serde_yaml_ng` with `yaml_serde` 0.10.7, dropping the unmaintained `unsafe-libyaml` (RUSTSEC-2024-0449); emitted YAML is byte-identical ([PR #22](https://github.com/DoctorMozg/weaft/pull/22), [SGO-10](https://linear.app/sgonai/issue/SGO-10))
 - Update `pin-project-lite` from the yanked 0.2.17 to 0.2.19 ([PR #22](https://github.com/DoctorMozg/weaft/pull/22), [SGO-10](https://linear.app/sgonai/issue/SGO-10))

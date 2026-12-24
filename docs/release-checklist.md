@@ -275,7 +275,8 @@ version is published by hand. PyPI accepts one in advance.
     ```
 
 18. Tag `v0.2.0-rc.2` and approve it within 48 hours. All three registries must publish it
-    without a token. Only then tag `v0.2.0`.
+    without a token. PyPI gets its first upload here, because the rc.1 run failed before it.
+    Only then tag `v0.2.0`.
 
 ## Every release
 

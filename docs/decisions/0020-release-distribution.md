@@ -559,7 +559,10 @@ Tags: [I] irreversibility, [S] supply-chain safety, [B] release burden, [T] thre
     by Anthropic's directory.
 - D6 (b) approval to publish `v0.2.0-rc.1`: drmozg@2026-12-24T04:38:17Z.
 - Release runs: [`v0.2.0-rc.1`](https://github.com/DoctorMozg/weaft/actions/runs/51504495045)
-  built and waiting at `publish-release`; `v0.2.0` pending.
+  published the GitHub release, then failed `verify-install` on Windows, because `install.sh`
+  needed `unzip` ([PR #66](https://github.com/DoctorMozg/weaft/pull/66) fixes it). crates.io and
+  npm hold rc.1 from the hand publish. PyPI gets its first upload from `v0.2.0-rc.2`. `v0.2.0`
+  pending.
 - **Commit**: 912f0bf (base at sign-off; implementation uncommitted in the working tree)
 - **Branch**: master
 - **PR**: none open at record time

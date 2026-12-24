@@ -153,6 +153,23 @@ jobs:
           scandir: '__NONE__'
           severity: warning
 
+  install-script:
+    name: install.sh (windows-2022)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install a published release under Git Bash
+        shell: bash
+        env:
+          # Any published version works: this checks the installer, not the binaries.
+          WEAFT_VERSION: v0.2.0-rc.1
+        run: |
+          set -euo pipefail
+          export WEAFT_INSTALL_DIR="$RUNNER_TEMP/install-sh"
+          bash install.sh
+          test "$("$WEAFT_INSTALL_DIR/weaft" --version)" = "weaft ${WEAFT_VERSION#v}"
+          test "$("$WEAFT_INSTALL_DIR/weaft-lint" --version)" = "weaft-lint ${WEAFT_VERSION#v}"
+
   distribution:
     name: npm and PyPI packaging
     runs-on: ubuntu-latest

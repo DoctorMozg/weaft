@@ -1,6 +1,7 @@
 //! Portable operation contracts for the host profile used during compilation.
 
 use crate::capability::{AskUserSupport, HostCapabilities};
+use crate::kind::ArtifactKind;
 
 /// How a host profile can represent an operation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -50,6 +51,7 @@ pub const OPERATIONS: &[&str] = &[
     "invoke_skill",
     "invoke_command",
     "read_asset",
+    "read_companion",
     "run_script",
     "asset_path",
     "skill_path",
@@ -144,7 +146,9 @@ pub fn support(host: &HostCapabilities, name: &str, in_agent: bool) -> Option<Su
             Adapted
         },
         "invoke_skill" if host.supports_slash_commands => Native,
-        "asset_path" | "read_asset" if host.supports_assets => Adapted,
+        "asset_path" | "read_asset" | "read_companion" => {
+            bundled_file_support(host, name, in_agent)
+        },
         "mcp_tool" | "require_mcp" if !host.supports_mcp => Unsupported,
         "readonly" if in_agent && host.agent_supports_readonly => Native,
         "restrict_tools" if in_agent && host.agent_supports_tools => Native,
@@ -163,7 +167,7 @@ pub fn support(host: &HostCapabilities, name: &str, in_agent: bool) -> Option<Su
         },
         "session_start" | "session_end" | "before_prompt" | "before_tool" | "after_tool"
         | "after_file_change" | "after_question" | "before_compact" | "after_compact"
-        | "agent_start" | "agent_stop" | "turn_end" | "asset_path" | "read_asset" => Unsupported,
+        | "agent_start" | "agent_stop" | "turn_end" => Unsupported,
         "launch_mode" | "tool_label" | "notify" | "confirm" | "handoff" | "plan"
         | "task_create" | "task_start" | "task_update" | "task_get" | "task_list" | "task_stop"
         | "task_done" | "task_blocked" | "enter_plan_mode" | "approve_plan"
@@ -174,6 +178,20 @@ pub fn support(host: &HostCapabilities, name: &str, in_agent: bool) -> Option<Su
         name if OPERATIONS.contains(&name) => Unverified,
         _ => return None,
     })
+}
+
+/// Reads of files that ship with a skill. `read_companion` is described for a directory skill in a
+/// project, where it copies the text on hosts that don't ship the file.
+fn bundled_file_support(host: &HostCapabilities, operation: &str, in_agent: bool) -> Support {
+    let skill = host.kinds.get(ArtifactKind::Skill).layout;
+    match operation {
+        "read_companion" if in_agent => Support::Unsupported,
+        "read_companion" if !(host.supports_assets && skill.has_skill_directory()) => {
+            Support::Prose
+        },
+        _ if host.supports_assets => Support::Adapted,
+        _ => Support::Unsupported,
+    }
 }
 
 fn delegation_support(host: &HostCapabilities, operation: &str, in_agent: bool) -> Support {

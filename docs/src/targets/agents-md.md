@@ -84,9 +84,11 @@ print `none` for an absent value. See the
 
 ## Operations
 
-Every delegation operation is unsupported, including `delegate`, `parallel`, `wait` and
-`subagent`. `ask`, `invoke_skill` and most others render as prose. It adapts `skill_path`,
-`skill_dir` and `instructions_path`. `read_asset` and `asset_path` are unsupported.
+Every delegation operation is unsupported, including `delegate`, `parallel`, `wait` and `subagent`.
+`ask`, `invoke_skill` and most others render as prose. It adapts `skill_path`, `skill_dir` and
+`instructions_path`. `read_asset` and `asset_path` are unsupported.
+[`read_companion`](../operations/files-and-paths.md#read_companion) copies the file's text into the
+skill.
 
 Run `weaft targets --operations` for the full table. [Operations](../operations/index.md)
 covers each operation.

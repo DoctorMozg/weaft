@@ -21,6 +21,7 @@ pub mod parse;
 pub mod pipeline;
 pub mod plugin;
 pub mod profiles;
+mod read_companion;
 pub mod shared_resources;
 pub mod template_imports;
 

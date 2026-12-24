@@ -3,13 +3,13 @@
 
 use super::{Conditions, HostView, registered_host};
 use crate::companions::{
-    SourceDiscovery, TemplateSelection, VariantInventory, fragment_variants, markdown,
-    variant_for_host,
+    SourceDiscovery, TemplateSelection, VariantInventory, declared_fragments, fragment_variants,
+    markdown, variant_for_host, variant_path,
 };
-use crate::compile::{check_fragment_root, companion_header};
+use crate::compile::{check_fragment_root, companion_header, fragment_files};
 use crate::diag::Diagnostic;
 use crate::fs::{CompanionFile, has_variant_marker};
-use crate::ir::{Project, Unit};
+use crate::ir::{Artifact, Project, Unit};
 use crate::lint::{artifact_hosts, unit_hosts};
 use crate::overrides;
 use crate::parse::template_tags::{Blocks, literal_name, split_tag};
@@ -195,6 +195,7 @@ fn add_companion_sources(
     references: &mut References,
 ) {
     let scope = Scope::for_unit(unit);
+    let reads = CompanionReads::new(unit, sources);
     for skill in unit.skills() {
         let hosts: Vec<_> = artifact_hosts(unit, &skill.frontmatter.targets)
             .into_iter()
@@ -202,10 +203,7 @@ fn add_companion_sources(
             .filter(|host| {
                 let resolved = resolve(skill, host, scope);
                 conditions.includes(skill, host)
-                    && host.supports_assets
-                    && resolved.writes_file()
-                    && !resolved.layout.merge
-                    && resolved.layout.path_template.ends_with("/{name}/SKILL.md")
+                    && (resolved.ships_companions(host) || (reads.of(skill) && resolved.renders()))
             })
             .collect();
         if hosts.is_empty() {
@@ -229,6 +227,66 @@ fn add_companion_sources(
             sources,
             references,
         );
+    }
+}
+
+/// Finds the skills that call `read_companion`, whose companions can render on any host.
+struct CompanionReads<'a> {
+    unit: Unit<'a>,
+    sources: &'a SourceDiscovery,
+    fragments: Vec<(String, String)>,
+    declared: Vec<String>,
+}
+
+impl<'a> CompanionReads<'a> {
+    fn new(unit: Unit<'a>, sources: &'a SourceDiscovery) -> Self {
+        let root = &unit.project.root;
+        let fragments = check_fragment_root(root, unit.project.is_collection())
+            .ok()
+            .and_then(|()| fragment_files(root).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(name, path)| {
+                let name = match variant_path(Path::new(&name)) {
+                    Ok(Some((logical, _))) => logical.to_string_lossy().into_owned(),
+                    _ => name,
+                };
+                Some((name, std::fs::read_to_string(path).ok()?))
+            })
+            .collect();
+        Self {
+            unit,
+            sources,
+            fragments,
+            declared: declared_fragments(unit.info()),
+        }
+    }
+
+    /// Follows fragments by name, so a computed include of a listed name counts as well.
+    fn of(&self, skill: &Artifact) -> bool {
+        let mut pending = vec![skill.body.clone()];
+        pending.push(self.declared.join("\n"));
+        if let Ok(discovered) = self.sources.companions(skill, self.unit, false) {
+            let companions = discovered.variants.authored_members().map(|c| &c.file);
+            pending.extend(
+                companions
+                    .chain(&discovered.include_only_markdown)
+                    .filter(|file| markdown(&file.authored))
+                    .filter_map(|file| std::fs::read_to_string(&file.target).ok()),
+            );
+        }
+        let mut seen = BTreeSet::new();
+        while let Some(text) = pending.pop() {
+            if text.contains("read_companion") {
+                return true;
+            }
+            for (index, (name, body)) in self.fragments.iter().enumerate() {
+                if text.contains(name.as_str()) && seen.insert(index) {
+                    pending.push(body.clone());
+                }
+            }
+        }
+        false
     }
 }
 

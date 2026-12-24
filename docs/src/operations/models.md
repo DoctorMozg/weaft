@@ -194,7 +194,7 @@ other host fails the build:
   × template render failed for cursor: s
   ├─▶ invalid operation: model profile for subagent `reviewer` on cursor:
   │   reasoning effort `high` has no supported native representation (in
-  │   weaft/ops.j2:89)
+  │   weaft/ops.j2:90)
   ╰─▶ portable operation failed
 ```
 

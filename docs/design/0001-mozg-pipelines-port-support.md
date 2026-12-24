@@ -30,7 +30,7 @@ The program addresses the gaps identified by the Mozg pipelines port. Runtime-re
 
 **Non-goals**
 
-- RFD-0004 stays open for lazy or on-demand phase inclusion. Concrete bare paths remain subject to WLX006. [ADR-0023](../decisions/0023-conditional-files.md) [ADR-0036](../decisions/0036-minor-port-decisions.md)
+- `read_companion` refers to a phase file where it ships and copies it in elsewhere, which settles RFD-0004. [ADR-0047](../decisions/0047-reference-companion-files.md) Concrete bare paths remain subject to WLX006. [ADR-0023](../decisions/0023-conditional-files.md) [ADR-0036](../decisions/0036-minor-port-decisions.md)
 - Runtime installation and user-profile mutation stay with the installer and port owners. The compiler's Codex hook output is plugin-scoped. Continuing the legacy user-scope hook route is a parity exception requiring explicit sign-off. [ADR-0036](../decisions/0036-minor-port-decisions.md) (G9)
 - The host vocabulary and token-substitution layer are deferred. Authors use `host.*` and fragments such as `fragments/h.j2`. The package-scope additions target the three parity hosts. [ADR-0036](../decisions/0036-minor-port-decisions.md) (G29)
 

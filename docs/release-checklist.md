@@ -36,14 +36,17 @@ to the separately authorized release process after chronology and exact-candidat
 
 [ADR-0020 determination 6](decisions/0020-release-distribution.md) closes the prebuilt-binary
 item only. Before first publication or bootstrap on any channel, verify or obtain closure
-under the owning record for the remaining ADR-0011 D15 items. Keep RFD-0002 and RFD-0004
-sign-off, Claude authenticated live turns, human sign-off on the D15 amendment, and the
+under the owning record for the remaining ADR-0011 D15 items. RFD-0004 is settled by
+[ADR-0047](decisions/0047-reference-companion-files.md). Keep RFD-0002 sign-off, Claude authenticated live turns, human sign-off on the D15 amendment, and the
 packaged-crate install smoke for both executables. Apply ADR-0018's first-shipment conditions.
 The rule IDs, selectors and compiler schema freeze when either command first ships. The
 compiler `dependencies` field separately needs the signed ADR-0013 collection amendment and
 its live Claude dependency install fixtures. Record the exact tagged commit's evidence and
 explicit decider approval in ADR-0020's provenance before bootstrap or publication. The
 first prerelease carries these same gates.
+
+The ADR-0047 host trial for `read_companion` passed on Claude Code, Codex and Antigravity on
+2026-12-24. Host versions and results are in the ADR's Confirmation section.
 
 ### First package-shipping tag
 

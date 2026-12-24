@@ -154,11 +154,12 @@ decide whether weaft will emit a server. A template prints `none` for an absent 
 
 ## Operations
 
-Cursor renders `delegate` and `subagent` natively at top level. In a subagent it renders
-`readonly` and `model` natively and adapts `model_tier`. It adapts the path helpers `skill_path`,
-`skill_dir` and `rules_dir`, and `plugin_manifest`. `read_asset` and `asset_path` are
-unsupported because Cursor carries no companions. `ask` and most other operations render as
-prose. Lifecycle hooks such as `session_start` are unsupported.
+Cursor renders `delegate` and `subagent` natively at top level. In a subagent it renders `readonly`
+and `model` natively and adapts `model_tier`. It adapts the path helpers `skill_path`, `skill_dir`
+and `rules_dir`, and `plugin_manifest`. `read_asset` and `asset_path` are unsupported because Cursor
+carries no companions. [`read_companion`](../operations/files-and-paths.md#read_companion) copies
+the file's text into the rule. `ask` and most other operations render as prose. Lifecycle hooks such
+as `session_start` are unsupported.
 
 Run `weaft targets --operations` for the full table. [Operations](../operations/index.md)
 covers each operation.

@@ -315,7 +315,7 @@ its bootstrap publishes are the first shipment under ADR-0018:122-124. They may 
 both of these hold:
 - **(a)** Every D15 item this ADR does not close is verified or closed by its own record. That
   includes:
-  - RFD-0002 and RFD-0004 sign-off;
+  - RFD-0002 sign-off (RFD-0004 was settled by [ADR-0047](0047-reference-companion-files.md) on 2026-12-24);
   - Claude authenticated live turns;
   - the D15 amendment's human sign-off (`0011:522`);
   - the `cargo install` smoke from packaged crates (CI's `package` job now installs both commands

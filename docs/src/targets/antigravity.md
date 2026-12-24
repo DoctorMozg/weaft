@@ -220,13 +220,14 @@ allowed operations instead.
 Use `invoke_subagent` to start a fresh `reviewer` subagent (.agents/agents/reviewer.md). Verify the launch schema, effective permissions and role before dispatch. Stop if the requested context or selection cannot be honored.
 ```
 
-`invoke_skill`, `read_file`, `edit_file` and `shell` are native. `parallel`, `background`,
-`wait`, `send_message`, `resume_agent` and `cancel_agent` are adapted. `ask`, `choose` and
-`confirm` fall back to prose, and the MCP operations are unsupported because the host has no
-MCP output. In a subagent body, `model` is native and `model_tier` is adapted. `reasoning_effort`
-is unsupported. Run `weaft targets --operations` for the full table. See
-[Delegation](../operations/delegation.md), [Models](../operations/models.md) and
-[Portable operations](../portable-operations.md).
+`invoke_skill`, `read_file`, `edit_file` and `shell` are native.
+[`read_companion`](../operations/files-and-paths.md#read_companion) refers to the skill's companion
+file in a project. Plugin skills aren't built here. `parallel`, `background`, `wait`,
+`send_message`, `resume_agent` and `cancel_agent` are adapted. `ask`, `choose` and `confirm` fall
+back to prose, and the MCP operations are unsupported because the host has no MCP output. In a
+subagent body, `model` is native and `model_tier` is adapted. `reasoning_effort` is unsupported. Run
+`weaft targets --operations` for the full table. See [Delegation](../operations/delegation.md),
+[Models](../operations/models.md) and [Portable operations](../portable-operations.md).
 
 ## Budgets and limits
 

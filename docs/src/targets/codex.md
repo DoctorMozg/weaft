@@ -154,11 +154,13 @@ You are sandboxed; proceed, but log every deletion you perform.
 
 ## Operations
 
-Codex has no structured question tool, so `ask`, `choose` and `confirm` render as prose.
-`delegate`, `parallel`, `background`, `wait`, `send_message` and `cancel_agent` are adapted:
-the rendered text tells the agent to build a `spawn_agent` launch that matches the schema it
-sees, with `agent_type` selecting the role. Model and effort pins from the role carry into the
-launch. `read_asset`, `asset_path` and the skill and path helpers are adapted.
+Codex has no structured question tool, so `ask`, `choose` and `confirm` render as prose. `delegate`,
+`parallel`, `background`, `wait`, `send_message` and `cancel_agent` are adapted: the rendered text
+tells the agent to build a `spawn_agent` launch that matches the schema it sees, with `agent_type`
+selecting the role. Model and effort pins from the role carry into the launch. `read_asset`,
+`asset_path` and the skill and path helpers are adapted.
+[`read_companion`](../operations/files-and-paths.md#read_companion) refers to the companion file the
+skill ships, in projects and plugin packages.
 
 In a subagent body most lifecycle operations are `unverified`, so `supports()` returns false and
 a required call fails the build. `model` and `reasoning_effort` are native in a subagent

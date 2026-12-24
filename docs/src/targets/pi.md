@@ -231,8 +231,10 @@ Review the diff yourself.
 
 ## Operations
 
-`ask`, `choose` and `confirm` render as prose. `invoke_skill`, `read_file`, `edit_file` and
-`shell` are native. `read_asset` and `asset_path` are adapted. MCP operations are unsupported.
+`ask`, `choose` and `confirm` render as prose. `invoke_skill`, `read_file`, `edit_file` and `shell`
+are native. `read_asset` and `asset_path` are adapted.
+[`read_companion`](../operations/files-and-paths.md#read_companion) refers to the skill's companion
+file in a project. Plugin skills aren't built here. MCP operations are unsupported.
 
 Delegation depends on the view. In the base view `delegate`, `subagent`, `parallel`,
 `background`, `wait` and the other agent operations are unsupported, and a call fails the build.

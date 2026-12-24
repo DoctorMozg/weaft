@@ -9,7 +9,7 @@ use crate::fs::{
     CompanionFile, CompanionWalk, NESTED_SKILL_ERROR, companion_files, has_hidden_component,
     has_variant_marker,
 };
-use crate::ir::{Artifact, Project, Unit};
+use crate::ir::{Artifact, Project, ProjectInfo, Unit};
 use crate::parse::leading_frontmatter;
 use crate::parse::template_tags::{Blocks, literal_name, split_tag};
 use minijinja::Environment;
@@ -316,7 +316,42 @@ impl SourceDiscovery {
             snapshot: Arc::clone(&self.snapshot),
             probe: None,
         };
-        discover_paths(owner, unit, walk, (&sources, report_findings), None)
+        discover_paths(
+            owner,
+            &SkillScan::for_unit(unit),
+            walk,
+            (&sources, report_findings),
+            None,
+        )
+    }
+
+    /// The companions of a directory skill found from a render context, which has no unit.
+    pub(crate) fn skill_companions(
+        &self,
+        owner: &Artifact,
+        (project_root, source_dir): (&Path, &Path),
+        (contained, declared): (bool, &[String]),
+    ) -> Result<CompanionDiscovery, WeftError> {
+        let walk = owner
+            .source_path
+            .parent()
+            .and_then(|root| self.snapshot.skills.get(root))
+            .ok_or_else(|| WeftError::Read {
+                path: owner.source_path.clone(),
+                source: Error::new(ErrorKind::NotFound, "not a directory skill of this project"),
+            })?
+            .as_ref()
+            .map_err(copy_read_error)?;
+        if let Some(error) = walk.errors.first() {
+            return Err(copy_read_error(error));
+        }
+        let scan = SkillScan {
+            project_root,
+            source_dir,
+            contained,
+            declared: Cow::Borrowed(declared),
+        };
+        discover_paths(owner, &scan, walk, (self, false), None)
     }
 
     /// Inspect one directory skill's safe companions and errors from the cached traversal.
@@ -356,7 +391,7 @@ impl SourceDiscovery {
         result.sources.probe = Some(Arc::new(probe));
         match discover_paths(
             owner,
-            unit,
+            &SkillScan::for_unit(unit),
             walk,
             (&result.sources, false),
             Some(&mut result.errors),
@@ -441,15 +476,34 @@ pub fn discover(owner: &Artifact, unit: Unit<'_>) -> Result<CompanionDiscovery, 
     SourceDiscovery::new(unit.project).companions(owner, unit, true)
 }
 
+/// The unit facts that companion discovery reads.
+struct SkillScan<'a> {
+    project_root: &'a Path,
+    source_dir: &'a Path,
+    contained: bool,
+    declared: Cow<'a, [String]>,
+}
+
+impl<'a> SkillScan<'a> {
+    fn for_unit(unit: Unit<'a>) -> Self {
+        Self {
+            project_root: &unit.project.root,
+            source_dir: unit.source_dir(),
+            contained: unit.project.info.plugins_dir.is_some(),
+            declared: Cow::Owned(declared_fragments(unit.info())),
+        }
+    }
+}
+
 fn discover_paths(
     owner: &Artifact,
-    unit: Unit<'_>,
+    skill: &SkillScan<'_>,
     walk: &CompanionWalk,
     (sources, report_findings): (&SourceDiscovery, bool),
     mut errors: Option<&mut Vec<WeftError>>,
 ) -> Result<CompanionDiscovery, WeftError> {
     let mut discovery = CompanionDiscovery::default();
-    let project_root = &unit.project.root;
+    let project_root = skill.project_root;
     let root = owner
         .source_path
         .parent()
@@ -457,8 +511,8 @@ fn discover_paths(
     let scan = IncludeScan {
         root,
         canonical_unit: &walk.canonical_unit,
-        fragments: &checked_fragments(unit)?,
-        declared: &declared_fragments(unit),
+        fragments: &checked_fragments(project_root, skill.contained)?,
+        declared: &skill.declared,
         files: &walk.inventory.files,
         sources,
     };
@@ -466,7 +520,7 @@ fn discover_paths(
     if report_findings {
         discovery.findings = include_findings(owner, (root, project_root), &withheld, dynamic);
     }
-    let skill_path = project_relative(unit.source_dir(), root);
+    let skill_path = project_relative(skill.source_dir, root);
     let variants = &mut discovery.variants;
     for path in &walk.inventory.marker_dirs {
         variants.check_directory(project_relative(root, path));
@@ -545,22 +599,18 @@ fn include_findings(
     findings
 }
 
-fn declared_fragments(unit: Unit<'_>) -> Vec<String> {
-    unit.info()
-        .template_imports
+pub(crate) fn declared_fragments(info: &ProjectInfo) -> Vec<String> {
+    info.template_imports
         .iter()
         .map(|import| import.from.clone())
         .filter(|from| from.starts_with("fragments/"))
         .collect()
 }
 
-fn checked_fragments(unit: Unit<'_>) -> Result<VariantInventory<PathBuf>, WeftError> {
-    let root = &unit.project.root;
-    check_fragment_root(root, unit.project.info.plugins_dir.is_some()).map_err(|source| {
-        WeftError::Read {
-            path: root.join("fragments"),
-            source,
-        }
+fn checked_fragments(root: &Path, contained: bool) -> Result<VariantInventory<PathBuf>, WeftError> {
+    check_fragment_root(root, contained).map_err(|source| WeftError::Read {
+        path: root.join("fragments"),
+        source,
     })?;
     fragment_variants(root)
 }

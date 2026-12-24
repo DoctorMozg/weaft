@@ -19,7 +19,7 @@ Review the staged diff yourself.
 {% endif %}
 ```
 
-All 59 operations work this way, in every rendered body and the fragments it includes. A project that
+All 60 operations work this way, in every rendered body and the fragments it includes. A project that
 defines its own `confirm` keeps it. See [Calling operations](../portable-operations.md#calling-operations)
 for what counts as a call and which definition wins.
 
@@ -99,7 +99,7 @@ cannot make a host enforce a rule:
 ```text
 × template render failed for claude-code: review
 ├─▶ invalid operation: claude-code: confirm requires host enforcement; this
-│   operation emits instructions only (in weaft/ops.j2:182)
+│   operation emits instructions only (in weaft/ops.j2:183)
 ╰─▶ portable operation failed
 ```
 
@@ -128,6 +128,7 @@ Anchors point to the page where each operation is documented.
 | `skill_dir` | Directory of the current skill. | [files-and-paths.md](files-and-paths.md#skill_dir) |
 | `asset_path` | Output path of a bundled skill asset. | [files-and-paths.md](files-and-paths.md#asset_path) |
 | `read_asset` | Tell the agent to read a bundled asset. | [files-and-paths.md](files-and-paths.md#read_asset) |
+| `read_companion` | Refer to a skill's companion file, or copy its text in. | [files-and-paths.md](files-and-paths.md#read_companion) |
 | `run_script` | Tell the agent to run a bundled script. | [files-and-paths.md](files-and-paths.md#run_script) |
 | `instructions_path` | The host's instruction file path. | [files-and-paths.md](files-and-paths.md#instructions_path) |
 | `rules_dir` | The host's rules directory. | [files-and-paths.md](files-and-paths.md#rules_dir-skills_dir-memory_dir) |

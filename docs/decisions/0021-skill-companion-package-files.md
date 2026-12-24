@@ -229,7 +229,8 @@ Checks for implementation, through normal entry points:
 
 ## More Information
 
-- RFD-0004 (`../rfcs/0004-conditional-phase-file-inclusion.md`) stays open. Determination 2 assumes its pending Option A (`{% include %}` keeps inlining). If RFD-0004 adopts lazy inclusion, the rule "a literal include target is not emitted" needs revisiting.
+- RFD-0004 (`../rfcs/0004-conditional-phase-file-inclusion.md`) is settled by [ADR-0047](0047-reference-companion-files.md). `{% include %}` keeps inlining, so determination 2 stands.
+- Amended by [ADR-0047](0047-reference-companion-files.md): WLC015 no longer counts companions that `read_companion` copied into the skill.
 - Claims backed: C7 (emit-stage and package-writer consequence), C34, C37, C38, C96, C98.
 
 ## Links

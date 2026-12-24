@@ -192,11 +192,13 @@ list is in the [template context reference](../reference/template-context.md).
 
 ## Operations
 
-Claude Code renders these top-level operations natively: `ask`, `delegate`,
-`delegate_worktree`, `invoke_skill`, `read_file`, `search_text`, `edit_file`, `shell`,
-`web_search`, `web_fetch`, `ask_user`, `tool_search`, `subagent` and `model`. It adapts `choose`,
-`ask_many`, the path helpers (`read_asset`, `asset_path`, `skill_path`, `skill_dir`,
-`instructions_path`, `rules_dir`, `skills_dir`, `memory_dir`) and `plugin_manifest`.
+Claude Code renders these top-level operations natively: `ask`, `delegate`, `delegate_worktree`,
+`invoke_skill`, `read_file`, `search_text`, `edit_file`, `shell`, `web_search`, `web_fetch`,
+`ask_user`, `tool_search`, `subagent` and `model`. It adapts `choose`, `ask_many`, the path helpers
+(`read_asset`, `asset_path`, `skill_path`, `skill_dir`, `instructions_path`, `rules_dir`,
+`skills_dir`, `memory_dir`) and `plugin_manifest`.
+[`read_companion`](../operations/files-and-paths.md#read_companion) refers to the companion file the
+skill ships, in projects and plugin packages.
 
 Inside a subagent, `ask` and `ask_user` fall back to prose, because Claude Code's question tool
 is not available there. `restrict_tools` and `reasoning_effort` are native in that context.

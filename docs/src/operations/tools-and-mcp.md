@@ -256,7 +256,7 @@ call fails:
 
 ```text
   × template render failed for codex: s
-  ├─▶ invalid operation: codex: unavailable mcp "fs" (in weaft/ops.j2:80)
+  ├─▶ invalid operation: codex: unavailable mcp "fs" (in weaft/ops.j2:81)
   ╰─▶ portable operation failed
 ```
 

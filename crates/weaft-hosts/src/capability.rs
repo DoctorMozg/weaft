@@ -1466,6 +1466,14 @@ pub struct Layout {
     pub merge: bool,
 }
 
+impl Layout {
+    /// Whether each artifact gets its own directory, which other files can ship in.
+    #[must_use]
+    pub fn has_skill_directory(&self) -> bool {
+        !self.merge && self.path_template.ends_with("/{name}/SKILL.md")
+    }
+}
+
 /// The full capability cell for one `(host, kind)` pair.
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct KindCapabilities {

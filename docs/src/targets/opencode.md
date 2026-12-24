@@ -146,10 +146,12 @@ Subagent fields:
 
 ## Operations
 
-OpenCode renders `ask`, `delegate`, `subagent`, `ask_user`, `read_file`, `search_text`,
-`edit_file`, `shell` and `web_fetch` natively at top level, and adapts `choose`, `ask_many`,
-`skill_path`, `skill_dir` and `instructions_path`. In a subagent, `ask` stays native and `model`
-is native. `read_asset` and `asset_path` are unsupported. Most other operations render as prose.
+OpenCode renders `ask`, `delegate`, `subagent`, `ask_user`, `read_file`, `search_text`, `edit_file`,
+`shell` and `web_fetch` natively at top level, and adapts `choose`, `ask_many`, `skill_path`,
+`skill_dir` and `instructions_path`. In a subagent, `ask` stays native and `model` is native.
+`read_asset` and `asset_path` are unsupported.
+[`read_companion`](../operations/files-and-paths.md#read_companion) copies the file's text into the
+skill. Most other operations render as prose.
 
 Run `weaft targets --operations` for the full table. [Operations](../operations/index.md)
 covers each operation.

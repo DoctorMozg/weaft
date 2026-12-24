@@ -543,9 +543,23 @@ Tags: [I] irreversibility, [S] supply-chain safety, [B] release burden, [T] thre
 
 ## Provenance / Links
 
-- D6 (a) evidence for the tagged commit: pending. Record each item with a link here before the
-  first hand publish.
-- Release runs (`v0.2.0-rc.1`, `v0.2.0`): pending.
+- D6 (a) evidence for `v0.2.0-rc.1` at `eb654585969defa42ea3a53296d9aa295ab370fe` (2026-12-24):
+  - RFD-0002's closing note, the ADR-0013 (with its four waivers), ADR-0014 and ADR-0015
+    amendments, and the ADR-0011 D15 amendment are signed.
+  - Claude authenticated live turns passed (ADR-0015 amendment, section 3). They ran on `26b0894`;
+    only docs changed after it.
+  - `cargo install` smoke from the packaged crates and all other CI jobs passed on this commit:
+    [CI run](https://github.com/DoctorMozg/weaft/actions/runs/51502248098).
+  - Live `dependencies` installs passed on `26b0894` (ADR-0018).
+  - On this commit, on Linux: the ZIP matrix and `examples/verify.py` passed. Local-path package
+    installs passed on Claude Code 2.1.352 and Codex 0.179.0, including a version bump. The
+    example plugin's MCP server connected in Claude Code, which ADR-0013 had waived.
+  - Accepted as open for the rc, to close before `v0.2.0`: the manual ZIP checks on Windows, the
+    comparison of the ported plugins with their old renderer, and acceptance of the Claude icon path
+    by Anthropic's directory.
+- D6 (b) approval to publish `v0.2.0-rc.1`: drmozg@2026-12-24T04:38:17Z.
+- Release runs: [`v0.2.0-rc.1`](https://github.com/DoctorMozg/weaft/actions/runs/51504495045)
+  built and waiting at `publish-release`; `v0.2.0` pending.
 - **Commit**: 912f0bf (base at sign-off; implementation uncommitted in the working tree)
 - **Branch**: master
 - **PR**: none open at record time

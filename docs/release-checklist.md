@@ -37,13 +37,13 @@ to the separately authorized release process after chronology and exact-candidat
 [ADR-0020 determination 6](decisions/0020-release-distribution.md) closes the prebuilt-binary
 item only. Before first publication or bootstrap on any channel, verify or obtain closure
 under the owning record for the remaining ADR-0011 D15 items. RFD-0004 is settled by
-[ADR-0047](decisions/0047-reference-companion-files.md). Still open on 2026-12-24:
+[ADR-0047](decisions/0047-reference-companion-files.md). Every item was closed for `v0.2.0-rc.1` on
+2026-12-24, and the evidence is in ADR-0020.
 
-- The packaged-crate install smoke for both executables, on the tagged commit.
-- Sign-off on the ADR-0011 D15 amendment, last, because it depends on the items above.
-
-RFD-0002's closing note, both ADR-0013 amendments with their four waivers, and the ADR-0014 and
-ADR-0015 amendments were signed on 2026-12-24.
+RFD-0002's closing note, both ADR-0013 amendments with their four waivers, and the ADR-0014,
+ADR-0015 and ADR-0011 D15 amendments are signed. `v0.2.0` still needs the manual ZIP checks on
+Windows, the comparison of the ported plugins with their old renderer, and acceptance of the Claude
+icon path by Anthropic's directory.
 
 Apply ADR-0018's first-shipment conditions.
 The rule IDs, selectors and compiler schema freeze when either command first ships. The

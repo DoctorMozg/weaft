@@ -304,12 +304,12 @@ timestamp: 2026-12-13T03:13:35Z
 agent: document-worker
 model: gemini-4-neon-medium
 trigger: orchestrate-unit:U3e_Governance_Rfcs_Adrs
-status: proposed
-human_signoff: PENDING — requires drmozg approval
+status: accepted
+human_signoff: drmozg@2026-12-24T03:27:07Z
 <!-- mz-gov:agdr end -->
 
 For the [ADR-0011](../decisions/0011-standalone-weaft-lint-cli.md) Decision 15 release gate, RFD-0002 is marked **`state: executed`**:
 
 - **Shipped (Option B):** `weaft/ask.j2` (`crates/weaft-core/src/templates/ask.j2`) is auto-imported into skills and subagents via `render_skill` and `render_agent` (`crates/weaft-core/src/compile.rs`), and the `ask_user` lint pass (`crates/weaft-core/src/lint/ask_user.rs`) checks importless `ask(...)` usage under `WLC006` (`ask-user-unsupported`) and `WLC007` (`ask-user-in-subagent`). Option B required **zero changes to `weaft-hosts`**.
 - **Deferred past `weaft-hosts 0.1.0`:** Option C (`ArtifactKind::AskGate`), cross-skill named gate reuse, and the `blocking=` hint parameter remain deferred and do not block freezing `weaft-hosts 0.1.0`.
-- **Sign-off:** `human_signoff: PENDING — requires drmozg approval`.
+- **Sign-off:** `human_signoff: drmozg@2026-12-24T03:27:07Z`.

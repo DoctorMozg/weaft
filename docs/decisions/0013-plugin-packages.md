@@ -703,11 +703,11 @@ timestamp: 2026-12-12T23:57:18Z
 agent: orch-unit-U1c_Plugin_Gate_Docs
 model: gemini-4-neon
 trigger: orchestrate-unit (2026_12_13_orchestrate_finalize_adr_gates / U1c_Plugin_Gate_Docs)
-status: proposed
-human_signoff: PENDING — requires drmozg approval at PR review
+status: accepted
+human_signoff: drmozg@2026-12-24T03:27:07Z
 <!-- mz-gov:agdr-amendment end -->
 
-> **Human sign-off:** `PENDING — requires drmozg approval at PR review`
+> **Human sign-off:** `drmozg@2026-12-24T03:27:07Z`
 
 ### 1. Flat `{{ plugin.* }}` disposition (amends ADR-0012 item 8)
 
@@ -769,10 +769,10 @@ The plugin-package release gate is lifted:
   point, emitting `WLP004` (`opencode-pending`). The 2026-12-13 amendment below turned them on,
   so opencode builds packages now.
 
-#### Gate-lift waivers (requiring `drmozg` sign-off at PR review)
+#### Gate-lift waivers (accepted by drmozg on 2026-12-24)
 
 Four ADR-0013 Confirmation checks were not verified live prior to lifting the gate and are
-recorded as formal waivers for PR review sign-off:
+recorded as formal waivers:
 
 1. **Cursor team-marketplace import and live manifest validation:** Neither team-marketplace import
    nor live validation of `.cursor-plugin/plugin.json` and `.cursor-plugin/marketplace.json` was
@@ -799,11 +799,11 @@ timestamp: 2026-12-13T03:48:36Z
 agent: orch-unit-U2c_Opencode_Docs_Adr
 model: gemini-4-neon-medium
 trigger: orchestrate-unit (2026_12_13_orchestrate_finalize_adr_gates / U2c_Opencode_Docs_Adr)
-status: proposed
-human_signoff: PENDING — requires drmozg approval at PR review
+status: accepted
+human_signoff: drmozg@2026-12-24T03:27:07Z
 <!-- mz-gov:agdr-amendment end -->
 
-> **Human sign-off:** `PENDING — requires drmozg approval at PR review`
+> **Human sign-off:** `drmozg@2026-12-24T03:27:07Z`
 
 ### 1. Live `opencode v2.4.4` verification
 
@@ -871,8 +871,8 @@ trigger: user-prompt (drmozg asked for the outdated text to be corrected)
 <!-- mz-gov:agdr-correction end -->
 
 These notes point to later records. They change no decision, and the signed text above is
-unchanged. Where the two disagree, the later record applies. Both amendments above are still
-unsigned.
+unchanged. Where the two disagree, the later record applies. Both amendments above were
+signed on 2026-12-24.
 
 | Text above | What applies now |
 | --- | --- |

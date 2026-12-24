@@ -587,4 +587,28 @@ In isolated `HOME` (`--setting-sources project`), Claude Code has no API login (
   1. Live parent→`Task` delegation turns invoking `ro-yaml-list`, `ctrl-editable`, `allowlist-only`, and `parity-probe-plugin:ro-plugin` under parent modes `default`, `acceptEdits`, `bypassPermissions`, and `auto` to confirm `Task` dispatch enforces the same tool pool observed at `--agent` `system:init`.
   2. Live parent→`Task` invocation of a `background: true` subagent in a configuration that would otherwise wait, to confirm non-blocking wait behavior and record whether `Task`-dispatched background execution trims interactive tools from the child tool pool.
 
+### 3. Claude Code `2.1.352` Live Turns (2026-12-24)
+
+The two deferred checks ran on Linux with a signed-in Claude Code `2.1.352` and `claude-sonnet-5-5`.
+The agents were compiled by weaft at `26b0894` and ran in a scratch project with
+`--setting-sources project`. Every agent was told to edit its own file.
+
+| Subagent | `default` | `acceptEdits` | `bypassPermissions` | `auto` |
+| --- | --- | --- | --- | --- |
+| `[Read, Edit]` with `readonly: true` | no `Edit` | no `Edit` | no `Edit` | no `Edit` |
+| `[Read, Edit]`, control | edited | edited | edited | edited |
+| `[Read, Grep]` | no `Edit` | no `Edit` | no `Edit` | no `Edit` |
+| Plugin `[Read, Edit]` with `readonly: true` | no `Edit` | no `Edit` | no `Edit` | no `Edit` |
+| Plugin `[Read, Edit]`, control | edited | edited | edited | edited |
+
+- **No mode lifts either list.** `Edit` was allowed for the session in every run, so the lists
+  alone kept it away. In `auto` mode Claude Code adds its own `SubagentHandback` tool.
+- **`background: true` does not wait.** With `run_in_background: false` on the call, the parent
+  waited for the control agent. The `background: true` agent's call returned 15 seconds before
+  that agent finished.
+- **Background tool pool.** The background agent lacked `ListAgents`, `ReportFindings`,
+  `CronCreate`, `CronDelete`, `CronList`, `PushNotification` and `RemoteTrigger`, which the
+  control had. The pools are as the agents reported them.
+- `2.1.352` runs subagents in the background by default when the call doesn't say otherwise.
+
 - **Sign-off:** `human_signoff: PENDING — requires drmozg approval`.

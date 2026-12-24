@@ -4,7 +4,6 @@ Operations that print the location of a bundled asset, a skill directory or a ho
 folder, so a template does not hard-code `.claude/` or `.agents/`.
 
 ```jinja
-{% from "weaft/ops.j2" import skill_dir, read_asset, run_script %}
 {{ read_asset("schema.json") }}
 {{ run_script("scripts/check.sh", ["--strict", "src"]) }}
 ```
@@ -61,7 +60,6 @@ skill_dir(scope="output")
 | `scope` | `"output"` | `output`: where weaft writes the skill. `runtime`: how the skill refers to its own folder once installed. |
 
 ```jinja
-{% from "weaft/ops.j2" import skill_dir %}
 Dir: {{ skill_dir() }}
 Installed: {{ skill_dir(scope="runtime") }}
 ```
@@ -80,8 +78,9 @@ Use `runtime` for a command the installed skill runs, such as a script next to `
 Code gets its substitution variable. Codex and Antigravity get a placeholder sentence that the
 agent has to resolve to the real folder before running the command.
 
-Calling `skill_dir()` from a subagent or instruction fails with `undefined value`, because there is
-no current skill. `scope="runtime"` from a non-skill fails with `skill_dir requires a skill`.
+Calling `skill_dir()` from a subagent or instruction fails with `skill_dir() needs a skill`,
+because there is no current skill. `scope="runtime"` from a non-skill fails with
+`skill_dir requires a skill`.
 
 ## `asset_path`
 
@@ -135,7 +134,6 @@ read_asset(path, fallback="error")
 | `fallback` | `"error"` | What to do when the asset cannot ship. `error` fails the build. `embed` inlines the source file's text. `omit` renders nothing. |
 
 ```jinja
-{% from "weaft/ops.j2" import read_asset %}
 {{ read_asset("schema.json", fallback="embed") }}
 ```
 

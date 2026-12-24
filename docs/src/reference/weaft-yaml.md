@@ -185,8 +185,9 @@ template_imports:
     names: [shout]
 ```
 
-Binds macros as bare names in every prose body, so templates need no `{% from ... import %}`. `from`
-is `weaft/ops.j2` (the built-in operations) or a file under `fragments/`. Each entry needs a nonempty
+Binds macros as bare names in every prose body, so templates need no `{% from ... import %}`. Use it
+for project wrappers kept in `fragments/`. The built-in operations already work as bare calls, so a
+`weaft/ops.j2` entry is optional. `from` is `weaft/ops.j2` or a file under `fragments/`. Each entry needs a nonempty
 `names`. Rejected at load time with `template_imports[N]: ...`: a missing file, a name that is not
 a public operation of `weaft/ops.j2`, duplicate names or sources, names starting with `_`, `ask`,
 `dispatch`, context names (`skill`, `agent`, `project`, `host`, `params`, `plugin`) and compiler

@@ -10,6 +10,8 @@ status: accepted
 human_signoff: drmozg@2026-12-14T11:01:39Z
 <!-- mz-gov:agdr end -->
 
+Amended by [ADR-0046](0046-import-free-operations.md): `ask` works in rendered plugin Markdown without an import.
+
 ## Status
 
 Accepted.

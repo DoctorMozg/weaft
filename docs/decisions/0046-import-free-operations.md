@@ -155,6 +155,6 @@ To check during implementation:
 
 - **Commit**: f4e9ad9
 - **Branch**: SGO-211-import-free-operations
-- **PR**: none open at record time
+- **PR**: [#61](https://github.com/DoctorMozg/weaft/pull/61)
 - **Decision recorded**: 2026-12-24T00:00:56Z
 - **Human sign-off**: drmozg@2026-12-24T00:00:56Z

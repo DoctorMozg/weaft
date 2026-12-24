@@ -4,7 +4,6 @@ Operations that ask what a host can do, print the host's name for a tool, and te
 check that a tool or MCP server is there before it continues.
 
 ```jinja
-{% from "weaft/ops.j2" import supports, require_tool %}
 {% if supports("read_file") %}
 {{ require_tool("read_file") }}
 {% else %}
@@ -137,7 +136,6 @@ tool(name, fallback=none)
 | `fallback` | `none` | Text to print when the host has no verified name. |
 
 ```jinja
-{% from "weaft/ops.j2" import tool %}
 Use `{{ tool("shell", fallback="your shell tool") }}` to run the tests.
 ```
 
@@ -155,12 +153,12 @@ Without a fallback, the build fails:
 
 ```text
   × template render failed for codex: s
-  ├─▶ invalid operation: codex: unavailable tool "shell" (in <string>:3)
+  ├─▶ invalid operation: codex: unavailable tool "shell" (in <string>:2)
   ╰─▶ portable operation failed
 ```
 
-A name outside the portable set fails with `unknown operation`. In a template that imports
-`weaft/ops.j2`, a literal vendor tool name or a `host.id` switch between two names is flagged by
+A name outside the portable set fails with `unknown operation`. In a template that calls
+operations, a literal vendor tool name or a `host.id` switch between two names is flagged by
 [WLT007](../rules/wlt007.md).
 
 ## `tool_label`
@@ -177,7 +175,6 @@ Antigravity. It leaves tool grants unchanged. A known name that the host lacks, 
 `no tool label for "<name>"`.
 
 ```jinja
-{% from "weaft/ops.j2" import tool_label %}
 Track progress with {{ tool_label("task_create", fallback="a checklist") }}.
 ```
 

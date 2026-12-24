@@ -18,6 +18,8 @@ status: accepted
 human_signoff: drmozg@2026-12-14T11:01:39Z
 <!-- mz-gov:agdr end -->
 
+Amended by [ADR-0046](0046-import-free-operations.md): `dispatch` is available in every rendered body.
+
 ## Context and Problem Statement
 
 In package mode, a Codex subagent compiles to `.codex/agents/{name}.toml` *outside* the package (`PluginCell::PROJECT` on the Codex subagent cell, `crates/weaft-hosts/src/capability.rs`), with a WLP001 `outside-package` warning. The port produces 102 of those warnings (research: research.md, "Code: G7 Codex subagents" (a)). ADR-0013 §3 (`../decisions/0013-plugin-packages.md`) records this as the initial cell. A marketplace install of the package therefore carries no roles.

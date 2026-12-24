@@ -13,7 +13,6 @@ The examples render for Antigravity. They use the project from [Delegation](dele
 subagent and a skill that calls the operation. `...` marks omitted frontmatter.
 
 ```jinja
-{% from "weaft/ops.j2" import background, send_message, wait %}
 1. {{ background("reviewer", "Review the staged diff.") }}
 2. {{ send_message("reviewer", "Skip the docs.") }}
 3. {{ wait(["reviewer"]) }}

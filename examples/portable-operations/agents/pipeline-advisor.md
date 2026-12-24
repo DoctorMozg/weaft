@@ -5,8 +5,6 @@ model_tier: inherit
 targets:
   supported: [claude-code, codex, antigravity]
 ---
-{% from "weaft/ops.j2" import readonly %}
-
 {{ readonly() }}
 
 {% include "fragments/advisor.md" %}

@@ -1,14 +1,10 @@
 # Questions and approval
 
 Operations that ask the user, gate an action on a reply, restrict what the agent may do, or ask it to
-plan first. Import them from `weaft/ops.j2`. `ask` is also imported automatically in skills and
-subagents.
+plan first.
 
-```jinja
-{% from "weaft/ops.j2" import choose, confirm, readonly %}
-```
-
-See [Portable operations](../portable-operations.md) for imports and the full operation list.
+See [Portable operations](../portable-operations.md) for how operations are resolved and the full
+operation list.
 
 ## Instruction or enforcement
 
@@ -33,7 +29,7 @@ Renders a question for the user. Use the host's question tool when it has one, a
 otherwise.
 
 ```jinja
-ask(question, options=[], multi=false, subagent=false)
+ask(question, options=[], multi=false, subagent=false, fallback=none)
 ```
 
 | Parameter | Default | Meaning |
@@ -42,17 +38,7 @@ ask(question, options=[], multi=false, subagent=false)
 | `options` | `[]` | Choices, printed as `(options: a, b)`. Empty prints none. |
 | `multi` | `false` | Adds "The user may select more than one option." Only when `options` is set. |
 | `subagent` | `false` | Renders as if called inside a subagent. Subagent bodies are detected automatically. |
-| `fallback` | `none` | `weaft/ops.j2` only. `"chat"` or `"error"`. See below. |
-
-Two macros share the name `ask`:
-
-- The auto-imported one comes from `weaft/ask.j2`. Skills and subagents get it without an import. It
-  has no `fallback`.
-- The one in `weaft/ops.j2` wraps it and adds `fallback`. Import it to use that parameter. An
-  explicit import shadows the automatic one for that template.
-
-Without `fallback`, both render the same text. In an instruction, nothing is imported
-automatically. Import `ask` from either module.
+| `fallback` | `none` | `"chat"` or `"error"`. See below. |
 
 `fallback` applies only when the host's `ask` support is below `native`. That is every host except
 Claude Code and OpenCode at the top level, and every host except OpenCode in a subagent. It also
@@ -62,7 +48,6 @@ applies when you pass `subagent=true` on a host whose question tool is unavailab
 - `fallback="error"` fails the build on those hosts.
 
 ```jinja
-{% from "weaft/ops.j2" import ask %}
 {{ ask("Which files should I delete?", options=["build/", "dist/"]) }}
 ```
 
@@ -314,7 +299,7 @@ support level. It is a guard for authors who assume the macro blocks anything:
 ```text
   × template render failed for claude-code: e
   ├─▶ invalid operation: claude-code: readonly requires host enforcement; this
-  │   operation emits instructions only (in weaft/ops.j2:209)
+  │   operation emits instructions only (in weaft/ops.j2:198)
   ╰─▶ portable operation failed
 ```
 

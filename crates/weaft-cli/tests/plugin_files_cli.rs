@@ -782,12 +782,7 @@ fn package_icon_requires_a_surviving_primary_artifact() {
 
 #[test]
 fn standalone_root_markdown_uses_only_the_plugin_template_context() {
-    for expr in [
-        "host.kind.layout",
-        "skill.name",
-        "ask('question')",
-        "missing_value",
-    ] {
+    for expr in ["host.kind.layout", "skill.name", "missing_value"] {
         let project = Collection::new("claude-code");
         project.root_file("shared/context.md", format!("{{{{ {expr} }}}}\n"));
         let result = project.cmd("build", "claude-code").assert().code(1);

@@ -39,7 +39,6 @@ delegate(role, task="", fallback="error", independent=false, model=none, effort=
 fail the build if it is not. Set the pin itself through `model_tier` or the role's own fields.
 
 ```jinja
-{% from "weaft/ops.j2" import delegate %}
 {{ delegate("reviewer", "Review the staged diff.") }}
 ```
 
@@ -145,7 +144,6 @@ parallel(tasks=[], fallback="error")
 | `fallback` | `"error"` | `"error"` or `"sequential"`. `"sequential"` renders a one-at-a-time instruction instead. |
 
 ```jinja
-{% from "weaft/ops.j2" import delegate, parallel %}
 {% call parallel() %}
 {{ delegate("reviewer", "Check the tests.") }}
 {{ delegate("reviewer", "Check the docs.") }}
@@ -179,9 +177,8 @@ error.
 
 ## `dispatch`
 
-Renders the host's launch instruction for a role, without a task, a fallback or pin checks. weaft imports it
-automatically in skills, subagents and rendered plugin Markdown. Prefer `delegate` unless you want the bare
-launch text. `delegate` on Codex embeds this output.
+Renders the host's launch instruction for a role, without a task, a fallback or pin checks. Prefer
+`delegate` unless you want the bare launch text. `delegate` on Codex embeds this output.
 
 ```jinja
 dispatch(role)

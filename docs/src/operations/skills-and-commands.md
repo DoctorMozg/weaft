@@ -1,10 +1,9 @@
 # Skills and commands
 
 Operations that point one artifact at another skill or command, and that pass the user's arguments
-through. Import them from `weaft/ops.j2` like every [portable operation](../portable-operations.md).
+through. They are [portable operations](../portable-operations.md), so you call them without an import.
 
 ```jinja
-{% from "weaft/ops.j2" import invoke_skill, skill_path, arguments %}
 {{ invoke_skill("changelog", "the new version") }}
 ```
 
@@ -46,7 +45,6 @@ invoke_skill(name, args="")
 | `args` | `""` | Text appended after `with`. Passed through unchanged. |
 
 ```jinja
-{% from "weaft/ops.j2" import invoke_skill %}
 {{ invoke_skill("changelog", "the new version") }}
 ```
 
@@ -83,8 +81,7 @@ A name that does not resolve is also an error:
 ```
 
 Guard optional calls with `available("skill", name)` (see [tools and MCP](tools-and-mcp.md)).
-The operation has no fallback and raises no warning. Forgetting the import fails with
-`unknown function: invoke_skill is unknown`.
+The operation has no fallback and raises no warning.
 
 ## `invoke_command`
 
@@ -124,7 +121,6 @@ arguments()
 ```
 
 ```jinja
-{% from "weaft/ops.j2" import arguments %}
 Entry request: {{ arguments() }}
 ```
 
@@ -156,7 +152,6 @@ skill_path(name)
 | `name` | required | Name of a skill in the same package. |
 
 ```jinja
-{% from "weaft/ops.j2" import skill_path %}
 Path: {{ skill_path("changelog") }}
 ```
 

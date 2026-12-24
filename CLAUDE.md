@@ -96,8 +96,9 @@ matrix as data.
     `{{ host.* }}` typo is a hard error, by design). Templates see `host` as a kind-scoped
     view: host-wide fields, `host.kind` (the current cell) and `host.supports.<kind>`. A
     directory skill's loader root is its own directory (`phases/…` includes); `fragments/`
-    resolves from the project root. The `ask` macro (`templates/ask.j2`) is auto-imported
-    into skills and subagents.
+    resolves from the project root. Bare calls to the built-in operations
+    (`templates/{ask,ops,workflow}.j2`) need no import: `template_imports/resolve.rs`
+    rewrites them when a template loads (ADR-0046).
   - `pipeline/`: `resolve` (disposition per artifact × host, switched by `Scope::Project` vs
     `Scope::Package`), `map` (canonical fields → host-keyed fields via `field_map` +
     `FieldTransformSet`), and `emit` (path from the layout template).

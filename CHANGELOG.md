@@ -37,6 +37,8 @@ All notable changes to this project are documented here. The format is based on
 
 #### Features
 
+- Call every portable operation, `ask` and `dispatch` without an import in skills, subagents, instructions, companions, plugin Markdown and the fragments they use ([calling operations](docs/src/portable-operations.md#calling-operations), [ADR-0046](docs/decisions/0046-import-free-operations.md)) ([PR #61](https://github.com/DoctorMozg/weaft/pull/61), [SGO-211](https://linear.app/sgonai/issue/SGO-211))
+- Accept `fallback` in the auto-imported `ask` ([PR #61](https://github.com/DoctorMozg/weaft/pull/61), [SGO-211](https://linear.app/sgonai/issue/SGO-211))
 - Select rendered Markdown and project fragment `##host` variants by logical path ([PR #52](https://github.com/DoctorMozg/weaft/pull/52), [SGO-199](https://linear.app/sgonai/issue/SGO-199))
 - Add installed path, explicit model tier, native tool label and launch mode operations ([PR #51](https://github.com/DoctorMozg/weaft/pull/51), [SGO-175](https://linear.app/sgonai/issue/SGO-175))
 - Qualify the Mozg operations manifest for private Antigravity workspace and back-translator staging ([PR #51](https://github.com/DoctorMozg/weaft/pull/51), [SGO-177](https://linear.app/sgonai/issue/SGO-177))
@@ -84,6 +86,8 @@ All notable changes to this project are documented here. The format is based on
 
 #### Changes
 
+- Check bodies that call portable operations without an import in `WLT007` ([PR #61](https://github.com/DoctorMozg/weaft/pull/61), [SGO-211](https://linear.app/sgonai/issue/SGO-211))
+- Name the operation when `skill_dir()` is called outside a skill ([PR #61](https://github.com/DoctorMozg/weaft/pull/61), [SGO-211](https://linear.app/sgonai/issue/SGO-211))
 - Pin the private Antigravity workspace, back-translator and handoff stagers to the Mozg port 0.93.0 sources and outputs ([#54](https://github.com/DoctorMozg/weaft/pull/54), [SGO-205](https://linear.app/sgonai/issue/SGO-205))
 - Add reference pages for portable operations, targets, commands, config files, frontmatter, template values and hooks ([PR #59](https://github.com/DoctorMozg/weaft/pull/59), [SGO-209](https://linear.app/sgonai/issue/SGO-209))
 - Stabilize `weaft build --sourcemap` CLI help and documentation ([#19](https://github.com/DoctorMozg/weaft/pull/19))

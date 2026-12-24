@@ -170,11 +170,11 @@ An ID that is not one of `claude-code`, `cursor`, `agents-md`, `opencode`, `code
 
 ## Macros and imports
 
-| Name | Where it is available without an import |
-| --- | --- |
-| `ask(question, options=[], multi=false, subagent=false)` | Skills, subagents and skill companions. |
-| `dispatch(role)` | Skills, subagents, skill companions and plugin-root Markdown. |
-| Names listed under `template_imports` in `weaft.yaml` | Every rendered body, including instructions and plugin-root Markdown. |
+The 59 built-in operations are callable by bare name in every rendered body, with no import:
+`delegate`, `skill_path`, `supports`, `ask(question, options=[], multi=false, subagent=false, fallback=none)`,
+`dispatch(role)` and the rest. This holds in skills, subagents, instructions, skill companions, plugin
+Markdown and the fragments they include. See [Portable operations](../portable-operations.md#calling-operations)
+for the rules and the [operations reference](../operations/index.md) for each operation.
 
 `ask` renders the host's question tool where it has one and prose otherwise:
 
@@ -187,11 +187,7 @@ claude-code: Use the `AskUserQuestion` tool to ask the user: "Which one?" (optio
 cursor:      Use the ask question tool to ask the user: "Which one?" (options: a, b). You may keep working while you wait for the reply.
 ```
 
-In an instruction, import it yourself: `{% from "weaft/ask.j2" import ask %}`. In plugin-root Markdown, `ask` is not available without an explicit import, and calling it fails with ``the `ask` macro requires an explicit import in plugin Markdown``.
-
-The built-in operations (`delegate`, `skill_path`, `supports` and the rest) live in the `weaft/ops.j2` module. Import them with `{% from "weaft/ops.j2" import delegate %}` or bind them project-wide with `template_imports`. See [Portable operations](../portable-operations.md#project-wide-imports) and the [operations reference](../operations/index.md).
-
-`template_imports` rejects names that collide with the variables above (`skill`, `agent`, `project`, `host`, `params`, `plugin`), `host_is`, `ask` and `dispatch`.
+`template_imports` in `weaft.yaml` is for project wrappers kept in `fragments/`. It rejects names that collide with the variables above (`skill`, `agent`, `project`, `host`, `params`, `plugin`), `host_is`, `ask` and `dispatch`. See [Project-wide imports](../portable-operations.md#project-wide-imports).
 
 ## Includes and fragments
 
@@ -243,7 +239,7 @@ weaft::compile::render
   ╰─▶ undefined value (in <string>:3)
 ```
 
-The message names the artifact and the host but not the missing name. The line number counts the import line the compiler prepends to skills and subagents, so it is one more than the line in your body. Compile errors in a `when:` expression report as [WLT001](../rules/wlt001.md).
+The message names the artifact and the host but not the missing name. In a skill or subagent the line number is one more than the line in your body, because the compiler prepends a line. Compile errors in a `when:` expression report as [WLT001](../rules/wlt001.md).
 
 `is defined` and `default()` are the supported ways to read something optional.
 

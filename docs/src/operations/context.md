@@ -3,10 +3,6 @@
 Operations that ask the agent to write down or recall what it knows, so work survives a new session
 or a context reset.
 
-```jinja
-{% from "weaft/ops.j2" import checkpoint, restore_context %}
-```
-
 They render instructions and weaft does not write the files. The agent decides how to read and write
 them, and the path is printed as given. weaft does not check that it exists. The text is the same on
 all seven hosts.

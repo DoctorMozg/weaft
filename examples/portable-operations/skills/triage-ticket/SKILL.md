@@ -2,7 +2,6 @@
 name: triage-ticket
 description: Assess a support ticket's impact and agree on a priority.
 ---
-{% from "weaft/ops.j2" import available, choose, delegate, discover_tool, require_approval, task_create, task_done, task_start %}
 {% set task = "Triage the support ticket" %}
 {% set assessment = "Check the proposed priority against the reported impact." %}
 

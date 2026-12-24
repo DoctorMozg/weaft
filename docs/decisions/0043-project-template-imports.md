@@ -16,6 +16,8 @@ status: accepted
 human_signoff: drmozg@2026-12-21T05:59:37Z
 <!-- mz-gov:agdr end -->
 
+Amended by [ADR-0046](0046-import-free-operations.md): operations work as bare calls without a `template_imports` entry, `ask` and `dispatch` are available in every rendered body, and a bare operation call also turns on WLT007.
+
 ## Context and Problem Statement
 
 Mozg authors want to write `{{ approve_plan() }}` without repeating imports or T3 checks. ADR-0038 requires explicit imports for portable operations.

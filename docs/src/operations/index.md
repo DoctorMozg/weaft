@@ -4,15 +4,14 @@ Portable operations are Jinja macros that render the right instructions for the 
 `delegate("reviewer", "Review the diff.")` once. weaft renders the host's launch tool, or fails the build
 when the host has no way to do it.
 
-This section is the lookup reference. For migration steps, project-wide imports and model profiles, read
+This section is the lookup reference. For the calling rules, migration steps and model profiles, read
 [Portable operations](../portable-operations.md).
 
 ## Use an operation
 
-Import the operations you need from `weaft/ops.j2` at the top of a skill, subagent or instruction body.
+Call an operation by name in a skill, subagent or instruction body. No import is needed.
 
 ```jinja
-{% from "weaft/ops.j2" import delegate, supports %}
 {% if supports("delegate") %}
 {{ delegate("reviewer", "Review the staged diff.") }}
 {% else %}
@@ -20,11 +19,9 @@ Review the staged diff yourself.
 {% endif %}
 ```
 
-To skip the import line, list the names under `template_imports` in `weaft.yaml`. See
-[Project-wide imports](../portable-operations.md#project-wide-imports).
-
-Two operations need no import in skills and subagents: `ask` and `dispatch`. weaft imports them for you.
-Instructions import `ask` by hand with `{% from "weaft/ask.j2" import ask %}`.
+All 59 operations work this way, in every rendered body and the fragments it includes. A project that
+defines its own `confirm` keeps it. See [Calling operations](../portable-operations.md#calling-operations)
+for what counts as a call and which definition wins.
 
 An operation renders instructions for the agent. It does not run anything at build time. The host decides at
 runtime whether a tool is installed, allowed or reachable.
@@ -102,7 +99,7 @@ cannot make a host enforce a rule:
 ```text
 × template render failed for claude-code: review
 ├─▶ invalid operation: claude-code: confirm requires host enforcement; this
-│   operation emits instructions only (in weaft/ops.j2:193)
+│   operation emits instructions only (in weaft/ops.j2:182)
 ╰─▶ portable operation failed
 ```
 

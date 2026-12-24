@@ -316,9 +316,9 @@ outside the recognized package inputs draw [WLP021](rules/wlp021.md). The
 Standalone `.md` files in `shared/` and `references/` render with `project`,
 `host`, `params` and `plugin`. The loader resolves includes from the plugin root
 and also supports project `fragments/`. These templates have no skill or kind
-context and can import the ask macro explicitly. A file remains eligible to ship
-when another template includes it. The optional YAML string `when:` controls
-standalone placement under the same rules as skill companions. Scripts, icons,
+context, so `skill_dir()` fails. Other operations, including `ask`, are bare calls.
+A file remains eligible to ship when another template includes it. The optional
+YAML string `when:` controls standalone placement under the same rules as skill companions. Scripts, icons,
 the README and non-Markdown files are copied byte for byte.
 
 Use one `icon.<ext>` with PNG, SVG, JPG, JPEG or WebP. Discovery checks the icon name

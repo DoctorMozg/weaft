@@ -4,7 +4,7 @@ use crate::diag::Diagnostic;
 use crate::ir::{Artifact, Project, Unit};
 use crate::pipeline::resolve::{Placement, Scope, resolve};
 use crate::profiles;
-use crate::template_imports::OPS_MODULE;
+use crate::template_imports::{OPS_MODULE, calls_public_operation};
 use crate::{overrides, params};
 use std::collections::BTreeSet;
 use weaft_hosts::capability::{self, HostCapabilities};
@@ -164,16 +164,13 @@ fn check_artifact(
     overrides: &[(String, String)],
 ) -> Vec<Diagnostic> {
     // A direct manifest import of the ops module opts every body in; wrapper-only ones do not.
-    let declared = unit
-        .info()
-        .template_imports
-        .iter()
-        .any(|import| import.from == OPS_MODULE);
-    if !declared && !artifact.body.contains(OPS_MODULE) {
-        return Vec::new();
-    }
+    let imports = &unit.info().template_imports;
+    let declared = imports.iter().any(|import| import.from == OPS_MODULE);
     let parts: Vec<_> = parts(&artifact.body).collect();
-    if !declared && !parts.iter().any(ops_import) {
+    if !declared
+        && !parts.iter().any(ops_import)
+        && !calls_public_operation(&artifact.body, imports)
+    {
         return Vec::new();
     }
     let hosts: Vec<_> = super::artifact_hosts(unit, &artifact.frontmatter.targets)
@@ -257,7 +254,7 @@ fn switch_suggestions(
                     "model switch for `{}` duplicates its resolved profile",
                     switch.host
                 ),
-                "use the `model()` helper from `weaft/ops.j2`".to_owned(),
+                "use `{{ model() }}`".to_owned(),
             ));
         }
     }
@@ -304,7 +301,7 @@ fn tool_name_suggestions(
 fn tool_suggestion(vendor: &str, operation: &str) -> (String, String) {
     (
         format!("tool name `{vendor}` varies across the selected hosts"),
-        format!("use `tool(\"{operation}\")` from `weaft/ops.j2`"),
+        format!("use `{{{{ tool(\"{operation}\") }}}}`"),
     )
 }
 

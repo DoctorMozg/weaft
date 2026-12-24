@@ -18,6 +18,8 @@ status: discussion
 human_signoff: approved by Stanislav Gonorovskii (drmozg@gmail.com) 2026-06-08
 <!-- mz-gov:agdr end -->
 
+Amended by [ADR-0046](../decisions/0046-import-free-operations.md): `ask` works in every rendered body and accepts `fallback`.
+
 ## Summary
 
 weaft ships a built-in capability-matrix-driven `ask` macro (`weaft/ask.j2`) that already renders

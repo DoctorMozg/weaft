@@ -20,7 +20,6 @@ name: reviewer
 description: Inspect the final changes.
 model_tier: standard
 ---
-{% from "weaft/ops.j2" import model, model_tier, reasoning_effort %}
 Tier {{ model_tier() }}, model {{ model() }}, effort {{ reasoning_effort() }}.
 ```
 
@@ -130,7 +129,6 @@ model(role=none, tier=none)
 | `tier` | `none` | A tier. Prints the project's mapping for the current host. Cannot be combined with `role`. |
 
 ```jinja
-{% from "weaft/ops.j2" import model %}
 Reviewer: {{ model("reviewer") }}. Standard here: {{ model(tier="standard") }}.
 ```
 
@@ -196,7 +194,7 @@ other host fails the build:
   × template render failed for cursor: s
   ├─▶ invalid operation: model profile for subagent `reviewer` on cursor:
   │   reasoning effort `high` has no supported native representation (in
-  │   weaft/ops.j2:92)
+  │   weaft/ops.j2:89)
   ╰─▶ portable operation failed
 ```
 

@@ -62,7 +62,7 @@ Use the skill `{{ name }}` at `{{ _ops_lookup("skill",name,"invoke") }}`{% if ar
 Invoke `{{ name }}` from `{{ _ops_lookup("command",name,"invoke") }}`{% if args %} with {{ args }}{% endif %}.
 {%- endmacro %}
 {% macro skill_dir(scope="output") -%}
-{{ _ops_lookup("skill",skill.name,"dir") if scope == "output" else _ops_location("skill_dir",scope) }}
+{%- if scope != "output" %}{{ _ops_location("skill_dir",scope) }}{% elif skill is defined %}{{ _ops_lookup("skill",skill.name,"dir") }}{% else %}{{ _ops_error("skill_dir() needs a skill") }}{% endif -%}
 {%- endmacro %}
 {% macro asset_path(path) %}{{ _ops_lookup("asset",path,"path") }}{% endmacro %}
 {% macro read_asset(path, fallback="error") -%}

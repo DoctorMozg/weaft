@@ -3,10 +3,6 @@
 Operations that ask the agent to keep a task list. They render instructions, and weaft does not
 create tasks or call a host task tool.
 
-```jinja
-{% from "weaft/ops.j2" import task_create, task_start, task_done %}
-```
-
 Every task operation renders the same text on all seven hosts. The text refers to "the current task
 list" and leaves it to the agent to use whatever task tool or note it has. Some hosts have a native
 task tool, such as `TaskCreate` on Claude Code and `update_steps` on Antigravity. These operations do

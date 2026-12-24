@@ -1,11 +1,13 @@
 # Portable operations
 
-Import helpers from `weaft/ops.j2` in a skill, subagent or instruction template,
-or declare them once for the whole project with
-[`template_imports`](#project-wide-imports). At build time, weaft checks the
-selected host profile and project inventory and renders instructions for the
-agent. The host makes runtime decisions about installed tools, permissions
-and model access. Existing `ask` and `host.supports` remain available.
+Call portable operations by name in a skill, subagent or instruction template.
+No import is needed: `confirm("Deploy?")` works as written
+([ADR-0046](../decisions/0046-import-free-operations.md)). At build time, weaft
+checks the selected host profile and project inventory and renders instructions
+for the agent. The host makes runtime decisions about installed tools,
+permissions and model access. `host.supports` remains available. Use
+[`template_imports`](#project-wide-imports) for project wrappers kept in
+`fragments/`.
 
 ## Migrate a vendor switch
 
@@ -19,7 +21,6 @@ Use `{{ "Read" if host.id == "claude-code" else "read" }}` to inspect the file.
 Use the canonical tool name and make the missing-tool behavior explicit:
 
 ```jinja
-{% from "weaft/ops.j2" import supports, require_tool %}
 {% if supports("read_file") %}
 {{ require_tool("read_file") }}
 {% else %}
@@ -34,7 +35,7 @@ routing such as T3, retries and memory policy in your own templates.
 Run `weaft targets --operations` to compare top-level and subagent support.
 Preview each target you publish, run `weaft lint`, and inspect the rendered
 fallback branches. [WLT007](rules/wlt007.md) suggests equivalent replacements
-for some literal switches in opted-in templates. [WLT006](rules/wlt006.md)
+for some literal switches in templates that call operations. [WLT006](rules/wlt006.md)
 identifies the source and host when an explicit fallback is used.
 
 ```sh
@@ -47,11 +48,65 @@ The [triage example](../../examples/portable-operations/README.md) shows
 approval followed by advisory delegation and an optional project-authored T3
 route.
 
+## Calling operations
+
+Write the operation's name and a `(`. weaft calls your definition of that name
+if you have one, and the built-in operation otherwise.
+
+```jinja
+{% macro notify(text) %}NOTE: {{ text }}{% endmacro %}
+{{ notify("deploy started") }}
+{{ confirm("Deploy?") }}
+```
+
+The first call runs the macro above, because this file defines `notify`. The
+second runs the built-in `confirm`. All 59 operations in the
+[operation reference](#operation-reference) work this way, `ask` and `dispatch`
+included.
+
+- **What counts as a call.** An operation name followed by `(` inside a
+  template tag, including `{% call confirm("Deploy?") %}`. Quoted text, comments,
+  `{% raw %}` blocks, methods, filters, tests and macro definitions don't count.
+  Using a name without calling it, as in `{% set c = confirm %}`, still needs
+  `{% from "weaft/ops.j2" import confirm %}`. Without it, `c("Go?")` fails with
+  `value of type undefined is not callable`.
+- **Where it works.** Skills, subagents, instructions, skill companions, plugin
+  and shared Markdown, and every fragment they include or import, at any depth.
+  Raw files, frontmatter, `when:` conditions, commands and hooks aren't
+  templates, so it doesn't apply there.
+- **Who wins.** A file that defines a name anywhere, as a macro, parameter,
+  variable, loop variable or import, keeps its own for all its calls to that
+  name. That includes a call placed before the definition, which fails as it
+  always did. Any other file finds the author's value first, so a fragment
+  still gets a `notify` defined by the body that includes it, and only then the
+  built-in. A name that `template_imports` takes from a project fragment never
+  falls back to the built-in.
+- **Nothing else changes.** `{% if model is defined %}` and
+  `{{ model | default("x") }}` give the same result as before, and a mistaken
+  `{{ model }}` is still an error.
+- **`ask` and `skill_dir`.** `ask` accepts `fallback` everywhere. `skill_dir()`
+  outside a skill fails with `skill_dir() needs a skill`.
+
+Two clashes between files can stay hidden, because both would fail without bare
+names and now get the built-in instead:
+
+- A body imports a macro from a fragment, and the macro calls `notify`.
+  The body defines its own `notify` after the import. The macro still
+  gets the built-in `notify`.
+- The body imports `notify` from a fragment that doesn't define it, then
+  includes a second fragment that calls `notify`. That fragment gets the built-in.
+
+If an operation renders its stock text where you expected your own, look for
+one of these.
+
 ## Project-wide imports
 
-Declare shared helpers once in the root `weaft.yaml`. Rendered templates can
+Declare project helpers once in the root `weaft.yaml`. Rendered templates can
 then call them by their bare names
-([ADR-0043](../decisions/0043-project-template-imports.md)).
+([ADR-0043](../decisions/0043-project-template-imports.md)). The built-in
+operations need no declaration. A `weaft/ops.j2` entry still works. Removing it
+narrows [WLT007](#lint-scope). It changes output only where a template uses an
+operation's name without calling it, as in `{% if model is defined %}`.
 
 ```yaml
 # weaft.yaml
@@ -65,8 +120,6 @@ parameters:
     default: false
     description: Route plan approval through T3 Code.
 template_imports:
-  - from: weaft/ops.j2
-    names: [delegate, remember, supports]
   - from: fragments/approvals.j2
     names: [approve_plan]
 ```
@@ -113,8 +166,8 @@ weaft lint --manifest-path . --param t3=false
 ```
 
 Lint evaluates one environment per run. An invalid override reports WLT001 and
-skips rendering for the affected units. WLT007 keeps its portable-operation
-opt-in and skips model leaves guarded by parameters.
+skips rendering for the affected units. WLT007 skips model leaves guarded by
+parameters.
 
 With `t3=true`, the Claude Code skill gets
 ``Show the plan with `mcp__t3-code__send_to_user` before asking.``
@@ -141,14 +194,8 @@ rendered plugin Markdown, README templates included. Raw files, frontmatter,
 `when:` conditions and dropped commands don't get them. An omitted companion
 never evaluates a declared module.
 
-Declared modules see `ask` and `dispatch` exactly where an explicitly imported
-module would:
-
-| Entry point | `ask` | `dispatch` |
-| --- | --- | --- |
-| Skill, subagent, skill companion | yes | yes |
-| Rendered plugin Markdown | no (the usual plugin-Markdown error) | yes |
-| Instruction | no | no |
+Declared modules can call any built-in operation, `ask` and `dispatch`
+included, wherever they render.
 
 ### Names and paths
 
@@ -156,7 +203,7 @@ module would:
 ``template_imports[<entry>]: <message>`` with code `weaft::project::template_imports`.
 
 - `names` must be a non-empty list of identifiers. The compiler rejects private names
-  starting with `_`, `ask` and `dispatch` (reserved for their existing imports),
+  starting with `_`, `ask` and `dispatch`,
   the context names `skill`, `agent`, `project`, `host`, `params` and `plugin`,
   Jinja words such as `loop`, `caller`, `self`, `true`, `none`, `in` and `not`,
   compiler globals such as `range`, `dict`, `namespace`, `debug`, `host_is`
@@ -183,20 +230,26 @@ These rules hold for flat projects and collections alike. A literal
   they reach, so a parameter used only inside a wrapper counts as used.
 - [WLT004](rules/wlt004.md) and [WLT005](rules/wlt005.md) scan declared
   fragments for every skill, as if each skill imported them explicitly.
-- [WLT007](rules/wlt007.md) covers every artifact of the project and its
-  plugins once `weaft/ops.j2` itself is declared. Declaring only project
-  fragments leaves its scope unchanged.
+- [WLT007](rules/wlt007.md) checks a body that calls one of the 57 public
+  operations by name, imports `weaft/ops.j2`, or sits in a project whose
+  `template_imports` declares `weaft/ops.j2`. The declaration covers every
+  artifact of the project and its plugins. Removing it narrows the rule to
+  bodies that call operations. A call that the body defines itself or that
+  `template_imports` takes from a project fragment doesn't count. Calls in
+  fragments, `ask` and `dispatch` don't count. Declaring only project fragments
+  leaves the scope unchanged.
 - [WLT006](rules/wlt006.md) fallback warnings still appear at render time.
   WLC006 and WLC007 still inspect direct question usage in each body.
 
 ### Compiler version and rollback
 
-Pin a weaft release that supports `template_imports` in CI, in the
-`DoctorMozg/weaft` Action and on every machine that builds. Older compilers don't reject the
-unknown key. They ignore it, and every bare call that a render reaches fails
-with `unknown function`.
+Pin a weaft release that supports `template_imports` and bare operation calls
+in CI, in the `DoctorMozg/weaft` Action and on every machine that builds.
+A compiler without `template_imports` ignores the unknown key. A compiler
+without bare calls fails every one a render reaches with
+`unknown function: confirm is unknown`.
 
-To roll back:
+To roll back `template_imports`:
 
 1. Restore the explicit `{% from … import … %}` lines in every template that
    uses a declared name.
@@ -204,6 +257,18 @@ To roll back:
    under one parameter value or host is easy to miss.
 3. Remove `template_imports` from `weaft.yaml`.
 4. Rebuild every host and parameter profile you publish and compare the output.
+
+To go back from bare operation names to a compiler without them:
+
+1. On the current version, add `{% from "weaft/ops.j2" import … %}` to each body
+   and fragment that calls a built-in operation. Skip names a fragment gets
+   from the body that includes it.
+2. Rebuild every host and parameter profile and compare the output. An import
+   also makes the name visible to tests such as `is defined`, so a body that
+   tests an operation name can change.
+3. Switch versions and rebuild again. A missed import shows up as
+   `unknown function`.
+4. For `ask` with `fallback`, import `ask` from `weaft/ops.j2`.
 
 Rust code that builds `weaft_core::ir::ProjectInfo` with a struct literal has
 to add the new public field. `ProjectInfo` has no `Default`, so write it out:

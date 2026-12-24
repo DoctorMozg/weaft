@@ -257,8 +257,12 @@ fn prepare_template(source: Cow<'_, str>) -> Cow<'_, str> {
     } else {
         source
     };
-    match guard_includes(&source) {
+    let source = match guard_includes(&source) {
         Cow::Owned(guarded) => Cow::Owned(guarded),
+        Cow::Borrowed(_) => source,
+    };
+    match template_imports::resolve_calls(&source) {
+        Cow::Owned(resolved) => Cow::Owned(resolved),
         Cow::Borrowed(_) => source,
     }
 }
@@ -564,6 +568,7 @@ fn render_body(
     body: &str,
     ctx: Value,
 ) -> Result<String, WeftError> {
+    let body = format!("{}{body}", template_imports::OPERATIONS_PRELUDE);
     let body = prepare_template(body.into());
     env.template_from_str(&body)
         .and_then(|template| template.render(ctx))
@@ -1076,26 +1081,7 @@ fn render_file_markdown(
         }
     }
     install_dispatch(&mut env, (source_path, label), ctx, site, dispatch);
-    let rendered =
-        render_body(&env, (ctx.host.id, label), &body_template, context).map_err(|error| {
-            match error {
-                WeftError::Render {
-                    host,
-                    artifact,
-                    source,
-                } if site.0 == ArtifactKind::Plugin
-                    && source.kind() == ErrorKind::UnknownFunction
-                    && source.detail() == Some("ask is unknown") =>
-                {
-                    let context = Error::new(
-                        ErrorKind::UndefinedError,
-                        "the `ask` macro requires an explicit import in plugin Markdown",
-                    );
-                    render_error(host, &artifact, context.with_source(*source))
-                },
-                error => error,
-            }
-        })?;
+    let rendered = render_body(&env, (ctx.host.id, label), &body_template, context)?;
     let mut findings = Vec::new();
     if !body.trim().is_empty() && rendered.trim().is_empty() {
         findings.push(CompanionFinding::EmptyRender {
@@ -1120,6 +1106,7 @@ fn install_dispatch(
     dispatch: Option<&DispatchRun>,
 ) {
     crate::operations::register(env, ctx, (kind, owner), dispatch);
+    template_imports::register_operations(env, &ctx.project.template_imports);
     if !ctx.project.template_imports.is_empty() {
         template_imports::register(env, &ctx.project.template_imports);
     }
@@ -1592,22 +1579,13 @@ mod tests {
             authored: path.clone(),
             target: path.clone(),
         };
-        for function in ["misspelled", "ask"] {
-            std::fs::write(&path, format!("First line.\n{{{{ {function}() }}}}\n")).unwrap();
-            let Err(WeftError::Render { source, .. }) = render_plugin_markdown(&file, &ctx) else {
-                panic!("expected a template render error");
-            };
-            let engine_error = if source.kind() == ErrorKind::UnknownFunction {
-                Some(source.as_ref())
-            } else {
-                std::error::Error::source(source.as_ref())
-                    .and_then(|cause| cause.downcast_ref::<Error>())
-            };
-            let engine_error = engine_error.expect("original MiniJinja error");
-            assert_eq!(engine_error.kind(), ErrorKind::UnknownFunction);
-            assert_eq!(engine_error.line(), Some(2));
-            assert!(engine_error.detail().unwrap().contains(function));
-        }
+        std::fs::write(&path, "First line.\n{{ misspelled() }}\n").unwrap();
+        let Err(WeftError::Render { source, .. }) = render_plugin_markdown(&file, &ctx) else {
+            panic!("expected a template render error");
+        };
+        assert_eq!(source.kind(), ErrorKind::UnknownFunction);
+        assert_eq!(source.line(), Some(2));
+        assert!(source.detail().unwrap().contains("misspelled"));
     }
 
     #[test]

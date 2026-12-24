@@ -1488,16 +1488,18 @@ mod dispatch_contract {
         assert_eq!(plugin_lookup.reached().len(), 1);
         assert_eq!(plugin_lookup.reached()[0].identity.name, "reviewer");
 
-        let error = compile::render_plugin_markdown_scoped(
-            get_plugin_markdown("shared/no-import.md"),
-            &ctx,
-            &plugin_lookup,
-        )
-        .expect_err("plugin Markdown still requires an explicit ask import");
-        let message = describe_dispatch_error(&error).replace('\\', "/");
-        for detail in ["shared/no-import.md", "ask", "explicit import"] {
-            assert!(message.contains(detail), "{message}");
-        }
+        let rendered = markdown(
+            compile::render_plugin_markdown_scoped(
+                get_plugin_markdown("shared/no-import.md"),
+                &ctx,
+                &plugin_lookup,
+            )
+            .unwrap(),
+        );
+        assert!(
+            rendered.contains("Ask the user: \"No implicit plugin import?\""),
+            "{rendered}"
+        );
         assert_scoped_companion_dispatch(unit, &ctx);
     }
 

@@ -1,15 +1,4 @@
-{% from "weaft/ask.j2" import ask as _ask %}
-
-{% macro ask(question, options=[], multi=false, subagent=false, fallback=none) -%}
-{%- if fallback not in [none, "chat", "error"] -%}
-{{ _ops_error("invalid question fallback: " ~ fallback) }}
-{%- elif fallback is not none and (not supports("ask") or (subagent and not host.ask_user_in_subagents)) -%}
-{%- if fallback == "error" %}{{ _ops_error("structured question unavailable") }}{% endif -%}
-{{ _ops_warn("using chat fallback for question") }}Ask the user in chat: "{{ question }}"{% if options %} (options: {{ options|join(", ") }}){% endif %}.{% if multi %} Allow multiple selections.{% endif %}
-{%- else -%}
-{{ _ask(question, options=options, multi=multi, subagent=subagent) }}
-{%- endif -%}
-{%- endmacro %}
+{% from "weaft/ask.j2" import ask %}
 
 {% macro choose(question, options, recommended=none, multi=false) -%}
 {%- if not options -%}

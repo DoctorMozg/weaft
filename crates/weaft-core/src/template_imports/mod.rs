@@ -5,12 +5,16 @@
 
 mod bind;
 mod closure;
+mod resolve;
 mod validate;
 
 use serde::{Deserialize, Serialize};
 
 pub(crate) use bind::{prelude, register};
 pub(crate) use closure::fragment_closure;
+pub(crate) use resolve::{
+    OPERATIONS_PRELUDE, calls_public_operation, register_operations, resolve_calls,
+};
 pub(crate) use validate::check;
 
 /// One `template_imports` entry: bind `names` from the module at `from`.
@@ -87,7 +91,7 @@ pub const OPS_PUBLIC: &[&str] = &[
 
 /// The module's other top-level exports; validation rejects them by their private or reserved names.
 #[cfg(test)]
-pub(crate) const OPS_PRIVATE: &[&str] = &["_approval", "_ask", "_lifecycle", "ask", "dispatch"];
+pub(crate) const OPS_PRIVATE: &[&str] = &["_approval", "_lifecycle", "ask", "dispatch"];
 
 #[cfg(test)]
 #[path = "mod_tests.rs"]

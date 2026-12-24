@@ -82,15 +82,10 @@ fn entry_points_get_bindings() {
         read(&collection, "dist/codex/plugins/review/README.md").contains("Approve this plan?")
     );
 
-    // `ask` stays outside plugin Markdown even when other names are declared.
     collection.write("plugins/review/README.md.j2", "{{ ask(\"q\") }}");
-    let out = weaft(collection.root(), &["build", "--out", "dist"]);
-    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    build(&collection);
     assert!(
-        flat_stderr(&out)
-            .contains("the `ask` macro requires an explicit import in plugin Markdown"),
-        "{}",
-        stderr(&out)
+        read(&collection, "dist/codex/plugins/review/README.md").contains("Ask the user: \"q\"")
     );
 }
 

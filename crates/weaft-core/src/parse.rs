@@ -812,6 +812,7 @@ pub(crate) mod template_tags {
         source: &'a str,
         cursor: usize,
         recover_inventory: bool,
+        variables: bool,
         recovery: Option<RecoveryIndex>,
     }
 
@@ -821,7 +822,16 @@ pub(crate) mod template_tags {
                 source,
                 cursor: 0,
                 recover_inventory: false,
+                variables: false,
                 recovery: None,
+            }
+        }
+
+        /// Also yield `{{ … }}` tags.
+        pub(crate) fn with_variables(source: &'a str) -> Self {
+            Self {
+                variables: true,
+                ..Self::new(source)
             }
         }
 
@@ -870,6 +880,9 @@ pub(crate) mod template_tags {
                         },
                     };
                     self.cursor = after;
+                    if variable && self.variables {
+                        return Some(body..end);
+                    }
                     if !variable {
                         let statement = &self.source[body..end];
                         if is_raw_tag(statement) {
@@ -1409,7 +1422,7 @@ pub(crate) mod template_tags {
         }
     }
 
-    fn quoted_end(bytes: &[u8], start: usize) -> Option<usize> {
+    pub(crate) fn quoted_end(bytes: &[u8], start: usize) -> Option<usize> {
         let mut cursor = start + 1;
         while let Some(&ch) = bytes.get(cursor) {
             if ch == bytes[start] {

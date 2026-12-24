@@ -18,7 +18,7 @@ name = "weaft-lint"
 workspace = true
 
 [dependencies]
-weaft-hosts = { path = "../weaft-hosts", version = "=0.2.0-rc.1" }
+weaft-hosts = { path = "../weaft-hosts", version = "=0.2.0-rc.2" }
 clap = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -1,7 +1,7 @@
 ---
 rfd: "0004"
 title: "Conditional phase-file inclusion via {% part %} tag"
-state: prediscussion
+state: published
 authors: drmozg
 discussion: <pending>
 ---
@@ -379,7 +379,7 @@ same emit pipeline change required.
 
 ## Determinations
 
-<to be resolved in discussion>
+Settled on 2026-12-24 by [ADR-0047](../decisions/0047-reference-companion-files.md): a new operation, `read_companion(path)`, refers to a phase file where it ships with the skill and copies its text in elsewhere. `{% include %}` stays as it is (option A). The `{% part %}` tag, `lazy` includes and the manifest list (B, B′, D and E) are rejected. ADR-0047 answers the open questions one by one.
 
 ## Provenance / Links
 
@@ -409,4 +409,4 @@ For the [ADR-0011](../decisions/0011-standalone-weaft-lint-cli.md) Decision 15 r
 
 - **No `supports_phase_files` field is added to `KindCapabilities`** in `crates/weaft-hosts/src/capability.rs`. `{% include %}` continues to inline phase files at render time, preserving [ADR-0007](../decisions/0007-skill-directory-layout.md) §8 (token counting) and §14 (flat rendered body contract).
 - **Rationale:** No target host currently validates an on-demand phase-file loading contract (Open Questions Q1 and Q2 remain unresolved). Deferring Options B/B′/C/D/E lets `weaft-hosts 0.1.0` freeze without speculative capability fields or cross-crate emit changes.
-- **Sign-off:** `human_signoff: PENDING — requires drmozg approval`.
+- **Sign-off:** `human_signoff: PENDING — requires drmozg approval`. Not needed any more: [ADR-0047](../decisions/0047-reference-companion-files.md), signed on 2026-12-24, replaces this determination and keeps both points above.

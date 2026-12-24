@@ -268,7 +268,7 @@ Checks for implementation, through normal entry points:
 
 - Claims backed: C44 (the per-host script-variant choice), C45 (G25 argues against `.j2` as the only route for bash), C59 (`injectSteps` output is a script-variant concern, not a hook-cell rewrite), C91 (post-emit string-replace patching rejected while per-host files suffice).
 - Siblings not decided here: conditional presence ([ADR-0023](0023-conditional-files.md)), hook cells and command-path rewrite ([ADR-0027](0027-structured-hooks.md)), per-package event moves that drive the Codex `journal-capture` replacement ([ADR-0028](0028-hook-routes-and-release-publication.md)), and the Antigravity package that makes Antigravity variants ship at all ([ADR-0026](0026-antigravity-plugin-packages.md)).
-- RFD-0004 (`../rfcs/0004-conditional-phase-file-inclusion.md`) stays open. This ADR does not touch `{% include %}`.
+- RFD-0004 (`../rfcs/0004-conditional-phase-file-inclusion.md`) is settled by [ADR-0047](0047-reference-companion-files.md). This ADR does not touch `{% include %}`.
 
 ## Links
 

@@ -257,7 +257,7 @@ Checks for implementation, through normal entry points:
 ## More Information
 
 - Claims backed: C42 (the conditional-files choice). C43, the intentionally empty file, moves here from the ledger and is covered by determination 4 and the C43 fixture in Confirmation.
-- RFD-0004 (`../rfcs/0004-conditional-phase-file-inclusion.md`) stays open. This ADR does not change how `{% include %}` behaves, and it forbids `when:` on included files rather than giving includes a new meaning.
+- RFD-0004 (`../rfcs/0004-conditional-phase-file-inclusion.md`) is settled by [ADR-0047](0047-reference-companion-files.md). This ADR does not change how `{% include %}` behaves, and it forbids `when:` on included files rather than giving includes a new meaning.
 - The prior art compiles one target per run. weaft's per-host `omitted` record has no surveyed precedent (research: research/R2-file-templating-prior-art.md, "Risks and Uncertainties").
 
 ## Links

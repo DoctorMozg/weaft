@@ -145,7 +145,8 @@ Checks for implementation, through normal entry points:
 ## More Information
 
 - Claims backed: C39 (the companion-rendering choice), C41 (parity rules out (c)).
-- RFD-0004 (`../rfcs/0004-conditional-phase-file-inclusion.md`) stays open. This ADR does not change how `{% include %}` behaves.
+- RFD-0004 (`../rfcs/0004-conditional-phase-file-inclusion.md`) is settled by [ADR-0047](0047-reference-companion-files.md). This ADR does not change how `{% include %}` behaves.
+- Amended by [ADR-0047](0047-reference-companion-files.md): `read_companion` can render a companion on a host where it doesn't ship, and WLT002 counts parameters in a skill's companions as used when the skill calls it.
 - Siblings not decided here: conditional presence and empty renders ([ADR-0023](0023-conditional-files.md)), per-host script variants and any `.j2` rendering for non-Markdown files ([ADR-0024](0024-per-host-script-variants.md)).
 
 ## Links

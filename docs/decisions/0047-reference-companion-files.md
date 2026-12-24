@@ -145,6 +145,16 @@ To check during implementation:
 - Before the first release that contains the operation, an installed skill is tried on Claude Code, Codex and Antigravity, in a project and, for the first two, as a plugin. The agent starts in the project root, and has to report a word that appears only at the end of a companion, once for a call in `SKILL.md` and once for a call in a companion. The project root holds a decoy file at the same relative path, so a wrong lookup shows. On Antigravity one companion is longer than a single read. Host versions and results are recorded. If a host fails or can't be tried, the operation doesn't ship until it passes or this ADR is amended.
 - Docs updated: operation pages and their counts, template context, companion guide, capability matrix, WLC015, WLT002 and WLT007 pages, target pages and the Rust callers section. The release checklist, ADR-0011, ADR-0020 and Design 0001 stop listing RFD-0004 as open. The template context page wrongly says an included file also ships as a companion; that is corrected.
 
+**Host trial, recorded 2026-12-24.** Skills built from `d114120`, one run each, started in a project root with decoy files at the same relative paths. Every run returned all three words: one from a call in `SKILL.md`, one from a nested call and one from the last line of a 1,104-line, 73,750-byte companion. No run returned a decoy.
+
+| Host | Model | Project | Plugin |
+| --- | --- | --- | --- |
+| Claude Code 2.1.352 | `claude-sonnet-5-5` | pass | pass, loaded with `--plugin-dir` |
+| Codex 0.179.0 | `gpt-6.2-sol` | pass | pass, installed from a local marketplace |
+| Antigravity CLI 1.6.1 | CLI default | pass | not built |
+
+Antigravity needed more than one read for the long companion and went back for the rest without being told to. The Claude Code plugin wasn't installed through a marketplace.
+
 ## Pros and Cons of the Options
 
 ### A. `read_companion(path)`

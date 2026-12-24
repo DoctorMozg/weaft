@@ -45,9 +45,8 @@ its live Claude dependency install fixtures. Record the exact tagged commit's ev
 explicit decider approval in ADR-0020's provenance before bootstrap or publication. The
 first prerelease carries these same gates.
 
-Before the first release that contains `read_companion`, run the ADR-0047 host trial on Claude
-Code, Codex and Antigravity and record host versions and results. If a host fails or can't be
-tried, the operation doesn't ship.
+The ADR-0047 host trial for `read_companion` passed on Claude Code, Codex and Antigravity on
+2026-12-24. Host versions and results are in the ADR's Confirmation section.
 
 ### First package-shipping tag
 

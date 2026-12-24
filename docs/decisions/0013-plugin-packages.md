@@ -17,7 +17,7 @@ trigger: user-prompt
 status: accepted
 human_signoff: drmozg@2026-12-10T01:28:51Z
 <!-- mz-gov:agdr end -->
-
+> Later records changed parts of this one. See [Corrections (2026-12-24)](#corrections-2026-12-24).
 ## Context and Problem Statement
 
 ADR-0012 lets one project hold several plugins (`plugins_dir:`). Its item 9 placed each
@@ -765,9 +765,9 @@ The plugin-package release gate is lifted:
 - Removed `#[non_exhaustive]` from `PluginDisposition` (frozen as exhaustive with its 5 variants:
   `Native`, `Fold { into: ArtifactKind }`, `Inline`, `Project`, `Drop`), `PluginCell` (including
   its `pending: bool` flag), and `PackageSpec`.
-- `opencode` plugin-scope cells (`skill` and `subagent`) remain `PluginCell::PENDING`
-  (`disposition: PluginDisposition::Drop`, `pending: true`), emitting `WLP004` (`opencode-pending`)
-  until Track 2 / ADR-0013 item 8 cell turn-on.
+- `opencode` plugin-scope cells (`skill` and `subagent`) stayed `PluginCell::PENDING` at this
+  point, emitting `WLP004` (`opencode-pending`). The 2026-12-13 amendment below turned them on,
+  so opencode builds packages now.
 
 #### Gate-lift waivers (requiring `drmozg` sign-off at PR review)
 
@@ -857,3 +857,33 @@ inlined skill and subagent ID format `<plugin>/<name>` are frozen for the `v2.4.
 - **`WLP004` (`opencode-pending`) retained:** `WLP004` remains a live rule ID in `weaft-hosts`
   for pending plugin cells. Its diagnostic names OpenCode and is inactive for the enabled
   OpenCode skill and subagent cells.
+
+---
+
+## Corrections (2026-12-24)
+
+<!-- mz-gov:agdr-correction start -->
+agdr_id: agdr-2026_12_24_adr0013_corrections
+timestamp: 2026-12-24
+agent: claude-code
+model: claude-opus-5-6
+trigger: user-prompt (drmozg asked for the outdated text to be corrected)
+<!-- mz-gov:agdr-correction end -->
+
+These notes point to later records. They change no decision, and the signed text above is
+unchanged. Where the two disagree, the later record applies. Both amendments above are still
+unsigned.
+
+| Text above | What applies now |
+| --- | --- |
+| Decision Outcome, item 13, Confirmation: `plugins_dir:` is a parse error in default builds, behind `unstable-plugin-packages` | The gate is gone. Collections build by default, and there is one test run. The gate lift is in the 2026-12-12 amendment. |
+| Item 2: Codex skills are not namespaced; `targets` shows the plugin column only with the feature | Codex skills are namespaced as `$<plugin>:<skill>`, and `targets` always prints the plugin-scope table. |
+| Item 3: the Codex manifest is `plugin.json` at the package root | `.codex-plugin/plugin.json` ([ADR-0034](0034-manifest-and-marketplace-metadata.md)). |
+| Item 3 and Q-noslot: Codex subagents go to `.codex/agents/` outside the package | They fold into reference files inside the package ([ADR-0033](0033-codex-subagent-packaging.md)). |
+| Item 3: hooks drop on every host | Claude Code and Codex packages carry hooks ([ADR-0027](0027-structured-hooks.md)). |
+| Items 3 and 8, Consequences: opencode gets no package yet | Skills and subagents compile into the generated `index.ts` (2026-12-13 amendment). |
+| Item 3: every antigravity cell drops | Antigravity has project-scope output ([ADR-0019](0019-antigravity-and-pi-targets.md)). [ADR-0026](0026-antigravity-plugin-packages.md) defines its package, which stays off in the public registry. Pi builds no packages. |
+| Items 2 to 4: what a package may hold | Skill companions ([ADR-0021](0021-skill-companion-package-files.md)) and `scripts/`, `shared/`, `references/`, the README and an icon ([ADR-0025](0025-plugin-level-files.md)) ship too. |
+| Items 6 to 12: `weaft::plugin::*` diagnostics | They have `WLP` rule IDs ([ADR-0016](0016-lint-rule-ids-and-config-name.md)). |
+| Items 10 and 11: manifest fields, index entries and metadata keys; the `package_files` signature | ADR-0034 extends the fields and keys. `package_files` takes the selected `&HostCapabilities` first. |
+| Item 13: weaft ships as source and the repo has no CI | CI runs on every pull request, and releases ship prebuilt binaries, npm, PyPI and crates.io packages ([ADR-0020](0020-release-distribution.md)). The host installs are still checked by hand. |

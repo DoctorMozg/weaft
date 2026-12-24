@@ -543,7 +543,7 @@ This amendment records the status of every Decision 15 release-gate item, includ
 | Prebuilt-binaries decision | **Closed by [ADR-0020](0020-release-distribution.md) D6** (signed 2026-12-14) | Prebuilt archives for six targets ship with every release (see below). |
 | Crates.io packaging & local `cargo install` smoke checks | **Verified in CI, repeat on the tagged commit** | The `package` job in `.github/workflows/ci.yml` packages all five crates and installs `weaft` and `weaft-lint` from the packaged sources on every pull request. |
 | Release-gate audit | **Passed for 0.1.0, pending for 0.2.0** | The audit passed on `f515f1f` (see Shipment Verification). `0.1.0` never reached crates.io, so ADR-0020 requires the evidence again for the exact `v0.2.0-rc.1` commit. |
-| Host parity checks (ADR-0014 / ADR-0015) | **Verified; ADR-0015 sign-off pending** | Codex `0.173.0` live-verified (`WLX005` promoted to `Severity::Error` / `Basis::Hard`). Claude Code `2.1.352` live turns passed on 2026-12-24 in all four permission modes (ADR-0015 amendment, section 3). |
+| Host parity checks (ADR-0014 / ADR-0015) | **Verified** | Codex `0.173.0` live-verified (`WLX005` promoted to `Severity::Error` / `Basis::Hard`). Claude Code `2.1.352` live turns passed on 2026-12-24 in all four permission modes (ADR-0015 amendment, section 3). |
 | Explicit publish approval | **Pending** | `human_signoff: PENDING — explicit drmozg publish approval required before cargo publish`. |
 
 ### Prebuilt-Binaries Decision

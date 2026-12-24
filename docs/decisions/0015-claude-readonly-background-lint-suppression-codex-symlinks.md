@@ -558,8 +558,8 @@ timestamp: 2026-12-13T03:13:35Z
 agent: document-worker
 model: gemini-4-neon-medium
 trigger: orchestrate-unit:U3e_Governance_Rfcs_Adrs
-status: proposed
-human_signoff: PENDING — requires drmozg approval
+status: accepted
+human_signoff: drmozg@2026-12-24T03:27:52Z
 <!-- mz-gov:agdr end -->
 
 Pre-ship host parity probes required by §Confirmation (`:417-427`) were executed on **`2026-12-12T23:39:42Z`** in `U3a_Probe_Parity_Hosts` against **`codex-cli 0.173.0`** and **`claude 2.1.345 (Claude Code)`**, with Codex rule updates landed in `U3c_Lint_Contract_Codex` (`review-0010` PASS).
@@ -611,4 +611,4 @@ The agents were compiled by weaft at `26b0894` and ran in a scratch project with
   control had. The pools are as the agents reported them.
 - `2.1.352` runs subagents in the background by default when the call doesn't say otherwise.
 
-- **Sign-off:** `human_signoff: PENDING — requires drmozg approval`.
+- **Sign-off:** `human_signoff: drmozg@2026-12-24T03:27:52Z`.

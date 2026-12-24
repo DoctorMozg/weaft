@@ -39,12 +39,11 @@ item only. Before first publication or bootstrap on any channel, verify or obtai
 under the owning record for the remaining ADR-0011 D15 items. RFD-0004 is settled by
 [ADR-0047](decisions/0047-reference-companion-files.md). Still open on 2026-12-24:
 
-- Sign-off on the host parity amendment in ADR-0015. Its live Claude turns passed.
 - The packaged-crate install smoke for both executables, on the tagged commit.
 - Sign-off on the ADR-0011 D15 amendment, last, because it depends on the items above.
 
-RFD-0002's closing note, both ADR-0013 amendments with their four waivers, and the ADR-0014
-amendment were signed on 2026-12-24.
+RFD-0002's closing note, both ADR-0013 amendments with their four waivers, and the ADR-0014 and
+ADR-0015 amendments were signed on 2026-12-24.
 
 Apply ADR-0018's first-shipment conditions.
 The rule IDs, selectors and compiler schema freeze when either command first ships. The

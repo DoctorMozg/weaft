@@ -522,8 +522,8 @@ timestamp: 2026-12-13T03:13:35Z
 agent: document-worker
 model: gemini-4-neon-medium
 trigger: orchestrate-unit:U3e_Governance_Rfcs_Adrs
-status: proposed
-human_signoff: PENDING — explicit drmozg publish approval required before cargo publish
+status: accepted
+human_signoff: drmozg@2026-12-24T04:38:17Z
 <!-- mz-gov:agdr end -->
 
 This amendment records the status of every Decision 15 release-gate item, including the [ADR-0014](0014-weaft-lint-capability-codex-shadowing-sourcemap-rules.md) §4 freeze-list additions. It was written on 2026-12-13 against `9ed29c8`. The table was brought up to date on 2026-12-24.
@@ -542,9 +542,9 @@ This amendment records the status of every Decision 15 release-gate item, includ
 | Preview / `(unstable)` banners removed | **Verified** | `--sourcemap` help has no `(unstable)` note in either command. Both commands print the shared workspace version. [ADR-0020](0020-release-distribution.md) replaced the rule that `--version` and the README label the install a preview. |
 | Prebuilt-binaries decision | **Closed by [ADR-0020](0020-release-distribution.md) D6** (signed 2026-12-14) | Prebuilt archives for six targets ship with every release (see below). |
 | Crates.io packaging & local `cargo install` smoke checks | **Verified in CI, repeat on the tagged commit** | The `package` job in `.github/workflows/ci.yml` packages all five crates and installs `weaft` and `weaft-lint` from the packaged sources on every pull request. |
-| Release-gate audit | **Passed for 0.1.0, pending for 0.2.0** | The audit passed on `f515f1f` (see Shipment Verification). `0.1.0` never reached crates.io, so ADR-0020 requires the evidence again for the exact `v0.2.0-rc.1` commit. |
+| Release-gate audit | **Passed for 0.1.0 and 0.2.0-rc.1** | The 0.1.0 audit passed on `f515f1f` (see Shipment Verification). The evidence for `v0.2.0-rc.1` is in [ADR-0020](0020-release-distribution.md). |
 | Host parity checks (ADR-0014 / ADR-0015) | **Verified** | Codex `0.173.0` live-verified (`WLX005` promoted to `Severity::Error` / `Basis::Hard`). Claude Code `2.1.352` live turns passed on 2026-12-24 in all four permission modes (ADR-0015 amendment, section 3). |
-| Explicit publish approval | **Pending** | `human_signoff: PENDING — explicit drmozg publish approval required before cargo publish`. |
+| Explicit publish approval | **Approved** | `human_signoff: drmozg@2026-12-24T04:38:17Z`, for `v0.2.0-rc.1` at `eb65458`. Evidence is in ADR-0020. |
 
 ### Prebuilt-Binaries Decision
 

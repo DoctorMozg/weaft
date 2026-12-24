@@ -25,7 +25,7 @@ Amended by [ADR-0014](0014-weaft-lint-capability-codex-shadowing-sourcemap-rules
 
 Amended by [ADR-0020](0020-release-distribution.md).
 
-Amended by [ADR-0037](0037-mit-license.md).
+Amended by [ADR-0037](0037-mit-license.md). See also [Corrections (2026-12-24)](#corrections-2026-12-24).
 
 ## Context
 
@@ -526,11 +526,11 @@ status: proposed
 human_signoff: PENDING — explicit drmozg publish approval required before cargo publish
 <!-- mz-gov:agdr end -->
 
-This amendment records the status of every Decision 15 release-gate item (including the [ADR-0014](0014-weaft-lint-capability-codex-shadowing-sourcemap-rules.md) §4 freeze-list additions) on `S3_Lint_Release_Gate` (base `9ed29c8`) and documents the prebuilt-binaries decision.
+This amendment records the status of every Decision 15 release-gate item, including the [ADR-0014](0014-weaft-lint-capability-codex-shadowing-sourcemap-rules.md) §4 freeze-list additions. It was written on 2026-12-13 against `9ed29c8`. The table was brought up to date on 2026-12-24.
 
 ### Decision 15 Checklist Status
 
-| D15 Requirement | Status on `9ed29c8` | Evidence / Notes |
+| D15 Requirement | Status on 2026-12-24 | Evidence / Notes |
 | --- | --- | --- |
 | Frozen JSON v1 consumer fixture | **Verified** | `crates/weaft-lint/tests/fixtures/json-v1/{clean,emitted-sourcemap,findings,tool-error}.json` checked against strict `deny_unknown_fields` consumer tests (`U3c`, `review-0010` PASS). |
 | Frozen v1 sourcemap fixture | **Verified** | `crates/weaft-lint/tests/fixtures/emitted-sourcemap/.weaft/{claude-code,codex}.sourcemap.json` and `crates/weaft-cli/tests/sourcemap_tests.rs` (`review-0010` PASS). |
@@ -539,20 +539,19 @@ This amendment records the status of every Decision 15 release-gate item (includ
 | v1 rule catalogue + dated `agnix` comparison | **Verified** | Generated reference in `docs/src/lint-rules.md` (`rules_reference` passes) and dated comparison in `docs/src/lint-agnix-comparison.md` (`agnix v0.66.0` baseline; **6-month revisit checkpoint: `2027-06-13`**). |
 | Rule-ID scheme & config filename ADR | **Settled** | [ADR-0016](0016-lint-rule-ids-and-config-name.md) accepted and signed (`drmozg@2026-12-11T04:42:02Z`): `WL*` IDs and `weaft-lint.toml`. |
 | RFCs touching `weaft-hosts` | **RFD-0004 and RFD-0005 settled; sign-off pending for RFD-0002** | [RFD-0002](../rfcs/0002-generalized-ask-gates.md) records Option B as executed, with no changes to `weaft-hosts`. Option C remains deferred. [RFD-0004](../rfcs/0004-conditional-phase-file-inclusion.md) is settled by [ADR-0047](0047-reference-companion-files.md), which adds no capability field. [ADR-0012](0012-plugin-collections.md) resolves [RFD-0005](../rfcs/0005-project-as-plugin-collection.md). |
-| Preview / `(unstable)` banners removed | **CLI verified; docs in progress** | `weaft-lint --version` prints `weaft-lint 0.1.0` and `--sourcemap` help drops `(unstable)` in both `weaft-cli` and `weaft-lint` (`U3c`, `review-0010` PASS); README/docs cleanup runs in parallel (`U3f_Stale_Docs_Changelog`). |
-| Prebuilt-binaries decision | **Recorded (sign-off pending)** | Deferred to post-CI; `v0.1.0` ships source via `cargo install weaft-lint` (see below). |
-| Crates.io packaging & local `cargo install` smoke checks | **Pending in parallel (`U3d`)** | Cargo 1.95 on base `9ed29c8` packages and verifies `weaft-hosts` and `weaft-lint` together; metadata-aware packaging (`crates/weaft-hosts/Cargo.toml`, `crates/weaft-lint/Cargo.toml`) and isolated local `cargo install` smoke checks are required release checks executing in parallel (`U3d_Lint_Pkg_And_Smoke`) and have not yet been audited. |
-| Release-gate audit | **Pending (`U3g`)** | Final cross-unit release-gate verification in `U3g_Review_Release_Gate` is required before `cargo publish` and remains pending. |
-| Host parity checks (ADR-0014 / ADR-0015) | **Codex verified; Claude live turns pending** | Codex `0.173.0` live-verified (`U3a` + `U3c`, `WLX005` promoted to `Severity::Error` / `Basis::Hard`). Claude `2.1.345` offline `system:init` and `plugin validate --strict` verified; authenticated live parent→`Task` turns remain pending manual check (see [ADR-0014](0014-weaft-lint-capability-codex-shadowing-sourcemap-rules.md) and [ADR-0015](0015-claude-readonly-background-lint-suppression-codex-symlinks.md)). |
+| Preview / `(unstable)` banners removed | **Verified** | `--sourcemap` help has no `(unstable)` note in either command. Both commands print the shared workspace version. [ADR-0020](0020-release-distribution.md) replaced the rule that `--version` and the README label the install a preview. |
+| Prebuilt-binaries decision | **Closed by [ADR-0020](0020-release-distribution.md) D6** (signed 2026-12-14) | Prebuilt archives for six targets ship with every release (see below). |
+| Crates.io packaging & local `cargo install` smoke checks | **Verified in CI, repeat on the tagged commit** | The `package` job in `.github/workflows/ci.yml` packages all five crates and installs `weaft` and `weaft-lint` from the packaged sources on every pull request. |
+| Release-gate audit | **Passed for 0.1.0, pending for 0.2.0** | The audit passed on `f515f1f` (see Shipment Verification). `0.1.0` never reached crates.io, so ADR-0020 requires the evidence again for the exact `v0.2.0-rc.1` commit. |
+| Host parity checks (ADR-0014 / ADR-0015) | **Codex verified; Claude live turns pending** | Codex `0.173.0` live-verified (`WLX005` promoted to `Severity::Error` / `Basis::Hard`). Claude `2.1.345` offline `system:init` and `plugin validate --strict` verified; authenticated live parent→`Task` turns remain pending manual check (see [ADR-0014](0014-weaft-lint-capability-codex-shadowing-sourcemap-rules.md) and [ADR-0015](0015-claude-readonly-background-lint-suppression-codex-symlinks.md)). |
 | Explicit publish approval | **Pending** | `human_signoff: PENDING — explicit drmozg publish approval required before cargo publish`. |
 
 ### Prebuilt-Binaries Decision
 
-**Decision:** Defer prebuilt release binaries until GitHub Actions CI is set up. **`weaft-lint 0.1.0` ships as source via `cargo install weaft-lint`** (with `weaft-hosts =0.1.0` published first).
-
-- **Rationale:** `.github/` currently contains only `dependabot.yml` and `pull_request_template.md`, with no GitHub Actions build or release workflow. Building, signing, and hosting cross-platform binaries manually for `0.1.0` would introduce unverified release machinery outside the current gate.
-- **Trade-off accepted:** Non-Rust CI environments require a Rust toolchain (`>= 1.85`) to install `weaft-lint 0.1.0` until a release workflow (e.g. GitHub Actions matrix + `cargo-dist` or equivalent) lands in a follow-up release.
-- **Sign-off:** `human_signoff: PENDING — explicit drmozg publish approval required before cargo publish`.
+This amendment first proposed to defer prebuilt binaries until CI existed and to ship `0.1.0`
+as source. That was never signed. [ADR-0020](0020-release-distribution.md) decided the question
+on 2026-12-14: the first registry release is `v0.2.0-rc.1`, with prebuilt archives, npm and PyPI
+packages and all five crates.
 
 ### Shipment Verification (2026-12-13)
 
@@ -567,3 +566,33 @@ The archive install used the extracted `weaft-hosts 0.1.0` crate as a local over
 
 Authenticated Claude Code parity checks, human sign-off on the amendments, and
 explicit crates.io publish approval remain pending.
+
+---
+
+## Corrections (2026-12-24)
+
+<!-- mz-gov:agdr-correction start -->
+agdr_id: agdr-2026_12_24_adr0011_corrections
+timestamp: 2026-12-24
+agent: claude-code
+model: claude-opus-5-6
+trigger: user-prompt (drmozg asked for the outdated text to be corrected)
+<!-- mz-gov:agdr-correction end -->
+
+These notes point to later records. They change no decision, and the signed text above is
+unchanged. Where the two disagree, the later record applies.
+
+| Text above | What applies now |
+| --- | --- |
+| Decision 14: `weaft-hosts` and `weaft-lint` have their own versions | All five crates share the workspace version ([ADR-0020](0020-release-distribution.md) D3). |
+| Decisions 14 and 15: AGPL-3.0-only, the commercial option, the CLA, and holding outside pull requests | Everything is MIT and the CLA is gone ([ADR-0037](0037-mit-license.md)). |
+| Decision 15: the install is labelled a preview until the first crates.io release | No preview label. The README lists a registry only once weaft holds the name there (ADR-0020 D6). |
+| Decision 15: weaft-core is not published | All five crates are published, under the same gate (ADR-0020 D4 and D6). |
+| Decision 15: rule-ID scheme and config file name are open | `WL` IDs and `weaft-lint.toml` ([ADR-0016](0016-lint-rule-ids-and-config-name.md)). |
+| Consequences: the two lint surfaces stay separate | `weaft lint` also runs `weaft-lint`'s rules on the compiled output ([ADR-0018](0018-embedded-weaft-lint-and-extended-rules.md)). |
+| Consequences: per-crate changelog sections because the crates version on their own | The changelog keeps sections per component, under one version. |
+| Consequences: RFD-0002, RFD-0004 and RFD-0005 may change `weaft-hosts` | RFD-0005 is settled by [ADR-0012](0012-plugin-collections.md). RFD-0004 is settled by [ADR-0047](0047-reference-companion-files.md) and adds no capability field. RFD-0002 shipped option B without touching `weaft-hosts`; its closing note is unsigned. |
+
+Later records also extend this one: ADR-0014 (Decisions 2, 3, 9, 11, 12 and 15),
+[ADR-0015](0015-claude-readonly-background-lint-suppression-codex-symlinks.md) (Codex chain
+sizes) and ADR-0016 (Decisions 7, 11 and 12, and what the linter may read).

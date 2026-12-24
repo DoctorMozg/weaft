@@ -37,10 +37,20 @@ to the separately authorized release process after chronology and exact-candidat
 [ADR-0020 determination 6](decisions/0020-release-distribution.md) closes the prebuilt-binary
 item only. Before first publication or bootstrap on any channel, verify or obtain closure
 under the owning record for the remaining ADR-0011 D15 items. RFD-0004 is settled by
-[ADR-0047](decisions/0047-reference-companion-files.md). Keep RFD-0002 sign-off, Claude authenticated live turns, human sign-off on the D15 amendment, and the
-packaged-crate install smoke for both executables. Apply ADR-0018's first-shipment conditions.
+[ADR-0047](decisions/0047-reference-companion-files.md). Still open on 2026-12-24:
+
+- Sign-off on RFD-0002's closing note.
+- Sign-off on both ADR-0013 amendments. The first one waives four live checks: Cursor import and
+  validation, Claude install from a pushed repository, Claude MCP startup, and Codex remote git
+  install and upgrade.
+- Sign-off on the Codex parity amendment in ADR-0014 and the host parity amendment in ADR-0015.
+- Claude authenticated live turns (ADR-0015).
+- The packaged-crate install smoke for both executables, on the tagged commit.
+- Sign-off on the ADR-0011 D15 amendment, last, because it depends on the items above.
+
+Apply ADR-0018's first-shipment conditions.
 The rule IDs, selectors and compiler schema freeze when either command first ships. The
-compiler `dependencies` field separately needs the signed ADR-0013 collection amendment and
+compiler `dependencies` field separately needs both ADR-0013 amendments signed and
 its live Claude dependency install fixtures. Record the exact tagged commit's evidence and
 explicit decider approval in ADR-0020's provenance before bootstrap or publication. The
 first prerelease carries these same gates.
@@ -167,7 +177,7 @@ tag.
 
 ### One-time repository setup
 
-None of this was configured as of 2026-12-14. Check it before the first tag:
+All of this was in place on 2026-12-24. Check it again before the first tag:
 `gh api repos/DoctorMozg/weaft/environments` must list all four with a reviewer, and
 `gh api repos/DoctorMozg/weaft/immutable-releases` must report `enabled: true`.
 
@@ -177,28 +187,98 @@ None of this was configured as of 2026-12-14. Check it before the first tag:
 
 ### One-time registry bootstrap
 
-Before the first tag, check the names are still free: `weaft` on PyPI, `@doctormozg/weaft*` on
-npm (the scope is the `doctormozg` org shared with orno) and the five crates on crates.io.
+These are the steps for `v0.2.0-rc.1`, the first public version. The registry rules were checked
+on 2026-12-24. Check them again if the release is later, because they change often.
 
-- **PyPI** supports pending publishers: add one for project `weaft`, repository
-  `DoctorMozg/weaft`, workflow `release.yml`, environment `pypi`, before the first release.
-  A pending publisher does not reserve the name.
-- **npm** and **crates.io** allow trusted publishing only on a package that already exists, so
-  their first version is published by hand with a short-lived token, while `publish-release` is
-  still waiting for approval:
-  0. Record the D6 evidence for the exact tagged commit in ADR-0020's `## Provenance / Links`,
-     with the decider's approval. Nothing below runs before that.
-  1. crates.io, from the tag and not from `master`:
-     `git worktree add ../weaft-release vX.Y.Z`, then in it
-     `cargo publish --locked -p <crate>` in the order in the table.
-  2. npm: download the run's `npm-tarballs` artifact and `npm publish <tgz> --access public`,
-     platform packages first, launcher last, adding `--tag next` for a prerelease. The artifact and the approval both expire (artifacts
-     after the retention period, a waiting deployment after 30 days), so bootstrap within that
-     window or push a new tag.
-  3. Configure the trusted publisher (workflow `release.yml`, the environment above) on each
-     package, revoke the token, set the three variables to `true`, then approve
-     `publish-release`. The registry jobs skip the versions already published by hand.
-  4. Tag `-rc.2` to prove the OIDC uploads that the bootstrap run skipped, before the stable tag.
+npm and crates.io accept a trusted publisher only for a package that already exists, so its first
+version is published by hand. PyPI accepts one in advance.
+
+**Before the tag**
+
+1. Close every item in [First distribution approval](#first-distribution-approval).
+2. Check that the names are still free: `weaft` on PyPI, `@doctormozg/weaft` and its six platform
+   packages on npm, and the five crates on crates.io. All were free on 2026-12-24.
+3. Check the accounts. crates.io needs a verified email. PyPI needs a verified email and 2FA. npm
+   needs 2FA and membership of the `doctormozg` org, which is shared with orno.
+4. Add a pending publisher on PyPI, under Publishing in the account sidebar: project `weaft`,
+   owner `DoctorMozg`, repository `weaft`, workflow `release.yml`, environment `pypi`. It doesn't
+   reserve the name, and PyPI deletes it after 30 days without a release.
+
+**Tag and wait**
+
+5. Tag the merged commit: `git tag v0.2.0-rc.1 && git push origin v0.2.0-rc.1`. The workflow
+   builds everything and stops at `publish-release`. The GitHub release is still a draft.
+6. Record the D6 evidence for that commit in ADR-0020's `## Provenance / Links`, with the
+   decider's approval. Nothing below runs before that.
+
+**crates.io, by hand**
+
+7. Create an API token with the scopes `publish-new` and `publish-update`, limited to `weaft-*`,
+   with the shortest expiry offered. Run `cargo login`.
+8. Publish from the tag, not from `master`. The order matters:
+
+   ```bash
+   git worktree add ../weaft-release v0.2.0-rc.1 && cd ../weaft-release
+   for crate in weaft-hosts weaft-lint weaft-core weaft-targets weaft-cli; do
+     cargo publish --locked -p "$crate" || break
+   done
+   ```
+
+   A new account may publish five new crates at once, then one every ten minutes. After a
+   failure, continue with the crate that failed. Published versions can't be replaced.
+9. On each crate's settings page, add a GitHub trusted publisher: owner `DoctorMozg`, repository
+   `weaft`, workflow `release.yml`, environment `crates-io`. The release job logs in through it
+   even when it has nothing left to publish.
+10. Run `cargo logout` and revoke the token.
+
+**npm, by hand**
+
+11. Run `npm login`. A login session with 2FA is enough, so no access token is needed.
+12. Publish the tarballs the workflow built, with the launcher last:
+
+    ```bash
+    mkdir ../weaft-npm && cd ../weaft-npm
+    gh run download <run-id> --repo DoctorMozg/weaft --name npm-tarballs
+    v=0.2.0-rc.1
+    for s in -linux-x64 -linux-arm64 -darwin-x64 -darwin-arm64 -win32-x64 -win32-arm64 ''; do
+      npm publish "./doctormozg-weaft$s-$v.tgz" --access public --tag next --ignore-scripts || break
+    done
+    npm dist-tag ls @doctormozg/weaft
+    ```
+
+    The last command shows whether npm also set `latest`. If it did, a plain `npm install` gets
+    the release candidate until `0.2.0` ships.
+
+    Don't add npm's trusted publishers yet. npm removes one that hasn't published anything within
+    48 hours, and this run has nothing left for it to publish. ADR-0020 planned to add them here
+    but left the timing to npm's current rule.
+
+**Approve**
+
+13. Set `CRATES_PUBLISH_ENABLED`, `NPM_PUBLISH_ENABLED` and `PYPI_PUBLISH_ENABLED` to `true` with
+    `gh variable set <name> --body true`.
+14. Approve `publish-release`, then the `crates-io`, `npm` and `pypi` environments. The crates.io
+    and npm jobs find the versions published by hand and skip them. PyPI gets its first upload.
+    Finish within 14 days of that upload, because PyPI then stops accepting files for the
+    release. The approval itself expires after 30 days.
+15. Add the registry lines to the README's install block (step 4 of
+    [Cutting a release](#cutting-a-release)).
+
+**Prove the automatic uploads with rc.2**
+
+16. Bump every version to `0.2.0-rc.2` and merge.
+17. Just before pushing the tag, add npm's trusted publishers. This needs npm 11.15 or later:
+
+    ```bash
+    for s in -linux-x64 -linux-arm64 -darwin-x64 -darwin-arm64 -win32-x64 -win32-arm64 ''; do
+      npm trust github "@doctormozg/weaft$s" --repo DoctorMozg/weaft --file release.yml \
+        --env npm --allow-publish --yes
+      sleep 2
+    done
+    ```
+
+18. Tag `v0.2.0-rc.2` and approve it within 48 hours. All three registries must publish it
+    without a token. Only then tag `v0.2.0`.
 
 ## Every release
 

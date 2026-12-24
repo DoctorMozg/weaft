@@ -39,6 +39,7 @@ All notable changes to this project are documented here. The format is based on
 
 - Call every portable operation, `ask` and `dispatch` without an import in skills, subagents, instructions, companions, plugin Markdown and the fragments they use ([calling operations](docs/src/portable-operations.md#calling-operations), [ADR-0046](docs/decisions/0046-import-free-operations.md)) ([PR #61](https://github.com/DoctorMozg/weaft/pull/61), [SGO-211](https://linear.app/sgonai/issue/SGO-211))
 - Accept `fallback` in the auto-imported `ask` ([PR #61](https://github.com/DoctorMozg/weaft/pull/61), [SGO-211](https://linear.app/sgonai/issue/SGO-211))
+- Add `read_companion(path)`, which refers to a skill's companion file where the host ships it and copies the rendered text elsewhere ([`read_companion`](docs/src/operations/files-and-paths.md#read_companion), [ADR-0047](docs/decisions/0047-reference-companion-files.md)) ([PR #62](https://github.com/DoctorMozg/weaft/pull/62), [SGO-212](https://linear.app/sgonai/issue/SGO-212))
 - Select rendered Markdown and project fragment `##host` variants by logical path ([PR #52](https://github.com/DoctorMozg/weaft/pull/52), [SGO-199](https://linear.app/sgonai/issue/SGO-199))
 - Add installed path, explicit model tier, native tool label and launch mode operations ([PR #51](https://github.com/DoctorMozg/weaft/pull/51), [SGO-175](https://linear.app/sgonai/issue/SGO-175))
 - Qualify the Mozg operations manifest for private Antigravity workspace and back-translator staging ([PR #51](https://github.com/DoctorMozg/weaft/pull/51), [SGO-177](https://linear.app/sgonai/issue/SGO-177))
@@ -87,6 +88,7 @@ All notable changes to this project are documented here. The format is based on
 #### Changes
 
 - Check bodies that call portable operations without an import in `WLT007` ([PR #61](https://github.com/DoctorMozg/weaft/pull/61), [SGO-211](https://linear.app/sgonai/issue/SGO-211))
+- Leave companions copied by `read_companion` out of the `WLC015` count, and count parameters in a skill's Markdown companions as used in `WLT002` when the skill calls it ([PR #62](https://github.com/DoctorMozg/weaft/pull/62), [SGO-212](https://linear.app/sgonai/issue/SGO-212))
 - Name the operation when `skill_dir()` is called outside a skill ([PR #61](https://github.com/DoctorMozg/weaft/pull/61), [SGO-211](https://linear.app/sgonai/issue/SGO-211))
 - Pin the private Antigravity workspace, back-translator and handoff stagers to the Mozg port 0.93.0 sources and outputs ([#54](https://github.com/DoctorMozg/weaft/pull/54), [SGO-205](https://linear.app/sgonai/issue/SGO-205))
 - Add reference pages for portable operations, targets, commands, config files, frontmatter, template values and hooks ([PR #59](https://github.com/DoctorMozg/weaft/pull/59), [SGO-209](https://linear.app/sgonai/issue/SGO-209))

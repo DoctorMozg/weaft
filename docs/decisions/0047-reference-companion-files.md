@@ -205,6 +205,6 @@ Read `{{ p }}` in this skill's directory.
 
 - **Commit**: c85fe9e
 - **Branch**: SGO-212-reference-phase-files
-- **PR**: none open at record time
+- **PR**: [#62](https://github.com/DoctorMozg/weaft/pull/62)
 - **Decision recorded**: 2026-12-24T01:51:32Z
 - **Human sign-off**: drmozg@2026-12-24T01:51:32Z

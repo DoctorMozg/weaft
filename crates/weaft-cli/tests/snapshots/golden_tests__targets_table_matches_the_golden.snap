@@ -1,0 +1,206 @@
+---
+source: crates/weaft-cli/tests/golden_tests.rs
+expression: stdout
+---
+ID           NAME                 SUBAGENTS   ASSETS   TOOLS    ASK           BUDGET
+claude-code  Claude Code          yes (Task)  yes      yes      structured    8000
+cursor       Cursor               yes (Agent) no       no       non-blocking  6000
+agents-md    AGENTS.md (generic)  no          no       no       no            —
+opencode     opencode             yes (Task)  no       no       structured    —
+codex        OpenAI Codex         yes         yes      no       no            —
+antigravity  Antigravity          yes (invoke_subagent) yes      no       no            —
+pi           Pi                   no          yes      no       no            —
+
+per-kind disposition (native / fold→<kind> / drop):
+KIND         claude-code   cursor        agents-md     opencode      codex         antigravity   pi           
+instruction  native        drop          native        drop          native·byte   native·byte   drop         
+skill        native·tok    native·tok    native        native        native        native        native       
+subagent     native        native        drop          native        native        native        drop         
+command      drop          drop          drop          drop          drop          drop          drop         
+mcp_server   native        drop          drop          drop          drop          drop          drop         
+settings     native        drop          drop          drop          drop          drop          drop         
+plugin       drop          drop          drop          drop          drop          drop          drop         
+hook         drop          drop          drop          drop          drop          drop          drop         
+ignore       drop          drop          drop          drop          drop          drop          drop         
+
+plugin-scope disposition (package / fold→reference-file / project / inline / pending / drop):
+KIND         claude-code   cursor        agents-md     opencode      codex         antigravity   pi           
+instruction  project       drop          project       drop          project       drop          drop         
+skill        package       package       project       inline        package       drop          drop         
+subagent     package       package       drop          inline        fold→reference-file drop          drop         
+command      drop          drop          drop          drop          drop          drop          drop         
+mcp_server   package       drop          drop          drop          drop          drop          drop         
+settings     project       drop          drop          drop          drop          drop          drop         
+plugin       drop          drop          drop          drop          drop          drop          drop         
+hook         package       drop          drop          drop          package       drop          drop         
+ignore       drop          drop          drop          drop          drop          drop          drop         
+
+budgets are weaft heuristics; token counts use approximate tokenizers (·tok = token budget, ·byte = hard byte limit).
+Pi shows its base profile. Set targets.pi.subagents: pi-subagents-0.90.0 in weaft.yaml to enable Pi subagents.
+
+portable operations (static host profiles; live tool access may vary)
+top-level context:
+OPERATION           claude-code   cursor        agents-md     opencode      codex         antigravity   pi           
+ask                 native        prose         prose         native        prose         prose         prose        
+choose              adapted       prose         prose         adapted       prose         prose         prose        
+ask_many            adapted       prose         prose         adapted       prose         prose         prose        
+notify              prose         prose         prose         prose         prose         prose         prose        
+confirm             prose         prose         prose         prose         prose         prose         prose        
+delegate            native        native        unsupported   native        adapted       native        unsupported  
+delegate_worktree   native        unverified    unsupported   unverified    unverified    unverified    unsupported  
+parallel            unverified    unverified    unsupported   unverified    adapted       adapted       unsupported  
+background          unverified    unverified    unsupported   unverified    adapted       adapted       unsupported  
+launch_mode         prose         prose         prose         prose         prose         prose         prose        
+wait                unverified    unverified    unsupported   unverified    adapted       adapted       unsupported  
+handoff             prose         prose         prose         prose         prose         prose         prose        
+send_message        unverified    unverified    unsupported   unverified    adapted       adapted       unsupported  
+resume_agent        unverified    unverified    unsupported   unverified    unverified    adapted       unsupported  
+cancel_agent        unverified    unverified    unsupported   unverified    adapted       adapted       unsupported  
+invoke_skill        native        prose         prose         prose         prose         native        native       
+invoke_command      prose         prose         prose         prose         prose         prose         prose        
+read_asset          adapted       unsupported   unsupported   unsupported   adapted       adapted       adapted      
+read_companion      adapted       prose         prose         prose         adapted       adapted       adapted      
+run_script          unverified    unverified    unverified    unverified    unverified    unverified    unverified   
+asset_path          adapted       unsupported   unsupported   unsupported   adapted       adapted       adapted      
+skill_path          adapted       adapted       adapted       adapted       adapted       adapted       adapted      
+plugin_root         unverified    unverified    unverified    unverified    unverified    unverified    unverified   
+skill_dir           adapted       adapted       adapted       adapted       adapted       adapted       adapted      
+arguments           unverified    unverified    unverified    unverified    unverified    unverified    unverified   
+instructions_path   adapted       unverified    adapted       adapted       adapted       adapted       unverified   
+rules_dir           adapted       adapted       unverified    unverified    unverified    adapted       unverified   
+skills_dir          adapted       unverified    unverified    unverified    adapted       adapted       unverified   
+memory_dir          adapted       unverified    unverified    unverified    unverified    unverified    unverified   
+plugin_manifest     adapted       adapted       unverified    unverified    adapted       unverified    unverified   
+plan                prose         prose         prose         prose         prose         prose         prose        
+task_create         prose         prose         prose         prose         prose         prose         prose        
+task_start          prose         prose         prose         prose         prose         prose         prose        
+task_update         prose         prose         prose         prose         prose         prose         prose        
+task_get            prose         prose         prose         prose         prose         prose         prose        
+task_list           prose         prose         prose         prose         prose         prose         prose        
+task_stop           prose         prose         prose         prose         prose         prose         prose        
+task_done           prose         prose         prose         prose         prose         prose         prose        
+task_blocked        prose         prose         prose         prose         prose         prose         prose        
+enter_plan_mode     prose         prose         prose         prose         prose         prose         prose        
+approve_plan        prose         prose         prose         prose         prose         prose         prose        
+tool                unverified    unverified    unverified    unverified    unverified    unverified    unverified   
+read_file           native        unverified    unverified    native        unverified    native        native       
+search_text         native        unverified    unverified    native        unverified    unverified    unverified   
+edit_file           native        unverified    unverified    native        native        native        native       
+shell               native        unverified    unverified    native        unverified    native        native       
+web_search          native        unverified    unverified    unverified    unverified    native        unverified   
+web_fetch           native        unverified    unverified    native        unverified    unverified    unverified   
+ask_user            native        prose         prose         native        prose         prose         prose        
+tool_label          prose         prose         prose         prose         prose         prose         prose        
+tool_search         native        unverified    unverified    unverified    unverified    unverified    unverified   
+subagent            native        native        unsupported   native        adapted       native        unsupported  
+discover_tool       unverified    unverified    unverified    unverified    unverified    unverified    unverified   
+mcp_tool            unverified    unverified    unsupported   unverified    unverified    unsupported   unsupported  
+require_mcp         unverified    unverified    unsupported   unverified    unverified    unsupported   unsupported  
+run                 unverified    unverified    unverified    unverified    unverified    unverified    unverified   
+readonly            prose         prose         prose         prose         prose         prose         prose        
+require_approval    prose         prose         prose         prose         prose         prose         prose        
+restrict_tools      prose         prose         prose         prose         prose         prose         prose        
+require_tool        unverified    unverified    unverified    unverified    unverified    unverified    unverified   
+model               native        unsupported   unsupported   unsupported   unsupported   unsupported   unsupported  
+model_tier          unsupported   unsupported   unsupported   unsupported   unsupported   unsupported   unsupported  
+reasoning_effort    unsupported   unsupported   unsupported   unsupported   unsupported   unsupported   unsupported  
+checkpoint          prose         prose         prose         prose         prose         prose         prose        
+save_context        prose         prose         prose         prose         prose         prose         prose        
+restore_context     prose         prose         prose         prose         prose         prose         prose        
+summarize_context   prose         prose         prose         prose         prose         prose         prose        
+remember            prose         prose         prose         prose         prose         prose         prose        
+session_start       unverified    unsupported   unsupported   unsupported   unverified    unverified    unsupported  
+session_end         unverified    unsupported   unsupported   unsupported   unverified    unsupported   unsupported  
+before_prompt       unverified    unsupported   unsupported   unsupported   unverified    unsupported   unsupported  
+before_tool         unverified    unsupported   unsupported   unsupported   unverified    unverified    unsupported  
+after_tool          unverified    unsupported   unsupported   unsupported   unverified    unverified    unsupported  
+after_file_change   unverified    unsupported   unsupported   unsupported   unverified    unverified    unsupported  
+after_question      unverified    unsupported   unsupported   unsupported   unverified    unverified    unsupported  
+before_compact      unverified    unsupported   unsupported   unsupported   unverified    unsupported   unsupported  
+after_compact       unverified    unsupported   unsupported   unsupported   unverified    unsupported   unsupported  
+agent_start         unverified    unsupported   unsupported   unsupported   unverified    unsupported   unsupported  
+agent_stop          unverified    unsupported   unsupported   unsupported   unverified    unsupported   unsupported  
+turn_end            unverified    unsupported   unsupported   unsupported   unverified    unverified    unsupported  
+
+subagent context:
+OPERATION           claude-code   cursor        agents-md     opencode      codex         antigravity   pi           
+ask                 prose         prose         prose         native        prose         prose         prose        
+choose              prose         prose         prose         adapted       prose         prose         prose        
+ask_many            prose         prose         prose         adapted       prose         prose         prose        
+notify              prose         prose         prose         prose         prose         prose         prose        
+confirm             prose         prose         prose         prose         prose         prose         prose        
+delegate            unverified    unverified    unsupported   unverified    unverified    unverified    unsupported  
+delegate_worktree   unverified    unverified    unsupported   unverified    unverified    unverified    unsupported  
+parallel            unverified    unverified    unsupported   unverified    unverified    unverified    unsupported  
+background          unverified    unverified    unsupported   unverified    unverified    unverified    unsupported  
+launch_mode         prose         prose         prose         prose         prose         prose         prose        
+wait                unverified    unverified    unsupported   unverified    unverified    unverified    unsupported  
+handoff             prose         prose         prose         prose         prose         prose         prose        
+send_message        unverified    unverified    unsupported   unverified    unverified    unverified    unsupported  
+resume_agent        unverified    unverified    unsupported   unverified    unverified    unverified    unsupported  
+cancel_agent        unverified    unverified    unsupported   unverified    unverified    unverified    unsupported  
+invoke_skill        native        prose         prose         prose         prose         native        native       
+invoke_command      prose         prose         prose         prose         prose         prose         prose        
+read_asset          adapted       unsupported   unsupported   unsupported   adapted       adapted       adapted      
+read_companion      unsupported   unsupported   unsupported   unsupported   unsupported   unsupported   unsupported  
+run_script          unverified    unverified    unverified    unverified    unverified    unverified    unverified   
+asset_path          adapted       unsupported   unsupported   unsupported   adapted       adapted       adapted      
+skill_path          unverified    unverified    unverified    unverified    unverified    unverified    unverified   
+plugin_root         unverified    unverified    unverified    unverified    unverified    unverified    unverified   
+skill_dir           unverified    unverified    unverified    unverified    unverified    unverified    unverified   
+arguments           unverified    unverified    unverified    unverified    unverified    unverified    unverified   
+instructions_path   adapted       unverified    adapted       adapted       adapted       adapted       unverified   
+rules_dir           adapted       adapted       unverified    unverified    unverified    adapted       unverified   
+skills_dir          adapted       unverified    unverified    unverified    adapted       adapted       unverified   
+memory_dir          adapted       unverified    unverified    unverified    unverified    unverified    unverified   
+plugin_manifest     adapted       adapted       unverified    unverified    adapted       unverified    unverified   
+plan                prose         prose         prose         prose         prose         prose         prose        
+task_create         prose         prose         prose         prose         prose         prose         prose        
+task_start          prose         prose         prose         prose         prose         prose         prose        
+task_update         prose         prose         prose         prose         prose         prose         prose        
+task_get            prose         prose         prose         prose         prose         prose         prose        
+task_list           prose         prose         prose         prose         prose         prose         prose        
+task_stop           prose         prose         prose         prose         prose         prose         prose        
+task_done           prose         prose         prose         prose         prose         prose         prose        
+task_blocked        prose         prose         prose         prose         prose         prose         prose        
+enter_plan_mode     prose         prose         prose         prose         prose         prose         prose        
+approve_plan        prose         prose         prose         prose         prose         prose         prose        
+tool                unverified    unverified    unverified    unverified    unverified    unverified    unverified   
+read_file           native        unverified    unverified    native        unverified    native        native       
+search_text         native        unverified    unverified    native        unverified    unverified    unverified   
+edit_file           native        unverified    unverified    native        native        native        native       
+shell               native        unverified    unverified    native        unverified    native        native       
+web_search          native        unverified    unverified    unverified    unverified    native        unverified   
+web_fetch           native        unverified    unverified    native        unverified    unverified    unverified   
+ask_user            prose         prose         prose         native        prose         prose         prose        
+tool_label          prose         prose         prose         prose         prose         prose         prose        
+tool_search         native        unverified    unverified    unverified    unverified    unverified    unverified   
+subagent            unverified    unverified    unsupported   unverified    unverified    unverified    unsupported  
+discover_tool       unverified    unverified    unverified    unverified    unverified    unverified    unverified   
+mcp_tool            unverified    unverified    unsupported   unverified    unverified    unsupported   unsupported  
+require_mcp         unverified    unverified    unsupported   unverified    unverified    unsupported   unsupported  
+run                 unverified    unverified    unverified    unverified    unverified    unverified    unverified   
+readonly            prose         native        prose         prose         prose         prose         prose        
+require_approval    prose         prose         prose         prose         prose         prose         prose        
+restrict_tools      native        prose         prose         prose         prose         prose         prose        
+require_tool        unverified    unverified    unverified    unverified    unverified    unverified    unverified   
+model               native        native        unsupported   native        native        native        unsupported  
+model_tier          adapted       adapted       unsupported   adapted       adapted       adapted       unsupported  
+reasoning_effort    native        unsupported   unsupported   unsupported   native        unsupported   unsupported  
+checkpoint          prose         prose         prose         prose         prose         prose         prose        
+save_context        prose         prose         prose         prose         prose         prose         prose        
+restore_context     prose         prose         prose         prose         prose         prose         prose        
+summarize_context   prose         prose         prose         prose         prose         prose         prose        
+remember            prose         prose         prose         prose         prose         prose         prose        
+session_start       unverified    unsupported   unsupported   unsupported   unverified    unverified    unsupported  
+session_end         unverified    unsupported   unsupported   unsupported   unverified    unsupported   unsupported  
+before_prompt       unverified    unsupported   unsupported   unsupported   unverified    unsupported   unsupported  
+before_tool         unverified    unsupported   unsupported   unsupported   unverified    unverified    unsupported  
+after_tool          unverified    unsupported   unsupported   unsupported   unverified    unverified    unsupported  
+after_file_change   unverified    unsupported   unsupported   unsupported   unverified    unverified    unsupported  
+after_question      unverified    unsupported   unsupported   unsupported   unverified    unverified    unsupported  
+before_compact      unverified    unsupported   unsupported   unsupported   unverified    unsupported   unsupported  
+after_compact       unverified    unsupported   unsupported   unsupported   unverified    unsupported   unsupported  
+agent_start         unverified    unsupported   unsupported   unsupported   unverified    unsupported   unsupported  
+agent_stop          unverified    unsupported   unsupported   unsupported   unverified    unsupported   unsupported  
+turn_end            unverified    unsupported   unsupported   unsupported   unverified    unverified    unsupported

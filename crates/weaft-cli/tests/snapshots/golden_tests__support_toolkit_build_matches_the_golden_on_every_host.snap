@@ -1,0 +1,86 @@
+---
+source: crates/weaft-cli/tests/golden_tests.rs
+expression: report
+---
+== stdout
+== stderr
+warning[WLC001 dropped]: command `triage-status` skipped: host `claude-code` cannot represent its kind (triage-status)
+warning[WLC001 dropped]: hook `hooks` skipped: host `claude-code` cannot represent its kind (hooks)
+warning[WLC001 dropped]: plugin `support-toolkit` skipped: host `claude-code` cannot represent its kind (support-toolkit)
+warning[WLC001 dropped]: ignore `ignore` skipped: host `claude-code` cannot represent its kind (ignore)
+warning[WLC001 dropped]: instruction `handoff-policy` skipped: host `cursor` cannot represent its kind (handoff-policy)
+warning[WLC001 dropped]: instruction `overview` skipped: host `cursor` cannot represent its kind (overview)
+warning[WLC001 dropped]: command `triage-status` skipped: host `cursor` cannot represent its kind (triage-status)
+warning[WLC001 dropped]: hook `hooks` skipped: host `cursor` cannot represent its kind (hooks)
+warning[WLC001 dropped]: mcp_server `mcp` skipped: host `cursor` cannot represent its kind (mcp)
+warning[WLC001 dropped]: settings `settings` skipped: host `cursor` cannot represent its kind (settings)
+warning[WLC001 dropped]: plugin `support-toolkit` skipped: host `cursor` cannot represent its kind (support-toolkit)
+warning[WLC001 dropped]: ignore `ignore` skipped: host `cursor` cannot represent its kind (ignore)
+warning[WLC001 dropped]: command `triage-status` skipped: host `agents-md` cannot represent its kind (triage-status)
+warning[WLC001 dropped]: hook `hooks` skipped: host `agents-md` cannot represent its kind (hooks)
+warning[WLC001 dropped]: mcp_server `mcp` skipped: host `agents-md` cannot represent its kind (mcp)
+warning[WLC001 dropped]: settings `settings` skipped: host `agents-md` cannot represent its kind (settings)
+warning[WLC001 dropped]: plugin `support-toolkit` skipped: host `agents-md` cannot represent its kind (support-toolkit)
+warning[WLC001 dropped]: ignore `ignore` skipped: host `agents-md` cannot represent its kind (ignore)
+warning[WLC001 dropped]: instruction `handoff-policy` skipped: host `opencode` cannot represent its kind (handoff-policy)
+warning[WLC001 dropped]: instruction `overview` skipped: host `opencode` cannot represent its kind (overview)
+warning[WLC001 dropped]: command `triage-status` skipped: host `opencode` cannot represent its kind (triage-status)
+warning[WLC001 dropped]: hook `hooks` skipped: host `opencode` cannot represent its kind (hooks)
+warning[WLC001 dropped]: mcp_server `mcp` skipped: host `opencode` cannot represent its kind (mcp)
+warning[WLC001 dropped]: settings `settings` skipped: host `opencode` cannot represent its kind (settings)
+warning[WLC001 dropped]: plugin `support-toolkit` skipped: host `opencode` cannot represent its kind (support-toolkit)
+warning[WLC001 dropped]: ignore `ignore` skipped: host `opencode` cannot represent its kind (ignore)
+warning[WLC001 dropped]: command `triage-status` skipped: host `codex` cannot represent its kind (triage-status)
+warning[WLC001 dropped]: hook `hooks` skipped: host `codex` cannot represent its kind (hooks)
+warning[WLC001 dropped]: mcp_server `mcp` skipped: host `codex` cannot represent its kind (mcp)
+warning[WLC001 dropped]: settings `settings` skipped: host `codex` cannot represent its kind (settings)
+warning[WLC001 dropped]: plugin `support-toolkit` skipped: host `codex` cannot represent its kind (support-toolkit)
+warning[WLC001 dropped]: ignore `ignore` skipped: host `codex` cannot represent its kind (ignore)
+warning[WLC001 dropped]: command `triage-status` skipped: host `antigravity` cannot represent its kind (triage-status)
+warning[WLC001 dropped]: hook `hooks` skipped: host `antigravity` cannot represent its kind (hooks)
+warning[WLC001 dropped]: mcp_server `mcp` skipped: host `antigravity` cannot represent its kind (mcp)
+warning[WLC001 dropped]: settings `settings` skipped: host `antigravity` cannot represent its kind (settings)
+warning[WLC001 dropped]: plugin `support-toolkit` skipped: host `antigravity` cannot represent its kind (support-toolkit)
+warning[WLC001 dropped]: ignore `ignore` skipped: host `antigravity` cannot represent its kind (ignore)
+warning[WLC001 dropped]: instruction `handoff-policy` skipped: host `pi` cannot represent its kind (handoff-policy)
+warning[WLC001 dropped]: instruction `overview` skipped: host `pi` cannot represent its kind (overview)
+warning[WLC001 dropped]: command `triage-status` skipped: host `pi` cannot represent its kind (triage-status)
+warning[WLC001 dropped]: hook `hooks` skipped: host `pi` cannot represent its kind (hooks)
+warning[WLC001 dropped]: mcp_server `mcp` skipped: host `pi` cannot represent its kind (mcp)
+warning[WLC001 dropped]: settings `settings` skipped: host `pi` cannot represent its kind (settings)
+warning[WLC001 dropped]: plugin `support-toolkit` skipped: host `pi` cannot represent its kind (support-toolkit)
+warning[WLC001 dropped]: ignore `ignore` skipped: host `pi` cannot represent its kind (ignore)
+built 25 file(s) for 7 target(s) → <out>
+== files
+.weaft/agents-md.sourcemap.json 564 46aeb69ec1f70ed4
+.weaft/antigravity.sourcemap.json 836 fd5fa5ccdec9d598
+.weaft/claude-code.sourcemap.json 1673 b08bdc48da120ed1
+.weaft/codex.sourcemap.json 1237 2013c3e70b985e5a
+.weaft/cursor.sourcemap.json 561 4ea85deca95edeb4
+.weaft/opencode.sourcemap.json 586 6c1bd213d7defb70
+.weaft/pi.sourcemap.json 307 ad87e6e898b6be71
+agents-md/AGENTS.md 917 835f26d6653ff3d6
+antigravity/.agents/rules/handoff-policy.md 128 fc0285b12265d07b
+antigravity/.agents/rules/overview.md 192 cb07bb011dc2a98d
+antigravity/.agents/skills/triage-ticket/SKILL.md 764 cda74ecbb820625c
+antigravity/.agents/skills/triage-ticket/triage-rubric.txt 189 e75eb6988f6364cf
+claude-code/.claude/settings.json 55 276fae28ca20461d
+claude-code/.mcp.json 272 5aeb0445b3e31b83
+claude-code/CLAUDE.md 265 a075c7333f244355
+claude-code/agents/ticket-reviewer.md 554 afbce4dee2175721
+claude-code/skills/triage-ticket/SKILL.md 806 e770f6a9dd8f69ba
+claude-code/skills/triage-ticket/triage-rubric.txt 189 e75eb6988f6364cf
+claude-code/skills/write-handoff/SKILL.md 239 4476f6a2125be8ad
+claude-code/skills/write-handoff/triage-rubric.txt 189 e75eb6988f6364cf
+codex/.agents/skills/triage-ticket/SKILL.md 810 b694bdb282affb67
+codex/.agents/skills/triage-ticket/triage-rubric.txt 189 e75eb6988f6364cf
+codex/.agents/skills/write-handoff/SKILL.md 240 022e12735fedb2b6
+codex/.agents/skills/write-handoff/triage-rubric.txt 189 e75eb6988f6364cf
+codex/.codex/agents/ticket-reviewer.toml 514 571b279ff2d2c9c2
+codex/AGENTS.md 265 a075c7333f244355
+cursor/agents/ticket-reviewer.md 534 f1599884fe71eea3
+cursor/rules/triage-ticket.mdc 820 ba64787e25933625
+opencode/.opencode/agent/ticket-reviewer.md 438 10acb8edefcc561f
+opencode/.opencode/skills/triage-ticket/SKILL.md 745 d32533f3b159900d
+pi/.pi/skills/triage-ticket/SKILL.md 755 f2319515e591c4cb
+pi/.pi/skills/triage-ticket/triage-rubric.txt 189 e75eb6988f6364cf

@@ -72,6 +72,7 @@ Invoke `{{ name }}` from `{{ _ops_lookup("command",name,"invoke") }}`{% if args 
 {%- elif fallback == "omit" %}{{ _ops_warn("omitting optional asset " ~ path) }}
 {%- else %}{{ _ops_error("unavailable asset " ~ path) }}{% endif -%}
 {%- endmacro %}
+{% macro read_companion(path) %}{{ _ops_companion(path) }}{% endmacro %}
 {% macro run_script(path, args=[]) -%}
 Run the bundled script at `{{ asset_path(path) }}`{% if args %} with separate arguments {{ args|join(", ") }}{% endif %}.
 {%- endmacro %}

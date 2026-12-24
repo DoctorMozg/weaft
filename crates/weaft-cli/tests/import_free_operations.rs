@@ -42,6 +42,7 @@ const CALLS: &[(&str, &str)] = &[
     ("plugin_manifest", "plugin_manifest()"),
     ("plugin_root", "plugin_root()"),
     ("read_asset", "read_asset('note.md', fallback='embed')"),
+    ("read_companion", "read_companion('note.md')"),
     ("readonly", "readonly()"),
     ("reasoning_effort", "reasoning_effort('helper')"),
     ("remember", "remember('detail')"),

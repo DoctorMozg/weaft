@@ -19,9 +19,12 @@ use crate::diag::WeftError;
 use crate::dispatch::{DispatchRun, DispatchSite, RoleLookup};
 use crate::fs::{CompanionFile, normalize_root};
 use crate::ir::{Agent, Artifact, ProjectInfo, Skill, SkillMeta, Unit};
+use crate::operations::Caller;
 use crate::params::{ParamValues, SelectionParams};
 use crate::parse::template_tags::{INCLUDE_GUARD, guard_includes};
 use crate::parse::{leading_frontmatter, parse_yaml, yaml_label, yaml_span};
+use crate::pipeline::resolve::Scope;
+use crate::read_companion::{CompanionReader, CopiedCompanions};
 use crate::template_imports;
 use minijinja::value::{DynObject, Enumerator, Object, Rest, ValueKind};
 use minijinja::{
@@ -563,7 +566,7 @@ fn render_error(host: &'static str, label: &str, source: Error) -> WeftError {
 }
 
 fn render_body(
-    env: &Environment<'static>,
+    env: &Environment<'_>,
     (host, label): (&'static str, &str),
     body: &str,
     ctx: Value,
@@ -667,9 +670,17 @@ pub struct RenderCtx<'a> {
     /// Loader root for flat sources (directory skills keep their own directory).
     pub source_dir: &'a Path,
     pub plugin: Option<PluginView<'a>>,
+    pub(crate) scope: Scope<'a>,
+    pub(crate) copied: CopiedCompanions,
 }
 
 impl<'a> RenderCtx<'a> {
+    /// What `read_companion` copied into `skill` since the last call: one entry per file, with the
+    /// finding its text raised.
+    pub fn take_copied_companions(&self, skill: &Artifact) -> Vec<Option<CompanionFinding>> {
+        self.copied.take(&skill.source_path)
+    }
+
     pub(crate) fn sources(&self) -> &SourceDiscovery {
         &self.sources
     }
@@ -699,6 +710,8 @@ impl<'a> RenderCtx<'a> {
                 description: plugin.manifest.description.as_deref().unwrap_or(""),
                 version: plugin.manifest.version.as_deref(),
             }),
+            scope: Scope::for_unit(unit),
+            copied: CopiedCompanions::default(),
         }
     }
 }
@@ -716,31 +729,30 @@ fn with_plugin(context: Value, plugin: Option<PluginView<'_>>) -> Value {
 /// context is the [`HostView`] projection scoped to the `Skill` kind cell.
 #[cfg(test)]
 pub(crate) fn render_skill(skill: &Skill, ctx: &RenderCtx<'_>) -> Result<String, WeftError> {
-    render_skill_with_dispatch(skill, ctx, None)
+    render_skill_with_dispatch((skill, None), ctx, None)
 }
 
 fn render_skill_with_dispatch(
-    skill: &Skill,
+    (skill, owner): (&Skill, Option<&Artifact>),
     ctx: &RenderCtx<'_>,
     dispatch: Option<&DispatchRun>,
 ) -> Result<String, WeftError> {
     let loader_root = skill_loader_root(&skill.source_path, ctx.source_dir);
     let mut env = environment(loader_root, ctx)?;
+    let context = skill_context(&skill.frontmatter, ctx);
+    let companions = owner.and_then(|owner| {
+        CompanionReader::new(owner, ctx, CompanionTemplate::skill(ctx, context.clone()))
+    });
     install_dispatch(
         &mut env,
         (&skill.source_path, &skill.frontmatter.name),
         ctx,
-        (ArtifactKind::Skill, &skill.frontmatter.name),
+        ((ArtifactKind::Skill, &skill.frontmatter.name), companions),
         dispatch,
     );
     let prelude = template_imports::prelude(&ctx.project.template_imports);
     let body = format!("{ASK_IMPORT}{DISPATCH_IMPORT}{prelude}\n{}", skill.body);
-    render_body(
-        &env,
-        (ctx.host.id, &skill.frontmatter.name),
-        &body,
-        skill_context(&skill.frontmatter, ctx),
-    )
+    render_body(&env, (ctx.host.id, &skill.frontmatter.name), &body, context)
 }
 
 fn skill_context(skill: &SkillMeta, ctx: &RenderCtx<'_>) -> Value {
@@ -784,7 +796,7 @@ fn render_agent_with_dispatch(
         &mut env,
         (&agent.source_path, &agent.frontmatter.name),
         ctx,
-        (ArtifactKind::Subagent, &agent.frontmatter.name),
+        ((ArtifactKind::Subagent, &agent.frontmatter.name), None),
         dispatch,
     );
     let context = context! {
@@ -813,7 +825,7 @@ fn render_instruction(
         &mut env,
         (&artifact.source_path, &artifact.frontmatter.name),
         ctx,
-        (artifact.kind, &artifact.frontmatter.name),
+        ((artifact.kind, &artifact.frontmatter.name), None),
         dispatch,
     );
     let context = context! {
@@ -865,7 +877,7 @@ pub(crate) fn render_with_dispatch(
                 body: artifact.body.clone(),
                 source_path: artifact.source_path.clone(),
             };
-            render_skill_with_dispatch(&skill, ctx, dispatch)
+            render_skill_with_dispatch((&skill, Some(artifact)), ctx, dispatch)
         },
         ArtifactKind::Subagent => {
             let agent = Agent {
@@ -945,7 +957,10 @@ fn render_companion_with_dispatch(
             findings: Vec::new(),
         });
     }
-    check_standalone_markdown(&candidate.file, ctx)?;
+    check_standalone_markdown(
+        &candidate.file,
+        (&ctx.sources, ctx.project_root, ctx.host.id),
+    )?;
     let bytes = candidate.read_bytes()?;
     let skill = owner.frontmatter.to_skill_meta();
     render_file_markdown(
@@ -995,7 +1010,7 @@ fn render_plugin_markdown_with_dispatch(
     ctx: &RenderCtx<'_>,
     dispatch: Option<&DispatchRun>,
 ) -> Result<CompanionRender, WeftError> {
-    check_standalone_markdown(file, ctx)?;
+    check_standalone_markdown(file, (&ctx.sources, ctx.project_root, ctx.host.id))?;
     let bytes = file.read_bytes()?;
     let source = file
         .authored
@@ -1019,17 +1034,18 @@ fn render_plugin_markdown_with_dispatch(
     )
 }
 
-fn check_standalone_markdown(file: &CompanionFile, ctx: &RenderCtx<'_>) -> Result<(), WeftError> {
-    if ctx.sources.is_variant(&file.authored, &file.target)
-        && !ctx
-            .sources
-            .is_selected_markdown(&file.authored, &file.target, ctx.host.id)
+pub(crate) fn check_standalone_markdown(
+    file: &CompanionFile,
+    (sources, project_root, host): (&SourceDiscovery, &Path, &'static str),
+) -> Result<(), WeftError> {
+    if sources.is_variant(&file.authored, &file.target)
+        && !sources.is_selected_markdown(&file.authored, &file.target, host)
     {
-        let label = relative_display(ctx.project_root, &file.authored);
+        let label = relative_display(project_root, &file.authored);
         return Err(render_error(
-            ctx.host.id,
+            host,
             &label,
-            raw_variant_error(&label, variant_label(ctx.project_root, &file.target)),
+            raw_variant_error(&label, variant_label(project_root, &file.target)),
         ));
     }
     Ok(())
@@ -1062,50 +1078,86 @@ fn render_file_markdown(
     })?;
     let (when, body) = companion_header(source_path, source)?;
     let site = template.site(label);
-    let (mut env, imports, context) = match template {
+    let (mut env, template, companions) = match template {
         FileTemplate::Skill { owner, context } => {
             let env = environment(skill_loader_root(&owner.source_path, ctx.source_dir), ctx)?;
-            (env, format!("{ASK_IMPORT}{DISPATCH_IMPORT}"), context)
+            let template = CompanionTemplate::skill(ctx, context);
+            let companions = CompanionReader::new(owner, ctx, template.clone());
+            (env, template, companions)
         },
         FileTemplate::Plugin { context, root } => {
             let env = render_environment(root, ctx, Some((root, true)))?;
-            (env, DISPATCH_IMPORT.to_owned(), context)
+            let template = CompanionTemplate::new(DISPATCH_IMPORT, ctx, context);
+            (env, template, None)
         },
     };
-    let prelude = template_imports::prelude(&ctx.project.template_imports);
-    // Separate the trimming imports from the authored leading whitespace.
-    let body_template = format!("{imports}{prelude}{{# #}}{body}");
     if let Some(when) = when {
-        if !eval_when(&env, label, &when, ctx.host, ctx.params)? {
+        let params = Value::from_serialize(ctx.params);
+        if !condition_holds(ctx.host, label, &when, &params)? {
             return Ok(CompanionRender::Omitted { when });
         }
     }
-    install_dispatch(&mut env, (source_path, label), ctx, site, dispatch);
-    let rendered = render_body(&env, (ctx.host.id, label), &body_template, context)?;
-    let mut findings = Vec::new();
-    if !body.trim().is_empty() && rendered.trim().is_empty() {
-        findings.push(CompanionFinding::EmptyRender {
-            host: ctx.host.id,
-            message: format!(
-                "{}: {label} rendered as whitespace; use `when:` for an intentional omission",
-                ctx.host.id
-            ),
-        });
-    }
+    install_dispatch(
+        &mut env,
+        (source_path, label),
+        ctx,
+        (site, companions),
+        dispatch,
+    );
+    let (rendered, finding) = template.render(&env, (ctx.host.id, label), body)?;
     Ok(CompanionRender::Emitted {
         bytes: rendered.into_bytes(),
-        findings,
+        findings: finding.into_iter().collect(),
     })
+}
+
+/// The bindings and context a companion body renders with, whether it ships or is copied.
+#[derive(Clone)]
+pub(crate) struct CompanionTemplate {
+    bindings: String,
+    context: Value,
+}
+
+impl CompanionTemplate {
+    fn new(imports: &str, ctx: &RenderCtx<'_>, context: Value) -> Self {
+        let prelude = template_imports::prelude(&ctx.project.template_imports);
+        // Separate the trimming imports from the authored leading whitespace.
+        let bindings = format!("{imports}{prelude}{{# #}}");
+        Self { bindings, context }
+    }
+
+    fn skill(ctx: &RenderCtx<'_>, context: Value) -> Self {
+        Self::new(&format!("{ASK_IMPORT}{DISPATCH_IMPORT}"), ctx, context)
+    }
+
+    /// Render `body` and flag text that came out blank.
+    pub(crate) fn render(
+        &self,
+        env: &Environment<'_>,
+        (host, label): (&'static str, &str),
+        body: &str,
+    ) -> Result<(String, Option<CompanionFinding>), WeftError> {
+        let template = format!("{}{body}", self.bindings);
+        let rendered = render_body(env, (host, label), &template, self.context.clone())?;
+        let blank = !body.trim().is_empty() && rendered.trim().is_empty();
+        let finding = blank.then(|| CompanionFinding::EmptyRender {
+            host,
+            message: format!(
+                "{host}: {label} rendered as whitespace; use `when:` for an intentional omission"
+            ),
+        });
+        Ok((rendered, finding))
+    }
 }
 
 fn install_dispatch(
     env: &mut Environment<'static>,
     (source, caller): (&Path, &str),
     ctx: &RenderCtx<'_>,
-    (kind, owner): (ArtifactKind, &str),
+    ((kind, owner), companions): Caller<'_>,
     dispatch: Option<&DispatchRun>,
 ) {
-    crate::operations::register(env, ctx, (kind, owner), dispatch);
+    crate::operations::register(env, ctx, ((kind, owner), companions), dispatch);
     template_imports::register_operations(env, &ctx.project.template_imports);
     if !ctx.project.template_imports.is_empty() {
         template_imports::register(env, &ctx.project.template_imports);
@@ -1182,9 +1234,8 @@ pub fn artifact_enabled_for(
     let Some(when) = artifact.frontmatter.when.as_deref() else {
         return Ok(true);
     };
-    let env = expression_environment(host.id);
     let label = artifact.source_path.display().to_string();
-    eval_when(&env, &label, when, host, params)
+    condition_holds(host, &label, when, &Value::from_serialize(params))
 }
 
 /// Lint still evaluates independent guards after an override fails coercion.
@@ -1246,14 +1297,14 @@ impl Object for GuardParams {
     }
 }
 
-fn eval_when(
-    env: &Environment<'static>,
+/// Evaluate a `when:` with the host and parameters only, before any operation is available.
+pub(crate) fn condition_holds(
+    host: &HostCapabilities,
     label: &str,
     when: &str,
-    host: &HostCapabilities,
-    params: &ParamValues,
+    params: &Value,
 ) -> Result<bool, WeftError> {
-    eval_when_value(env, label, when, host, &Value::from_serialize(params))
+    eval_when_value(&expression_environment(host.id), label, when, host, params)
 }
 
 fn eval_when_value(
@@ -1307,6 +1358,8 @@ fn flat_ctx<'a>(
         project_root: root,
         source_dir: root,
         plugin: None,
+        scope: Scope::Project,
+        copied: CopiedCompanions::default(),
     }
 }
 

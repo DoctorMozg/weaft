@@ -58,6 +58,7 @@ pub const OPS_PUBLIC: &[&str] = &[
     "plugin_manifest",
     "plugin_root",
     "read_asset",
+    "read_companion",
     "readonly",
     "reasoning_effort",
     "remember",

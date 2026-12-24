@@ -5,9 +5,10 @@ use crate::ir::Project;
 use crate::pipeline::emit::output_path;
 use crate::pipeline::resolve::{Scope, resolve};
 use crate::profiles::{ModelProfiles, ModelTier};
+use crate::read_companion::CompanionReader;
 use crate::{Diagnostic, WeftError, fs, lint};
 use minijinja::value::Kwargs;
-use minijinja::{Environment, Error, ErrorKind, Value};
+use minijinja::{Environment, Error, ErrorKind, State, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -153,11 +154,11 @@ impl Inventory {
 #[error("portable operation failed")]
 pub(crate) struct OperationFailure;
 
-fn invalid(message: impl Into<String>) -> Error {
+pub(crate) fn invalid(message: impl Into<String>) -> Error {
     Error::new(ErrorKind::InvalidOperation, message.into()).with_source(OperationFailure)
 }
 
-fn check_name(kind: &str, name: &str) -> Result<(), Error> {
+pub(crate) fn check_name(kind: &str, name: &str) -> Result<(), Error> {
     if name.is_empty()
         || name.contains(['\\', ':'])
         || name.split('/').any(|s| matches!(s, "" | "." | ".."))
@@ -175,9 +176,29 @@ struct Site {
     kind: ArtifactKind,
     dispatch: Option<DispatchRun>,
     model_profiles: ModelProfiles,
+    companions: Option<Arc<CompanionReader>>,
 }
 
+/// The body being rendered: its kind and name, and its companions if it is a directory skill's.
+pub(crate) type Caller<'a> = ((ArtifactKind, &'a str), Option<Arc<CompanionReader>>);
+
 impl Site {
+    fn new(
+        ctx: &RenderCtx<'_>,
+        ((kind, name), companions): Caller<'_>,
+        dispatch: Option<&DispatchRun>,
+    ) -> Self {
+        Self {
+            host: ctx.host.clone(),
+            owner: ctx.plugin.map(|p| p.name.to_owned()),
+            name: name.to_owned(),
+            kind,
+            dispatch: dispatch.cloned(),
+            model_profiles: ctx.project.model_profiles.clone(),
+            companions,
+        }
+    }
+
     fn inventory(&self) -> Result<&Inventory, Error> {
         self.dispatch
             .as_ref()
@@ -191,6 +212,10 @@ impl Site {
     }
 
     fn supports(&self, name: &str) -> Result<bool, Error> {
+        if name == "read_companion" {
+            // The host profile describes a directory skill; the answer depends on the caller.
+            return Ok(self.companions.as_ref().is_some_and(|c| c.ships()));
+        }
         operations::support(&self.host, name, self.kind == ArtifactKind::Subagent)
             .map(operations::Support::verified)
             .ok_or_else(|| invalid(format!("unknown operation {name:?} for {}", self.host.id)))
@@ -375,21 +400,30 @@ impl Site {
     }
 }
 
+fn register_companion(env: &mut Environment<'static>, site: &Arc<Site>) {
+    let s = site.clone();
+    env.add_function("_ops_companion", move |state: &State<'_, '_>, path: &str| {
+        s.companions
+            .as_ref()
+            .ok_or_else(|| {
+                invalid(format!(
+                    "{}: read_companion works only in a directory skill, its companions and the fragments they use",
+                    s.host.id
+                ))
+            })?
+            .read(state, path)
+    });
+}
+
 pub(crate) fn register(
     env: &mut Environment<'static>,
     ctx: &RenderCtx<'_>,
-    (kind, name): (ArtifactKind, &str),
+    caller: Caller<'_>,
     dispatch: Option<&DispatchRun>,
 ) {
     let id = ctx.host.id;
-    let site = Arc::new(Site {
-        host: ctx.host.clone(),
-        owner: ctx.plugin.map(|p| p.name.to_owned()),
-        name: name.to_owned(),
-        kind,
-        dispatch: dispatch.cloned(),
-        model_profiles: ctx.project.model_profiles.clone(),
-    });
+    let site = Arc::new(Site::new(ctx, caller, dispatch));
+    register_companion(env, &site);
     let s = site.clone();
     env.add_function("_ops_supports", move |op: &str| s.supports(op));
     env.add_function("_ops_error", move |message: String| -> Result<(), Error> {

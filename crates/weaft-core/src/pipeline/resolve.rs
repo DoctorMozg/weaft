@@ -100,6 +100,18 @@ impl Resolved<'_> {
         matches!(self.placement, Placement::Project | Placement::Package)
     }
 
+    /// Whether the host's output holds this artifact's rendered body, in a file or in plugin code.
+    #[must_use]
+    pub fn renders(&self) -> bool {
+        self.writes_file() || self.placement == Placement::Inline
+    }
+
+    /// Whether a directory skill's other files ship beside it on `host`.
+    #[must_use]
+    pub fn ships_companions(&self, host: &HostCapabilities) -> bool {
+        host.supports_assets && self.writes_file() && self.layout.has_skill_directory()
+    }
+
     /// The package file has a rendered body and no native frontmatter.
     #[must_use]
     pub fn is_reference_file(&self) -> bool {

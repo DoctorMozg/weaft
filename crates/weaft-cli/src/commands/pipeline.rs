@@ -1283,7 +1283,7 @@ impl TargetAcc<'_> {
         if let Some(prepared) =
             self.prepare_companions(unit, artifact, resolved, (sources, Reserve))?
         {
-            self.plan_companions(artifact, resolved, CompanionPlan::Reserve, &prepared)?;
+            self.plan_companions(artifact, resolved, (CompanionPlan::Reserve, 0), &prepared)?;
         }
         Ok(())
     }
@@ -1594,8 +1594,9 @@ impl TargetAcc<'_> {
             return Ok(());
         }
         let plan = self.render_artifact((artifact, view), resolved, render, target)?;
+        let copied = self.take_copied_companions(artifact, resolved, &render.ctx);
         if let Some(prepared) = prepared? {
-            self.plan_companions(artifact, resolved, plan, &prepared)?;
+            self.plan_companions(artifact, resolved, (plan, copied), &prepared)?;
         }
         Ok(())
     }
@@ -1636,7 +1637,9 @@ impl TargetAcc<'_> {
         } else {
             plan
         };
-        let companion_requested = self.plan_companions(owner, resolved, plan, &prepared)?;
+        let copied = self.take_copied_companions(owner, resolved, &scoped.ctx);
+        let companion_requested =
+            self.plan_companions(owner, resolved, (plan, copied), &prepared)?;
         self.collect_role_findings(unit, host, &scoped.roles);
         if companion_requested {
             self.diags.extend(probe.errors.iter().map(|error| {
@@ -1740,11 +1743,31 @@ impl TargetAcc<'_> {
         }))
     }
 
+    /// Report what copying a companion found, and count the copies that weren't skipped.
+    fn take_copied_companions(
+        &mut self,
+        owner: &Artifact,
+        resolved: &Resolved<'_>,
+        ctx: &RenderCtx<'_>,
+    ) -> usize {
+        let copied = ctx.take_copied_companions(owner);
+        let count = copied.len();
+        for finding in copied.into_iter().flatten() {
+            self.diags.push(companion_warning(
+                finding,
+                &owner.frontmatter.name,
+                resolved.host_id,
+                resolved.plugin,
+            ));
+        }
+        count
+    }
+
     fn plan_companions(
         &mut self,
         owner: &Artifact,
         resolved: &Resolved<'_>,
-        plan: CompanionPlan<'_, '_>,
+        (plan, copied): (CompanionPlan<'_, '_>, usize),
         prepared: &PreparedCompanions,
     ) -> miette::Result<bool> {
         let host = resolved.host_id;
@@ -1755,7 +1778,8 @@ impl TargetAcc<'_> {
                 .variants
                 .select(host)
                 .filter(|(_, source)| source.is_some())
-                .count();
+                .count()
+                .saturating_sub(copied);
             if count > 0 && matches!(plan, CompanionPlan::Select(_)) {
                 self.diags.push(
                     Diagnostic::warning(
@@ -2134,16 +2158,11 @@ pub(super) fn companion_skill_dir(
     resolved: &Resolved<'_>,
     name: &str,
 ) -> Option<PathBuf> {
-    let supports_assets = unit
-        .info()
+    unit.info()
         .targets
         .host(resolved.host_id)
-        .is_some_and(|host| host.supports_assets);
-    (supports_assets
-        && resolved.writes_file()
-        && !resolved.layout.merge
-        && resolved.layout.path_template.ends_with("/{name}/SKILL.md"))
-    .then(|| skill_asset_dir(resolved, name))
+        .is_some_and(|host| resolved.ships_companions(host))
+        .then(|| skill_asset_dir(resolved, name))
 }
 
 fn companion_warning(

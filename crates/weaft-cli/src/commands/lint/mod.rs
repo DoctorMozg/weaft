@@ -9,12 +9,12 @@
 mod embedded;
 
 use self::embedded::{AuthoredEvidence, TargetEvidence};
+use crate::compile::driver::compile_lint_target;
+use crate::compile::finish::{COMPILE_OWNED, finish_target};
 use crate::compile::input::CompileInput;
 use crate::compile::logical_duplicates::logical_duplicates;
-use crate::compile::pipeline::{
-    COMPILE_OWNED, compile_lint_target, finish_target, parse_overrides,
-};
 use crate::compile::plugin_filter::{PluginArgs, PluginFilter};
+use crate::compile::preselect::parse_overrides;
 use crate::compile::unread_routes::unread_routes;
 use crate::diagnostics::report;
 use crate::target_selection::{TargetLookup, project_targets};

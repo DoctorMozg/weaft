@@ -66,7 +66,7 @@ fn companion(path: &str, bytes: Option<&[u8]>) -> Companion {
 }
 
 fn finish(emissions: Emissions) -> crate::compile::output::CompileOutput {
-    emissions.into_output((false, host()), Vec::new(), Vec::new())
+    emissions.into_output(false, host(), Vec::new(), Vec::new())
 }
 
 #[test]
@@ -198,7 +198,7 @@ fn output_keeps_findings_and_sorts_omitted_by_path_then_source() {
     }
     let diags = vec![Diagnostic::warning(&rules::WLC001, "kept")];
 
-    let out = emissions.into_output((true, host()), diags, Vec::new());
+    let out = emissions.into_output(true, host(), diags, Vec::new());
 
     let order: Vec<_> = out
         .omitted

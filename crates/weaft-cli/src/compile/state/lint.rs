@@ -4,15 +4,15 @@ use crate::compile::plugin_filter::PluginFilter;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-pub(crate) struct LintState<'a> {
-    filter: &'a PluginFilter,
+pub(crate) struct LintState {
+    filter: PluginFilter,
     checked_role_fields: BTreeSet<(String, PathBuf)>,
 }
 
-impl<'a> LintState<'a> {
-    pub(crate) fn new(filter: &'a PluginFilter) -> Self {
+impl LintState {
+    pub(crate) fn new(filter: &PluginFilter) -> Self {
         Self {
-            filter,
+            filter: filter.clone(),
             checked_role_fields: BTreeSet::new(),
         }
     }

@@ -1,9 +1,10 @@
 //! Render the admitted artifacts and print one usage line each.
 
 use super::admit::UnitRows;
+use crate::compile::findings::artifact_token_render_error;
 use crate::compile::findings::dependency_role_findings;
 use crate::compile::input::CompileInput;
-use crate::compile::pipeline::{artifact_token_render_error, companion_skill_dir};
+use crate::compile::locations::companion_skill_dir;
 use std::collections::BTreeMap;
 use weaft_core::diag::{Diagnostic, WeftError};
 use weaft_core::ir::{Artifact, Unit};

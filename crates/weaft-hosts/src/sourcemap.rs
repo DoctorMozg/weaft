@@ -111,3 +111,20 @@ pub fn fnv1a64_hex(bytes: &[u8]) -> String {
 pub fn sidecar_path(out: &Path, host_id: &str) -> PathBuf {
     out.join(".weaft").join(format!("{host_id}.sourcemap.json"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errors_display_their_reason() {
+        assert_eq!(
+            SourceMapError::Unreadable.to_string(),
+            "unreadable source map JSON"
+        );
+        assert_eq!(
+            SourceMapError::UnsupportedVersion(7).to_string(),
+            "unsupported source map version 7"
+        );
+    }
+}

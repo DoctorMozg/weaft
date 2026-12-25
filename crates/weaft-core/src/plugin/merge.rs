@@ -236,6 +236,36 @@ mod tests {
     }
 
     #[test]
+    fn int_and_bool_params_overlay_default_and_keep_inherited_description() {
+        let base = "parameters:\n  retries: {type: int, default: 3, description: Attempts}\n  verbose: {type: bool, default: false, description: Noise}\n";
+        let merged = |plugin: &str| effective_info(&project(base), "alpha", &manifest(plugin));
+
+        let info = merged("parameters:\n  retries: {type: int, default: 5}\n").unwrap();
+        assert!(matches!(
+            &info.parameters["retries"],
+            Parameter::Int { default: Some(5), description: Some(d) } if d == "Attempts"
+        ));
+
+        let info = merged("parameters:\n  retries: {type: int, description: Tries}\n").unwrap();
+        assert!(matches!(
+            &info.parameters["retries"],
+            Parameter::Int { default: Some(3), description: Some(d) } if d == "Tries"
+        ));
+
+        let info = merged("parameters:\n  verbose: {type: bool, default: true}\n").unwrap();
+        assert!(matches!(
+            &info.parameters["verbose"],
+            Parameter::Bool { default: Some(true), description: Some(d) } if d == "Noise"
+        ));
+
+        let err = merged("parameters:\n  retries: {type: string}\n").unwrap_err();
+        assert_eq!(
+            config_message(err),
+            "changes the type of parameter `retries` from int to string"
+        );
+    }
+
+    #[test]
     fn effective_info_drops_project_only_keys() {
         let info = effective_info(
             &project("settings: {a: 1}\nignore: [x]\nplugin: {name: id}\nlint: {}\n"),

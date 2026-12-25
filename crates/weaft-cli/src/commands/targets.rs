@@ -6,6 +6,7 @@
 //! honesty footer (budgets are heuristics, token counts approximate) must stay verbatim
 //! (C-BUDGET-HONESTY).
 
+use crate::console::{out, outln};
 use std::process::ExitCode;
 use weaft_hosts::budget::BudgetUnit;
 use weaft_hosts::capability::{
@@ -23,22 +24,22 @@ pub struct Args {
 
 pub fn run(args: &Args) -> miette::Result<ExitCode> {
     print_host_features();
-    println!();
+    outln!();
     print_kind_dispositions();
-    println!();
+    outln!();
     print_plugin_dispositions();
-    println!(
+    outln!(
         "\nbudgets are weaft heuristics; token counts use approximate tokenizers (·tok = token \
          budget, ·byte = hard byte limit)."
     );
-    println!(
+    outln!(
         "Pi shows its base profile. Set targets.pi.subagents: {} in weaft.yaml to enable Pi subagents.",
         capability::PI_SUBAGENTS_VERSION
     );
     if args.operations {
-        println!("\nportable operations (static host profiles; live tool access may vary)");
+        outln!("\nportable operations (static host profiles; live tool access may vary)");
         print_operations(false);
-        println!();
+        outln!();
         print_operations(true);
     }
     Ok(ExitCode::SUCCESS)
@@ -50,26 +51,26 @@ fn print_operations(in_agent: bool) {
     } else {
         "top-level context"
     };
-    println!("{context}:");
-    print!("{:<19}", "OPERATION");
+    outln!("{context}:");
+    out!("{:<19}", "OPERATION");
     for host in capability::all() {
-        print!(" {:<13}", host.id);
+        out!(" {:<13}", host.id);
     }
-    println!();
+    outln!();
     for operation in operations::OPERATIONS {
-        print!("{operation:<19}");
+        out!("{operation:<19}");
         for host in capability::all() {
             let support = operations::support(host, operation, in_agent)
                 .expect("listed operation must have a support status");
-            print!(" {:<13}", support.as_str());
+            out!(" {:<13}", support.as_str());
         }
-        println!();
+        outln!();
     }
 }
 
 /// The host-wide feature table: one row per host with the cross-kind capability flags.
 fn print_host_features() {
-    println!(
+    outln!(
         "{}",
         feature_row([
             "ID",
@@ -95,7 +96,7 @@ fn print_host_features() {
             AskUserSupport::NonBlocking => "non-blocking",
             AskUserSupport::None => "no",
         };
-        println!(
+        outln!(
             "{}",
             feature_row([
                 host.id,
@@ -113,18 +114,18 @@ fn print_host_features() {
 /// The per-kind disposition matrix: rows are artifact kinds, columns are hosts, each cell is
 /// the host's disposition for that kind (`native` / `fold→<kind>` / `drop`), budget-unit tagged.
 fn print_kind_dispositions() {
-    println!("per-kind disposition (native / fold→<kind> / drop):");
-    print!("{:<12}", "KIND");
+    outln!("per-kind disposition (native / fold→<kind> / drop):");
+    out!("{:<12}", "KIND");
     for host in capability::all() {
-        print!(" {:<13}", host.id);
+        out!(" {:<13}", host.id);
     }
-    println!();
+    outln!();
     for kind in ArtifactKind::all() {
-        print!("{:<12}", kind.serde_name());
+        out!("{:<12}", kind.serde_name());
         for host in capability::all() {
-            print!(" {:<13}", disposition_cell(host.kinds.get(*kind)));
+            out!(" {:<13}", disposition_cell(host.kinds.get(*kind)));
         }
-        println!();
+        outln!();
     }
 }
 
@@ -144,20 +145,20 @@ fn disposition_cell(cell: &KindCapabilities) -> String {
 }
 
 fn print_plugin_dispositions() {
-    println!(
+    outln!(
         "plugin-scope disposition (package / fold→reference-file / project / inline / pending / drop):"
     );
-    print!("{:<12}", "KIND");
+    out!("{:<12}", "KIND");
     for host in capability::all() {
-        print!(" {:<13}", host.id);
+        out!(" {:<13}", host.id);
     }
-    println!();
+    outln!();
     for kind in ArtifactKind::all() {
-        print!("{:<12}", kind.serde_name());
+        out!("{:<12}", kind.serde_name());
         for host in capability::all() {
-            print!(" {:<13}", plugin_disposition_cell(host.kinds.get(*kind)));
+            out!(" {:<13}", plugin_disposition_cell(host.kinds.get(*kind)));
         }
-        println!();
+        outln!();
     }
 }
 

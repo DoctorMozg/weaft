@@ -2,6 +2,7 @@
 
 use crate::compile::load;
 use crate::compile::name_findings::shared_name_findings;
+use crate::console::errln;
 use crate::diagnostics::report;
 use crate::output::archive::inventory::{EntryKind, validate_inventory};
 use crate::output::archive::{ArchiveEntry, publish_archive};
@@ -71,7 +72,7 @@ pub fn run(args: &Args) -> Result<ExitCode> {
         })
         .collect();
     publish_archive(&output, &entries)?;
-    eprintln!("bundled source project → {}", args.out.display());
+    errln!("bundled source project → {}", args.out.display());
     Ok(ExitCode::SUCCESS)
 }
 

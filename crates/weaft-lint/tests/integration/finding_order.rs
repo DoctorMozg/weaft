@@ -11,8 +11,6 @@ use serde_json::{Value, json};
 const TEXT: &str = concat!(
     "warning[WLS012 agent-name-filename-mismatch]: Agent name `other` differs from filename stem `review`\n",
     "  --> .claude/agents/review.md:2\n",
-    "warning[WLS012 agent-name-filename-mismatch]: Agent name `other` differs from filename stem `review`\n",
-    "  --> .claude/agents/review.md:2\n",
     "warning[WLC008 key-ignored-by-host]: `cursor` does not document support for `tools`\n",
     "  --> .claude/agents/review.md:4\n",
     "  help: Recommendation. Verify which settings this host uses to restrict tools. Source: https://docs.grok.com/build/agents-window/subagents#configuration-fields (checked 2026-12-10).\n",
@@ -48,11 +46,9 @@ const TEXT: &str = concat!(
     "  --> plugins/shared/hooks/hooks.json\n",
     "warning[WLH001 hook-schema-invalid]: stop: unrecognized hook event for this host\n",
     "  --> plugins/shared/hooks/hooks.json\n",
-    "warning[WLH001 hook-schema-invalid]: Bogus: unrecognized hook event for this host\n",
-    "  --> plugins/shared/hooks/hooks.json\n",
     "warning[WLH001 hook-schema-invalid]: stop[0]: expected `timeout` to be a number\n",
     "  --> plugins/shared/hooks/hooks.json\n",
-    "0 errors, 19 warnings in 13 files\n",
+    "0 errors, 17 warnings in 13 files\n",
 );
 
 const EXPECTED_JSON: &str = r#"{

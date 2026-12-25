@@ -38,11 +38,15 @@ impl Plugins<'_> {
                 } else {
                     None
                 };
-                let result = link_target(&self.ctx.root, parent, &target, marketplace);
+                let result = link_target(&self.ctx.root, link, &target, marketplace);
                 let message = match result {
                     LinkTarget::Missing => {
                         format!("Plugin symlink target `{}` is missing", target.display())
                     },
+                    LinkTarget::Itself => format!(
+                        "Plugin symlink target `{}` leads back to the link itself",
+                        target.display()
+                    ),
                     LinkTarget::Escapes => format!(
                         "Plugin symlink target `{}` is outside its marketplace copy boundary",
                         target.display()
@@ -60,10 +64,11 @@ impl Plugins<'_> {
 enum LinkTarget {
     PresentOrUnknown,
     Missing,
+    Itself,
     Escapes,
 }
 
-fn link_target(root: &Path, parent: &Path, target: &Path, boundary: Option<&Path>) -> LinkTarget {
+fn link_target(root: &Path, link: &Path, target: &Path, boundary: Option<&Path>) -> LinkTarget {
     let (mut relative, tail) = if target.is_absolute() {
         let Ok(tail) = target.strip_prefix(root) else {
             return if boundary.is_some() {
@@ -74,7 +79,7 @@ fn link_target(root: &Path, parent: &Path, target: &Path, boundary: Option<&Path
         };
         (Path::new("").to_path_buf(), tail)
     } else {
-        (parent.to_path_buf(), target)
+        (link.parent().unwrap_or(link).to_path_buf(), target)
     };
     let parts: Vec<_> = tail.components().collect();
     for (index, part) in parts.iter().enumerate() {
@@ -95,6 +100,9 @@ fn link_target(root: &Path, parent: &Path, target: &Path, boundary: Option<&Path
             && boundary.is_some_and(|boundary| !relative.starts_with(boundary))
         {
             return LinkTarget::Escapes;
+        }
+        if relative == link {
+            return LinkTarget::Itself;
         }
         match plain_metadata(root, &relative) {
             Ok(None) => return LinkTarget::Missing,

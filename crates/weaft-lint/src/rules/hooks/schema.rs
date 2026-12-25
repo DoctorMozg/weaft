@@ -1,13 +1,13 @@
 //! Hook document structure: events, matchers, handlers and field types.
 
 use crate::file_kind::FileKind;
-use crate::finding::{Finding, Severity};
+use crate::finding::Finding;
 use crate::hosts::rules::WLH001;
 use crate::hosts::{ANTIGRAVITY, CLAUDE, CURSOR};
 use crate::hosts::{HookGrouping, hook_dialect};
 use crate::paths::normalize_from;
 use crate::rules::hooks::runner::Runner;
-use crate::rules::hooks::{CLAUDE_EVENTS, CURSOR_EVENTS, HookFile};
+use crate::rules::hooks::{CURSOR_EVENTS, HookFile};
 use serde_json::{Map, Value};
 
 impl HookFile<'_> {
@@ -25,12 +25,7 @@ impl HookFile<'_> {
                 if self.file.kind == FileKind::HookConfig
                     || self.file.kind == FileKind::HostSettings
                 {
-                    let message = format!("Malformed hook JSON: {error}");
-                    findings.push(
-                        Finding::new(&WLH001, Severity::Warning, &self.file.rel, message)
-                            .at(Some(error.line()), Some(error.column()))
-                            .for_host(self.host),
-                    );
+                    findings.push(self.malformed(&error));
                 }
                 return;
             },
@@ -72,6 +67,15 @@ impl HookFile<'_> {
             return;
         }
         self.events(hooks, "", findings);
+    }
+
+    fn malformed(&self, error: &serde_json::Error) -> Finding {
+        // Columns are one-based; the parser reports zero when the input ends at a line break.
+        let column = Some(error.column()).filter(|column| *column > 0);
+        let message = error.to_string();
+        let message = message.strip_suffix(" column 0").unwrap_or(&message);
+        self.finding(&WLH001, "Malformed hook JSON", message)
+            .at(Some(error.line()), column)
     }
 
     fn plugin_groups(&self, data: &Value, findings: &mut Vec<Finding>) {
@@ -138,9 +142,6 @@ impl HookFile<'_> {
         for (event, groups) in events {
             let subject = format!("{prefix}{event}");
             let grouping = match self.host {
-                CLAUDE => CLAUDE_EVENTS
-                    .contains(&event.as_str())
-                    .then_some(HookGrouping::Grouped),
                 CURSOR => CURSOR_EVENTS
                     .contains(&event.as_str())
                     .then_some(HookGrouping::Flat),

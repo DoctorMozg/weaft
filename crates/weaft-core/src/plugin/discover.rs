@@ -2,7 +2,7 @@
 
 use super::merge::effective_info;
 use crate::diag::{Diagnostic, WeftError};
-use crate::fs::{check_contained_path, read, relative_display, subdirectories};
+use crate::fs::{check_contained_path, entries, read, relative_display};
 use crate::hooks::HookAdvisory;
 use crate::ir::{Collection, Marketplace, Plugin, PluginManifest, ProjectInfo};
 use crate::source::ROOT_SOURCES;
@@ -51,22 +51,11 @@ pub fn validate_plugin_name(name: &str) -> Result<(), WeftError> {
 /// directory. Symlinks are reported and skipped rather than followed, so a plugin's sources
 /// always live inside `plugins_dir`.
 fn candidate_dirs(plugins_dir: &Path) -> Result<Vec<(PathBuf, bool)>, WeftError> {
-    let mut dirs: Vec<(PathBuf, bool)> = subdirectories(plugins_dir)?
+    let mut dirs: Vec<(PathBuf, bool)> = entries(plugins_dir)?
         .into_iter()
-        .map(|dir| (dir, false))
+        .filter(|(path, kind)| kind.is_dir() || (kind.is_symlink() && path.is_dir()))
+        .map(|(path, kind)| (path, kind.is_symlink()))
         .collect();
-    let entries = std::fs::read_dir(plugins_dir).map_err(|source| WeftError::Read {
-        path: plugins_dir.to_path_buf(),
-        source,
-    })?;
-    dirs.extend(
-        entries
-            .filter_map(Result::ok)
-            .filter(|e| e.file_type().is_ok_and(|t| t.is_symlink()))
-            .map(|e| e.path())
-            .filter(|path| path.is_dir())
-            .map(|path| (path, true)),
-    );
     dirs.sort();
     Ok(dirs)
 }

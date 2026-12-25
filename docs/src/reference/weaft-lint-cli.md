@@ -66,7 +66,7 @@ WLS008 = "off"
 WLS004 = "warn"
 ```
 
-Top-level keys: `version` (must be `1`), `hosts`, `profiles`, `exclude` (root-relative prefixes), `[rules]` (a rule ID, a category such as `WLS`, or `WL`, set to `off`, `warn` or `error`), `[ignore]` (path prefix to rule list) and `[codex]` (`project_doc_max_bytes`, `project_doc_fallback_filenames`). Unknown keys and invalid values exit `2`. Selector semantics match [Lint configuration](../lint-config.md#rule-selectors).
+Top-level keys: `version` (must be `1`), `hosts`, `profiles`, `exclude` (root-relative prefixes), `[rules]` (a rule ID, a category such as `WLS`, or `WL`, set to `off`, `warn` or `error`), `[ignore]` (path prefix to rule list) and `[codex]` (`project_doc_max_bytes`, `project_doc_fallback_filenames`). Unknown keys and invalid values exit `2`. With `--emitted`, `exclude` and `[ignore]` prefixes are relative to the emitted directory. Selector semantics match [Lint configuration](../lint-config.md#rule-selectors).
 
 ## Profiles
 
@@ -103,11 +103,11 @@ warning[WLC008 key-ignored-by-host]: `cursor` ignores `description` when `always
 1 error, 2 warnings in 4 files
 ```
 
-A clean run prints `N files checked, no issues`. Inputs the linter cannot check print as `skipped ".mcp.json": JSON configuration lint is unsupported` after the report.
+A problem that several hosts share prints and counts once. A clean run prints `N files checked, no issues`. Inputs the linter cannot check print as `skipped ".mcp.json": JSON configuration lint is unsupported` after the report.
 
 ### json
 
-One line, version 1. Optional fields (`line`, `column`, `help`, `host`, `sources`) are omitted when empty. Shown here for the same scan, wrapped for reading.
+One line, version 1. Optional fields (`line`, `column`, `help`, `host`, `sources`) are omitted when empty. A problem that several hosts share is listed once per host. Shown here for the same scan, wrapped for reading.
 
 ```json
 {"version":1,

@@ -4,18 +4,29 @@
 //! warnings — the built-in `ask` macro degrades to prose, but the author should know the
 //! structured experience is lost for that target.
 
-use super::hosts::{artifact_hosts, per_unit};
+use super::conditions::{Conditions, LintScope};
+use super::hosts::{artifact_hosts, per_unit, registered_host};
 use crate::diag::Diagnostic;
 use crate::ir::{Project, Unit};
+use crate::template_imports::calls_ask;
 use weaft_hosts::capability::AskUserSupport;
 use weaft_hosts::rules;
 
 pub fn check(project: &Project) -> Vec<Diagnostic> {
-    per_unit(project, check_unit)
+    let conditions = Conditions::evaluate(project, &registered_host, &|_| true);
+    let lint = LintScope {
+        host_view: &registered_host,
+        conditions: &conditions,
+    };
+    check_with_scope(project, lint)
+}
+
+pub(super) fn check_with_scope(project: &Project, lint: LintScope<'_>) -> Vec<Diagnostic> {
+    per_unit(project, |unit| check_unit(unit, lint))
 }
 
 /// The pass for one unit; [`per_unit`] tags each finding with the unit's plugin.
-fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
+fn check_unit(unit: Unit<'_>, lint: LintScope<'_>) -> Vec<Diagnostic> {
     let mut out = Vec::new();
 
     // (a) A subagent asks via a primitive its host cannot use inside a subagent.
@@ -24,7 +35,10 @@ fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
             continue;
         }
         for host in artifact_hosts(unit, &agent.frontmatter.targets) {
-            if host.ask_user_support != AskUserSupport::None && !host.ask_user_in_subagents {
+            if lint.includes(agent, host)
+                && host.ask_user_support != AskUserSupport::None
+                && !host.ask_user_in_subagents
+            {
                 out.push(
                     Diagnostic::warning(
                         &rules::WLC007,
@@ -49,7 +63,7 @@ fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
         }
         let name = &artifact.frontmatter.name;
         for host in artifact_hosts(unit, &artifact.frontmatter.targets) {
-            if host.ask_user_support == AskUserSupport::None {
+            if lint.includes(artifact, host) && host.ask_user_support == AskUserSupport::None {
                 out.push(
                     Diagnostic::warning(
                         &rules::WLC006,
@@ -70,10 +84,10 @@ fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
     out
 }
 
-/// Does the raw body rely on the ask-user primitive — via the built-in macro import or a
-/// direct `host.ask_user_primitive` reference?
+/// Does the raw body rely on the ask-user primitive — via the built-in macro, imported or called
+/// bare, or a direct `host.ask_user_primitive` reference?
 fn uses_ask(body: &str) -> bool {
-    body.contains("weaft/ask.j2") || body.contains("ask_user_primitive") || body.contains("{{ ask(")
+    body.contains("weaft/ask.j2") || body.contains("ask_user_primitive") || calls_ask(body)
 }
 
 #[cfg(test)]

@@ -22,6 +22,7 @@ use crate::compile::name_findings::shared_name_findings;
 use crate::compile::plugin_filter::{PluginArgs, PluginFilter};
 use crate::compile::preselect::parse_overrides;
 use crate::compile::token_inventory::compile_token_roles;
+use crate::console::{errln, outln};
 use crate::diagnostics::report;
 use crate::preflight::validate_flat_params;
 use crate::target_selection::{TargetLookup, select_targets};
@@ -85,7 +86,7 @@ pub(super) fn run_with_targets(
     let mut inventory_parameter_errors = BTreeMap::new();
     for target in targets {
         let host = target.capabilities();
-        println!("{} ({}):", host.display_name, host.id);
+        outln!("{} ({}):", host.display_name, host.id);
 
         let mut findings = Vec::new();
         let selected = input.selected_project(host, &mut findings);
@@ -105,7 +106,7 @@ pub(super) fn run_with_targets(
         } else {
             rejected |= report(&rows.findings).has_errors();
         }
-        println!();
+        outln!();
     }
     rejected |= report_parameter_errors(
         selections,
@@ -113,7 +114,7 @@ pub(super) fn run_with_targets(
         inventory_parameter_errors,
     );
 
-    println!(
+    outln!(
         "note: token counts are tokenizer approximations and token budgets are weaft heuristics. Byte counts measure rendered bodies."
     );
     Ok(if rejected {
@@ -164,7 +165,7 @@ fn report_parameter_errors(
             .or_else(|| render_errors.remove(&index))
             .or_else(|| inventory_errors.remove(&index));
         if let Some(error) = error {
-            eprintln!("{error:?}");
+            errln!("{error:?}");
             rejected = true;
         }
     }

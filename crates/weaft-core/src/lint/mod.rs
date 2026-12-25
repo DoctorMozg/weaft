@@ -115,7 +115,7 @@ pub fn collect_with_params(request: LintRequest<'_>) -> Vec<Diagnostic> {
     out.extend(required::check_with_overrides(project, overrides));
     out.extend(targets::check_with_scope(project, lint));
     out.extend(layout::check(project));
-    out.extend(ask_user::check(project));
+    out.extend(ask_user::check_with_scope(project, lint));
     out.extend(portable::check_with_overrides(project, overrides));
     out.retain(|d| include(d.plugin.as_deref()));
     out.extend(condition_errors);

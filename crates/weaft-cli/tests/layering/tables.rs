@@ -273,8 +273,9 @@ const LINT: Layers = &[
 
 /// `main.rs` declares these modules and is skipped by the check.
 const CLI: Layers = &[
+    ("console", &[]),
     ("paths", &[]),
-    ("diagnostics", &[]),
+    ("diagnostics", &["console"]),
     ("target_selection", &[]),
     ("output", &["paths"]),
     ("compile", &["output", "paths"]),
@@ -283,6 +284,7 @@ const CLI: Layers = &[
         "commands",
         &[
             "compile",
+            "console",
             "diagnostics",
             "output",
             "paths",

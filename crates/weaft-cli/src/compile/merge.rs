@@ -4,8 +4,9 @@ use super::fence::join_sections;
 use crate::paths::normalize_separators;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::fs::File;
 use std::path::PathBuf;
-use weaft_core::diag::Diagnostic;
+use weaft_core::diag::{Diagnostic, WeftError};
 use weaft_core::fs;
 use weaft_core::pipeline::emit::EmittedSpec;
 use weaft_hosts::budget::{Budget, BudgetSeverity, BudgetUnit};
@@ -51,6 +52,17 @@ impl Member {
             MemberKind::LegacyAsset(path) => Ok(Cow::Owned(fs::read_bytes(path)?)),
             _ => Ok(Cow::Borrowed(&self.contents)),
         }
+    }
+
+    /// Open the source without loading it, so a caller can fail before it writes anything.
+    pub(crate) fn check_readable(&self) -> miette::Result<()> {
+        if let MemberKind::LegacyAsset(path) = &self.kind {
+            File::open(path).map_err(|source| WeftError::Read {
+                path: path.clone(),
+                source,
+            })?;
+        }
+        Ok(())
     }
 }
 

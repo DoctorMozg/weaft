@@ -126,6 +126,9 @@ fn yaml_number_to_toml(number: &yaml_serde::Number) -> Option<toml::Value> {
     if let Some(i) = number.as_i64() {
         return Some(toml::Value::Integer(i));
     }
+    if number.is_u64() {
+        return None;
+    }
     number.as_f64().map(toml::Value::Float)
 }
 

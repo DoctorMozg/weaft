@@ -2,7 +2,7 @@
 
 use super::read::{ArtifactObserver, markdown_paths, read_artifact};
 use crate::diag::WeftError;
-use crate::fs::subdirectories;
+use crate::fs::{is_file, subdirectories};
 use crate::ir::Artifact;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -33,7 +33,7 @@ pub(super) fn load_skill_dir(
     let mut shadowed: Vec<PathBuf> = Vec::new();
     for subdir in subdirectories(skills_dir)? {
         let skill_md = subdir.join("SKILL.md");
-        if !skill_md.is_file() {
+        if !is_file(&skill_md)? {
             continue;
         }
         if let Some(stem) = subdir.file_name().and_then(|s| s.to_str()) {

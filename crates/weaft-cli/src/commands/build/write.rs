@@ -1,7 +1,7 @@
 //! Write a host's planned files under the output directory, source map last.
 
 use super::plan::HostPlan;
-use crate::compile::merge::MemberKind;
+use crate::compile::merge::{Member, MemberKind};
 use crate::output::containment;
 use crate::output::{write_file, write_member};
 use crate::paths::filesystem_member_path;
@@ -23,6 +23,8 @@ pub(super) fn write_plan(
         omitted,
         hooks,
     } = plan;
+    // Assets are read one by one below; an unreadable one must not leave a half-written host.
+    members.values().try_for_each(Member::check_readable)?;
     let contained = hooks.carries_hooks();
     let relative_sidecar = sidecar_path(Path::new(""), host_id);
     let sidecar = out.join(&relative_sidecar);

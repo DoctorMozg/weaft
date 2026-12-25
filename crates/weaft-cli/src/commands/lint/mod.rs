@@ -14,6 +14,7 @@ use crate::compile::logical_duplicates::logical_duplicates;
 use crate::compile::plugin_filter::{PluginArgs, PluginFilter};
 use crate::compile::preselect::parse_overrides;
 use crate::compile::unread_routes::unread_routes;
+use crate::console::errln;
 use crate::diagnostics::report;
 use crate::target_selection::{TargetLookup, project_targets};
 use std::collections::BTreeSet;
@@ -79,9 +80,9 @@ pub(super) fn run_with_targets(
 
     let tally = report(&diags);
     if diags.is_empty() {
-        eprintln!("no issues found");
+        errln!("no issues found");
     } else {
-        eprintln!("{} error(s), {} warning(s)", tally.errors, tally.warnings);
+        errln!("{} error(s), {} warning(s)", tally.errors, tally.warnings);
     }
 
     let exit = if tally.has_errors() {

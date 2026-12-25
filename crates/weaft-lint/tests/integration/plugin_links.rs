@@ -475,6 +475,28 @@ mod symlinks {
     }
 
     #[test]
+    fn links_that_lead_back_to_themselves_are_reported() {
+        let tree = repo();
+        market(&tree, "");
+        let root = tree.path().to_str().unwrap().to_owned();
+        let absolute = format!("{root}/plugins/p/c");
+        link(&tree, "plugins/p/a", "a");
+        link(&tree, "plugins/p/b", "../p/b/deeper.md");
+        link(&tree, "plugins/p/c", &absolute);
+        let expected: Vec<_> = [("a", "a"), ("b", "../p/b/deeper.md"), ("c", &absolute)]
+            .into_iter()
+            .map(|(name, target)| {
+                claude(
+                    "WLP017",
+                    &format!("plugins/p/{name}"),
+                    &format!("Plugin symlink target `{target}` leads back to the link itself"),
+                )
+            })
+            .collect();
+        assert_eq!(links(&tree), expected);
+    }
+
+    #[test]
     fn links_that_pass_through_other_links_are_left_alone() {
         let tree = repo();
         market(&tree, "");

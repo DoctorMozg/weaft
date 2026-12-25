@@ -129,7 +129,7 @@ fn dispatch(input: &str) -> ! {
         Ok(exit) if exit == ExitCode::SUCCESS => std::process::exit(0),
         Ok(_) => std::process::exit(1),
         Err(error) => {
-            eprintln!("{error:?}");
+            crate::console::errln!("{error:?}");
             std::process::exit(1);
         },
     }

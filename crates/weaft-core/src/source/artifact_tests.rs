@@ -89,3 +89,29 @@ fn when_on_a_kind_without_conditions_is_a_frontmatter_error() {
         assert_eq!(labels, [Some(label.to_owned())], "{kind}");
     }
 }
+
+#[test]
+fn type_errors_point_at_the_offending_value_in_the_file() {
+    use miette::Diagnostic;
+    let cases = [
+        (
+            ArtifactKind::Skill,
+            "---\nname: a\ndescription: é\nkind: wizard\n---\n",
+            "wizard",
+        ),
+        (
+            ArtifactKind::Subagent,
+            "---\nname: a\ndescription: é\ntools: Read\n---\n",
+            "Read",
+        ),
+    ];
+    for (kind, src, value) in cases {
+        let err = parse_artifact(Path::new("a.md"), src, kind).expect_err(value);
+        let offsets: Vec<_> = err
+            .labels()
+            .expect("frontmatter errors carry a label")
+            .map(|label| label.offset())
+            .collect();
+        assert_eq!(offsets, [src.find(value).unwrap()], "{value}");
+    }
+}

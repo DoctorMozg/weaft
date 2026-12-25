@@ -5,6 +5,7 @@ use crate::compile::findings::artifact_token_render_error;
 use crate::compile::findings::dependency_role_findings;
 use crate::compile::input::CompileInput;
 use crate::compile::locations::companion_skill_dir;
+use crate::console::{errln, outln};
 use std::collections::BTreeMap;
 use weaft_core::diag::{Diagnostic, WeftError};
 use weaft_core::ir::{Artifact, Unit};
@@ -64,7 +65,7 @@ pub(super) fn print_rows(
                                 ctx.project_root,
                             ));
                     }
-                    eprintln!("{:?}", miette::Report::from(error));
+                    errln!("{:?}", miette::Report::from(error));
                     pending.rejected = true;
                     continue;
                 },
@@ -125,16 +126,16 @@ pub(super) fn print_line(name: &str, body: &str, budget: Option<Budget>, host: &
         Some((BudgetUnit::Tokens(tk), limit)) => {
             let count = tokens::count(body, tk);
             let pct = (count as f64 / limit as f64) * 100.0;
-            println!("  {name}: {count}/{limit} ({pct:.0}%)");
+            outln!("  {name}: {count}/{limit} ({pct:.0}%)");
         },
         Some((BudgetUnit::Bytes, limit)) => {
             let bytes = body.len();
             let pct = (bytes as f64 / limit as f64) * 100.0;
-            println!("  {name}: {bytes}/{limit} bytes ({pct:.0}%)");
+            outln!("  {name}: {bytes}/{limit} bytes ({pct:.0}%)");
         },
         None => {
             let count = tokens::count(body, host.tokenizer);
-            println!("  {name}: {count} (no budget)");
+            outln!("  {name}: {count} (no budget)");
         },
     }
 }

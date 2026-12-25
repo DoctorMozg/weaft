@@ -3,7 +3,7 @@
 use crate::diag::{HookSourceError, WeftError};
 use crate::ir::{AgentMeta, Artifact, ArtifactMeta};
 use crate::source_text::frontmatter::{frontmatter_span, split_frontmatter};
-use crate::source_text::yaml::{parse_yaml, yaml_label, yaml_span};
+use crate::source_text::yaml::{parse_yaml, yaml_label};
 use serde::de::Visitor;
 use serde::{Deserialize, Deserializer};
 use std::path::Path;
@@ -21,7 +21,7 @@ pub(super) fn parse_artifact(
     let frontmatter: ArtifactMeta = parse_yaml(fm_src).map_err(|e| WeftError::Frontmatter {
         path: path.to_path_buf(),
         label: yaml_label(&e),
-        span: yaml_span(&e, fm_src),
+        span: frontmatter_span(&e, src, fm_src),
         src: src.to_string(),
     })?;
     let kind = frontmatter.kind_override.unwrap_or(folder_kind);
@@ -65,7 +65,7 @@ pub(super) fn parse_artifact(
         parse_yaml::<AgentMeta>(fm_src).map_err(|e| WeftError::Frontmatter {
             path: path.to_path_buf(),
             label: yaml_label(&e),
-            span: yaml_span(&e, fm_src),
+            span: frontmatter_span(&e, src, fm_src),
             src: src.to_string(),
         })?;
     }

@@ -222,3 +222,62 @@ fn assert_fatal_marker_is_neutralized(path: &str, neutral_path: &str) {
         error.replacen(path, neutral_path, 1).as_bytes()
     );
 }
+
+#[test]
+fn a_problem_shared_by_hosts_is_shown_once_outside_json() {
+    let tree = Project::new();
+    tree.git_dir(".");
+    tree.file(
+        ".claude/agents/review.md",
+        "---\nname: other\ndescription: Reviews files.\n---\nBody.\n",
+    );
+    tree.file(
+        "weaft-lint.toml",
+        "version = 1\nhosts = [\"claude-code\", \"cursor\"]\n",
+    );
+    let json = tree.cmd().args(["--format", "json"]).output().unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(json["summary"]["warnings"], 2);
+    let log = concat!(
+        "warning[WLS012 agent-name-filename-mismatch]: ",
+        "Agent name `other` differs from filename stem `review`\n",
+        "  --> .claude/agents/review.md:2\n",
+        "0 errors, 1 warning in 1 file\n",
+    );
+    tree.cmd().assert().success().stdout(log);
+    let annotation = concat!(
+        "::warning file=.claude/agents/review.md,line=2,title=WLS012 agent-name-filename-mismatch",
+        "::Agent name `other` differs from filename stem `review`\n",
+    );
+    tree.cmd()
+        .args(["--format", "github"])
+        .assert()
+        .success()
+        .stdout(format!("{annotation}{log}"));
+}
+
+#[cfg(unix)]
+#[test]
+fn exit_codes_survive_a_reader_that_is_gone() {
+    // The peer is closed before the linter starts, as after `| head` exits.
+    let closed = || -> std::process::Stdio {
+        let (writer, reader) = std::os::unix::net::UnixStream::pair().unwrap();
+        drop(reader);
+        std::os::fd::OwnedFd::from(writer).into()
+    };
+    let findings = findings_tree();
+    let empty = Project::new();
+    empty.git_dir(".");
+    for (tree, code) in [(&findings, 1), (&empty, 2)] {
+        for format in ["text", "json", "github"] {
+            let status = std::process::Command::new(env!("CARGO_BIN_EXE_weaft-lint"))
+                .current_dir(tree.path())
+                .args(["--format", format])
+                .stdout(closed())
+                .stderr(closed())
+                .status()
+                .unwrap();
+            assert_eq!(status.code(), Some(code), "{format}");
+        }
+    }
+}

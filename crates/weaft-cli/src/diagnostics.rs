@@ -1,5 +1,6 @@
 //! Printing collected diagnostics to stderr.
 
+use crate::console::errln;
 use weaft_core::diag::{Diagnostic, Severity};
 
 /// Tally of reported diagnostics.
@@ -23,9 +24,9 @@ pub fn report(diags: &[Diagnostic]) -> DiagTally {
             Severity::Error => tally.errors += 1,
             Severity::Warning => tally.warnings += 1,
         }
-        eprintln!("{}", render_line(d));
+        errln!("{}", render_line(d));
         if let Some(help) = &d.help {
-            eprintln!("  help: {help}");
+            errln!("  help: {help}");
         }
     }
     tally
@@ -34,7 +35,7 @@ pub fn report(diags: &[Diagnostic]) -> DiagTally {
 /// Print the errors a host compile retained beside its findings.
 pub(crate) fn report_param_errors(errors: &[miette::Report]) {
     for error in errors {
-        eprintln!("{error:?}");
+        errln!("{error:?}");
     }
 }
 

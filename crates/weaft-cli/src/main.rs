@@ -1,16 +1,8 @@
 //! weaft — compile one source project to host-specific agent skills and subagents.
 
-// weaft-cli is the user-facing binary: stdout is its output surface and stderr its
-// diagnostics channel. The workspace forbids direct printing in the library crates
-// (weaft-core / weaft-targets); the CLI opts back in here.
-#![expect(
-    clippy::print_stdout,
-    clippy::print_stderr,
-    reason = "weaft-cli is the user-facing binary; stdout/stderr are its output channels"
-)]
-
 mod commands;
 mod compile;
+mod console;
 mod diagnostics;
 mod output;
 mod paths;
@@ -18,6 +10,7 @@ mod preflight;
 mod target_selection;
 
 use clap::{Parser, Subcommand};
+use console::errln;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -97,7 +90,7 @@ fn main() -> ExitCode {
     match result {
         Ok(code) => code,
         Err(report) => {
-            eprintln!("{report:?}");
+            errln!("{report:?}");
             ExitCode::FAILURE
         },
     }

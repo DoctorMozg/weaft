@@ -79,9 +79,9 @@ impl Emissions {
         self.companions.push(companion);
     }
 
-    /// Plan a package companion and register its path under `plugin` first, so the two agree.
-    pub(crate) fn push_package_companion(&mut self, plugin: Option<&str>, companion: Companion) {
-        if let Some(plugin) = plugin {
+    /// Plan a companion the package ships, and register its path under the plugin that owns it.
+    pub(crate) fn push_package_companion(&mut self, companion: Companion) {
+        if let Some(plugin) = &companion.plugin {
             self.add_package_path(plugin, companion.path.clone());
         }
         self.companions.push(companion);

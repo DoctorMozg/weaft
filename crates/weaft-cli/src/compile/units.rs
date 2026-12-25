@@ -8,7 +8,9 @@ use super::name_findings::failed_host_companion_names;
 use super::output::CompileFailure;
 use super::preselect::should_render;
 use super::site::{ArtifactSite, UnitRender};
-use super::stage::companions::{validate_companions, validate_rejected_companions};
+use super::stage::companions::{
+    reserve_artifact, validate_companions, validate_rejected_companions,
+};
 use super::stage::hooks::publish_hooks;
 use super::stage::intake::{accept_artifact, record_artifact};
 use super::stage::plugin_files::plan_plugin_files;
@@ -126,6 +128,8 @@ pub(super) fn compile_unit_artifacts(
     render: Option<&UnitRender<'_>>,
 ) -> miette::Result<bool> {
     let host = run.host();
+    // Take the companion snapshot before walking assets, so both see the project at one time.
+    let sources = run.input.sources();
     let plugin = unit.plugin_name();
     let included = run.input.filter.includes(plugin);
     let host_enabled = unit_supports_host(unit, host.id);
@@ -146,21 +150,20 @@ pub(super) fn compile_unit_artifacts(
             artifact,
             resolved,
         };
+        let Built {
+            emissions, diags, ..
+        } = &mut build.built;
         let supported = host_enabled && artifact.frontmatter.targets.supports(run.target.id());
         if supported {
             reserves_package |=
                 matches!(resolved.placement, Placement::Package | Placement::Inline);
-            let Built {
-                emissions, diags, ..
-            } = &mut build.built;
             record_artifact(run, &site, &mut unit_assets, emissions, diags)?;
         }
         if !supported || !should_render(&resolved, included, plugin.is_some()) {
             if included && !build.selection.has_errors() {
-                validate_companions(run, &mut build.built, false, &site)?;
+                validate_companions(run.mode, sources, &site, false, diags)?;
             } else if !included && supported && resolved.writes_file() {
-                let sources = run.input.sources();
-                build.companions(run).reserve_artifact(&site, sources)?;
+                reserve_artifact(run.mode, sources, &site, emissions, diags)?;
             }
             continue;
         }
@@ -186,13 +189,25 @@ fn render_site(
 ) -> miette::Result<()> {
     let Some(view) = build.selection.take_view(render.index, position) else {
         let selection_failed = build.selection.has_errors();
-        validate_rejected_companions(run, &mut build.built, selection_failed, site);
+        validate_rejected_companions(
+            run.mode,
+            run.input.sources(),
+            site,
+            selection_failed,
+            &mut build.built.diags,
+        );
         return Ok(());
     };
     if !accept_artifact(run, &mut build.built.diags, site, &view)? {
         if run.mode == CompileMode::Tokens {
             let selection_failed = build.selection.has_errors();
-            validate_rejected_companions(run, &mut build.built, selection_failed, site);
+            validate_rejected_companions(
+                run.mode,
+                run.input.sources(),
+                site,
+                selection_failed,
+                &mut build.built.diags,
+            );
         }
         return Ok(());
     }

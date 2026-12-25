@@ -36,6 +36,11 @@ impl Prepared {
         }
     }
 
+    /// The findings alone, for a check that plans nothing and so marks no directory incomplete.
+    pub(super) fn into_findings(self) -> Vec<Diagnostic> {
+        self.findings
+    }
+
     pub(super) fn apply(
         self,
         diags: &mut Vec<Diagnostic>,

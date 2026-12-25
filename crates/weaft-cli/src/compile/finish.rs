@@ -11,9 +11,8 @@ use std::path::PathBuf;
 use weaft_core::diag::Diagnostic;
 use weaft_hosts::rules::{self, Rule};
 
-/// Rules emitted by the compile that `weaft lint` already owns through its core passes
-/// (`lint/targets.rs`), so lint drops the compile copies from [`finish_target`] instead of
-/// double-reporting them (plan "Diagnostic ownership", alignment A4).
+/// Rules core lint already reports. [`finish_target`] returns the compile's copies too, and the
+/// lint command drops them so each finding appears once.
 pub(crate) const COMPILE_OWNED: &[&Rule] = &[&rules::WLP001, &rules::WLP004, &rules::WLP014];
 
 /// Resolve the final files after the collision gate. Legacy flat assets retain last-wins order.

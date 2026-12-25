@@ -8,6 +8,7 @@ use crate::compile::locations::source_entry;
 use crate::compile::mode::CompileMode;
 use crate::compile::output::{Companion, Unrendered};
 use crate::compile::site::{ArtifactSite, CompanionPlan, UnitRender};
+use crate::compile::state::Emissions;
 use crate::output::archive::inventory::FileOrigin;
 use crate::paths::{file_mode, filesystem_member_path};
 use std::path::{Path, PathBuf};
@@ -28,33 +29,67 @@ struct CompanionSlot<'a> {
     path: PathBuf,
 }
 
-impl CompanionCx<'_, '_> {
-    /// Reserve the path of an artifact an excluded plugin would have written, and its companions.
-    pub(in crate::compile) fn reserve_artifact(
-        &mut self,
-        site: &ArtifactSite<'_>,
-        sources: &SourceDiscovery,
-    ) -> miette::Result<()> {
-        let (artifact, resolved) = (site.artifact, &site.resolved);
-        self.built.emissions.push_unrendered(Unrendered {
-            plugin: resolved.plugin.map(str::to_owned),
-            path: output_path(resolved, &artifact.frontmatter.name),
-            source: Some(source_entry(artifact, &site.unit.project.root)?),
-        });
-        let prepared = prepare_companions(
-            self.run.mode,
-            site,
-            sources,
-            CompanionPreparation::Reserve,
-            false,
-        )?
-        .apply(&mut self.built.diags, &mut self.built.emissions);
-        if let Some(prepared) = prepared {
-            self.plan_companions(site, CompanionPlan::Reserve, 0, &prepared)?;
+impl CompanionSlot<'_> {
+    /// The planned file; without `bytes` it only holds the path.
+    fn companion(self, site: &ArtifactSite<'_>, bytes: Option<Vec<u8>>) -> Companion {
+        Companion {
+            plugin: site.resolved.plugin.map(str::to_owned),
+            source: SourceEntry {
+                artifact: site.artifact.frontmatter.name.clone(),
+                kind: "companion".to_owned(),
+                source_path: filesystem_member_path(&self.candidate.source_path),
+            },
+            bytes,
+            mode: file_mode(self.logical),
+            path: self.path,
+            budget: site.resolved.cell.budget,
+            icon: false,
+            origin: FileOrigin::Local,
+            reserved: false,
         }
-        Ok(())
     }
+}
 
+/// Reserve the path of an artifact an excluded plugin would have written, and its companions.
+pub(in crate::compile) fn reserve_artifact(
+    mode: CompileMode,
+    sources: &SourceDiscovery,
+    site: &ArtifactSite<'_>,
+    emissions: &mut Emissions,
+    diags: &mut Vec<Diagnostic>,
+) -> miette::Result<()> {
+    let (artifact, resolved) = (site.artifact, &site.resolved);
+    emissions.push_unrendered(Unrendered {
+        plugin: resolved.plugin.map(str::to_owned),
+        path: output_path(resolved, &artifact.frontmatter.name),
+        source: Some(source_entry(artifact, &site.unit.project.root)?),
+    });
+    let preparation = CompanionPreparation::Reserve;
+    let prepared = prepare_companions(mode, site, sources, preparation, false)?;
+    let Some(PreparedCompanions {
+        skill_dir: Some(skill_dir),
+        variants,
+    }) = prepared.apply(diags, emissions)
+    else {
+        return Ok(());
+    };
+    for (logical, candidate) in variants.select(resolved.host_id) {
+        if let Some(candidate) = candidate {
+            let slot = CompanionSlot {
+                candidate,
+                logical,
+                path: skill_dir.join(logical),
+            };
+            emissions.push_companion(Companion {
+                reserved: true,
+                ..slot.companion(site, None)
+            });
+        }
+    }
+    Ok(())
+}
+
+impl CompanionCx<'_, '_> {
     pub(super) fn plan_companions(
         &mut self,
         site: &ArtifactSite<'_>,
@@ -111,13 +146,7 @@ impl CompanionCx<'_, '_> {
         plan: CompanionPlan<'_, '_>,
         slot: CompanionSlot<'_>,
     ) -> miette::Result<bool> {
-        let CompanionSlot {
-            candidate,
-            logical,
-            path,
-        } = slot;
-        let (name, resolved) = (&site.artifact.frontmatter.name, &site.resolved);
-        let plugin = resolved.plugin;
+        let (candidate, resolved) = (slot.candidate, &site.resolved);
         let source_path = filesystem_member_path(&candidate.source_path);
         let tokens = self.run.mode == CompileMode::Tokens;
         let (requested, bytes) = match plan {
@@ -125,39 +154,24 @@ impl CompanionCx<'_, '_> {
             CompanionPlan::Select(render) | CompanionPlan::Diagnose(render) => {
                 let diagnose_only = matches!(plan, CompanionPlan::Diagnose(_));
                 let at = RenderedAt {
-                    path: &path,
+                    path: &slot.path,
                     source_path: &source_path,
                     host: resolved.host_id,
-                    plugin,
+                    plugin: resolved.plugin,
                 };
                 match self.render_companion(site, render, (candidate, &at), diagnose_only)? {
                     CompanionBytes::Stop { requested } => return Ok(requested),
                     CompanionBytes::Rendered { bytes, requested } => (requested, Some(bytes)),
                 }
             },
-            CompanionPlan::Reserve => (false, None),
         };
-        let package_plugin = plugin.filter(|_| {
-            matches!(plan, CompanionPlan::Select(_)) && resolved.placement == Placement::Package
-        });
-        self.built.emissions.push_package_companion(
-            package_plugin,
-            Companion {
-                path,
-                plugin: plugin.map(str::to_owned),
-                source: SourceEntry {
-                    artifact: name.clone(),
-                    kind: "companion".to_owned(),
-                    source_path,
-                },
-                bytes,
-                mode: file_mode(logical),
-                budget: resolved.cell.budget,
-                icon: false,
-                origin: FileOrigin::Local,
-                reserved: matches!(plan, CompanionPlan::Reserve),
-            },
-        );
+        let companion = slot.companion(site, bytes);
+        let emissions = &mut self.built.emissions;
+        if matches!(plan, CompanionPlan::Select(_)) && resolved.placement == Placement::Package {
+            emissions.push_package_companion(companion);
+        } else {
+            emissions.push_companion(companion);
+        }
         Ok(requested)
     }
 

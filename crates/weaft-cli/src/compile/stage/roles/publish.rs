@@ -5,7 +5,7 @@ use crate::compile::locations::{source_entry, validate_zip_layout_name};
 use crate::compile::mode::{CompileMode, HostRun};
 use crate::compile::site::{ArtifactSite, CompanionPlan, UnitRender};
 use crate::compile::stage::render::render_artifact;
-use crate::compile::state::{Built, Selection};
+use crate::compile::state::{Built, Emissions, Selection};
 use std::collections::BTreeSet;
 use std::path::Path;
 use weaft_core::pipeline::resolve::{Scope, resolve};
@@ -22,7 +22,7 @@ pub(in crate::compile) fn publish_roles(
         return Ok(());
     }
     let own_outputs = publish_own_roles(run, built, selection, render)?;
-    publish_reached_roles(run, built, render, &own_outputs)
+    publish_reached_roles(run, &mut built.emissions, render, &own_outputs)
 }
 
 /// Render the package's own role files; the source paths of those that emitted.
@@ -74,7 +74,7 @@ fn publish_own_roles<'u>(
 /// Emit the roles the package's dependencies reach, unless its own files already did.
 fn publish_reached_roles(
     run: &HostRun<'_>,
-    built: &mut Built,
+    emissions: &mut Emissions,
     render: &UnitRender<'_>,
     own_outputs: &BTreeSet<&Path>,
 ) -> miette::Result<()> {
@@ -100,12 +100,8 @@ fn publish_reached_roles(
         let file = run
             .target
             .emit_artifact(&resolved, role.identity.name, framed);
-        built
-            .emissions
-            .push_emitted(&resolved, file, source_entry(artifact, &unit.project.root)?);
-        built
-            .emissions
-            .mark_role_emitted(artifact.source_path.clone());
+        emissions.push_emitted(&resolved, file, source_entry(artifact, &unit.project.root)?);
+        emissions.mark_role_emitted(artifact.source_path.clone());
     }
     Ok(())
 }

@@ -214,7 +214,13 @@ fn validate_failed_unit_skills(run: &HostRun<'_>, build: &mut HostBuild, unit: U
             resolved,
         };
         let selection_failed = build.selection.has_errors();
-        validate_rejected_companions(run, &mut build.built, selection_failed, &site);
+        validate_rejected_companions(
+            run.mode,
+            run.input.sources(),
+            &site,
+            selection_failed,
+            &mut build.built.diags,
+        );
     }
 }
 

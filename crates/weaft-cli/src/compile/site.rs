@@ -43,7 +43,6 @@ impl<'a> UnitRender<'a> {
 /// How a rendered artifact's companions are planned.
 #[derive(Clone, Copy)]
 pub(super) enum CompanionPlan<'a, 'ctx> {
-    Reserve,
     Select(&'a UnitRender<'ctx>),
     Diagnose(&'a UnitRender<'ctx>),
 }

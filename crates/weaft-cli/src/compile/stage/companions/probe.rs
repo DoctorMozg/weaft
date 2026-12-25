@@ -1,17 +1,14 @@
-//! Companions of skills the `tokens` compile probes or rejects, and the render-time driver.
+//! Rendering a skill together with its companions, or probing them for the `tokens` compile.
 
 use super::context::{CompanionCx, CompanionPreparation, PreparedCompanions};
 use super::prepare::{prepare_companions, take_copied_companions};
 use crate::compile::findings::companion_discovery_error;
 use crate::compile::locations::companion_skill_dir;
-use crate::compile::mode::{CompileMode, HostRun};
+use crate::compile::mode::CompileMode;
 use crate::compile::site::{ArtifactSite, CompanionPlan, UnitRender};
 use crate::compile::stage::render::{render_artifact, render_artifact_body};
-use crate::compile::state::Built;
 use weaft_core::companions;
-use weaft_core::diag::WeftError;
 use weaft_core::pipeline::overrides::OverrideView;
-use weaft_core::pipeline::resolve::Placement;
 
 impl CompanionCx<'_, '_> {
     /// Render a skill and plan its companions; the `tokens` compile probes directory skills instead.
@@ -103,59 +100,5 @@ impl CompanionCx<'_, '_> {
             }));
         }
         Ok(())
-    }
-}
-
-/// Check a skill's companion names without planning them.
-pub(in crate::compile) fn validate_companions(
-    run: &HostRun<'_>,
-    built: &mut Built,
-    selection_failed: bool,
-    site: &ArtifactSite<'_>,
-) -> Result<(), WeftError> {
-    prepare_companions(
-        run.mode,
-        site,
-        run.input.sources(),
-        CompanionPreparation::Validate,
-        selection_failed,
-    )?
-    .apply(&mut built.diags, &mut built.emissions);
-    Ok(())
-}
-
-/// Check the companions of an artifact that never rendered, reporting a failure as a finding.
-pub(in crate::compile) fn validate_rejected_companions(
-    run: &HostRun<'_>,
-    built: &mut Built,
-    selection_failed: bool,
-    site: &ArtifactSite<'_>,
-) {
-    let (unit, owner, resolved) = (site.unit, site.artifact, &site.resolved);
-    let sources = run.input.sources();
-    if run.mode == CompileMode::Tokens {
-        if resolved.placement == Placement::Package {
-            if let Some(root) = companions::directory_root(unit, owner) {
-                let probe = sources.token_companion_probe(owner, unit);
-                built.diags.extend(probe.discovery.variants.diagnostics(
-                    unit,
-                    root,
-                    Some(resolved.host_id),
-                ));
-            }
-        }
-        return;
-    }
-    // The host-wide scan owns discovery diagnostics after parameter failure.
-    if selection_failed {
-        return;
-    }
-    if let Err(error) = validate_companions(run, built, selection_failed, site) {
-        built.diags.push(companion_discovery_error(
-            &error,
-            owner,
-            &unit.project.root,
-            resolved,
-        ));
     }
 }

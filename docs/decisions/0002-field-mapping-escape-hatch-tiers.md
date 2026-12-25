@@ -109,3 +109,15 @@ they stay unit-testable; review counts the transform hooks per host and challeng
 - Migrated to mz-gov format on 2026-05-31 by `gov-artifact-writer` (`claude-sonnet-4-6`)
   from the govctl record `ADR-0002`; the provenance `timestamp` and `human_signoff`
   preserve the original 2026-05-30 decision and approval.
+
+## Amendment (2026-12-25)
+
+The per-host post-emit hook (`Target::post_emit`) is removed. No backend ever overrode it, and
+the cross-artifact work it was meant for is done by `Target::package_files` (ADR-0013) and the
+CLI's merge stage. Two tiers remain: field-map data first, then a field-transform hook. A host
+that needs to rewrite files after emission brings the hook back together with its first use.
+
+Later ADRs still name the stage: some rejected it as an option, and ADR-0013 and ADR-0014 place
+other steps around it. Those mentions are historical. The stage never did anything, so removing
+it leaves their decisions intact. Proposed by Claude Code (`claude-opus-5-6`) in the refactoring plan for SGO-218 and
+approved by drmozg with that plan on 2026-12-25.

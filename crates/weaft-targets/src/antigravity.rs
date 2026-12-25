@@ -10,8 +10,10 @@ use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::{WLC018, WLS015};
 use yaml_serde::Value;
 
-use crate::package::manifest_and_index;
-use crate::{EmittedFile, PluginPackage, Rejection, Target, agent_rejections};
+use crate::emitted::EmittedFile;
+use crate::package::{PluginPackage, manifest_and_index};
+use crate::restrictions::{Rejection, agent_rejections};
+use crate::target::Target;
 
 /// ADR-0029/0030: validated description and model metadata are not restrictions.
 const ADMITTED: &[&str] = &["description", "model"];
@@ -19,21 +21,8 @@ const ADMITTED: &[&str] = &["description", "model"];
 pub struct Antigravity;
 
 impl Target for Antigravity {
-    fn id(&self) -> &'static str {
-        capability::ANTIGRAVITY.id
-    }
-
     fn capabilities(&self) -> &'static HostCapabilities {
         &capability::ANTIGRAVITY
-    }
-
-    fn package_files(
-        &self,
-        host: &HostCapabilities,
-        packages: &[PluginPackage<'_>],
-        marketplace: Option<&Marketplace>,
-    ) -> Result<Vec<EmittedFile>, Vec<Diagnostic>> {
-        manifest_and_index(host, packages, marketplace)
     }
 
     /// The first [`Target::preflight`] finding, for callers that validate one artifact alone.
@@ -88,6 +77,15 @@ impl Target for Antigravity {
 
     fn field_transforms(&self) -> &'static dyn FieldTransformSet {
         &RoleFlags
+    }
+
+    fn package_files(
+        &self,
+        host: &HostCapabilities,
+        packages: &[PluginPackage<'_>],
+        marketplace: Option<&Marketplace>,
+    ) -> Result<Vec<EmittedFile>, Vec<Diagnostic>> {
+        manifest_and_index(host, packages, marketplace)
     }
 }
 

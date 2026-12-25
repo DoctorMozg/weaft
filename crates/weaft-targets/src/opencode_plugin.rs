@@ -4,8 +4,8 @@
 //! awaiting `ctx.skill.transform(...)` and `ctx.agent.transform(...)`, with `Agent.Info.model`
 //! encoded as a `Model.Ref` object (`{ id, providerID, variant? }`) or omitted.
 
+use crate::package::{InlineArtifact, PluginPackage};
 use crate::serialize::toml_json::yaml_to_json;
-use crate::{InlineArtifact, PluginPackage};
 use std::fmt::Write as _;
 use weaft_hosts::capability;
 use weaft_hosts::kind::ArtifactKind;

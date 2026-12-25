@@ -1,14 +1,5 @@
-//! Artifact kind taxonomy.
-//!
-//! [`ArtifactKind`] is the closed set of things weaft compiles. It is *closed* on purpose:
-//! the unbounded variation between hosts is carried as opaque fields on the capability
-//! matrix and the artifact frontmatter, never as new kinds. Extending this set is a
-//! governance act (an ADR), not a casual code change, because every pipeline stage matches
-//! it exhaustively and a new variant ripples through all of them.
-//!
-//! Five kinds are *prose* — they are discovered by the folder a source file lives in
-//! ([`ArtifactKind::from_folder`]). The remaining four are *manifest-only* singleton config
-//! declared in `weaft.yaml`; they are never reached by folder lookup.
+//! The closed set of artifact kinds. Adding one needs an ADR, because every stage matches the
+//! set exhaustively; host differences belong in the capability matrix instead.
 
 use serde::{Deserialize, Serialize};
 

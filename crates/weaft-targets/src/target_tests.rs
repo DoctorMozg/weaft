@@ -1,13 +1,17 @@
-//! The `OpenCode` and Codex backends, driven through the real pipeline.
+//! Backends driven through the real pipeline, and the trait's defaults.
 
-use super::{all_targets, target_by_id, target_for_host};
+use crate::emitted::EmittedFile;
+use crate::package::PluginPackage;
+use crate::registry::target_by_id;
+use crate::target::Target;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use weaft_core::ir::{Artifact, ArtifactMeta, Targets};
 use weaft_core::overrides::OverrideView;
 use weaft_core::pipeline::map::map_fields;
 use weaft_core::pipeline::resolve::{Scope, resolve};
-use weaft_hosts::capability;
+use weaft_core::plugin::PluginManifest;
+use weaft_hosts::capability::{CLAUDE_CODE, HostCapabilities};
 use weaft_hosts::kind::ArtifactKind;
 
 /// A bare file-backed artifact of `kind` named `name`, with no per-target overrides and an
@@ -33,7 +37,7 @@ fn artifact(kind: ArtifactKind, name: &str, body: &str) -> Artifact {
 /// Drive one artifact through the real pipeline for the backend `id` resolves to, returning
 /// the produced [`EmittedFile`]. This is the honest end-to-end path; it panics at the
 /// `target_by_id(...).expect(...)` boundary if the backend is not registered.
-fn emit_through_backend(id: &str, art: &Artifact) -> super::EmittedFile {
+fn emit_through_backend(id: &str, art: &Artifact) -> EmittedFile {
     let backend = target_by_id(id)
         .unwrap_or_else(|| panic!("target_by_id({id:?}) must resolve to a backend"));
     let host = backend.capabilities();
@@ -46,25 +50,6 @@ fn emit_through_backend(id: &str, art: &Artifact) -> super::EmittedFile {
     );
     let framed = backend.frame_artifact(&resolved, mapped, &art.body);
     backend.emit_artifact(&resolved, &art.frontmatter.name, framed)
-}
-
-#[test]
-fn registry_lists_a_matching_backend_for_every_host_in_capability_order() {
-    // ADR-0003 parallel slices: `all_targets` must follow `capability::all` order, and each
-    // registry key must join its backend to the capability matrix of the same id.
-    let target_ids: Vec<_> = all_targets().iter().map(|target| target.id()).collect();
-    assert_eq!(target_ids, capability::known_ids());
-    for host in capability::all() {
-        let backend = target_by_id(host.id)
-            .unwrap_or_else(|| panic!("target_by_id({:?}) must resolve", host.id));
-        assert_eq!(backend.id(), host.id);
-        assert_eq!(backend.capabilities().id, host.id);
-    }
-    let base = target_by_id("pi").expect("base Pi target");
-    assert!(!base.capabilities().supports_subagents);
-    let enabled = target_for_host(&capability::PI_SUBAGENTS).expect("Pi extension target");
-    assert_eq!(enabled.id(), base.id());
-    assert!(enabled.capabilities().supports_subagents);
 }
 
 #[test]
@@ -223,4 +208,26 @@ fn opencode_skill_emits_to_opencode_skills_path() {
         Path::new(".opencode/skills/safe-deleter/SKILL.md"),
         "opencode Skill must emit to `.opencode/skills/<name>/SKILL.md`",
     );
+}
+
+#[test]
+fn a_backend_reusing_built_in_capabilities_emits_no_package_files_by_default() {
+    struct Acme;
+    impl Target for Acme {
+        fn capabilities(&self) -> &'static HostCapabilities {
+            &CLAUDE_CODE
+        }
+    }
+    let manifest = PluginManifest::default();
+    let package = PluginPackage {
+        name: "kit",
+        manifest: &manifest,
+        icon_path: None,
+        files: vec!["plugins/kit/skills/a/SKILL.md".into()],
+        inline: Vec::new(),
+    };
+
+    let files = Acme.package_files(&CLAUDE_CODE, &[package], None).unwrap();
+
+    assert_eq!(files.len(), 0);
 }

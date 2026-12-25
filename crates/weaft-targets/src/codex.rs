@@ -1,17 +1,17 @@
 //! Codex backend.
 //!
 //! A mostly-thin shell: the host's layout, frontmatter keys, and disposition are matrix data
-//! (`weaft_hosts::capability::CODEX`), so the generic [`crate::Target::emit_artifact`] default
+//! (`weaft_hosts::capability::CODEX`), so the generic [`crate::target::Target::emit_artifact`] default
 //! produces the files. For reference, the matrix declares: skills → the Agent Skills standard
 //! `.agents/skills/<name>/SKILL.md` (YAML frontmatter, *not* codex's own `.codex/` tree);
 //! subagents → `.codex/agents/<name>.toml`, a TOML document whose rendered body rides in the
 //! `developer_instructions` field rather than as trailing prose.
 //!
 //! Codex is the one host that opens ADR-0002's first seam: it overrides
-//! [`crate::Target::field_transforms`] with [`CodexTransforms`]. The codex subagent field-map
-//! (`weaft_hosts::capability::CODEX_SUBAGENT_FIELDS`) flags `developer_instructions` with
-//! `transform: true`; the transform forces that field to `None` so the value never comes from
-//! a stray top-level frontmatter field, leaving the rendered body as the single source.
+//! [`crate::target::Target::field_transforms`] with [`CodexTransforms`]. The codex subagent field map
+//! in the capability matrix flags `developer_instructions` with `transform: true`; the
+//! transform forces that field to `None` so the value never comes from a stray top-level
+//! frontmatter field, leaving the rendered body as the single source.
 //!
 //! ## Where the body injection happens (no double-injection)
 //!
@@ -25,8 +25,9 @@
 //! double-injection: if the field were present `frame` would skip injection, and if it is absent
 //! (the case the transform guarantees) `frame` injects exactly once.
 
-use crate::package::manifest_and_index;
-use crate::{EmittedFile, PluginPackage, Target};
+use crate::emitted::EmittedFile;
+use crate::package::{PluginPackage, manifest_and_index};
+use crate::target::Target;
 use weaft_core::diag::Diagnostic;
 use weaft_core::ir::Artifact;
 use weaft_core::pipeline::map::FieldTransformSet;
@@ -43,10 +44,6 @@ const DEVELOPER_INSTRUCTIONS: &str = "developer_instructions";
 pub struct Codex;
 
 impl Target for Codex {
-    fn id(&self) -> &'static str {
-        "codex"
-    }
-
     fn capabilities(&self) -> &'static HostCapabilities {
         &capability::CODEX
     }

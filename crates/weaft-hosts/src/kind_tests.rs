@@ -42,7 +42,7 @@ fn from_folder_rejects_unknown_folder() {
 
 #[test]
 fn all_is_the_closed_set_in_index_order() {
-    // Extending the set is a governance act per C-ARTIFACT-KINDS; the array-backed
+    // Extending the set is a governance act (an ADR); the array-backed
     // capability table keys on `index()`, so it must equal the position here.
     let expected = [
         ArtifactKind::Instruction,

@@ -1,15 +1,5 @@
-//! Two-axis budget model: unit (tokens | bytes) × severity (soft | hard).
-//!
-//! A [`Budget`] is measured along two independent axes:
-//! - **unit** — token budgets count the *rendered body* with a named tokenizer (kept inside
-//!   [`BudgetUnit::Tokens`] so they stay labeled approximate at the type level,
-//!   C-BUDGET-HONESTY); byte budgets count the *final emitted file* size.
-//! - **severity** — a `Soft` budget is advisory (only blocks under `--strict`); a `Hard`
-//!   budget always blocks, modeling a host that silently truncates past the cap.
-//!
-//! The two `check_*` methods deliberately split along the crate boundary: core's lint calls
-//! [`Budget::check_tokens`] on the rendered body, while the byte branch
-//! ([`Budget::check_bytes`]) is invoked from `weaft-cli` where the merged file size is known.
+//! Budgets in tokens (rendered body, approximate, ADR-0005) or bytes (final merged file).
+//! A soft budget advises; a hard one always blocks, as the host would silently truncate.
 
 use crate::tokens::{self, Tokenizer};
 use serde::Serialize;

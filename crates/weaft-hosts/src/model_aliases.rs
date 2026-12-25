@@ -1,25 +1,5 @@
-//! Dated value tables for host model fields (ADR-0030) and the one pure lookup over them.
-//!
-//! A subagent's top-level `model` is a canonical value: a Claude tier alias, `inherit`, or a
-//! vendor id. Antigravity maps the canonical value through [`ANTIGRAVITY_MODEL_ALIASES`] or reads
-//! an explicit native override checked against [`ANTIGRAVITY_MODEL_NATIVE`]. Codex never derives
-//! a value from the canonical one: its `model` and `model_reasoning_effort` rows read only the
-//! effective `targets.codex` override. Every other host passes values through unchanged.
-//!
-//! ## Codex effort evidence
-//!
-//! ADR-0039 admits exactly the efforts that every model advertises in every bundled
-//! `codex-rs/models-manager/models.json` from the floor `rust-v0.173.0` to the pin
-//! `rust-v0.177.4`, hidden models included:
-//! - The ten stable tags ship two catalogs: blob `56e0f43c` (14 models, sha256 `d50b6749`)
-//!   through 0.177.1 and blob `4a770ec9` (15 models, sha256 `46a084eb`) from 0.177.2. Both
-//!   intersect to `low | medium | high | xhigh`. `max`, `ultra` and `persistent` are each missing
-//!   from some model, so they are held, as are unknown, empty and whitespace-padded values.
-//! - Every tagged `codex-rs/core/config.schema.json` declares `ReasoningEffort` as an open string
-//!   (`minLength: 1`, "advertised by the model"), so the catalogs, not the schema, are the
-//!   vocabulary.
-//! - `scripts/codex-effort-catalog.sh` verifies the tags, blobs and hashes and writes the catalog
-//!   fixture that the CLI tests intersect and compare with [`CODEX_REASONING_EFFORTS`].
+//! Dated value tables for host model fields (ADR-0030, ADR-0039) and one lookup over them.
+//! Codex reads only its own override, never a value derived from the canonical `model`.
 
 use crate::kind::ArtifactKind;
 

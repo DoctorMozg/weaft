@@ -127,31 +127,4 @@ mod tests {
             "unsupported source map version 7"
         );
     }
-
-    #[test]
-    fn from_json_classifies_unreadable_and_unsupported_input() {
-        let cases = [
-            ("not json", "nope", SourceMapError::Unreadable),
-            ("array", "[1]", SourceMapError::Unreadable),
-            ("no version", "{\"files\": []}", SourceMapError::Unreadable),
-            (
-                "future version with other schema",
-                "{\"version\": 2, \"layout\": \"new\"}",
-                SourceMapError::UnsupportedVersion(2),
-            ),
-            (
-                "version 0",
-                "{\"version\": 0, \"files\": []}",
-                SourceMapError::UnsupportedVersion(0),
-            ),
-            (
-                "supported version, broken body",
-                "{\"version\": 1, \"files\": 3}",
-                SourceMapError::Unreadable,
-            ),
-        ];
-        for (case, json, expected) in cases {
-            assert_eq!(SourceMap::from_json(json), Err(expected), "{case}");
-        }
-    }
 }

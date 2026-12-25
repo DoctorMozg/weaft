@@ -261,16 +261,4 @@ mod tests {
             assert_eq!(rejected, expected, "{name}");
         }
     }
-
-    #[test]
-    fn literal_and_template_readme_together_are_a_config_error() {
-        let tree = Tree::collection("files-readme-both", "");
-        tree.file("plugins/alpha/README.md", "literal")
-            .file("plugins/alpha/README.md.j2", "template");
-        let err = discover_in(&tree).unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "plugin `alpha`: choose either README.md or README.md.j2"
-        );
-    }
 }

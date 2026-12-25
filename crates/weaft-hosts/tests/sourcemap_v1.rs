@@ -122,10 +122,16 @@ fn sourcemap_distinguishes_unsupported_versions_from_unreadable_input() {
         SourceMap::from_json(r#"{"version":99,"entries":{}}"#),
         Err(SourceMapError::UnsupportedVersion(99))
     );
+    assert_eq!(
+        SourceMap::from_json(r#"{"version":0,"files":[]}"#),
+        Err(SourceMapError::UnsupportedVersion(0))
+    );
     for unreadable in [
         r#"{"version":99,"files":["#,
         r#"{"version":1,"files":[{}]}"#,
         "[1,[]]",
+        "nope",
+        r#"{"files":[]}"#,
     ] {
         assert_eq!(
             SourceMap::from_json(unreadable),

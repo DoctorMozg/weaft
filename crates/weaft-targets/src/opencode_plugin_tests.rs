@@ -1,6 +1,6 @@
 use super::render_index_ts;
 use crate::{InlineArtifact, PluginPackage};
-use weaft_core::plugin::PluginManifest;
+use weaft_core::ir::PluginManifest;
 use weaft_hosts::kind::ArtifactKind;
 use yaml_serde::Value;
 

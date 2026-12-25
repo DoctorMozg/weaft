@@ -5,8 +5,8 @@ use super::pipeline::{CompileInput, CompileOutput, TaggedSpec, same_role_finding
 use std::collections::BTreeSet;
 use weaft_core::diag::Diagnostic;
 use weaft_core::ir::Project;
+use weaft_core::ir::{Collection, Marketplace, Plugin};
 use weaft_core::pipeline::emit::EmittedSpec;
-use weaft_core::plugin::{Collection, Marketplace, Plugin};
 use weaft_hosts::capability::HostCapabilities;
 use weaft_hosts::rules::{self, Category};
 use weaft_targets::package::manifest_metadata_advisories;

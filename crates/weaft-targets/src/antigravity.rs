@@ -2,8 +2,8 @@
 
 use weaft_core::diag::{Diagnostic, FieldPath, WeftError};
 use weaft_core::ir::Artifact;
-use weaft_core::overrides::OverrideView;
 use weaft_core::pipeline::map::FieldTransformSet;
+use weaft_core::pipeline::overrides::OverrideView;
 use weaft_hosts::capability::{self, HostCapabilities};
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::{WLC018, WLS015};

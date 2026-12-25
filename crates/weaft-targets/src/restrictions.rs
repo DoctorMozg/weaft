@@ -2,7 +2,7 @@
 
 use weaft_core::diag::{FieldPath, WeftError};
 use weaft_core::ir::Artifact;
-use weaft_core::overrides::OverrideView;
+use weaft_core::pipeline::overrides::OverrideView;
 
 /// Top-level keys that configure a subagent's callable tool boundary.
 const RESTRICTION_KEYS: &[&str] = &[

@@ -3,7 +3,7 @@
 //! Each module is imported inside its own `{% with %}` frame and handed to `_weaft_import`,
 //! which checks its exports and parks it in a render temp; `_weaft_bind` then reads names back.
 
-use super::TemplateImport;
+use crate::ir::TemplateImport;
 use minijinja::value::{Value, ValueKind};
 use minijinja::{Environment, Error, ErrorKind, State};
 use std::fmt::Write as _;

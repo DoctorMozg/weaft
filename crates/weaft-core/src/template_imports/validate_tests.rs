@@ -1,5 +1,6 @@
 use crate::diag::WeftError;
-use crate::template_imports::{TemplateImport, check};
+use crate::ir::TemplateImport;
+use crate::template_imports::check;
 use std::path::Path;
 
 /// Static rules must fail before any file is touched, so this root never exists.

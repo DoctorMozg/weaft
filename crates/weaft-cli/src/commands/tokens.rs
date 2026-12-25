@@ -354,7 +354,7 @@ fn print_reference_roles(
             .gates
             .packages
             .iter()
-            .map(|name| weaft_core::plugin::package_root(name))
+            .map(|name| weaft_core::ir::package_root(name))
             .collect::<Vec<_>>();
         print_finalized_roles(
             input.project,

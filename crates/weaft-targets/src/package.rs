@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use validate::{validate_marketplace, validate_package};
 use weaft_core::diag::Diagnostic;
-use weaft_core::plugin::{Marketplace, package_root};
+use weaft_core::ir::{Marketplace, package_root};
 use weaft_hosts::capability::HostCapabilities;
 use weaft_hosts::rules;
 

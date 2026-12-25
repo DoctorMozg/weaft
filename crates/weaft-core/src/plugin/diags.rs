@@ -110,5 +110,5 @@ pub fn plugin_files_skipped(host: &'static str, plugin: &str, mut paths: Vec<&Pa
 }
 
 fn posix(path: &Path) -> String {
-    crate::compile::relative_display(Path::new(""), path)
+    crate::fs::relative_display(Path::new(""), path)
 }

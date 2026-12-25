@@ -1652,7 +1652,8 @@ fn targets_keeps_antigravity_agent_tools_unsupported_and_packaged_agents_dropped
 
 #[test]
 fn fr4_guard_requires_matching_host_path_and_value_for_metadata() {
-    use weaft_core::{overrides, params};
+    use weaft_core::params;
+    use weaft_core::pipeline::overrides;
 
     let fixture = Fixture::new(
         "metadata-view-identity",
@@ -1710,7 +1711,7 @@ fn fr4_guard_requires_matching_host_path_and_value_for_metadata() {
 fn assert_metadata_guard_paths(
     target: &dyn weaft_targets::Target,
     agent: &weaft_core::ir::Artifact,
-    view: &weaft_core::overrides::OverrideView,
+    view: &weaft_core::pipeline::overrides::OverrideView,
     paths: &[&str],
 ) {
     let findings = target.preflight(agent, view);
@@ -1796,7 +1797,7 @@ fn assert_malformed_guard_hooks(fixture: &Fixture) {
     let target = weaft_targets::target_by_id("antigravity").unwrap();
     let findings = target.preflight(
         &project.artifacts[0],
-        &weaft_core::overrides::OverrideView::empty(),
+        &weaft_core::pipeline::overrides::OverrideView::empty(),
     );
     assert_eq!(
         findings.len(),
@@ -1807,7 +1808,7 @@ fn assert_malformed_guard_hooks(fixture: &Fixture) {
         target
             .validate_artifact(
                 &project.artifacts[0],
-                &weaft_core::overrides::OverrideView::empty()
+                &weaft_core::pipeline::overrides::OverrideView::empty()
             )
             .is_err()
     );

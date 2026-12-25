@@ -1,8 +1,9 @@
 //! Import-free operations (ADR-0046): a bare `confirm(…)` calls the author's `confirm` when it
 //! has a value and the built-in otherwise, without adding a name templates can see.
 
-use super::{OPS_MODULE, OPS_PUBLIC, TemplateImport};
-use crate::parse::template_tags::{Blocks, quoted_end, split_tag};
+use super::{OPS_MODULE, OPS_PUBLIC};
+use crate::ir::TemplateImport;
+use crate::source_text::template_tags::{Blocks, quoted_end, split_tag};
 use minijinja::value::Value;
 use minijinja::{Environment, Error, State};
 use std::borrow::Cow;

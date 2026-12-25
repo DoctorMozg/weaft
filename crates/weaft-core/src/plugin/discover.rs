@@ -1,14 +1,14 @@
 //! Collection discovery: validate `plugins_dir`, find the plugins under it and check their names.
 
 use super::merge::effective_info;
-use super::{Collection, Marketplace, Plugin, PluginManifest};
 use crate::diag::{Diagnostic, WeftError};
+use crate::fs::{check_contained_path, read, relative_display, subdirectories};
 use crate::hooks::HookAdvisory;
-use crate::ir::ProjectInfo;
+use crate::ir::{Collection, Marketplace, Plugin, PluginManifest, ProjectInfo};
 use crate::parse::{
-    ArtifactObserver, LoadedArtifacts, load_artifacts_with_shadowed, parse_yaml, plugin_singletons,
-    read, subdirectories, yaml_label, yaml_span,
+    ArtifactObserver, LoadedArtifacts, load_artifacts_with_shadowed, plugin_singletons,
 };
+use crate::source_text::yaml::{parse_yaml, yaml_label, yaml_span};
 use std::path::{Component, Path, PathBuf};
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::WLP009;
@@ -336,32 +336,6 @@ fn read_manifest(
     Ok(manifest)
 }
 
-/// Refuse a path inside a plugin that cannot be resolved inside `canonical_root`.
-pub(crate) fn check_contained_path(
-    plugin: &str,
-    plugin_dir: &Path,
-    candidate: &Path,
-    canonical_root: &Path,
-) -> Result<PathBuf, WeftError> {
-    let target = std::fs::canonicalize(candidate).map_err(|source| WeftError::PluginConfig {
-        plugin: plugin.to_owned(),
-        message: format!(
-            "cannot resolve `{}`: {source}",
-            relative_display(plugin_dir, candidate)
-        ),
-    })?;
-    if !target.starts_with(canonical_root) {
-        return Err(WeftError::PluginConfig {
-            plugin: plugin.to_owned(),
-            message: format!(
-                "resolves outside the project:\n`{}`",
-                relative_display(plugin_dir, candidate)
-            ),
-        });
-    }
-    Ok(target)
-}
-
 /// Check the manifest and directories that discovery can open through a symlink.
 fn check_plugin_symlinks(plugin: &str, dir: &Path, canonical_root: &Path) -> Result<(), WeftError> {
     let mut entries = vec!["plugin.yaml", "assets"];
@@ -377,16 +351,6 @@ fn check_plugin_symlinks(plugin: &str, dir: &Path, canonical_root: &Path) -> Res
         }
     }
     Ok(())
-}
-
-/// `path` relative to `root`, with `/` separators.
-fn relative_display(root: &Path, path: &Path) -> String {
-    path.strip_prefix(root)
-        .unwrap_or(path)
-        .components()
-        .map(|c| c.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/")
 }
 
 /// The raw value as written, for error messages.

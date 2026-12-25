@@ -10,12 +10,12 @@ pub mod companions;
 pub mod compile;
 pub mod diag;
 pub mod dispatch;
+mod fragments;
 pub mod fs;
 pub mod hooks;
 pub mod ir;
 pub mod lint;
 pub mod operations;
-pub mod overrides;
 pub mod params;
 pub mod parse;
 pub mod pipeline;
@@ -23,9 +23,11 @@ pub mod plugin;
 pub mod profiles;
 mod read_companion;
 pub mod shared_resources;
+mod source_text;
 pub mod template_imports;
 #[cfg(test)]
 mod test_support;
+pub mod variants;
 
 pub use diag::{Diagnostic, Severity, WeftError};
 pub use ir::{

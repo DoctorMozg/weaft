@@ -2,26 +2,26 @@
 //! referenced. A warning.
 
 use super::{Conditions, HostView, registered_host};
-use crate::companions::{
-    SourceDiscovery, TemplateSelection, VariantInventory, declared_fragments, fragment_variants,
-    markdown, variant_for_host, variant_path,
-};
-use crate::compile::{check_fragment_root, companion_header, fragment_files};
+use crate::companions::{SourceDiscovery, TemplateSelection, declared_fragments};
+use crate::compile::companion_header;
 use crate::diag::Diagnostic;
-use crate::fs::{CompanionFile, has_variant_marker};
+use crate::fragments::{check_fragment_root, fragment_files, fragment_variants};
+use crate::fs::CompanionFile;
 use crate::ir::{Artifact, Project, Unit};
 use crate::lint::{artifact_hosts, unit_hosts};
-use crate::overrides;
-use crate::parse::template_tags::{Blocks, literal_name, split_tag};
+use crate::pipeline::overrides;
 use crate::pipeline::resolve::{Placement, Scope, resolve};
 use crate::plugin::files::renders_markdown;
+use crate::source_text::template_tags::{Blocks, literal_name, split_tag};
 use crate::template_imports::fragment_closure;
+use crate::variants::{VariantInventory, markdown, variant_for_host};
 use minijinja::Environment;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use weaft_hosts::capability::HostCapabilities;
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules;
+use weaft_hosts::variants::{has_variant_marker, variant_path};
 
 pub fn check(project: &Project, sources: &SourceDiscovery) -> Vec<Diagnostic> {
     let conditions = Conditions::evaluate(project, &registered_host, &|_| true);

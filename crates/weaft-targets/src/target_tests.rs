@@ -5,8 +5,8 @@ use crate::registry::target_by_id;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use weaft_core::ir::{Artifact, ArtifactMeta, Targets};
-use weaft_core::overrides::OverrideView;
 use weaft_core::pipeline::map::map_fields;
+use weaft_core::pipeline::overrides::OverrideView;
 use weaft_core::pipeline::resolve::{Scope, resolve};
 use weaft_hosts::kind::ArtifactKind;
 
@@ -107,7 +107,7 @@ fn reference_role_emits_package_markdown_and_keeps_project_toml() {
     let host = target.capabilities();
     let declared = &project.info.parameters;
     let params = weaft_core::params::resolve(declared, &[]).unwrap();
-    let view = weaft_core::overrides::select(agent, host.id, declared, &params).unwrap();
+    let view = weaft_core::pipeline::overrides::select(agent, host.id, declared, &params).unwrap();
     let role_body = "A rendered role prompt.\n";
     let emit = |scope| {
         let resolved = resolve(agent, host, scope);

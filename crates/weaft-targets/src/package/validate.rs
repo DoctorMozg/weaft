@@ -4,7 +4,8 @@ use super::manifest_rules::{ManifestRules, codex_interface};
 use super::model::PluginPackage;
 use super::syntax::{is_valid_https_url, is_valid_semver, is_valid_url};
 use weaft_core::diag::Diagnostic;
-use weaft_core::plugin::{CodexInterface, Marketplace, is_kebab_name, package_root};
+use weaft_core::ir::{CodexInterface, Marketplace, package_root};
+use weaft_core::plugin::is_kebab_name;
 use weaft_hosts::rules;
 
 pub(super) fn validate_package(

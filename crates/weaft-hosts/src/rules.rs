@@ -852,15 +852,30 @@ mod tests {
         ));
     }
 
+    /// Redirects without a live target of the same owner.
+    fn broken_redirects(rules: &[&'static Rule]) -> Vec<&'static str> {
+        rules
+            .iter()
+            .filter(|rule| match rule.status() {
+                Status::Redirect(target) => !rules.iter().any(|other| {
+                    other.code() == target && other.is_live() && other.owner() == rule.owner()
+                }),
+                _ => false,
+            })
+            .map(|rule| rule.code())
+            .collect()
+    }
+
     #[test]
-    fn registry_redirects_point_at_live_rules_of_the_same_owner() {
-        for rule in all() {
-            if let Status::Redirect(target_code) = rule.status() {
-                let target = by_code(target_code).expect("redirect target is registered");
-                assert_eq!(target.status(), Status::Live, "{}", rule.code());
-                assert_eq!(target.owner(), rule.owner(), "{}", rule.code());
-            }
-        }
+    fn redirects_point_at_live_rules_of_the_same_owner() {
+        assert_eq!(broken_redirects(all()), Vec::<&str>::new());
+        assert_eq!(broken_redirects(fixture()), Vec::<&str>::new());
+        let without_target: Vec<_> = fixture()
+            .iter()
+            .copied()
+            .filter(|rule| rule.code() != "WLB101")
+            .collect();
+        assert_eq!(broken_redirects(&without_target), ["WLC101"]);
     }
 
     #[test]

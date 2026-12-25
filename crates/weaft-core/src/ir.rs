@@ -348,6 +348,16 @@ pub enum Parameter {
     },
 }
 
+impl Parameter {
+    pub fn description(&self) -> Option<&str> {
+        match self {
+            Parameter::String { description, .. }
+            | Parameter::Bool { description, .. }
+            | Parameter::Int { description, .. } => description.as_deref(),
+        }
+    }
+}
+
 /// A single skill: YAML frontmatter metadata + raw (pre-render) Jinja body.
 #[derive(Debug, Clone)]
 pub struct Skill {
@@ -498,6 +508,39 @@ where
 }
 
 impl ArtifactMeta {
+    /// Lift a v1 [`SkillMeta`] into generic frontmatter. Skill fields live under `targets`,
+    /// so `fields` stays empty.
+    #[must_use]
+    pub fn from_skill_meta(meta: SkillMeta) -> Self {
+        ArtifactMeta {
+            name: meta.name,
+            description: meta.description,
+            targets: meta.targets,
+            kind_override: None,
+            when: None,
+            fields: BTreeMap::new(),
+        }
+    }
+
+    /// Lift a v1 [`AgentMeta`] into generic frontmatter, packing the subagent top-level
+    /// fields into `fields` so they round-trip back through [`ArtifactMeta::to_agent_meta`].
+    #[must_use]
+    pub fn from_agent_meta(meta: AgentMeta) -> Self {
+        let mut fields = BTreeMap::new();
+        insert_field(&mut fields, "tools", &meta.tools);
+        insert_field(&mut fields, "model", &meta.model);
+        insert_field(&mut fields, "readonly", &meta.readonly);
+        insert_field(&mut fields, "is_background", &meta.is_background);
+        ArtifactMeta {
+            name: meta.name,
+            description: meta.description,
+            targets: meta.targets,
+            kind_override: None,
+            when: None,
+            fields,
+        }
+    }
+
     /// Reconstruct the v1 [`SkillMeta`] view (structural fields only).
     #[must_use]
     pub fn to_skill_meta(&self) -> SkillMeta {
@@ -517,6 +560,17 @@ impl ArtifactMeta {
         yaml_serde::from_value(value)
             .expect("ArtifactMeta mapping deserializes back into AgentMeta")
     }
+}
+
+/// Insert a serializable subagent field into the opaque `fields` map under `key`. The value
+/// is stored even when defaulted, so the `to_agent_meta` round-trip is faithful.
+fn insert_field<T: Serialize>(
+    fields: &mut BTreeMap<String, yaml_serde::Value>,
+    key: &str,
+    value: &T,
+) {
+    let yaml = yaml_serde::to_value(value).expect("subagent field serializes to YAML");
+    fields.insert(key.to_string(), yaml);
 }
 
 /// Generic `Artifact` IR + manifest singletons.
@@ -577,6 +631,19 @@ is_background: false
     /// Deserialize an `ArtifactMeta` from a frontmatter YAML block.
     fn parse_meta(fm: &str) -> ArtifactMeta {
         yaml_serde::from_str(fm).expect("frontmatter must deserialize into ArtifactMeta")
+    }
+
+    #[test]
+    fn agent_metadata_survives_the_generic_form() {
+        let yaml = "name: a\ndescription: d\ntools: [Read]\nmodel: fast\nreadonly: true\nis_background: true\n";
+        let agent: super::AgentMeta = yaml_serde::from_str(yaml).unwrap();
+        let back = super::ArtifactMeta::from_agent_meta(agent.clone())
+            .to_agent_meta()
+            .unwrap();
+        assert_eq!(
+            yaml_serde::to_value(back).unwrap(),
+            yaml_serde::to_value(agent).unwrap()
+        );
     }
 
     #[test]

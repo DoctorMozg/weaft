@@ -800,6 +800,12 @@ mod tests {
         items.into_iter().collect()
     }
 
+    fn rule(dialect: &HookDialect, name: &str) -> &'static HookEventRule {
+        dialect
+            .event(name)
+            .unwrap_or_else(|| panic!("event {name} missing from dialect"))
+    }
+
     fn event_names(dialect: &HookDialect) -> BTreeSet<&'static str> {
         dialect.events.iter().map(|e| e.name).collect()
     }
@@ -816,22 +822,130 @@ mod tests {
         use super::*;
 
         #[test]
-        fn each_dialect_registers_exactly_its_documented_events() {
-            const ANTIGRAVITY_EVENTS: [&str; 6] = [
-                "SessionStart",
-                "Stop",
-                "PreInvocation",
-                "PostInvocation",
-                "PreToolUse",
-                "PostToolUse",
-            ];
-            for (id, dialect, expected) in [
-                ("claude-code", &CLAUDE_CODE_HOOKS, &CLAUDE_EVENTS[..]),
-                ("codex", &CODEX_HOOKS, &CODEX_EVENTS[..]),
-                ("antigravity", &ANTIGRAVITY_HOOKS, &ANTIGRAVITY_EVENTS[..]),
+        fn claude_events_are_identity_grouped_with_native_matchers() {
+            let d = &CLAUDE_CODE_HOOKS;
+            assert!(d.native_source);
+            assert_eq!(d.events.len(), CLAUDE_EVENTS.len());
+            assert_eq!(event_names(d), set(CLAUDE_EVENTS));
+            for name in CLAUDE_EVENTS {
+                let r = rule(d, name);
+                assert_eq!(r.name, name);
+                assert!(r.identity, "{name} identity");
+                assert_eq!(r.grouping, HookGrouping::Grouped, "{name} grouping");
+                assert_eq!(r.matcher, MatcherDomain::Native, "{name} matcher");
+            }
+        }
+
+        #[test]
+        fn claude_default_timeouts_follow_documented_event_overrides() {
+            let d = &CLAUDE_CODE_HOOKS;
+            for name in [
+                "UserPromptSubmit",
+                "Interrupt",
+                "PreModelSwitch",
+                "PostModelSwitch",
             ] {
-                assert_eq!(dialect.events.len(), expected.len(), "{id}");
-                assert_eq!(event_names(dialect), set(expected.iter().copied()), "{id}");
+                assert_eq!(rule(d, name).timeout, HookTimeout::Seconds(30), "{name}");
+            }
+            assert_eq!(rule(d, "MessageDisplay").timeout, HookTimeout::Seconds(10));
+            assert_eq!(rule(d, "SessionEnd").timeout, HookTimeout::Constrained);
+            for name in ["PreToolUse", "PostToolUse", "SessionStart", "Stop", "Setup"] {
+                assert_eq!(rule(d, name).timeout, HookTimeout::Seconds(600), "{name}");
+            }
+        }
+
+        #[test]
+        fn codex_events_matchers_and_timeouts() {
+            let d = &CODEX_HOOKS;
+            assert!(!d.native_source);
+            assert_eq!(d.events.len(), 14);
+            assert_eq!(event_names(d), set(CODEX_EVENTS));
+            for name in CODEX_EVENTS {
+                let r = rule(d, name);
+                assert!(r.identity, "{name} identity");
+                assert_eq!(r.grouping, HookGrouping::Grouped, "{name} grouping");
+                let expected_timeout = if matches!(name, "SessionEnd" | "Interrupt") {
+                    HookTimeout::Constrained
+                } else {
+                    HookTimeout::Seconds(600)
+                };
+                assert_eq!(r.timeout, expected_timeout, "{name} timeout");
+            }
+            for name in ["PreToolUse", "PostToolUse", "PermissionRequest"] {
+                assert_eq!(
+                    rule(d, name).matcher,
+                    MatcherDomain::Tools(&["Bash", "apply_patch"]),
+                    "{name}"
+                );
+            }
+            for name in ["PreCompact", "PostCompact"] {
+                assert_eq!(
+                    rule(d, name).matcher,
+                    MatcherDomain::Values(&["manual", "auto"])
+                );
+            }
+            assert_eq!(
+                rule(d, "SessionStart").matcher,
+                MatcherDomain::Values(&["startup", "resume", "clear", "compact", "fork"])
+            );
+            for name in [
+                "UserPromptSubmit",
+                "Stop",
+                "Interrupt",
+                "PreModelRequest",
+                "PostModelRequest",
+                "SessionEnd",
+                "SubagentStart",
+                "SubagentStop",
+            ] {
+                assert_eq!(rule(d, name).matcher, MatcherDomain::Unscoped, "{name}");
+            }
+        }
+
+        #[test]
+        fn antigravity_events_grouping_and_matchers() {
+            let d = &ANTIGRAVITY_HOOKS;
+            assert!(!d.native_source);
+            assert_eq!(
+                event_names(d),
+                set([
+                    "SessionStart",
+                    "Stop",
+                    "PreInvocation",
+                    "PostInvocation",
+                    "PreToolUse",
+                    "PostToolUse",
+                ])
+            );
+            for (name, identity) in [
+                ("SessionStart", true),
+                ("Stop", true),
+                ("PreInvocation", false),
+                ("PostInvocation", false),
+            ] {
+                let r = rule(d, name);
+                assert_eq!(r.identity, identity, "{name} identity");
+                assert_eq!(r.grouping, HookGrouping::Flat, "{name} grouping");
+                assert_eq!(r.matcher, MatcherDomain::Unscoped, "{name} matcher");
+            }
+            for name in ["PreToolUse", "PostToolUse"] {
+                let r = rule(d, name);
+                assert!(r.identity, "{name} identity");
+                assert_eq!(r.grouping, HookGrouping::Grouped);
+                assert_eq!(
+                    r.matcher,
+                    MatcherDomain::Tools(&[
+                        "run_command",
+                        "read_file",
+                        "write_file",
+                        "edit_file",
+                        "ask_question",
+                        "search_web",
+                    ])
+                );
+            }
+            for r in d.events {
+                assert_eq!(r.timeout, HookTimeout::Seconds(30), "{} timeout", r.name);
             }
         }
 

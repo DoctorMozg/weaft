@@ -191,7 +191,7 @@ fn unsupported_root_placement_reports_only_selected_names_without_processing_mar
         .unwrap();
     assert_list(line, &["references/bad.md", paths[0]]);
     let codex = project.cmd("build", "codex").assert().code(1);
-    let log = flat_stderr(codex.get_output());
+    let log = flat_stderr(codex.get_output()).replace('\\', "/");
     assert!(
         log.contains("codex: render error in `plugins/review/references/bad.md` invalid frontmatter in plugins/review/references/bad.md"),
         "{log}"

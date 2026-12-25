@@ -216,11 +216,11 @@ fn the_restriction_guard_keeps_other_keys_closed_next_to_metadata() {
                 "{command} {rejected}: {}",
                 result.stderr
             );
+            let stderr = result.stderr.replace('\\', "/");
             assert!(
-                result.stderr.contains("error[WLC018 antigravity-restriction]: `antigravity` cannot represent the authored `targets.antigravity.")
-                    && result.stderr.contains("(reviewer → antigravity, agents/reviewer.md)"),
-                "{command} {rejected}: {}",
-                result.stderr
+                stderr.contains("error[WLC018 antigravity-restriction]: `antigravity` cannot represent the authored `targets.antigravity.")
+                    && stderr.contains("(reviewer → antigravity, agents/reviewer.md)"),
+                "{command} {rejected}: {stderr}"
             );
         }
     }

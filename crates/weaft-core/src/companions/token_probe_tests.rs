@@ -139,3 +139,91 @@ fn token_companion_probe_includes_healthy_skill_members() {
     let (bytes, _) = emitted(render_companion(owner, guide, &ctx).unwrap());
     assert_eq!(bytes, b"For codex.\n");
 }
+
+#[test]
+fn rejected_companion_probe_returns_none_without_pruned_markdown() {
+    use super::SourceDiscovery;
+
+    for (tag, file) in [
+        ("rejected-probe-healthy", "skills/translate/notes.md"),
+        ("rejected-probe-inert", "skills/translate/sub/SKILL.md"),
+    ] {
+        let fixture = tree(tag, "Parent skill.");
+        fixture.file(file, "Body.");
+        let project = fixture.load().unwrap();
+        let unit = project.units()[0];
+        assert!(
+            SourceDiscovery::new(&project)
+                .rejected_companion_probe(owner(unit), unit, CODEX.id)
+                .is_none(),
+            "{tag}"
+        );
+    }
+}
+
+fn pruned_paths(probe: &super::RejectedCompanionProbe) -> Vec<&Path> {
+    probe
+        .candidates
+        .iter()
+        .map(|item| item.relative_path.as_path())
+        .collect()
+}
+
+#[test]
+fn rejected_companion_probe_selects_host_variants_and_withholds_includes() {
+    use super::SourceDiscovery;
+    use weaft_hosts::capability::CLAUDE_CODE;
+
+    let tree = tree("rejected-probe-variants-includes", "Parent skill.");
+    tree.file("skills/translate/sub/0-before.md", "Before.")
+        .file("skills/translate/sub/SKILL.md", "Nested.")
+        .file(
+            "skills/translate/sub/z-after.md",
+            "{% include 'sub/part.md' %}",
+        )
+        .file("skills/translate/sub/part.md", "Included from pruned.")
+        .file("skills/translate/sub/variant.md", "Fallback.")
+        .file("skills/translate/sub/variant##codex.md", "Codex override.")
+        .file(
+            "skills/translate/sub/claude-only##claude-code.md",
+            "Claude only.",
+        )
+        .file("skills/translate/sub/raw.txt", "Raw file.");
+    let project = tree.load().unwrap();
+    let unit = project.units()[0];
+    let owner = owner(unit);
+    let sources = SourceDiscovery::new(&project);
+    let params = ParamValues::new();
+
+    let codex_probe = sources
+        .rejected_companion_probe(owner, unit, CODEX.id)
+        .expect("codex pruned companions");
+    assert_eq!(
+        pruned_paths(&codex_probe),
+        [
+            Path::new("sub/0-before.md"),
+            Path::new("sub/variant##codex.md"),
+            Path::new("sub/z-after.md"),
+        ]
+    );
+    let ctx = RenderCtx::with_sources(unit, &CODEX, &params, &codex_probe.sources);
+    let (override_bytes, _) =
+        emitted(render_companion(owner, &codex_probe.candidates[1], &ctx).unwrap());
+    assert_eq!(override_bytes, b"Codex override.");
+    let (included_bytes, _) =
+        emitted(render_companion(owner, &codex_probe.candidates[2], &ctx).unwrap());
+    assert_eq!(included_bytes, b"Included from pruned.");
+
+    let claude_probe = sources
+        .rejected_companion_probe(owner, unit, CLAUDE_CODE.id)
+        .expect("claude pruned companions");
+    assert_eq!(
+        pruned_paths(&claude_probe),
+        [
+            Path::new("sub/0-before.md"),
+            Path::new("sub/claude-only##claude-code.md"),
+            Path::new("sub/variant.md"),
+            Path::new("sub/z-after.md"),
+        ]
+    );
+}

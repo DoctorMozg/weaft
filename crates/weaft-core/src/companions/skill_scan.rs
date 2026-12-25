@@ -5,7 +5,7 @@ use super::include_scan::{DynamicSites, IncludeScan};
 use super::types::{CompanionCandidate, CompanionDiscovery, CompanionFinding};
 use crate::diag::WeftError;
 use crate::fragments::checked_fragments;
-use crate::fs::{CompanionWalk, project_relative, relative_display};
+use crate::fs::{CompanionFile, CompanionWalk, project_relative, relative_display};
 use crate::ir::{Artifact, ProjectInfo, Unit};
 use crate::variants::{markdown, variant_claim};
 use std::borrow::Cow;
@@ -107,6 +107,28 @@ impl<'a> SkillScan<'a> {
     }
 }
 
+pub(super) fn scan_includes(
+    owner: &Artifact,
+    skill: &SkillScan<'_>,
+    canonical_unit: &Path,
+    files: &[CompanionFile],
+    (sources, report_findings): (&SourceDiscovery, bool),
+) -> Result<(BTreeMap<PathBuf, bool>, DynamicSites), WeftError> {
+    let root = owner
+        .source_path
+        .parent()
+        .expect("directory skill has a source directory");
+    let scan = IncludeScan {
+        root,
+        canonical_unit,
+        fragments: &checked_fragments(skill.project_root, skill.contained)?,
+        declared: &skill.declared,
+        files,
+        sources,
+    };
+    Ok(scan.inventory(owner, report_findings))
+}
+
 pub(super) fn discover_paths(
     owner: &Artifact,
     skill: &SkillScan<'_>,
@@ -120,15 +142,13 @@ pub(super) fn discover_paths(
         .source_path
         .parent()
         .expect("directory skill has a source directory");
-    let scan = IncludeScan {
-        root,
-        canonical_unit: &walk.canonical_unit,
-        fragments: &checked_fragments(project_root, skill.contained)?,
-        declared: &skill.declared,
-        files: &walk.inventory.files,
-        sources,
-    };
-    let (withheld, dynamic) = scan.inventory(owner, report_findings);
+    let (withheld, dynamic) = scan_includes(
+        owner,
+        skill,
+        &walk.canonical_unit,
+        &walk.inventory.files,
+        (sources, report_findings),
+    )?;
     if report_findings {
         discovery.findings = include_findings(owner, (root, project_root), &withheld, dynamic);
     }

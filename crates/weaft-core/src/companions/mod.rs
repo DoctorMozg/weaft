@@ -17,7 +17,7 @@ pub use discovery::SourceDiscovery;
 pub(crate) use discovery::TemplateSelection;
 pub(crate) use skill_scan::declared_fragments;
 pub use skill_scan::discover;
-pub use token_probe::TokenCompanionProbe;
+pub use token_probe::{RejectedCompanionProbe, TokenCompanionProbe};
 pub(crate) use types::RejectedCompanionInclude;
 pub use types::{
     CompanionCandidate, CompanionDiscovery, CompanionFinding, directory_root,

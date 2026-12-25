@@ -131,6 +131,18 @@ impl<T> VariantInventory<T> {
             .iter()
             .map(move |(path, sources)| (path.as_path(), variant_for_host(sources, host)))
     }
+
+    /// Consume the inventory and return the selected member for `host`, in destination order.
+    pub(crate) fn into_selected(self, host: &'static str) -> Vec<T> {
+        self.families
+            .into_values()
+            .filter_map(|mut sources| {
+                sources
+                    .remove(&Some(host))
+                    .or_else(|| sources.remove(&None))
+            })
+            .collect()
+    }
 }
 
 /// The variant claim of a source name, rejecting the destinations of ADR-0024 determination 3.

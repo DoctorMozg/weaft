@@ -8,6 +8,7 @@ mod failed_entry_anchors;
 mod hook_only_roles;
 mod package_gates;
 mod package_roles;
+mod pruned_nested_skill_tokens;
 mod reached_role_lint;
 mod reached_role_overrides;
 mod unreachable_and_rejected_roles;

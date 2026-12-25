@@ -147,3 +147,60 @@ fn token_companion_probe_reports_a_malformed_rejected_directory_once() {
         "variant markers are only allowed in file names"
     );
 }
+
+#[test]
+fn rejected_companion_probe_respects_healthy_variant_overrides_aliases_and_non_utf8() {
+    use super::SourceDiscovery;
+    use std::ffi::OsString;
+    use std::os::unix::{ffi::OsStringExt, fs::symlink};
+    use weaft_hosts::capability::CLAUDE_CODE;
+
+    let tree = tree("rejected-probe-aliases-overrides", "Parent skill.");
+    tree.file("skills/translate/sub/SKILL.md", "Nested skill.")
+        .file("skills/translate/sub/part.txt", "Target text.")
+        .file("skills/translate/sub/base.md", "Fallback in pruned.")
+        .file(
+            "skills/translate/override##codex.md",
+            "Healthy codex override.",
+        );
+    let root = tree.root().join("skills/translate");
+    symlink("sub/part.txt", root.join("alias.md")).unwrap();
+    symlink("sub/base.md", root.join("override.md")).unwrap();
+    let non_utf8 = root.join(OsString::from_vec(b"sub/bad-\xff.md".to_vec()));
+    let _ = created_non_utf8_entry(std::fs::write(&non_utf8, "Non-UTF-8 path."));
+
+    let project = tree.load().unwrap();
+    let unit = project.units()[0];
+    let owner = owner(unit);
+    let sources = SourceDiscovery::new(&project);
+
+    let codex = sources
+        .rejected_companion_probe(owner, unit, CODEX.id)
+        .expect("codex pruned companions");
+    let codex_paths: Vec<_> = codex
+        .candidates
+        .iter()
+        .map(|item| item.relative_path.as_path())
+        .collect();
+    assert_eq!(
+        codex_paths,
+        [Path::new("alias.md"), Path::new("sub/base.md")]
+    );
+
+    let claude = sources
+        .rejected_companion_probe(owner, unit, CLAUDE_CODE.id)
+        .expect("claude pruned companions");
+    let claude_paths: Vec<_> = claude
+        .candidates
+        .iter()
+        .map(|item| item.relative_path.as_path())
+        .collect();
+    assert_eq!(
+        claude_paths,
+        [
+            Path::new("alias.md"),
+            Path::new("override.md"),
+            Path::new("sub/base.md"),
+        ]
+    );
+}

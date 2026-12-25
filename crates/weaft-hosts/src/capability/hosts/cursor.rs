@@ -3,8 +3,9 @@
 use crate::capability::cells::{drop_cell, skill_token_budget};
 use crate::capability::{
     AgentLayout, AskUserSupport, Disposition, FieldMap, FieldRule, FieldSource, FrontmatterDialect,
-    HostCapabilities, KindCapabilities, KindCapabilitiesTable, Layout, PackageSpec,
-    PermissionModel, PluginCell, SkillLayout,
+    HostCapabilities, KindCapabilities, KindCapabilitiesTable, Layout, Locations, ModelNames,
+    ModelRules, NativeTools, OperationProfile, PackageSpec, PermissionModel, PluginCell,
+    SkillLayout,
 };
 use crate::kind::ArtifactKind;
 use crate::serfmt::SerFormat;
@@ -100,6 +101,42 @@ const fn cursor_kinds() -> KindCapabilitiesTable {
     ])
 }
 
+const CURSOR_OPERATIONS: OperationProfile = OperationProfile {
+    tools: NativeTools {
+        read_file: None,
+        search_text: None,
+        edit_file: None,
+        shell: None,
+        web_search: None,
+        web_fetch: None,
+        send_message: None,
+        tool_search: None,
+        task_create: None,
+        delegate_worktree: None,
+        spawn_agent: None,
+    },
+    tool_labels: &[],
+    locations: Locations {
+        plugin_root_runtime: None,
+        skill_dir_runtime: None,
+        instructions_path_project: None,
+        instructions_path_user: None,
+        rules_dir_project: Some(".cursor/rules"),
+        skills_dir_project: None,
+        memory_dir_project: None,
+    },
+    adapted_agent_calls: &[],
+    unverified_events: &[],
+};
+
+const CURSOR_MODELS: ModelRules = ModelRules {
+    names: ModelNames::Any,
+    reads_role_model: true,
+    writes_inherit: false,
+    flagship: None,
+    effort: None,
+};
+
 pub const CURSOR: HostCapabilities = HostCapabilities {
     id: "cursor",
     display_name: "Cursor",
@@ -135,4 +172,6 @@ pub const CURSOR: HostCapabilities = HostCapabilities {
         false,
     )),
     hook_dialect: None,
+    operations: CURSOR_OPERATIONS,
+    models: Some(CURSOR_MODELS),
 };

@@ -54,12 +54,10 @@ pub(crate) fn register(
         let fallback: Option<String> = kwargs.get("fallback")?;
         kwargs.assert_all_used()?;
         s.supports(name)?;
-        let label = match (s.host.id, name) {
-            ("antigravity", "ask_user") => Some("ask_question"),
-            ("antigravity", "tool_search") => Some("tool_search"),
-            _ => operations::tool_name(&s.host, name),
-        };
-        label
+        s.host
+            .operations
+            .tool_label(name)
+            .or_else(|| operations::tool_name(&s.host, name))
             .map(str::to_owned)
             .or(fallback)
             .ok_or_else(|| invalid(format!("{id}: no tool label for {name:?}")))

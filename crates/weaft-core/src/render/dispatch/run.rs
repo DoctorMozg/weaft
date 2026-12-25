@@ -15,6 +15,7 @@ use crate::pipeline::resolve::{Resolved, Scope, resolve};
 use crate::profiles::{RolePin, RolePins};
 use minijinja::{Error, Value};
 use std::sync::{Arc, Mutex};
+use weaft_hosts::capability::HostCapabilities;
 
 #[derive(Clone)]
 pub(crate) struct DispatchRun {
@@ -142,7 +143,7 @@ impl DispatchRun {
                 .join(", ");
             return Err(site.error(format!("overrides for {}: {errors}", catalog.qualified(id))));
         };
-        let mut pins = selected_role_pins(&resolved, artifact, &view, unit.info());
+        let mut pins = selected_role_pins(&resolved, artifact, &view, unit.info(), &catalog.host);
         if let Some(profile) = crate::profiles::resolve(artifact, unit.info(), &catalog.host, &view)
             .map_err(|error| site.error(error))?
         {
@@ -182,6 +183,7 @@ pub(super) fn selected_role_pins(
     artifact: &Artifact,
     view: &OverrideView,
     info: &crate::ir::ProjectInfo,
+    host: &HostCapabilities,
 ) -> RolePins {
     let fields = map_fields(resolved, artifact, view, &NoTransforms);
     let pin = |key| {
@@ -198,14 +200,11 @@ pub(super) fn selected_role_pins(
         })
     };
     let model = pin("model");
-    let tier = crate::profiles::native_tier(
-        info,
-        resolved.host_id,
-        model.as_ref().map(|pin| pin.value.as_str()),
-    );
+    let tier =
+        crate::profiles::native_tier(info, host, model.as_ref().map(|pin| pin.value.as_str()));
     RolePins {
         flagship: tier == "flagship",
         model,
-        effort: pin("model_reasoning_effort"),
+        effort: crate::profiles::effort_field(host).and_then(pin),
     }
 }

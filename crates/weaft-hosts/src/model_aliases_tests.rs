@@ -1,4 +1,5 @@
 use super::*;
+use crate::capability::{EffortValues, ModelNames, PI_SUBAGENTS, all};
 use serde_json::Value as Json;
 use std::collections::BTreeSet;
 use std::fs;
@@ -241,4 +242,42 @@ fn the_pinned_port_inventory_uses_only_admitted_efforts() {
         total += count.as_u64().unwrap();
     }
     assert_eq!(total, 107, "{counts:?}");
+}
+
+/// A lookup without a table accepts every value, and Antigravity has a second table of aliases.
+#[test]
+fn every_host_that_points_at_a_dated_table_checks_against_its_own_names() {
+    let mut fields = Vec::new();
+    for host in all().iter().copied().chain([&PI_SUBAGENTS]) {
+        let Some(rules) = host.models else { continue };
+        if rules.names == ModelNames::DatedTable {
+            fields.push((host.id, "model"));
+        }
+        if let Some(effort) = rules
+            .effort
+            .filter(|effort| effort.values == EffortValues::DatedTable)
+        {
+            fields.push((host.id, effort.field));
+        }
+    }
+    let own_names = [CODEX_REASONING_EFFORTS, ANTIGRAVITY_MODEL_NATIVE];
+    assert_eq!(fields, own_names.map(|table| (table.host, table.field)));
+
+    for table in own_names {
+        assert!(has_policy(table.host, table.kind, table.field));
+        let accepted = |value: &str| table.entries.iter().any(|(from, _)| *from == value);
+        for (value, _) in subagent_tables(table.host, table.field)
+            .iter()
+            .flat_map(|table| table.entries)
+            .chain(&[("unlisted", "")])
+        {
+            let found = lookup_override(table.host, table.kind, table.field, Some(value));
+            assert_eq!(
+                matches!(found, MappedValue::Mapped(_)),
+                accepted(value),
+                "{} {value}",
+                table.host
+            );
+        }
+    }
 }

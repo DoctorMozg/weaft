@@ -89,3 +89,50 @@ fn metadata_support_tracks_the_kind_and_native_surface() {
     assert_eq!(support(&CODEX, "ask_user", false), Some(Support::Prose));
     assert_eq!(tool_name(&CODEX, "ask_user"), None);
 }
+
+/// Lists of operation names compile with a typo or a missing entry, unlike the slot types.
+#[test]
+fn listed_operation_names_are_known_unique_and_in_their_own_group() {
+    let agent_calls = [
+        "parallel",
+        "background",
+        "wait",
+        "send_message",
+        "resume_agent",
+        "cancel_agent",
+    ];
+    let events = [
+        "session_start",
+        "session_end",
+        "before_prompt",
+        "before_tool",
+        "after_tool",
+        "after_file_change",
+        "after_question",
+        "before_compact",
+        "after_compact",
+        "agent_start",
+        "agent_stop",
+        "turn_end",
+    ];
+    let labels = ["ask_user", "tool_search"];
+    for host in all().iter().copied().chain([&PI_SUBAGENTS]) {
+        let profile = &host.operations;
+        let labeled: Vec<_> = profile.tool_labels.iter().map(|(name, _)| *name).collect();
+        for (list, group) in [
+            (profile.adapted_agent_calls, &agent_calls[..]),
+            (profile.unverified_events, &events[..]),
+            (&labeled, &labels[..]),
+        ] {
+            let unique: BTreeSet<_> = list.iter().collect();
+            assert_eq!(unique.len(), list.len(), "{}: {list:?}", host.id);
+            for name in list {
+                assert!(
+                    group.contains(name) && OPERATIONS.contains(name),
+                    "{}: {name}",
+                    host.id
+                );
+            }
+        }
+    }
+}

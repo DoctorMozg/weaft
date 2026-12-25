@@ -182,6 +182,14 @@ is unchanged. Callers using the registered hosts can keep using `lint::collect`.
 For a custom capability view, pass the same resolver to `lint::collect_with_host_view`
 so source diagnostics and package output agree.
 
+`HostCapabilities` has two more fields, `operations: OperationProfile` and
+`models: Option<ModelRules>`. A full literal must fill both. A literal that copies a registered host,
+such as `HostCapabilities { id: "custom", ..CODEX }`, keeps that host's tool names, locations and
+model rules under the new id. The dated tables of accepted values stay tied to the registered id, so
+for a role that sets `model_tier` or `reasoning_effort`, `profiles::resolve` rejects every effort on
+such a copy of Codex and every model on a copy of Antigravity.
+`operations::location` takes the `&HostCapabilities` instead of the id.
+
 For projects without shared resources, set `shared_resources: Vec::new()` in
 `ProjectInfo` and `Collection` struct literals. Handle
 `WeftError::SharedResource` in exhaustive matches. The existing lint entry
@@ -192,4 +200,5 @@ resolver to pass invocation overrides.
 [ADR-0031](../decisions/0031-conditional-frontmatter.md),
 [ADR-0033](../decisions/0033-codex-subagent-packaging.md),
 [ADR-0034](../decisions/0034-manifest-and-marketplace-metadata.md),
-[ADR-0044](../decisions/0044-shared-package-resources-and-lint-environments.md)
+[ADR-0044](../decisions/0044-shared-package-resources-and-lint-environments.md),
+[ADR-0048](../decisions/0048-host-operation-and-model-facts.md)

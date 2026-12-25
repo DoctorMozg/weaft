@@ -80,7 +80,9 @@ matrix as data.
     registered in `by_id`/`all`. Each host carries host-wide flags plus a `kinds` table with
     one `KindCapabilities` cell per kind: `disposition` (`Native` / `Fold { into }` /
     `Drop`), `layout` (path template), `format`, `frontmatter_dialect`, `field_map` and
-    `budget`.
+    `budget`. `operations` holds the host's tool names, locations and operation support, `models` its
+    subagent model rules (ADR-0048).
+  - `operations.rs` holds the support rules over that data and names no host.
   - `kind.rs`: the closed `ArtifactKind` set. Five prose kinds come from folders (`skills/`,
     `agents/`, `instructions/`, `commands/`, `hooks/`); `mcp_servers`, `settings`, `plugin`
     and `ignore` are manifest-only singletons in `weaft.yaml`. Adding a kind is an ADR.
@@ -171,9 +173,11 @@ matrix as data.
 ### Extending
 
 - **New host**: add a `HostCapabilities` const with all nine `kinds` cells (including each
-  kind's plugin-scope cell and `HostCapabilities.package`) in its own file under
-  `crates/weaft-hosts/src/capability/hosts/`. In `capability/hosts.rs`, declare the private
-  module and re-export its const; re-export the const again in `capability.rs` and list it in
+  kind's plugin-scope cell and `HostCapabilities.package`), `operations` and `models` in its own
+  file under `crates/weaft-hosts/src/capability/hosts/`. Answer every tool and location slot, with
+  `None` where the host documents nothing; a host built from another with `..` sets both fields
+  itself. `ModelNames::DatedTable` and `EffortValues::DatedTable` need a table in
+  `model_aliases.rs`. In `capability/hosts.rs`, declare the private module and re-export its const; re-export the const again in `capability.rs` and list it in
   `all()` in `capability/registry.rs`. Implement `Target` in a new module declared in
   `crates/weaft-targets/src/lib.rs` and register it at the same position in
   `crates/weaft-targets/src/registry.rs` (`crates/weaft-targets/src/registry_tests.rs` fails on order
@@ -181,7 +185,12 @@ matrix as data.
   needs a `ManifestRules` entry in `crates/weaft-targets/src/package/manifest_rules.rs`.
   Update the linter's discovery table in `crates/weaft-lint/src/discovery/table.rs` and its
   selectable host list in `crates/weaft-lint/src/hosts.rs`. Cover new layouts in
-  native, emitted, and embedded lint where the host supports them.
+  native, emitted, and embedded lint where the host supports them. Record the host's answers with
+  `WEAFT_ANSWERS_BLESS=1 cargo test -p weaft-hosts -p weaft-core recorded` and review the diff.
+  Some behavior is still keyed by host id: the wording in `render/templates/{ops,dispatch}.j2`, the
+  Codex setup in `render/install.rs`, `FIELD_DEFAULTS` and `OVERRIDE_FIRST` in
+  `capability/fields.rs`, hook routes, package validation, and checks in lint, overrides and the build
+  command. Search for `host.id` and the existing host names to find them.
   `PackageSpec.icon_path` optionally places the icon at a path with `{ext}` filled
   from the lowercased source extension. `PackageSpec.plugin_files` enables
   `scripts/`, `shared/`, `references/` and `README.md` at the package root.
@@ -190,7 +199,8 @@ matrix as data.
 - **Host format detail**: prefer data (a `field_map` entry or a layout template). Use a
   per-host `FieldTransformSet` only for value rewrites (ADR-0002 escape-hatch tiers).
 - A host-wide field on `HostCapabilities` is visible to every template as `{{ host.* }}`
-  with no other wiring.
+  with no other wiring, unless it is marked `#[serde(skip)]` (`operations`, `models`, `package`,
+  `kinds`, `hook_dialect`, `implicit_target`).
 
 ## Repo-specific invariants (don't regress these)
 

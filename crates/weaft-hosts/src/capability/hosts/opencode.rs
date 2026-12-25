@@ -4,8 +4,9 @@ use super::CLAUDE_SKILL_FIELDS;
 use crate::capability::cells::drop_cell;
 use crate::capability::{
     AgentLayout, AskUserSupport, Disposition, FieldMap, FieldRule, FieldSource, FrontmatterDialect,
-    HostCapabilities, KindCapabilities, KindCapabilitiesTable, Layout, OmittedField, PackageSpec,
-    PermissionModel, PluginCell, SkillLayout,
+    HostCapabilities, KindCapabilities, KindCapabilitiesTable, Layout, Locations, ModelNames,
+    ModelRules, NativeTools, OmittedField, OperationProfile, PackageSpec, PermissionModel,
+    PluginCell, SkillLayout,
 };
 use crate::kind::ArtifactKind;
 use crate::serfmt::SerFormat;
@@ -84,6 +85,42 @@ const fn opencode_kinds() -> KindCapabilitiesTable {
     ])
 }
 
+const OPENCODE_OPERATIONS: OperationProfile = OperationProfile {
+    tools: NativeTools {
+        read_file: Some("read"),
+        search_text: Some("grep"),
+        edit_file: Some("edit"),
+        shell: Some("shell"),
+        web_search: None,
+        web_fetch: Some("webfetch"),
+        send_message: None,
+        tool_search: None,
+        task_create: None,
+        delegate_worktree: None,
+        spawn_agent: None,
+    },
+    tool_labels: &[],
+    locations: Locations {
+        plugin_root_runtime: None,
+        skill_dir_runtime: None,
+        instructions_path_project: Some("AGENTS.md"),
+        instructions_path_user: None,
+        rules_dir_project: None,
+        skills_dir_project: None,
+        memory_dir_project: None,
+    },
+    adapted_agent_calls: &[],
+    unverified_events: &[],
+};
+
+const OPENCODE_MODELS: ModelRules = ModelRules {
+    names: ModelNames::ProviderPath,
+    reads_role_model: true,
+    writes_inherit: false,
+    flagship: None,
+    effort: None,
+};
+
 pub const OPENCODE: HostCapabilities = HostCapabilities {
     id: "opencode",
     display_name: "opencode",
@@ -115,4 +152,6 @@ pub const OPENCODE: HostCapabilities = HostCapabilities {
     kinds: opencode_kinds(),
     package: Some(PackageSpec::new(None, None, None, false)),
     hook_dialect: None,
+    operations: OPENCODE_OPERATIONS,
+    models: Some(OPENCODE_MODELS),
 };

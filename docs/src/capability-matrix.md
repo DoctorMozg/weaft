@@ -120,6 +120,9 @@ Rendering uses **strict undefined**: referencing a field that doesn't exist
 (`{{ host.subagnets }}`) is a hard error, so capability typos fail the build instead of
 silently producing empty output.
 
+A host's tool names, file locations and subagent model rules aren't in `host.*`. Reach them through
+the [portable operations](./portable-operations.md), such as `tool("shell")`.
+
 ## Honesty
 
 - `max_skill_tokens` values are weaft **heuristics**, not host-documented limits.

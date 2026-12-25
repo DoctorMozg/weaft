@@ -475,8 +475,9 @@ fn module_path(relative: &Path) -> Vec<String> {
     module
 }
 
+/// Non-ASCII characters count unless they are spaces: Rust names may hold combining marks.
 fn is_ident(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
+    c.is_ascii_alphanumeric() || c == '_' || !(c.is_ascii() || c.is_whitespace())
 }
 
 fn leading_ident(text: &str) -> &str {
@@ -658,7 +659,7 @@ fn visibility_scopes(text: &str) -> BTreeSet<usize> {
 fn inline_modules(text: &str) -> Vec<String> {
     let code = code_only(text);
     code.match_indices("mod")
-        .filter(|(at, _)| !code[..*at].ends_with(is_ident))
+        .filter(|(at, _)| !code[..*at].ends_with(is_ident) && !code[..*at].ends_with("r#"))
         .filter_map(|(at, _)| after(&code[at..], "mod"))
         .filter_map(|declared| {
             let declared = declared.strip_prefix("r#").unwrap_or(declared);
@@ -732,6 +733,32 @@ fn modules_only_name_lower_layers() -> io::Result<()> {
     Ok(())
 }
 
+/// These files hold rules over host facts; the facts live in `capability/hosts/` (ADR-0048).
+#[test]
+fn operation_and_model_rules_name_no_host() {
+    const RULES: &[&str] = &[
+        "weaft-hosts/src/operations.rs",
+        "weaft-core/src/profiles.rs",
+        "weaft-core/src/render/operations/register.rs",
+    ];
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    for file in RULES {
+        let text = fs::read_to_string(crates.join(file)).unwrap();
+        for host in weaft_hosts::capability::all() {
+            let constant = host.id.replace('-', "_").to_uppercase();
+            let variant = format!("{constant}_");
+            assert!(
+                !text.contains(&format!("\"{}\"", host.id))
+                    && !code_only(&text)
+                        .split(|c| !is_ident(c))
+                        .any(|word| word == constant || word.starts_with(&variant)),
+                "{file} names {}",
+                host.id
+            );
+        }
+    }
+}
+
 #[test]
 fn nested_modules_only_name_lower_layers() -> io::Result<()> {
     let mut found = Vec::new();
@@ -774,6 +801,9 @@ fn inline_modules_are_told_from_declarations() {
         ("mod /* c */ a // d\n{\n}", vec!["a"]),
         ("fn modulo() {} struct Amod {}", vec![]),
         ("mod r#hidden {} mod café {}", vec!["hidden", "café"]),
+        ("mod cafe\u{301} {}", vec!["cafe\u{301}"]),
+        ("mod\u{2028}apart {}", vec!["apart"]),
+        ("accepts! { r#mod fake {} }", vec![]),
         ("// mod a {}\n/* mod b {} */ \"mod c {}\"", vec![]),
         (
             r##"r#"" mod a {}"# b"\" mod b {}" br"\" mod c {}"##,

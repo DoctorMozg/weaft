@@ -4,9 +4,10 @@ use crate::capability::cells::{
     drop_cell, json_singleton_cell, merged_markdown_cell, package_hook_cell, skill_token_budget,
 };
 use crate::capability::{
-    AgentLayout, AskUserSupport, DatedList, Disposition, FieldMap, FieldRule, FieldSource,
-    FlagEmit, FrontmatterDialect, HostCapabilities, KindCapabilities, KindCapabilitiesTable,
-    Layout, PackageSpec, PermissionModel, PluginCell, SkillLayout,
+    AgentLayout, AskUserSupport, DatedList, Disposition, EffortRules, EffortValues, FieldMap,
+    FieldRule, FieldSource, FlagEmit, FrontmatterDialect, HostCapabilities, KindCapabilities,
+    KindCapabilitiesTable, Layout, Locations, ModelNames, ModelRules, NativeTools,
+    OperationProfile, PackageSpec, PermissionModel, PluginCell, SkillLayout,
 };
 use crate::hooks::CLAUDE_CODE_HOOKS;
 use crate::kind::ArtifactKind;
@@ -196,6 +197,59 @@ const fn claude_code_kinds() -> KindCapabilitiesTable {
     ])
 }
 
+const CLAUDE_CODE_OPERATIONS: OperationProfile = OperationProfile {
+    tools: NativeTools {
+        read_file: Some("Read"),
+        search_text: Some("Grep"),
+        edit_file: Some("Edit"),
+        shell: Some("Bash"),
+        web_search: Some("WebSearch"),
+        web_fetch: Some("WebFetch"),
+        send_message: Some("SendMessage"),
+        tool_search: Some("ToolSearch"),
+        task_create: Some("TaskCreate"),
+        delegate_worktree: Some("Agent"),
+        spawn_agent: None,
+    },
+    tool_labels: &[],
+    locations: Locations {
+        plugin_root_runtime: Some("${CLAUDE_PLUGIN_ROOT}"),
+        skill_dir_runtime: Some("${CLAUDE_SKILL_DIR}"),
+        instructions_path_project: Some("CLAUDE.md"),
+        instructions_path_user: Some("~/.claude/CLAUDE.md"),
+        rules_dir_project: Some(".claude/rules"),
+        skills_dir_project: Some(".claude/skills"),
+        memory_dir_project: Some(".claude/agent-memory"),
+    },
+    adapted_agent_calls: &[],
+    unverified_events: &[
+        "session_start",
+        "session_end",
+        "before_prompt",
+        "before_tool",
+        "after_tool",
+        "after_file_change",
+        "after_question",
+        "before_compact",
+        "after_compact",
+        "agent_start",
+        "agent_stop",
+        "turn_end",
+    ],
+};
+
+const CLAUDE_CODE_MODELS: ModelRules = ModelRules {
+    names: ModelNames::Any,
+    reads_role_model: true,
+    writes_inherit: true,
+    flagship: Some("fable"),
+    effort: Some(EffortRules {
+        field: "effort",
+        values: EffortValues::Listed(&["low", "medium", "high", "xhigh", "max"]),
+        reads_legacy_field: true,
+    }),
+};
+
 pub const CLAUDE_CODE: HostCapabilities = HostCapabilities {
     id: "claude-code",
     display_name: "Claude Code",
@@ -228,4 +282,6 @@ pub const CLAUDE_CODE: HostCapabilities = HostCapabilities {
         true,
     )),
     hook_dialect: Some(&CLAUDE_CODE_HOOKS),
+    operations: CLAUDE_CODE_OPERATIONS,
+    models: Some(CLAUDE_CODE_MODELS),
 };

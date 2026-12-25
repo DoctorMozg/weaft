@@ -6,6 +6,8 @@ mod features;
 mod fields;
 mod hosts;
 mod layout;
+mod model_rules;
+mod operation_profile;
 mod plugin_scope;
 mod registry;
 
@@ -20,6 +22,8 @@ pub use hosts::{
     CURSOR, OPENCODE, PI, PI_SUBAGENTS, PI_SUBAGENTS_VERSION,
 };
 pub use layout::{Disposition, Layout};
+pub use model_rules::{EffortRules, EffortValues, ModelNames, ModelRules};
+pub use operation_profile::{Locations, NativeTools, OperationProfile};
 pub use plugin_scope::{PackageSpec, PluginCell, PluginDisposition};
 pub use registry::{all, by_id, init_default_ids, known_ids};
 
@@ -98,4 +102,14 @@ pub struct HostCapabilities {
     /// support. Not serialized.
     #[serde(skip)]
     pub hook_dialect: Option<&'static HookDialect>,
+
+    /// Tool names, locations and operation support (ADR-0048). Not serialized: templates reach
+    /// them through the portable operations.
+    #[serde(skip)]
+    pub operations: OperationProfile,
+
+    /// Subagent model rules (ADR-0048); `None` where weaft can't set a subagent's model. Not
+    /// serialized.
+    #[serde(skip)]
+    pub models: Option<ModelRules>,
 }

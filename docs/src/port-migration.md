@@ -164,7 +164,8 @@ and omits the empty field. Strict readers must accept the additive key.
 Resolve the artifact's effective `OverrideView` through `weaft_core::pipeline::overrides::select`.
 Pass that view to `map_fields`, `Target::preflight` and
 `Target::validate_artifact`. For sources that use `dispatch(role)`, build a `RoleLookup` and pass
-`&lookup.ctx()` to `render_scoped`, `render_companion_scoped` or `render_plugin_markdown_scoped`. Handle `PluginDisposition::ReferenceFile` in exhaustive matches. Update literals for the typed fields in `PluginManifest`,
+`&lookup.ctx()` to `render_scoped`, `render_companion_scoped`, `render_plugin_markdown_scoped` or
+`render_shared_markdown_scoped`, which still takes the resource root before it. Handle `PluginDisposition::ReferenceFile` in exhaustive matches. Update literals for the typed fields in `PluginManifest`,
 `PluginTargets` and `Marketplace`. When constructing `PluginPackage`, pass the
 resolved host-relative `icon_path` from its final inventory, or `None` when
 there is no icon.
@@ -209,6 +210,7 @@ These public items moved. The old paths are gone:
 | `weaft_core::plugin::files::{Icon, RootFiles}` | `weaft_core::ir` |
 | `weaft_core::plugin::diags::malformed_variant` | `weaft_core::variants` |
 | `weaft_core::companions::{MalformedVariant, VariantInventory}` | `weaft_core::variants` |
+| `weaft_core::companions::variant_path` | `weaft_hosts::variants::variant_path` |
 | `weaft_core::profiles::{ModelProfiles, ModelSelection, ModelTier}` | `weaft_core::ir` |
 | `weaft_core::shared_resources::{SharedResource, SharedResourceDecl}` | `weaft_core::ir` |
 | `weaft_core::template_imports::TemplateImport` | `weaft_core::ir` |
@@ -216,8 +218,9 @@ These public items moved. The old paths are gone:
 | `weaft_core::lint::{info_hosts, unit_hosts}` | `weaft_core::ir` |
 
 A `FieldTransformSet::transform` implementation reads the host id, kind, field and artifact from
-`&FieldContext`. `Target::post_emit` and `WeftError::FoldChainTooDeep` are removed. Do
-the work of a `post_emit` override in `emit_artifact`, or add files in `package_files`.
+`&FieldContext`. `Target::post_emit` and `WeftError::FoldChainTooDeep` are removed.
+`post_emit` could rewrite every file a host emitted, and nothing replaces it. `emit_artifact` changes
+the output of one artifact. `package_files` adds manifests and indexes, only for plugin collections.
 
 [ADR-0023](../decisions/0023-conditional-files.md),
 [ADR-0031](../decisions/0031-conditional-frontmatter.md),

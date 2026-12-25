@@ -313,7 +313,7 @@ fn check_placement_lint(fixture: &Fixture) {
 }
 
 fn check_inactive_host_lint(fixture: &Fixture) {
-    // ADR-0031 D12 reads Antigravity overrides even when the host is not selected.
+    // Lint checks an authored block even when its host is not selected (ADR-0032 item 6).
     fixture.edit(MANIFEST, |s| {
         s.replace("[antigravity, claude-code]", "[claude-code]")
     });

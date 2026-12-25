@@ -83,9 +83,10 @@ matrix as data.
     `budget`. `operations` holds the host's tool names, locations and operation support, `models` its
     subagent model rules (ADR-0048).
   - `operations.rs` holds the support rules over that data and names no host.
-  - `kind.rs`: the closed `ArtifactKind` set. Five prose kinds come from folders (`skills/`,
-    `agents/`, `instructions/`, `commands/`, `hooks/`); `mcp_servers`, `settings`, `plugin`
-    and `ignore` are manifest-only singletons in `weaft.yaml`. Adding a kind is an ADR.
+  - `kind.rs`: the closed `ArtifactKind` set. Four prose kinds come from folders (`skills/`,
+    `agents/`, `instructions/`, `commands/`), hooks from
+    `hooks/hooks.json`; `mcp_servers`, `settings`, `plugin` and `ignore` are manifest-only
+    singletons in `weaft.yaml`. Adding a kind is an ADR.
   - `budget.rs` defines token and byte budgets with soft or hard severity (ADR-0005).
   - `rules.rs` is the `WL` rule registry. It defines IDs, names, and strict-mode escalation.
   - `tokens.rs` counts tokens. `serfmt.rs` defines serialization formats.
@@ -118,8 +119,8 @@ matrix as data.
   - `lint/`: `mod.rs` is the facade (`run`, `collect*`, `LintRequest`, config and guard entry
     points) and lists the passes: `plugin`, `required`, `targets`, `layout`, `ask_user`,
     `portable`, `represented`, `unknown_field`, `unused`, `budget`, plus `effective` and
-    `field_findings`. Layers, each importing only the ones above it: `hosts` → `conditions`
-    (`Conditions`, `LintScope`) and `fields` → passes → `effective`, `field_findings` → `mod.rs`.
+    `field_findings`. Layers, each importing only the ones above it: `hosts`, `target_ids` →
+    `conditions` (`Conditions`, `LintScope`) and `fields` → passes → `effective`, `field_findings` → `mod.rs`.
     `config` applies the manifest's `lint:` levels and allowances. Findings carry `WL` rule
     IDs through typed `&'static Rule` handles from `crates/weaft-hosts/src/rules.rs`.
     `--strict` upgrades warnings according to each rule's `escalates` column.

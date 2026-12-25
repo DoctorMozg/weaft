@@ -9,9 +9,18 @@ use crate::tables::Layers;
 pub(crate) const CRATE_ROOT: &str = "the crate root";
 pub(crate) const PARENT: &str = "the parent module";
 
+/// What Rust treats as space between tokens. It isn't `char::is_whitespace`: Rust also accepts the
+/// two direction marks.
+fn is_space(c: char) -> bool {
+    matches!(
+        c,
+        '\t'..='\r' | ' ' | '\u{85}' | '\u{200E}' | '\u{200F}' | '\u{2028}' | '\u{2029}'
+    )
+}
+
 /// Non-ASCII characters count unless they are spaces: Rust names may hold combining marks.
 pub(crate) fn is_ident(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_' || !(c.is_ascii() || c.is_whitespace())
+    c.is_ascii_alphanumeric() || c == '_' || !(c.is_ascii() || is_space(c))
 }
 
 fn leading_ident(text: &str) -> &str {
@@ -94,9 +103,9 @@ pub(crate) fn code_only(text: &str) -> String {
 
 /// Skip the whitespace and comments Rust allows between two tokens.
 fn skip_trivia(text: &str) -> &str {
-    let mut rest = text.trim_start();
+    let mut rest = text.trim_start_matches(is_space);
     while let Some(len) = comment_len(rest) {
-        rest = rest[len..].trim_start();
+        rest = rest[len..].trim_start_matches(is_space);
     }
     rest
 }

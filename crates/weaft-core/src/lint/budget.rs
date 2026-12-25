@@ -2,9 +2,9 @@
 //! count with that `(host, kind)` cell's soft budget. Render failures, including undefined
 //! `host.*` references caught by strict-undefined mode, are hard errors.
 //!
-//! Only the soft-token branch lives here: the hard-byte cap needs the merged bytes, which core
-//! cannot see, so `weaft-cli/merge_and_check` enforces it. An artifact the host's kind cell drops
-//! is skipped, as at emit time. Budgets are weaft heuristics, not host-documented limits.
+//! Only the soft-token branch lives here: the hard-byte cap needs the final bytes, which core
+//! cannot see, so `weaft-cli`'s `compile/finish.rs` enforces it. An artifact the host's kind cell
+//! drops is skipped, as at emit time. Budgets are weaft heuristics, not host-documented limits.
 
 use super::conditions::{Conditions, LintScope};
 use super::hosts::registered_host;

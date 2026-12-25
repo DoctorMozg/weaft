@@ -247,7 +247,7 @@ fn load_plugin(
         shadowed,
         hook_advisories,
     } = load_artifacts_with_shadowed(&dir, Some((&name, canonical_root)), observe)?;
-    // Plan decision 17: a manifest-only kind (reachable through a `kind:` override) belongs in
+    // A manifest-only kind (reachable through a `kind:` override) belongs in
     // weaft.yaml, never in a plugin's Markdown.
     if let Some(artifact) = artifacts
         .iter()

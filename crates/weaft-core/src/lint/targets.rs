@@ -3,8 +3,8 @@
 //! The drop rule is one generic pass over [`weaft_hosts::capability::Disposition`]: a host whose
 //! cell resolves to `Drop` for a present artifact yields one warning naming both
 //! (C-SUPPORT-DISPOSITION). Only present artifacts are checked, since an undeclared config kind
-//! synthesizes none. The hard-byte budget needs the merged bytes, so it lives in
-//! `weaft-cli/merge_and_check`.
+//! synthesizes none. The hard-byte budget needs the final bytes, so it lives in
+//! `weaft-cli`'s `compile/finish.rs`.
 
 use super::conditions::{Conditions, LintScope};
 use super::hosts::{artifact_hosts, per_unit, registered_host};

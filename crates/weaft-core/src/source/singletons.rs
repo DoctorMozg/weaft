@@ -37,8 +37,8 @@ pub(crate) fn plugin_singletons(effective: &ProjectInfo) -> Vec<Artifact> {
 /// Aggregate every declared server into one `McpServer` artifact in the `.mcp.json` shape,
 /// `{ "mcpServers": { "<name>": <decl>, ... } }`.
 ///
-/// Only claude-code emits `McpServer`, so only its shape exists. It is one artifact because the
-/// cell is merge:false and several would concatenate into invalid JSON. `BTreeMap` iteration is
+/// Only claude-code emits `McpServer`, so only its shape exists. All servers share one JSON
+/// document, which can't be concatenated, so the cell is `merge: false`. `BTreeMap` iteration is
 /// key-sorted, which keeps the order deterministic (C-DETERMINISM).
 fn mcp_singleton(info: &ProjectInfo) -> Option<Artifact> {
     if info.mcp_servers.is_empty() {

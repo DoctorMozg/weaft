@@ -2,7 +2,7 @@
 //!
 //! Layout, frontmatter keys and disposition are matrix data (`weaft_hosts::capability::CURSOR`),
 //! so the generic [`crate::target::Target::emit_artifact`] default produces the files. Cursor
-//! cannot bundle skill assets (`supports_assets`); lint warns when an inlined skill has some.
+//! cannot bundle skill assets (`supports_assets`), so a build leaves them out.
 
 use crate::emitted::EmittedFile;
 use crate::package::{PluginPackage, manifest_and_index};

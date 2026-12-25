@@ -1,7 +1,8 @@
 //! Builds the minijinja environment one artifact renders in.
 //!
-//! The loader root is per skill type: flat skills use the project root, directory skills their own
-//! directory, so `{% include "phases/..." %}` resolves relative to the skill. Files under
+//! The loader root is per skill type: flat skills use their unit's source directory (the project
+//! root or the plugin's directory), directory skills their own directory, so
+//! `{% include "phases/..." %}` resolves relative to the skill. Files under
 //! `fragments/` are pre-registered as named templates, which minijinja resolves before the loader,
 //! so `{% include "fragments/..." %}` works from both. `UndefinedBehavior::Strict` makes a
 //! `{{ host.* }}` typo a hard error by design.

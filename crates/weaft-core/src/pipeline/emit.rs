@@ -1,7 +1,7 @@
 //! The `emit` stage: an artifact's relative output path and merge flag from the matrix layout.
 //!
 //! It does no byte check, since no file has been merged yet and the final size is unknown. Hard
-//! byte caps are enforced in `weaft-cli`'s `merge_and_check`, which sees the merged bytes and
+//! byte caps are enforced in `weaft-cli`'s `compile/finish.rs`, which sees the final bytes and
 //! core's budget data (ADR-0005). Every path comes from matrix data (C-CAPABILITY-MATRIX).
 
 use crate::ir::package_root;

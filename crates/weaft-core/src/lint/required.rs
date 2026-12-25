@@ -1,8 +1,8 @@
 //! Required-field lint: hard errors for a missing project or prose-artifact identity.
 //!
-//! Prose kinds (instructions, skills, subagents, commands, hooks) need a non-empty `name` and
-//! `description`. Config singletons (settings, mcp_server, plugin, ignore) are exempt: their
-//! payload is the document (C-OPEN-QUESTIONS).
+//! Prose kinds (instructions, skills, subagents, commands) need a non-empty `name` and
+//! `description`. Hooks and config singletons (settings, mcp_server, plugin, ignore) are exempt:
+//! their payload is the document.
 
 use super::hosts::per_unit;
 use crate::diag::Diagnostic;

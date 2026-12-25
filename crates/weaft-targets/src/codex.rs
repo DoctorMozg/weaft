@@ -1,11 +1,12 @@
 //! Codex backend.
 //!
 //! Layout and frontmatter come from `weaft_hosts::capability::CODEX`. Skills use the Agent Skills
-//! tree `.agents/skills/`, not codex's own `.codex/`; subagents are TOML in `.codex/agents/`.
+//! tree `.agents/skills/`, not codex's own `.codex/`; project subagents are TOML in
+//! `.codex/agents/`, packaged ones are Markdown in `roles/`.
 //!
-//! Codex is the one host that opens ADR-0002's first seam: [`CodexTransforms`] drops the
-//! `developer_instructions` carrier field so `TomlDocument::frame` injects the rendered body.
-//! The map stage only sees the un-rendered `artifact.body`, so only `frame` can supply it.
+//! [`CodexTransforms`] uses ADR-0002's transform seam to drop the `developer_instructions` carrier
+//! field so `TomlDocument::frame` injects the rendered body. The map stage only sees the
+//! un-rendered `artifact.body`, so only `frame` can supply it.
 
 use crate::emitted::EmittedFile;
 use crate::package::{PluginPackage, manifest_and_index};

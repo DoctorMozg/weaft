@@ -13,6 +13,8 @@ fn inline_modules_are_told_from_declarations() {
         ("mod r#hidden {} mod café {}", vec!["hidden", "café"]),
         ("mod cafe\u{301} {}", vec!["cafe\u{301}"]),
         ("mod\u{2028}apart {}", vec!["apart"]),
+        ("mod\u{200E}apart\u{200F}{}", vec!["apart"]),
+        ("mod\u{200F}apart {}", vec!["apart"]),
         ("accepts! { r#mod fake {} }", vec![]),
         ("// mod a {}\n/* mod b {} */ \"mod c {}\"", vec![]),
         (

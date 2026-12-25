@@ -1166,15 +1166,15 @@ mod tests {
             for src in [
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../weaft-cli/tests/fixtures/port_structured_hooks/mz-memory.json"
+                    "/../../fixtures/structured_hooks/mz-memory.json"
                 )),
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../weaft-cli/tests/fixtures/port_structured_hooks/mz-knowledge.json"
+                    "/../../fixtures/structured_hooks/mz-knowledge.json"
                 )),
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../weaft-cli/tests/fixtures/port_structured_hooks/mz-handoff.json"
+                    "/../../fixtures/structured_hooks/mz-handoff.json"
                 )),
             ] {
                 assert_eq!(encode_json(&decode(src)), src);

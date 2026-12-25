@@ -1130,23 +1130,23 @@ mod tests {
 
     const MZ_MEMORY: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../weaft-cli/tests/fixtures/port_structured_hooks/mz-memory.json"
+        "/../../fixtures/structured_hooks/mz-memory.json"
     ));
     const MZ_KNOWLEDGE: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../weaft-cli/tests/fixtures/port_structured_hooks/mz-knowledge.json"
+        "/../../fixtures/structured_hooks/mz-knowledge.json"
     ));
     const MZ_HANDOFF: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../weaft-cli/tests/fixtures/port_structured_hooks/mz-handoff.json"
+        "/../../fixtures/structured_hooks/mz-handoff.json"
     ));
     const MZ_MEMORY_CODEX_ROUTES: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../weaft-cli/tests/fixtures/port_structured_hooks/mz-memory-codex-routes.json"
+        "/../../fixtures/structured_hooks/mz-memory-codex-routes.json"
     ));
     const ANTIGRAVITY_QUALIFIED: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../weaft-cli/tests/fixtures/port_structured_hooks/antigravity-qualified.json"
+        "/../../fixtures/structured_hooks/antigravity-qualified.json"
     ));
 
     fn doc(src: &str) -> HookDocument {

@@ -2446,7 +2446,7 @@ mod hook_loader_tests {
 
     const VALID: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../weaft-cli/tests/fixtures/port_structured_hooks/mz-handoff.json"
+        "/../../fixtures/structured_hooks/mz-handoff.json"
     ));
     // A handler without `type`: the error pointer is the handler or its missing member.
     const INVALID: &str = r#"{"hooks": {"Stop": [{"hooks": [{"command": "x.sh"}]}]}}"#;

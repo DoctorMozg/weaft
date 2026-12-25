@@ -16,10 +16,11 @@ pub mod unused;
 use crate::companions::SourceDiscovery;
 use crate::compile::lint_artifact_enabled_for;
 use crate::diag::{Diagnostic, FieldPath, Severity, project_relative};
-use crate::ir::{Artifact, Project, ProjectInfo, Targets, Unit};
+use crate::ir::{Artifact, Project, Targets, Unit};
+use crate::params;
 use crate::pipeline::map::mapped_value_findings;
+use crate::pipeline::overrides;
 use crate::pipeline::resolve::{Placement, Resolved, Scope, resolve};
-use crate::{overrides, params};
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 use weaft_hosts::capability::{self, FieldRule, FieldSource, HostCapabilities};
@@ -380,31 +381,7 @@ pub fn apply_config_rules(project: &Project, findings: &mut Vec<Diagnostic>) {
 /// The hosts a project targets: its declared `supported` list, or every implicit target if
 /// the list is empty. Unknown ids are skipped here (reported by [`targets::check`]).
 pub fn project_hosts(project: &Project) -> Vec<&'static HostCapabilities> {
-    info_hosts(&project.info)
-}
-
-/// The hosts one `ProjectInfo` targets; an empty `supported` list means every implicit target.
-pub fn info_hosts(info: &ProjectInfo) -> Vec<&'static HostCapabilities> {
-    if info.targets.supported.is_empty() {
-        capability::all()
-            .iter()
-            .filter(|host| host.implicit_target)
-            .filter_map(|host| info.targets.host(host.id))
-            .collect()
-    } else {
-        let mut seen = HashSet::new();
-        info.targets
-            .supported
-            .iter()
-            .filter_map(|id| info.targets.host(id))
-            .filter(|host| seen.insert(host.id))
-            .collect()
-    }
-}
-
-/// A unit's effective hosts: the one host list compile, lint, tokens and assets all read.
-pub fn unit_hosts(unit: Unit<'_>) -> Vec<&'static HostCapabilities> {
-    info_hosts(unit.info())
+    crate::ir::info_hosts(&project.info)
 }
 
 /// Effective hosts for one artifact: the unit's hosts intersected with the artifact's own
@@ -413,7 +390,7 @@ pub fn artifact_hosts(
     unit: Unit<'_>,
     artifact_targets: &Targets,
 ) -> Vec<&'static HostCapabilities> {
-    unit_hosts(unit)
+    crate::ir::unit_hosts(unit)
         .into_iter()
         .filter(|h| artifact_targets.supports(h.id))
         .collect()

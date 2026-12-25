@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use weaft_core::hooks::HookDocument;
 use weaft_core::ir::Project;
-use weaft_core::plugin::{Plugin, package_root};
+use weaft_core::ir::{Plugin, package_root};
 use weaft_hosts::capability::{ANTIGRAVITY, PackageSpec};
 use weaft_hosts::hooks::ANTIGRAVITY_HOOKS;
 use weaft_hosts::kind::ArtifactKind;

@@ -453,8 +453,8 @@ pub(crate) mod containment {
     use std::path::{Path, PathBuf};
     use weaft_core::diag::Diagnostic;
     use weaft_core::ir::Project;
+    use weaft_core::ir::package_root;
     use weaft_core::pipeline::resolve::Placement;
-    use weaft_core::plugin::package_root;
     use weaft_hosts::capability::PluginDisposition;
     use weaft_hosts::kind::ArtifactKind;
     use weaft_hosts::rules;

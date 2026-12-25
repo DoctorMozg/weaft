@@ -1,6 +1,7 @@
 use super::{CompanionCandidate, CompanionDiscovery, CompanionFinding, discover};
-use crate::compile::{CompanionRender, RenderCtx, relative_display, render, render_companion};
+use crate::compile::{CompanionRender, RenderCtx, render, render_companion};
 use crate::diag::WeftError;
+use crate::fs::relative_display;
 use crate::ir::{Artifact, Unit};
 use crate::params::{ParamValues, resolve};
 use crate::parse::load_project;

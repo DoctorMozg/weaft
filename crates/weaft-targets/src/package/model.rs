@@ -1,8 +1,8 @@
 //! Package inputs handed to a backend: the plugin's files, manifest and inline artifacts.
 
 use std::path::PathBuf;
+use weaft_core::ir::PluginManifest;
 use weaft_core::pipeline::map::MappedFields;
-use weaft_core::plugin::PluginManifest;
 use weaft_hosts::kind::ArtifactKind;
 
 /// An artifact whose plugin-scope placement is `Inline` (embedded in a generated code plugin

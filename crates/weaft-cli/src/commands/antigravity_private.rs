@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use weaft_core::diag::{Diagnostic, FieldPath};
 use weaft_core::ir::{Artifact, Project};
-use weaft_core::overrides::OverrideView;
 use weaft_core::pipeline::map::{FieldTransformSet, MappedFields};
+use weaft_core::pipeline::overrides::OverrideView;
 use weaft_core::pipeline::resolve::Resolved;
 use weaft_hosts::capability::{ANTIGRAVITY, HostCapabilities};
 use weaft_hosts::kind::ArtifactKind;
@@ -198,7 +198,7 @@ impl Target for ReadReplyTarget {
             if view.get(key) != Some(value) {
                 reject(view.leaf(key).map_or_else(
                     || FieldPath::override_leaf(HOST, None, key),
-                    weaft_core::overrides::AuthoredLeaf::field_path,
+                    weaft_core::pipeline::overrides::AuthoredLeaf::field_path,
                 ));
             }
         }
@@ -236,7 +236,7 @@ impl Target for ReadReplyTarget {
         &self,
         host: &HostCapabilities,
         packages: &[PluginPackage<'_>],
-        marketplace: Option<&weaft_core::plugin::Marketplace>,
+        marketplace: Option<&weaft_core::ir::Marketplace>,
     ) -> Result<Vec<EmittedFile>, Vec<Diagnostic>> {
         Antigravity.package_files(host, packages, marketplace)
     }

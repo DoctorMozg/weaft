@@ -6,7 +6,7 @@ use super::manifest_rules::{
 };
 use super::model::PluginPackage;
 use serde_json::{Map, Value};
-use weaft_core::plugin::{Marketplace, PluginManifest, package_root};
+use weaft_core::ir::{Marketplace, PluginManifest, package_root};
 use weaft_hosts::capability::HostCapabilities;
 use weaft_hosts::kind::ArtifactKind;
 

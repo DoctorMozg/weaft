@@ -1,12 +1,12 @@
 //! Per-target inventory and checked functions behind the opt-in template library.
 use crate::compile::RenderCtx;
+use crate::diag::{Diagnostic, WeftError};
 use crate::dispatch::DispatchRun;
-use crate::ir::Project;
+use crate::fs;
+use crate::ir::{ModelProfiles, ModelTier, Project, unit_hosts};
 use crate::pipeline::emit::output_path;
 use crate::pipeline::resolve::{Scope, resolve};
-use crate::profiles::{ModelProfiles, ModelTier};
 use crate::read_companion::CompanionReader;
-use crate::{Diagnostic, WeftError, fs, lint};
 use minijinja::value::Kwargs;
 use minijinja::{Environment, Error, ErrorKind, State, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -63,7 +63,7 @@ impl Inventory {
     pub fn new(project: &Project, host: &HostCapabilities) -> Result<Self, WeftError> {
         let mut packages = BTreeMap::new();
         for unit in project.units() {
-            if unit.plugin.is_some() && !lint::unit_hosts(unit).iter().any(|h| h.id == host.id) {
+            if unit.plugin.is_some() && !unit_hosts(unit).iter().any(|h| h.id == host.id) {
                 continue;
             }
             let mut package = Package::default();
@@ -307,7 +307,7 @@ impl Site {
                 .owner
                 .as_deref()
                 .ok_or_else(|| invalid(format!("{name} requires a plugin")))?;
-            let mut path = crate::plugin::package_root(plugin);
+            let mut path = crate::ir::package_root(plugin);
             if name == "plugin_manifest" {
                 path.push(
                     self.host

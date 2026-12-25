@@ -8,8 +8,6 @@ mod closure;
 mod resolve;
 mod validate;
 
-use serde::{Deserialize, Serialize};
-
 pub(crate) use bind::{prelude, register};
 pub(crate) use closure::fragment_closure;
 pub(crate) use resolve::{
@@ -17,13 +15,8 @@ pub(crate) use resolve::{
 };
 pub(crate) use validate::check;
 
-/// One `template_imports` entry: bind `names` from the module at `from`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TemplateImport {
-    pub from: String,
-    pub names: Vec<String>,
-}
+/// The built-in `ask` macro module.
+pub(crate) const ASK_NAME: &str = "weaft/ask.j2";
 
 /// The built-in operations module.
 pub const OPS_MODULE: &str = "weaft/ops.j2";

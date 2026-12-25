@@ -1,5 +1,5 @@
 use super::{is_callable, prelude, register};
-use crate::template_imports::TemplateImport;
+use crate::ir::TemplateImport;
 use minijinja::value::Value;
 use minijinja::{Environment, Error, ErrorKind, UndefinedBehavior, context};
 use std::collections::BTreeMap;

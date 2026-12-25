@@ -28,8 +28,7 @@ use std::process::ExitCode;
 use weaft_core::compile::{self, RenderCtx};
 use weaft_core::diag::{Diagnostic, WeftError};
 use weaft_core::dispatch::{DependencyParameterError, RoleLookup};
-use weaft_core::ir::{Artifact, Project, Unit};
-use weaft_core::lint;
+use weaft_core::ir::{Artifact, Project, Unit, unit_hosts};
 use weaft_core::params::{self, ParamValues, SelectionParams};
 use weaft_core::pipeline::resolve::{Resolved, Scope, resolve};
 use weaft_hosts::budget::{Budget, BudgetUnit};
@@ -143,7 +142,7 @@ fn print_ordinary_rows(
         if !input.filter.includes(unit.plugin_name()) {
             continue;
         }
-        if unit.plugin_name().is_some() && !lint::unit_hosts(unit).iter().any(|h| h.id == host.id) {
+        if unit.plugin_name().is_some() && !unit_hosts(unit).iter().any(|h| h.id == host.id) {
             continue;
         }
         admitted.extend(admit_unit(
@@ -354,7 +353,7 @@ fn print_reference_roles(
             .gates
             .packages
             .iter()
-            .map(|name| weaft_core::plugin::package_root(name))
+            .map(|name| weaft_core::ir::package_root(name))
             .collect::<Vec<_>>();
         print_finalized_roles(
             input.project,

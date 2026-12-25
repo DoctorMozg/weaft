@@ -1,7 +1,8 @@
 //! Static rules for `template_imports` entries. They run before any file is touched.
 
-use super::{OPS_MODULE, OPS_PUBLIC, TemplateImport, fragment_closure};
+use super::{OPS_MODULE, OPS_PUBLIC, fragment_closure};
 use crate::diag::WeftError;
+use crate::ir::TemplateImport;
 use std::collections::BTreeMap;
 use std::path::Path;
 

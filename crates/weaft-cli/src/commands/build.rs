@@ -668,7 +668,12 @@ pub(super) fn select_targets(
     for unit in project.units() {
         for artifact in unit.artifacts() {
             if let Some(id) = unknown_id(&artifact.frontmatter.targets.supported) {
-                return Err(WeftError::unknown_artifact_target(id, artifact).into());
+                return Err(WeftError::unknown_artifact_target(
+                    id,
+                    artifact.kind,
+                    &artifact.frontmatter.name,
+                )
+                .into());
             }
         }
     }

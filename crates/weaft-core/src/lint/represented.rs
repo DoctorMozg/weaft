@@ -7,8 +7,8 @@ use super::{
 };
 use crate::diag::{Diagnostic, FieldPath};
 use crate::ir::{Artifact, Unit};
-use crate::overrides::{self, AuthoredLeaf};
 use crate::params::ParamValues;
+use crate::pipeline::overrides::{self, AuthoredLeaf};
 use crate::pipeline::resolve::{Placement, Resolved, Scope, resolve};
 use crate::profiles;
 use std::collections::BTreeSet;

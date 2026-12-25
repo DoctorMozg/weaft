@@ -15,22 +15,21 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use weaft_core::companions::{
-    self, CompanionCandidate, CompanionFinding, SourceDiscovery, VariantInventory,
-};
+use weaft_core::companions::{self, CompanionCandidate, CompanionFinding, SourceDiscovery};
 use weaft_core::compile::{self, CompanionRender, RenderCtx};
 use weaft_core::diag::{Diagnostic, WeftError};
 use weaft_core::dispatch::{
     DependencyParameterError, RoleIdentity, RoleLookup, has_direct_reference_dependency,
 };
 use weaft_core::fs;
-use weaft_core::ir::{Artifact, Project, Unit};
-use weaft_core::overrides::{self, OverrideView};
+use weaft_core::ir::{Artifact, Project, Unit, package_root};
 use weaft_core::params::{self, ParamValues, SelectionParams};
 use weaft_core::pipeline::emit::{EmittedSpec, output_path};
 use weaft_core::pipeline::map::{map_fields, mapped_value_findings};
+use weaft_core::pipeline::overrides::{self, OverrideView};
 use weaft_core::pipeline::resolve::{Placement, Resolved, Scope, resolve};
-use weaft_core::plugin::{diags, files, package_root};
+use weaft_core::plugin::{diags, files};
+use weaft_core::variants::VariantInventory;
 use weaft_hosts::budget::Budget;
 use weaft_hosts::capability::HostCapabilities;
 use weaft_hosts::capability::PluginDisposition;
@@ -1019,7 +1018,7 @@ impl TargetAcc<'_> {
     fn record_token_root_names(
         &mut self,
         unit: Unit<'_>,
-        plugin: &weaft_core::plugin::Plugin,
+        plugin: &weaft_core::ir::Plugin,
         host: &'static str,
     ) {
         let root_files = &plugin.root_files.files;

@@ -15,7 +15,7 @@ use crate::package::PluginPackage;
 use crate::package::{opencode_packages, validate_manifest_values};
 use crate::target::Target;
 use weaft_core::diag::Diagnostic;
-use weaft_core::plugin::{Marketplace, package_root};
+use weaft_core::ir::{Marketplace, package_root};
 use weaft_hosts::capability::{self, HostCapabilities};
 
 pub struct Opencode;

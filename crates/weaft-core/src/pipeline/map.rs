@@ -24,7 +24,7 @@
 
 use crate::diag::Diagnostic;
 use crate::ir::{Artifact, SINGLETON_KEY};
-use crate::overrides::{AuthoredLeaf, OverrideView};
+use crate::pipeline::overrides::{AuthoredLeaf, OverrideView};
 use crate::pipeline::resolve::Resolved;
 use std::path::Path;
 use weaft_hosts::capability::{self, FieldSource, FlagEmit};
@@ -87,7 +87,7 @@ impl FieldTransformSet for NoTransforms {
 ///
 /// Resolve the artifact and host with [`crate::pipeline::resolve::resolve`] and resolve the
 /// owning unit's parameters with [`crate::params::resolve`]. Pass those parameters and the unit's
-/// declarations to [`crate::overrides::select`] using the same artifact and host ID. Report
+/// declarations to [`crate::pipeline::overrides::select`] using the same artifact and host ID. Report
 /// selection errors with plugin and source attribution and withhold emission on error.
 ///
 /// Pass the selected view to `Target::preflight` and `Target::validate_artifact` before rendering,

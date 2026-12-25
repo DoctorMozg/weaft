@@ -1,11 +1,10 @@
 //! Collection-level sources mounted under each recipient's package `shared/`.
 
-use crate::companions::VariantInventory;
-use crate::compile::relative_display;
-use crate::diag::{Diagnostic, WeftError};
-use crate::fs::{CompanionFile, has_hidden_component};
-use crate::plugin::discover::ROOT_SOURCES;
-use serde::{Deserialize, Serialize};
+use crate::diag::WeftError;
+use crate::fs::{CompanionFile, has_hidden_component, relative_display};
+use crate::ir::{SharedResource, SharedResourceDecl};
+use crate::source::ROOT_SOURCES;
+use crate::variants::VariantInventory;
 use std::collections::BTreeSet;
 use std::fs::{self, Metadata};
 use std::io;
@@ -13,42 +12,6 @@ use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
 pub const DESTINATION: &str = "shared";
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SharedResourceDecl {
-    pub from: String,
-    pub plugins: Vec<String>,
-}
-
-#[derive(Debug, Clone)]
-pub struct SharedResource {
-    pub root: PathBuf,
-    pub from: String,
-    pub plugins: Vec<String>,
-    /// Inventory paths are relative to the declared directory.
-    pub files: VariantInventory<CompanionFile>,
-    pub(crate) members: Vec<CompanionFile>,
-}
-
-impl SharedResource {
-    pub fn serves(&self, plugin: &str) -> bool {
-        self.plugins.iter().any(|name| name == plugin)
-    }
-
-    pub fn diagnostics<'a>(
-        &'a self,
-        project_root: &Path,
-        host: Option<&'static str>,
-    ) -> impl Iterator<Item = Diagnostic> + 'a {
-        let prefix = self
-            .root
-            .strip_prefix(project_root)
-            .unwrap_or(&self.root)
-            .to_path_buf();
-        self.files.diagnostics_at(prefix, None, host)
-    }
-}
 
 impl SharedResourceDecl {
     pub(crate) fn error(&self, message: impl Into<String>) -> WeftError {

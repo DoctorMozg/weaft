@@ -1,8 +1,8 @@
-use super::{OPS_PRIVATE, OPS_PUBLIC, TemplateImport};
+use super::{OPS_PRIVATE, OPS_PUBLIC};
 use crate::diag::WeftError;
-use crate::ir::ProjectInfo;
+use crate::ir::{ProjectInfo, TemplateImport};
 use crate::parse::load_project;
-use crate::parse::template_tags::{Blocks, split_tag};
+use crate::source_text::template_tags::{Blocks, split_tag};
 use crate::test_support::Tree;
 use std::collections::BTreeSet;
 

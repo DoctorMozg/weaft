@@ -4,9 +4,9 @@ use super::{
 use std::fs;
 use weaft_core::diag::{Diagnostic, FieldPath};
 use weaft_core::ir::{Artifact, Project};
-use weaft_core::overrides;
 use weaft_core::params;
 use weaft_core::pipeline::map::map_fields;
+use weaft_core::pipeline::overrides;
 use weaft_core::pipeline::resolve::{Scope, resolve};
 use weaft_hosts::capability::PluginDisposition;
 use weaft_hosts::kind::ArtifactKind;

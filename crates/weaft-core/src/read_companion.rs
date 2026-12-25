@@ -4,13 +4,12 @@
 use crate::companions::{
     CompanionCandidate, CompanionDiscovery, CompanionFinding, SourceDiscovery,
 };
-use crate::compile::{
-    CompanionTemplate, RenderCtx, check_standalone_markdown, companion_header, condition_holds,
-};
+use crate::compile::{CompanionTemplate, RenderCtx, check_standalone_markdown, condition_holds};
 use crate::diag::WeftError;
 use crate::ir::Artifact;
 use crate::operations::{check_name, invalid};
 use crate::pipeline::resolve::resolve;
+use crate::source_text::frontmatter::companion_header;
 use minijinja::{Error, ErrorKind, State, Value};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -163,10 +162,10 @@ impl CompanionReader {
                 self.owner.frontmatter.name
             ))
         })?;
-        if !crate::companions::markdown(logical) {
+        if !crate::variants::markdown(logical) {
             return Err(self.fail(&format!("companion `{path}` is not a Markdown file")));
         }
-        crate::companions::variant_for_host(family, self.host.id)
+        crate::variants::variant_for_host(family, self.host.id)
             .ok_or_else(|| self.fail(&format!("companion `{path}` has no variant for this host")))
     }
 

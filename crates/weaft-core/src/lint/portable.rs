@@ -2,10 +2,11 @@
 
 use crate::diag::Diagnostic;
 use crate::ir::{Artifact, Project, Unit};
+use crate::params;
+use crate::pipeline::overrides;
 use crate::pipeline::resolve::{Placement, Scope, resolve};
 use crate::profiles;
 use crate::template_imports::{OPS_MODULE, calls_public_operation};
-use crate::{overrides, params};
 use std::collections::BTreeSet;
 use weaft_hosts::capability::{self, HostCapabilities};
 use weaft_hosts::kind::ArtifactKind;

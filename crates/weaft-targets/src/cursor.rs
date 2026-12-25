@@ -8,7 +8,11 @@
 //! `name`/`description`/`model`/`readonly`/`is_background`. Assets are not supported; the
 //! build/lint layer warns when assets are present.
 
+use crate::emitted::EmittedFile;
+use crate::package::{PluginPackage, manifest_and_index};
 use crate::target::Target;
+use weaft_core::diag::Diagnostic;
+use weaft_core::ir::Marketplace;
 use weaft_hosts::capability::{self, HostCapabilities};
 
 pub struct Cursor;
@@ -16,5 +20,14 @@ pub struct Cursor;
 impl Target for Cursor {
     fn capabilities(&self) -> &'static HostCapabilities {
         &capability::CURSOR
+    }
+
+    fn package_files(
+        &self,
+        host: &HostCapabilities,
+        packages: &[PluginPackage<'_>],
+        marketplace: Option<&Marketplace>,
+    ) -> Result<Vec<EmittedFile>, Vec<Diagnostic>> {
+        manifest_and_index(host, packages, marketplace)
     }
 }

@@ -3,13 +3,13 @@
 use crate::companions::SourceDiscovery;
 use crate::compile::{self, RenderCtx};
 use crate::diag::{Diagnostic, WeftError};
-use crate::ir::{Artifact, Project, Unit};
+use crate::ir::{Artifact, Collection, Plugin, Project, Unit};
 use crate::operations::Inventory;
-use crate::overrides::{self, AuthoredLeaf, OverrideView};
 use crate::params::{self, ParamValues};
 use crate::pipeline::map::{NoTransforms, map_fields, mapped_value_findings};
+use crate::pipeline::overrides::{self, OverrideView};
 use crate::pipeline::resolve::{Resolved, Scope, resolve};
-use crate::plugin::{Collection, Plugin};
+use crate::profiles::{RolePin, RolePins};
 use minijinja::{Error, ErrorKind, Value, context};
 use std::error::Error as _;
 use std::fmt::Write as _;
@@ -23,19 +23,6 @@ pub struct RoleIdentity<'a> {
     pub owner: Option<&'a str>,
     pub name: &'a str,
     pub source_path: &'a Path,
-}
-
-#[derive(Debug, Clone)]
-pub struct RolePin {
-    pub value: String,
-    pub authored: Option<AuthoredLeaf>,
-}
-
-#[derive(Debug, Clone)]
-pub struct RolePins {
-    pub flagship: bool,
-    pub model: Option<RolePin>,
-    pub effort: Option<RolePin>,
 }
 
 #[derive(Debug, Clone)]
@@ -890,7 +877,7 @@ impl DispatchRun {
         let body = compile::render_with_dispatch(catalog.artifact(id), &ctx, Some(&child))
             .map_err(|error| {
                 let role = catalog.identity(id);
-                let path = compile::relative_display(&catalog.project.root, role.source_path);
+                let path = crate::fs::relative_display(&catalog.project.root, role.source_path);
                 site.error(format!(
                     "cannot render role {} ({path})",
                     catalog.qualified(id)

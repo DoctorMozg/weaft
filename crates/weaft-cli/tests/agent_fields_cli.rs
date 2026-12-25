@@ -10,8 +10,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use weaft_core::Diagnostic;
 use weaft_core::ir::{Artifact, Project, Unit};
-use weaft_core::overrides::{OverrideView, select};
 use weaft_core::pipeline::map::{NoTransforms, map_fields};
+use weaft_core::pipeline::overrides::{OverrideView, select};
 use weaft_core::pipeline::resolve::{Scope, resolve};
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::model_aliases::{MappedValue, ValueTable, lookup, tables};
@@ -315,7 +315,7 @@ mod effective_view {
         let values =
             weaft_core::params::resolve(declared, &[("fast".to_owned(), "true".to_owned())])
                 .unwrap();
-        let (partial, errors) = weaft_core::overrides::select_for_diagnostics(
+        let (partial, errors) = weaft_core::pipeline::overrides::select_for_diagnostics(
             agent,
             "codex",
             declared,

@@ -7,13 +7,13 @@ use std::path::Path;
 
 use serde::Deserialize;
 
+use crate::error::ToolError;
 use crate::finding::{Finding, Severity};
 use crate::hosts::{
     resolve_host,
     rules::{self, ConfigIssue, Level, LevelResolution, Owner, SetResolution, WLF003},
     selectable_hosts,
 };
-use crate::run::ToolError;
 
 const FILE_NAME: &str = "weaft-lint.toml";
 const DOTFILE_NAME: &str = ".weaft-lint.toml";
@@ -229,13 +229,6 @@ impl ConfigFile {
         }
         Ok((config, notices))
     }
-}
-
-/// Keep configured paths from matching sibling names that share the same initial letters.
-pub(crate) fn path_prefix_matches(path: &str, prefix: &str) -> bool {
-    path.strip_prefix(prefix).is_some_and(|rest| {
-        !prefix.is_empty() && (rest.is_empty() || prefix.ends_with('/') || rest.starts_with('/'))
-    })
 }
 
 /// Resolve hosts through the adapter and report a deprecated spelling when one was used.

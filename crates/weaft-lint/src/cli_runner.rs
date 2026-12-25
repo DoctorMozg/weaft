@@ -11,7 +11,7 @@ use std::process::ExitCode;
 use clap::Parser;
 
 use crate::cli::Format;
-use crate::{cli, finding, output, run};
+use crate::{cli, error, finding, output, run};
 
 pub fn main() -> ExitCode {
     let mut args = cli::Args::parse();
@@ -21,7 +21,7 @@ pub fn main() -> ExitCode {
     let options = run::Options::from(args);
     let result = std::env::current_dir()
         .map_err(|error| {
-            run::ToolError::new(format!("cannot determine the working directory: {error}"))
+            error::ToolError::new(format!("cannot determine the working directory: {error}"))
         })
         .and_then(|cwd| match emitted.as_deref() {
             None => run::execute(&options, &cwd),
@@ -69,7 +69,7 @@ fn print_skipped(format: Format, skipped: &[(String, &'static str)]) {
 }
 
 /// Keep fatal JSON output separate from any configuration notices.
-fn report_error(format: Format, error: run::ToolError) {
+fn report_error(format: Format, error: error::ToolError) {
     if matches!(format, Format::Json) {
         let json = output::json::render_error(&error.message);
         if let Err(write_error) = io::stdout().lock().write_all(json.as_bytes()) {

@@ -1,21 +1,18 @@
 //! Lint pipeline independent of CLI parsing and output.
 
-use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
-use std::fmt;
-use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::cli::Args;
-use crate::context::{
-    CheckedFile, Context, PendingFallback, UnreadableCandidates, codex_doc_kind, entry_reads,
-};
-use crate::discovery::{Discovery, FileKind, infer_hosts};
+use crate::context::Context;
+use crate::error::ToolError;
+use crate::file_kind::{FileKind, codex_doc_kind};
 use crate::finding::{Finding, Severity};
 use crate::hosts::resolve_host;
 use crate::hosts::rules::{Level, WLB004, WLX005};
-use crate::{config, emitted, frontmatter, rules, sourcemap, walk};
+use crate::inventory::{Inventory, discover, native_hosts, resolve_file_failures};
+use crate::{config, frontmatter, paths, rules, sourcemap, walk};
 
 /// Settings for one invocation.
 pub struct Options {
@@ -54,47 +51,6 @@ pub struct Outcome {
     /// Sidecar status and stale count for a completed emitted scan.
     pub sourcemap: Option<sourcemap::Summary>,
 }
-
-/// Failure that makes a run invalid and exits with code 2.
-pub struct ToolError {
-    /// Diagnostic shown to the caller.
-    pub message: String,
-    /// Notices collected before the scan failed.
-    pub notices: Vec<Finding>,
-}
-
-impl ToolError {
-    /// Make a diagnostic for a failed run.
-    pub fn new(message: String) -> Self {
-        Self {
-            message,
-            notices: Vec::new(),
-        }
-    }
-
-    /// Preserve the path and the original I/O diagnostic.
-    pub fn io(action: &str, path: &Path, error: &io::Error) -> Self {
-        Self::new(format!("cannot {action} {}: {error}", path.display()))
-    }
-}
-
-impl fmt::Debug for ToolError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("ToolError")
-            .field("message", &self.message)
-            .field("notice_count", &self.notices.len())
-            .finish()
-    }
-}
-
-impl fmt::Display for ToolError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.message)
-    }
-}
-
-impl std::error::Error for ToolError {}
 
 /// Load configuration, discover files and determine the effective host selection.
 pub(crate) fn build_context(opts: &Options, cwd: &Path) -> Result<Context, ToolError> {
@@ -166,115 +122,6 @@ fn build_context_for(
         config,
         config_notices,
     })
-}
-
-/// Keep report paths relative to the walk root in either mode.
-struct Inventory {
-    root: PathBuf,
-    collection: walk::Collection,
-    emitted: Option<emitted::Scope>,
-}
-
-/// Use the selected host's compiler layout only for an explicit emitted scan.
-fn discover(
-    selection: Option<(&str, &Path)>,
-    config_root: PathBuf,
-    cwd: &Path,
-    inputs: &[PathBuf],
-    config: &config::Config,
-) -> Result<Inventory, ToolError> {
-    if let Some((host, dir)) = selection {
-        let root = walk::resolve_root(cwd, Some(dir))?;
-        let root = root
-            .canonicalize()
-            .map_err(|error| ToolError::io("resolve emitted root", &root, &error))?;
-        let collected = emitted::collect(&root, host, &config.exclude)?;
-        return Ok(Inventory {
-            root,
-            collection: collected.inventory,
-            emitted: Some(collected.scope),
-        });
-    }
-    Ok(Inventory {
-        collection: walk::collect(
-            &config_root,
-            cwd,
-            inputs,
-            &config.exclude,
-            config.hosts.as_deref(),
-        )?,
-        root: config_root,
-        emitted: None,
-    })
-}
-
-/// Installed primary readers select hosts unless the linter configuration supplies them.
-fn native_hosts(
-    config: &config::Config,
-    files: &[CheckedFile],
-    failures: &[walk::FileFailure],
-    discovery: &Discovery,
-) -> BTreeSet<&'static str> {
-    if let Some(ids) = &config.hosts {
-        return ids.iter().copied().collect();
-    }
-    let mut inferred = infer_hosts(files);
-    inferred.extend(
-        files
-            .iter()
-            .flat_map(|file| discovery.additional_target_layouts(&file.rel, file.kind))
-            .map(|(host, _)| host),
-    );
-    inferred.extend(
-        files
-            .iter()
-            .filter_map(|file| {
-                let found = discovery.classify(&file.rel)?;
-                // An Antigravity agent file alone does not establish Pi's extension is active.
-                (found.automatic && found.entry.kind != FileKind::AntigravityAgent)
-                    .then_some(found.entry)
-            })
-            .flat_map(|entry| entry.readers.iter().map(|reader| reader.host)),
-    );
-    inferred.extend(
-        failures
-            .iter()
-            .filter(|failure| failure.regular)
-            .filter_map(|failure| resolve_host(failure.entry?.primary?)),
-    );
-    inferred
-}
-
-/// Give the ordered Codex loader responsibility only when no other selected host reads the file.
-fn resolve_file_failures(
-    failures: Vec<walk::FileFailure>,
-    hosts: &BTreeSet<&str>,
-) -> Result<UnreadableCandidates, ToolError> {
-    let mut unreadable = UnreadableCandidates::default();
-    for failure in failures {
-        if !hosts.contains("codex")
-            || failure.entry.is_some_and(|entry| {
-                hosts
-                    .iter()
-                    .any(|host| *host != "codex" && entry_reads(host, entry))
-            })
-        {
-            return Err(failure.error);
-        }
-        if codex_doc_kind(&failure.abs).is_none() {
-            unreadable.pending_fallbacks.insert(
-                failure.rel,
-                PendingFallback {
-                    error: failure.error,
-                    claimed_by_codex: Cell::new(false),
-                },
-            );
-        }
-        if failure.regular {
-            unreadable.paths.push(failure.abs);
-        }
-    }
-    Ok(unreadable)
 }
 
 /// Add the configuration notices that precede an invocation failure.
@@ -404,7 +251,7 @@ fn apply_config(context: &Context, findings: &mut Vec<Finding>) {
             None => {},
         }
         !context.config.ignores.iter().any(|(prefix, set)| {
-            config::path_prefix_matches(&finding.path, prefix) && set.contains(rule)
+            paths::path_prefix_matches(&finding.path, prefix) && set.contains(rule)
         })
     });
 }

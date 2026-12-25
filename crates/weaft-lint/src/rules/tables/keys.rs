@@ -1,6 +1,6 @@
 //! Read-side frontmatter keys and documented values.
 
-use crate::discovery::FileKind::{
+use crate::file_kind::FileKind::{
     self, AgentSkill, ClaudeCommand, ClaudeRule, ClaudeSkill, ClaudeSubagent, CursorAgent,
     CursorRule, OpencodeAgent, OpencodeSkill,
 };

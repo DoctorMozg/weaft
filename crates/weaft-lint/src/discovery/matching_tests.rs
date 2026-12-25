@@ -1,4 +1,6 @@
-use super::{Discovery, FileKind, TABLE, classify};
+use super::matching::classify;
+use super::{Discovery, TABLE};
+use crate::file_kind::FileKind;
 use std::collections::BTreeSet;
 
 /// The approved read-side rows, in report order for this fixture tree.

@@ -27,7 +27,8 @@ impl Selection {
         self.views.insert((unit, artifact), view);
     }
 
-    /// Record how a unit's parameters resolved. A unit has either values or an error, never both.
+    /// Record how a unit's parameters resolved, replacing any earlier outcome: a unit has either
+    /// values or an error, never both.
     pub(crate) fn insert_params(
         &mut self,
         unit: UnitIndex,
@@ -35,9 +36,11 @@ impl Selection {
     ) {
         match resolved {
             Ok(values) => {
+                self.param_errors.remove(&unit);
                 self.params.insert(unit, values);
             },
             Err(error) => {
+                self.params.remove(&unit);
                 self.param_errors.insert(unit, error);
             },
         }

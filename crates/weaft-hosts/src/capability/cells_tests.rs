@@ -1,8 +1,9 @@
-//! Lookups in the per-kind capability table and its field maps.
+//! Table totality and fold checks over the registered hosts.
 
 use super::*;
-use crate::kind::ArtifactKind;
-use crate::serfmt::SerFormat;
+use crate::capability::{
+    Disposition, FieldMap, FrontmatterDialect, Layout, PI_SUBAGENTS, PluginCell, all,
+};
 
 /// Build a representative cell for one kind. Every cell carries the same layout/format
 /// shape so the table-totality test only varies `kind`.
@@ -45,31 +46,6 @@ fn full_table() -> KindCapabilitiesTable {
 }
 
 #[test]
-fn field_source_roundtrips_its_inner_key() {
-    // The `key()` accessor exposes the inner field name regardless of source variant.
-    let over = FieldSource::TargetOverride("always_apply");
-    let top = FieldSource::TopLevel("tools");
-    assert_eq!(over.key(), "always_apply");
-    assert_eq!(top.key(), "tools");
-}
-
-#[test]
-fn field_source_top_level_flag_key_is_its_key() {
-    // Lint and map look rules up by `key()`, so the flag source must answer with the
-    // boolean field it reads, whichever fixed value it emits.
-    let list = FieldSource::TopLevelFlag {
-        key: "readonly",
-        emit: FlagEmit::List(&["Write"]),
-    };
-    let flag = FieldSource::TopLevelFlag {
-        key: "is_background",
-        emit: FlagEmit::Bool(true),
-    };
-    assert_eq!(list.key(), "readonly");
-    assert_eq!(flag.key(), "is_background");
-}
-
-#[test]
 fn table_get_is_total_over_every_kind_on_every_host() {
     // Each registered cell must sit at its own kind's `index()` slot, or `get` hands back
     // another kind's capabilities.
@@ -103,7 +79,7 @@ fn table_with_folds(folds: &[(ArtifactKind, ArtifactKind)]) -> KindCapabilitiesT
 
 #[test]
 fn every_registered_fold_terminates_native_within_one_hop() {
-    // C-SUPPORT-DISPOSITION: no registered host folds into a kind that itself folds or drops.
+    // No registered host folds into a kind that itself folds or drops.
     for host in all().iter().copied().chain([&PI_SUBAGENTS]) {
         assert_eq!(broken_folds(&host.kinds), [], "{}", host.id);
     }

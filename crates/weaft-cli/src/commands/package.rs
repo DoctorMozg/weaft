@@ -259,8 +259,9 @@ pub(crate) mod hooks {
     use weaft_core::ir::{Artifact, Project};
     use weaft_core::pipeline::resolve::{Placement, Scope, resolve};
     use weaft_hosts::capability::{self, HostCapabilities};
-    use weaft_hosts::hooks::{HookDialect, TransitionAction, pointer_push};
+    use weaft_hosts::hooks::{HookDialect, TransitionAction};
     use weaft_hosts::kind::ArtifactKind;
+    use weaft_hosts::ordered_json::pointer_push;
     use weaft_hosts::rules;
     use weaft_targets::hooks::{
         HookContext, HookRouteNotice, HookTranslationAdvisory, HookTranslationError, RouteOutcome,

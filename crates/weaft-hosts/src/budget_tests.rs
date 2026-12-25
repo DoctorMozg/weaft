@@ -1,7 +1,5 @@
 use super::*;
-// `Tokenizer` already exists in the capability matrix — token budgets carry it so they
-// stay labeled approximate at the type level (C-BUDGET-HONESTY).
-use crate::capability::Tokenizer;
+use crate::tokens::Tokenizer;
 
 /// A soft token budget the rendered body can overflow. `source` records the documented
 /// origin of the limit (here, a weaft heuristic).

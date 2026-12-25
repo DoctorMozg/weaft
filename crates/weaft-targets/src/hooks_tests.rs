@@ -2,7 +2,7 @@ use super::*;
 use std::path::{Path, PathBuf};
 use weaft_core::hooks::HookDocument;
 use weaft_hosts::capability;
-use weaft_hosts::hooks::{decode_json, encode_json};
+use weaft_hosts::ordered_json::{decode_json, encode_json};
 
 const SRC: &str = "plugins/p/hooks/hooks.json";
 const H: &str = "/hooks/Stop/0/hooks/0";

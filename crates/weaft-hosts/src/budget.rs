@@ -11,8 +11,7 @@
 //! [`Budget::check_tokens`] on the rendered body, while the byte branch
 //! ([`Budget::check_bytes`]) is invoked from `weaft-cli` where the merged file size is known.
 
-use crate::capability::Tokenizer;
-use crate::tokens;
+use crate::tokens::{self, Tokenizer};
 use serde::Serialize;
 
 /// The axis a budget is measured along.

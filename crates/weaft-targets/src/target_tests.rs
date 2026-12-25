@@ -211,15 +211,11 @@ fn opencode_skill_emits_to_opencode_skills_path() {
 }
 
 #[test]
-fn a_backend_without_built_in_package_rules_emits_no_package_files() {
-    const ACME: HostCapabilities = HostCapabilities {
-        id: "acme",
-        ..CLAUDE_CODE
-    };
+fn a_backend_reusing_built_in_capabilities_emits_no_package_files_by_default() {
     struct Acme;
     impl Target for Acme {
         fn capabilities(&self) -> &'static HostCapabilities {
-            &ACME
+            &CLAUDE_CODE
         }
     }
     let manifest = PluginManifest::default();
@@ -231,7 +227,7 @@ fn a_backend_without_built_in_package_rules_emits_no_package_files() {
         inline: Vec::new(),
     };
 
-    let files = Acme.package_files(&ACME, &[package], None).unwrap();
+    let files = Acme.package_files(&CLAUDE_CODE, &[package], None).unwrap();
 
     assert_eq!(files.len(), 0);
 }

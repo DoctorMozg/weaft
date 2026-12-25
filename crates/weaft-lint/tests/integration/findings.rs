@@ -8,20 +8,29 @@ use predicates::prelude::*;
 const INVALID_FRONTMATTER: &str =
     "---\nname: example\ndescription: Example\nbad: @\n---\n# Example\n";
 
+/// One YAML finding followed by exactly `rest`. The parser words the reason in between.
+fn yaml_report(severity: &str, rest: &str) -> impl Predicate<str> {
+    let start = format!("{severity}[WLS004 yaml-parse]: Invalid YAML frontmatter: ");
+    let rest = rest.to_owned();
+    predicate::function(move |stdout: &str| {
+        stdout
+            .strip_prefix(&start)
+            .and_then(|report| report.split_once('\n'))
+            .is_some_and(|(reason, tail)| !reason.is_empty() && tail == rest)
+    })
+}
+
 #[test]
 fn malformed_claude_subagent_exits_one_and_reports_the_file_location() {
     let tree = Project::new();
     tree.git_dir(".");
     tree.file(".claude/agents/x.md", INVALID_FRONTMATTER);
 
-    tree.cmd().assert().code(1).stdout(concat!(
-        "error[WLS004 yaml-parse]: ",
-        "Invalid YAML frontmatter: found character that cannot start any token ",
-        "at line 4 column 6, while scanning for the next token\n",
+    tree.cmd().assert().code(1).stdout(yaml_report("error", concat!(
         "  --> .claude/agents/x.md:4:6\n",
         "  help: Hard requirement. Fix the YAML frontmatter. Claude Code skips this subagent.\n",
         "1 error, 0 warnings in 1 file\n",
-    ));
+    )));
 }
 
 #[test]
@@ -30,14 +39,14 @@ fn malformed_claude_skill_warns_and_exits_zero() {
     tree.git_dir(".");
     tree.file(".claude/skills/example/SKILL.md", INVALID_FRONTMATTER);
 
-    tree.cmd().assert().success().stdout(concat!(
-        "warning[WLS004 yaml-parse]: ",
-        "Invalid YAML frontmatter: found character that cannot start any token ",
-        "at line 4 column 6, while scanning for the next token\n",
-        "  --> .claude/skills/example/SKILL.md:4:6\n",
-        "  help: Recommendation. Fix the YAML frontmatter. ",
-        "Claude Code loads this file in a degraded state.\n",
-        "0 errors, 1 warning in 1 file\n",
+    tree.cmd().assert().success().stdout(yaml_report(
+        "warning",
+        concat!(
+            "  --> .claude/skills/example/SKILL.md:4:6\n",
+            "  help: Recommendation. Fix the YAML frontmatter. ",
+            "Claude Code loads this file in a degraded state.\n",
+            "0 errors, 1 warning in 1 file\n",
+        ),
     ));
 }
 

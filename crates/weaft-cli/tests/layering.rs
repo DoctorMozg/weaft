@@ -476,7 +476,7 @@ fn module_path(relative: &Path) -> Vec<String> {
 }
 
 fn is_ident(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_'
+    c.is_alphanumeric() || c == '_'
 }
 
 fn leading_ident(text: &str) -> &str {
@@ -508,6 +508,53 @@ fn comment_len(text: &str) -> Option<usize> {
         }
     }
     Some(text.len())
+}
+
+/// The length of the string, raw string or character literal `text` opens with.
+fn literal_len(text: &str) -> Option<usize> {
+    let body = text.trim_start_matches(['b', 'c']);
+    if let Some(raw) = body.strip_prefix('r') {
+        let quote = raw.trim_start_matches('#');
+        let hashes = raw.len() - quote.len();
+        let inner = quote.strip_prefix('"')?;
+        let close = format!("\"{}", "#".repeat(hashes));
+        let end = inner
+            .find(&close)
+            .map_or(inner.len(), |at| at + close.len());
+        return Some(text.len() - inner.len() + end);
+    }
+    let quote = body.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let inner = &body[1..];
+    // A lifetime opens with the same quote as a character and never closes it.
+    let is_char = inner.starts_with('\\') || inner.chars().nth(1) == Some('\'');
+    if quote == '\'' && !is_char {
+        return None;
+    }
+    let mut escaped = false;
+    let end = inner.find(|c| {
+        let closes = c == quote && !escaped;
+        escaped = c == '\\' && !escaped;
+        closes
+    });
+    Some(text.len() - inner.len() + end.map_or(inner.len(), |at| at + 1))
+}
+
+/// `text` with a space in place of every comment and literal.
+fn code_only(text: &str) -> String {
+    let mut code = String::new();
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        let len = if let Some(len) = comment_len(rest).or_else(|| literal_len(rest)) {
+            code.push(' ');
+            len
+        } else {
+            let len = leading_ident(rest).len().max(c.len_utf8());
+            code.push_str(&rest[..len]);
+            len
+        };
+        rest = &rest[len..];
+    }
+    code
 }
 
 /// Skip the whitespace and comments Rust allows between two tokens.
@@ -608,14 +655,16 @@ fn visibility_scopes(text: &str) -> BTreeSet<usize> {
 }
 
 /// The modules `text` declares with a body instead of a file.
-fn inline_modules(text: &str) -> Vec<&str> {
-    text.match_indices("mod")
-        .filter(|(at, _)| !text[..*at].ends_with(is_ident))
-        .filter_map(|(at, _)| after(&text[at..], "mod"))
+fn inline_modules(text: &str) -> Vec<String> {
+    let code = code_only(text);
+    code.match_indices("mod")
+        .filter(|(at, _)| !code[..*at].ends_with(is_ident))
+        .filter_map(|(at, _)| after(&code[at..], "mod"))
         .filter_map(|declared| {
+            let declared = declared.strip_prefix("r#").unwrap_or(declared);
             let name = leading_ident(declared);
             let opens = skip_trivia(&declared[name.len()..]).starts_with('{');
-            (opens && !name.is_empty()).then_some(name)
+            (opens && !name.is_empty()).then(|| name.to_owned())
         })
         .collect()
 }
@@ -724,6 +773,16 @@ fn inline_modules_are_told_from_declarations() {
         ("pub(super) mod a { fn f() {} }", vec!["a"]),
         ("mod /* c */ a // d\n{\n}", vec!["a"]),
         ("fn modulo() {} struct Amod {}", vec![]),
+        ("mod r#hidden {} mod café {}", vec!["hidden", "café"]),
+        ("// mod a {}\n/* mod b {} */ \"mod c {}\"", vec![]),
+        (
+            r##"r#"" mod a {}"# b"\" mod b {}" br"\" mod c {}"##,
+            vec!["c"],
+        ),
+        (
+            r#"fn f<'a>(c: char) { c == '"' } mod a {} '\'' "mod b {}""#,
+            vec!["a"],
+        ),
     ] {
         assert_eq!(inline_modules(text), expected, "{text}");
     }

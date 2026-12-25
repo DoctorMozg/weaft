@@ -1,6 +1,7 @@
 //! Codex role resolution and the rendered dispatch graph for one beneficiary.
 
 mod catalog;
+mod launch;
 mod lookup;
 mod model;
 mod run;

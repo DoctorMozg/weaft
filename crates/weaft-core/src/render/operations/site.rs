@@ -3,8 +3,8 @@
 use super::super::context::RenderCtx;
 use super::super::dispatch::DispatchRun;
 use super::super::error::{check_name, invalid};
+use super::super::inventory::Inventory;
 use super::super::read_companion::CompanionReader;
-use super::inventory::Inventory;
 use crate::diag::Diagnostic;
 use crate::ir::{ModelProfiles, ModelTier};
 use minijinja::{Error, Value};

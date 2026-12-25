@@ -1,6 +1,6 @@
 //! Per-target inventory of what a unit writes, and its reference graph.
 
-use super::super::error::invalid;
+use super::error::invalid;
 use crate::diag::{Diagnostic, WeftError};
 use crate::fs;
 use crate::ir::{Project, unit_hosts};

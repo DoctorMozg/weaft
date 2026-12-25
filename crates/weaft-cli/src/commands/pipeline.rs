@@ -14,7 +14,6 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error as _;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use weaft_core::companions::{self, CompanionCandidate, CompanionFinding, SourceDiscovery};
 use weaft_core::diag::{Diagnostic, WeftError};
 use weaft_core::fs;
@@ -369,22 +368,25 @@ enum CompanionPlan<'a, 'ctx> {
 struct UnitRender<'a> {
     unit: Unit<'a>,
     ctx: ScopedCtx<'a>,
-    roles: Rc<RoleLookup<'a>>,
 }
 
 impl<'a> UnitRender<'a> {
     fn attempted_dependency(&self, name: &str) -> bool {
-        self.roles
+        self.roles()
             .attempted()
             .iter()
             .any(|role| role.owner != Some(name))
     }
 
-    fn site_roles(&self, isolated: bool) -> Rc<RoleLookup<'a>> {
+    fn roles(&self) -> &RoleLookup<'a> {
+        self.ctx.lookup()
+    }
+
+    fn site(&self, isolated: bool) -> ScopedCtx<'a> {
         if isolated {
-            Rc::new(self.roles.isolated())
+            self.ctx.isolated()
         } else {
-            Rc::clone(&self.roles)
+            self.ctx.clone()
         }
     }
 }
@@ -556,11 +558,10 @@ fn compile_token_unit(
 
     // A selected site can make a beneficiary relevant even when its render later fails.
     let params = acc.params.remove(&index).unwrap_or_default();
-    let roles = Rc::new(RoleLookup::for_tokens(unit, host, &params, input.overrides));
+    let roles = RoleLookup::for_tokens(unit, host, &params, input.overrides);
     let render = UnitRender {
         unit,
         ctx: roles.ctx_with_sources(input.sources()),
-        roles,
     };
     let hook_only_root = placement.anchor == AnchorPlacement::HookWithRootDependency;
     let role_relevant = placement.own_role || hook_only_root;
@@ -595,7 +596,7 @@ fn compile_token_unit(
     if hook_only_root {
         acc.token_relevance.insert(name.to_owned());
     }
-    acc.collect_role_findings(unit, host, &render.roles);
+    acc.collect_role_findings(unit, host, render.roles());
 
     let hook_errors = std::mem::take(&mut acc.token_hook_errors);
     if acc.token_relevance.contains(name) && !hook_errors.is_empty() {
@@ -605,8 +606,8 @@ fn compile_token_unit(
 
     if has_anchor {
         acc.publish_roles((index, unit), target, &render)?;
-        acc.diags.extend(render.roles.take_warnings());
-        acc.collect_role_findings(unit, host, &render.roles);
+        acc.diags.extend(render.roles().take_warnings());
+        acc.collect_role_findings(unit, host, render.roles());
     }
     Ok(())
 }
@@ -854,11 +855,10 @@ fn compile_unit(
     let host = target.capabilities();
     let params = acc.params.remove(&index);
     let render = params.as_ref().map(|params| {
-        let roles = Rc::new(RoleLookup::new(unit, host, params, input.overrides));
+        let roles = RoleLookup::new(unit, host, params, input.overrides);
         UnitRender {
             unit,
             ctx: roles.ctx_with_sources(input.sources()),
-            roles,
         }
     });
     let result = compile_unit_artifacts(input, (index, unit), target, acc, render.as_ref())
@@ -885,8 +885,8 @@ fn compile_unit(
             Ok(())
         });
     if let Some(render) = render {
-        acc.diags.extend(render.roles.take_warnings());
-        acc.collect_role_findings(unit, host, &render.roles);
+        acc.diags.extend(render.roles().take_warnings());
+        acc.collect_role_findings(unit, host, render.roles());
     }
     result
 }
@@ -1075,7 +1075,7 @@ impl TargetAcc<'_> {
                 continue;
             };
             if render
-                .roles
+                .roles()
                 .reached()
                 .iter()
                 .any(|role| role.identity.source_path == artifact.source_path)
@@ -1091,7 +1091,7 @@ impl TargetAcc<'_> {
                 self.emitted_roles.insert(artifact.source_path.clone());
             }
         }
-        for role in render.roles.reached() {
+        for role in render.roles().reached() {
             if own_outputs.contains(role.identity.source_path) {
                 continue;
             }
@@ -1382,7 +1382,7 @@ impl TargetAcc<'_> {
         resolved: &Resolved<'_>,
         render: &UnitRender<'_>,
     ) -> Result<Option<String>, WeftError> {
-        match render::render_scoped(artifact, &render.ctx, &render.roles) {
+        match render::render_scoped(artifact, &render.ctx) {
             Ok(body) => Ok(Some(body)),
             Err(error)
                 if retain_dependency_parameter_error(&mut self.token_parameter_errors, &error) =>
@@ -1395,7 +1395,7 @@ impl TargetAcc<'_> {
                 let relevant = self.mode != CompileMode::Tokens
                     || resolved.is_reference_file()
                     || (resolved.plugin.is_some() && is_blocked_include(&error))
-                    || !render.roles.last_requests().is_empty();
+                    || !render.roles().last_requests().is_empty();
                 if relevant && (diagnose || nested_render_error(&error).is_some()) {
                     let finding = if self.mode == CompileMode::Tokens && resolved.plugin.is_some() {
                         artifact_token_render_error(
@@ -1620,11 +1620,10 @@ impl TargetAcc<'_> {
             .extend(prepared.variants.diagnostics(unit, root, Some(host.id)));
 
         let incomplete = malformed || !probe.errors.is_empty();
-        let roles = render.site_roles(malformed);
+        let site = render.site(malformed);
         let scoped = UnitRender {
             unit,
-            ctx: roles.ctx_with_sources(&probe.sources),
-            roles,
+            ctx: site.lookup().ctx_with_sources(&probe.sources),
         };
         let plan = if malformed {
             self.render_artifact_body(owner, resolved, &scoped)?;
@@ -1640,7 +1639,7 @@ impl TargetAcc<'_> {
         let copied = self.take_copied_companions(owner, resolved, &scoped.ctx);
         let companion_requested =
             self.plan_companions(owner, resolved, (plan, copied), &prepared)?;
-        self.collect_role_findings(unit, host, &scoped.roles);
+        self.collect_role_findings(unit, host, scoped.roles());
         if companion_requested {
             self.diags.extend(probe.errors.iter().map(|error| {
                 companion_discovery_error(error, owner, &unit.project.root, resolved)
@@ -1979,12 +1978,12 @@ impl TargetAcc<'_> {
         let ctx = &render.ctx;
         let plugin = render.unit.plugin_name();
         let result = match shared_root {
-            Some(root) => render::render_shared_markdown_scoped(file, root, ctx, &render.roles),
-            None => render::render_plugin_markdown_scoped(file, ctx, &render.roles),
+            Some(root) => render::render_shared_markdown_scoped(file, root, ctx),
+            None => render::render_plugin_markdown_scoped(file, ctx),
         };
         let incidental = self.mode == CompileMode::Tokens
             && result.is_err()
-            && render.roles.last_requests().is_empty()
+            && render.roles().last_requests().is_empty()
             && !result.as_ref().is_err_and(required_companion_error);
         let previous_findings = self.diags.len();
         let rendered = self
@@ -2052,47 +2051,45 @@ impl TargetAcc<'_> {
         let name = &owner.frontmatter.name;
         let plugin = resolved.plugin;
         let source_path = filesystem_member_path(&candidate.source_path);
+        let tokens = self.mode == CompileMode::Tokens;
         let mut requested = false;
-        let bytes = if self.mode == CompileMode::Tokens
-            && matches!(plan, CompanionPlan::Select(_))
-            && !candidate.is_markdown()
-        {
-            None
-        } else if let CompanionPlan::Select(render) | CompanionPlan::Diagnose(render) = plan {
-            let diagnose_only = matches!(plan, CompanionPlan::Diagnose(_));
-            if diagnose_only && !candidate.is_markdown() {
-                return Ok(false);
-            }
-            // Checking a failed skill's companion cannot commit its dependency copies.
-            let lookup = render.site_roles(diagnose_only);
-            let result = render::render_companion_scoped(owner, candidate, &render.ctx, &lookup);
-            requested = self.mode == CompileMode::Tokens && !lookup.last_requests().is_empty();
-            if diagnose_only {
-                self.collect_role_findings(render.unit, render.ctx.host, &lookup);
-                if result.is_ok() {
-                    return Ok(requested);
+        let bytes =
+            if tokens && matches!(plan, CompanionPlan::Select(_)) && !candidate.is_markdown() {
+                None
+            } else if let CompanionPlan::Select(render) | CompanionPlan::Diagnose(render) = plan {
+                let diagnose_only = matches!(plan, CompanionPlan::Diagnose(_));
+                if diagnose_only && !candidate.is_markdown() {
+                    return Ok(false);
                 }
-            }
-            let relevant = self.mode != CompileMode::Tokens
-                || requested
-                || result.as_ref().is_err_and(required_companion_error);
-            let Some(RenderedCompanion { bytes, findings }) = self.handle_companion_render(
-                result,
-                relevant,
-                (&path, &source_path),
-                (resolved.host_id, plugin),
-            )?
-            else {
-                return Ok(requested);
+                // Checking a failed skill's companion cannot commit its dependency copies.
+                let site = render.site(diagnose_only);
+                let result = render::render_companion_scoped(owner, candidate, &site);
+                requested = tokens && !site.lookup().last_requests().is_empty();
+                if diagnose_only {
+                    self.collect_role_findings(render.unit, render.ctx.host, site.lookup());
+                    if result.is_ok() {
+                        return Ok(requested);
+                    }
+                }
+                let relevant =
+                    !tokens || requested || result.as_ref().is_err_and(required_companion_error);
+                let Some(RenderedCompanion { bytes, findings }) = self.handle_companion_render(
+                    result,
+                    relevant,
+                    (&path, &source_path),
+                    (resolved.host_id, plugin),
+                )?
+                else {
+                    return Ok(requested);
+                };
+                for finding in findings {
+                    self.diags
+                        .push(companion_warning(finding, name, resolved.host_id, plugin));
+                }
+                Some(bytes)
+            } else {
+                None
             };
-            for finding in findings {
-                self.diags
-                    .push(companion_warning(finding, name, resolved.host_id, plugin));
-            }
-            Some(bytes)
-        } else {
-            None
-        };
         self.record_companion_path(plan, resolved, &path);
         self.companions.push(Companion {
             path,

@@ -210,7 +210,7 @@ fn dropped_collection_agent_reports_no_antigravity_guard_errors() {
 }
 
 #[test]
-fn fr4_inline_skill_does_not_validate_or_emit_unread_overrides() {
+fn inline_skill_does_not_validate_or_emit_unread_overrides() {
     let fixture = Fixture::new("fr4-inline-reader", &["opencode"])
         .manifest_extra("parameters:\n  fast: {type: bool, default: true}\n")
         .skill("alpha", "s", "Skill body.\n");

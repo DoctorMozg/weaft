@@ -9,7 +9,7 @@ use weaft_hosts::capability::{self, HostCapabilities};
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules;
 use weaft_hosts::sourcemap::{SourceEntry, SourceMapOmitted};
-use weaft_targets::EmittedFile;
+use weaft_targets::{EmittedFile, InlineArtifact};
 
 fn host() -> &'static HostCapabilities {
     capability::by_id("claude-code").unwrap()
@@ -93,15 +93,34 @@ fn package_placement_records_the_emitted_path_under_its_plugin() {
 
 #[test]
 fn first_emission_at_a_path_decides_its_host_and_budget() {
+    let skill_of = |host_id: &'static str| {
+        let mut resolved = packaged("alpha", host_id);
+        resolved.cell = capability::by_id(host_id)
+            .unwrap()
+            .kinds
+            .get(ArtifactKind::Skill);
+        resolved
+    };
     let mut emissions = Emissions::default();
-    emit(&mut emissions, &packaged("alpha", "first"), "dir/a.md");
-    emit(&mut emissions, &packaged("alpha", "second"), "dir\\a.md");
-    emit(&mut emissions, &packaged("alpha", "third"), "dir/b.md");
+    emit(&mut emissions, &skill_of("claude-code"), "dir/a.md");
+    emit(&mut emissions, &skill_of("cursor"), "dir\\a.md");
+    emit(&mut emissions, &skill_of("cursor"), "dir/b.md");
 
     let out = finish(emissions);
 
-    let hosts: Vec<_> = out.specs.iter().map(|spec| spec.host_id).collect();
-    assert_eq!(hosts, ["first", "first", "third"]);
+    let decided: Vec<_> = out
+        .specs
+        .iter()
+        .map(|spec| (spec.host_id, spec.budget.unwrap().limit))
+        .collect();
+    assert_eq!(
+        decided,
+        [
+            ("claude-code", 8000),
+            ("claude-code", 8000),
+            ("cursor", 6000)
+        ]
+    );
 }
 
 #[test]
@@ -142,8 +161,21 @@ fn a_package_is_anchored_by_files_or_inline_artifacts() {
     let mut emissions = Emissions::default();
     assert!(!emissions.has_package("alpha"));
     emissions.add_package_path("alpha", PathBuf::from("alpha/a.md"));
+    emissions.push_inline(
+        "beta",
+        InlineArtifact {
+            kind: ArtifactKind::Command,
+            name: "run".into(),
+            description: String::new(),
+            body: String::new(),
+            fields: Vec::new(),
+        },
+    );
+
     assert!(emissions.has_package("alpha"));
-    assert!(!emissions.has_package("beta"));
+    assert!(emissions.has_package("beta"));
+    assert!(!emissions.has_package_files("beta"));
+    assert!(!emissions.has_package("gamma"));
 }
 
 #[test]

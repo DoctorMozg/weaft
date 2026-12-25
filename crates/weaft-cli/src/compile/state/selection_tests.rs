@@ -6,13 +6,15 @@ fn failure(text: &str) -> miette::Report {
 }
 
 #[test]
-fn a_unit_has_values_or_a_failure_never_both() {
+fn the_latest_outcome_of_a_unit_replaces_the_earlier_one() {
     let mut selection = Selection::default();
+    selection.insert_params(0, Err(failure("bad value")));
     selection.insert_params(0, Ok(ParamValues::new()));
+    selection.insert_params(1, Ok(ParamValues::new()));
     selection.insert_params(1, Err(failure("bad value")));
 
-    assert!(selection.take_params(0).is_some());
     assert!(selection.take_error(0).is_none());
+    assert!(selection.take_params(0).is_some());
     assert!(selection.take_params(1).is_none());
     assert_eq!(selection.take_error(1).unwrap().to_string(), "bad value");
 }

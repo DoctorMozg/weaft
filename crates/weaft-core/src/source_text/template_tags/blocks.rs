@@ -1,3 +1,4 @@
+use super::delimiters::{TagEnd, raw_closer, tag_body};
 use super::recovery::RecoveryIndex;
 use std::ops::Range;
 
@@ -94,11 +95,6 @@ fn is_raw_tag(statement: &str) -> bool {
     statement.trim_matches(|ch: char| ch.is_ascii_whitespace()) == "raw"
 }
 
-pub(super) fn tag_body(source: &str, start: usize) -> usize {
-    let after = start + 2;
-    after + usize::from(source[after..].starts_with(['-', '+']))
-}
-
 fn raw_end(source: &str, from: usize) -> Option<usize> {
     for (offset, _) in source[from..].match_indices("{%") {
         if let Some(after) = raw_closer(&source[from + offset + 2..]) {
@@ -106,22 +102,6 @@ fn raw_end(source: &str, from: usize) -> Option<usize> {
         }
     }
     None
-}
-
-pub(super) fn raw_closer(tail: &str) -> Option<&str> {
-    let tail = tail.strip_prefix(['-', '+']).unwrap_or(tail);
-    let tail = tail.trim_start_matches(|ch: char| ch.is_ascii_whitespace());
-    let rest = tail.strip_prefix("endraw")?;
-    let rest = rest.trim_start_matches(|ch: char| ch.is_ascii_whitespace());
-    rest.strip_prefix(['-', '+'])
-        .unwrap_or(rest)
-        .strip_prefix("%}")
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum TagEnd {
-    Closed(usize, usize),
-    Resume(usize),
 }
 
 fn tag_end(source: &str, start: usize, variable: bool) -> Option<TagEnd> {

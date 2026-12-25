@@ -71,8 +71,8 @@ pub(super) fn matches_suffix(mut pattern: RSplit<'_, char>, mut path: &[&str]) -
     true
 }
 
-/// A discovered entry. `automatic` marks layouts older releases never checked: their errors become
-/// warnings and unreadable files are skipped, so an upgrade does not fail a passing run.
+/// A discovered entry. `automatic` marks layouts older releases never checked, so by default their
+/// errors become warnings and walked files that cannot be read are skipped.
 pub(crate) struct Discovered {
     pub entry: &'static Entry,
     pub automatic: bool,

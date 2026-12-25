@@ -1,5 +1,5 @@
 use super::model::{HookAdvisoryKind, HookHandler, RouteAction};
-use super::parse::Parser;
+use super::parser::Parser;
 use crate::diag::HookSourceError;
 use weaft_hosts::capability;
 use weaft_hosts::hooks::claude_handler_keys;

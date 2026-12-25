@@ -8,6 +8,7 @@ mod handler;
 mod load;
 mod model;
 mod parse;
+mod parser;
 
 pub use model::{
     HookAdvisory, HookAdvisoryKind, HookDocument, HookEvent, HookGroup, HookHandler, RouteAction,

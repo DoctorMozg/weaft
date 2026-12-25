@@ -32,9 +32,11 @@ mod include_advisory_tests;
 mod include_scan_tests;
 #[cfg(test)]
 mod skill_scan_tests;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod token_probe_alias_tests;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod token_probe_rejected_tests;
 #[cfg(test)]
 mod token_probe_tests;
+#[cfg(all(test, unix))]
+mod token_probe_unsafe_tests;

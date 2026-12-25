@@ -257,7 +257,7 @@ pub(crate) fn violations(
     let Some((_, allowed)) = layers.iter().find(|(name, _)| *name == own) else {
         return vec![format!("{own}: not listed in the layer table")];
     };
-    named_children(text, module, parent)
+    named_children(&code_only(text), module, parent)
         .into_iter()
         .filter(|name| *name != own && !allowed.contains(name))
         .map(|name| format!("{} names {name}", module.join("::")))

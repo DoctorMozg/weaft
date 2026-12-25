@@ -52,6 +52,9 @@ fn the_check_accepts_lower_and_own_modules() {
         ("trailing comma", "mid", "use crate::{low::A,};"),
         ("cast of self", "mid", "fn f(self) -> u8 { self as u8 }"),
         ("visibility", "mid", "pub(crate) fn f() {}"),
+        ("comment", "mid", "/// See [`crate::high::A`].\nfn f() {}"),
+        ("string", "mid", "const S: &str = \"crate::high::A\";"),
+        ("direction mark", "mid", "// note\u{200E}crate::high::A"),
     ] {
         assert_eq!(sample_violations(module, text), [""; 0], "{case}");
     }

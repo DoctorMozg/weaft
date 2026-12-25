@@ -1,7 +1,7 @@
 //! A host and beneficiary's lookup, reused across their rendered entry points.
 
 use super::super::context::RenderCtx;
-use super::super::operations::Inventory;
+use super::super::inventory::Inventory;
 use super::catalog::Catalog;
 use super::model::{DispatchRequest, DispatchResults, ReachedRole, RoleFinding, RoleIdentity};
 use super::run::DispatchRun;
@@ -13,13 +13,20 @@ use std::ops::Deref;
 use std::sync::{Arc, Mutex, OnceLock};
 use weaft_hosts::capability::HostCapabilities;
 
-/// A host and beneficiary's lookup, reused across their rendered entry points.
+/// A host and beneficiary's lookup, reused across their rendered entry points. Clones share what
+/// they have resolved and reached.
+#[derive(Clone)]
 pub struct RoleLookup<'a> {
     unit: Unit<'a>,
     host: &'a HostCapabilities,
     params: &'a ParamValues,
     invocation_overrides: &'a [(String, String)],
     token_accounting: bool,
+    state: Arc<LookupState>,
+}
+
+#[derive(Default)]
+struct LookupState {
     catalog: OnceLock<Arc<Catalog>>,
     inventory: OnceLock<Inventory>,
     results: Arc<Mutex<DispatchResults>>,
@@ -41,9 +48,7 @@ impl<'a> RoleLookup<'a> {
             params,
             invocation_overrides,
             token_accounting: false,
-            catalog: OnceLock::new(),
-            inventory: OnceLock::new(),
-            results: Arc::default(),
+            state: Arc::default(),
         }
     }
 
@@ -104,7 +109,7 @@ impl<'a> RoleLookup<'a> {
     #[must_use]
     pub fn reached(&self) -> Vec<ReachedRole<'_>> {
         let catalog = self.catalog();
-        let results = self.results.lock().expect("role lookup poisoned");
+        let results = self.state.results.lock().expect("role lookup poisoned");
         results
             .reached
             .iter()
@@ -120,7 +125,8 @@ impl<'a> RoleLookup<'a> {
     /// Requests from the latest render, including nested callers and failed lookups.
     #[must_use]
     pub fn last_requests(&self) -> Vec<DispatchRequest> {
-        self.results
+        self.state
+            .results
             .lock()
             .expect("role lookup poisoned")
             .last_requests
@@ -130,7 +136,7 @@ impl<'a> RoleLookup<'a> {
     /// Resolved reference roles attempted by a render, including bodies that failed to render.
     #[must_use]
     pub fn attempted(&self) -> Vec<RoleIdentity<'_>> {
-        let results = self.results.lock().expect("role lookup poisoned");
+        let results = self.state.results.lock().expect("role lookup poisoned");
         if results.attempted.is_empty() {
             return Vec::new();
         }
@@ -144,7 +150,8 @@ impl<'a> RoleLookup<'a> {
     /// Findings retained at pin evaluation, including from renders that fail afterward.
     #[must_use]
     pub fn findings(&self) -> Vec<RoleFinding<'_>> {
-        self.results
+        self.state
+            .results
             .lock()
             .expect("role lookup poisoned")
             .findings
@@ -158,7 +165,7 @@ impl<'a> RoleLookup<'a> {
     }
 
     fn catalog(&self) -> &Arc<Catalog> {
-        self.catalog.get_or_init(|| {
+        self.state.catalog.get_or_init(|| {
             Arc::new(Catalog::new(
                 self.unit,
                 self.host,
@@ -169,7 +176,8 @@ impl<'a> RoleLookup<'a> {
     }
 
     pub fn take_warnings(&self) -> Vec<Diagnostic> {
-        self.inventory
+        self.state
+            .inventory
             .get()
             .map_or_else(Vec::new, Inventory::take_warnings)
     }
@@ -183,50 +191,64 @@ impl<'a> RoleLookup<'a> {
     /// The context for rendering with `sources`; its unit, host and parameters are the lookup's own.
     #[must_use]
     pub fn ctx_with_sources(&self, sources: &SourceDiscovery) -> ScopedCtx<'a> {
-        ScopedCtx(RenderCtx::with_sources(
-            self.unit,
-            self.host,
-            self.params,
-            sources,
-        ))
+        ScopedCtx {
+            render: RenderCtx::with_sources(self.unit, self.host, self.params, sources),
+            lookup: self.clone(),
+        }
+    }
+}
+
+/// A render context together with the lookup that built it, so the two always describe the same
+/// unit, host and parameters.
+#[derive(Clone)]
+pub struct ScopedCtx<'a> {
+    render: RenderCtx<'a>,
+    lookup: RoleLookup<'a>,
+}
+
+impl<'a> ScopedCtx<'a> {
+    #[must_use]
+    pub fn lookup(&self) -> &RoleLookup<'a> {
+        &self.lookup
     }
 
-    fn accepts(&self, ctx: &ScopedCtx<'_>) -> bool {
-        ctx.host.id == self.host.id
-            && ctx.project_root == self.unit.project.root
-            && ctx.source_dir == self.unit.source_dir()
-            && ctx.params == self.params
+    /// The same context over an [isolated](RoleLookup::isolated) lookup.
+    #[must_use]
+    pub fn isolated(&self) -> Self {
+        Self {
+            render: self.render.clone(),
+            lookup: self.lookup.isolated(),
+        }
     }
 
-    /// # Panics
-    /// If `ctx` was built by the lookup of another unit, host or parameter set.
     pub(in crate::render) fn render<T>(
         &self,
-        ctx: &ScopedCtx<'_>,
         render: impl FnOnce(Option<&DispatchRun>) -> Result<T, WeftError>,
     ) -> Result<T, WeftError> {
-        assert!(
-            self.accepts(ctx),
-            "render context was built by the lookup of another unit, host or parameter set"
-        );
-        let catalog = self.catalog().clone();
-        if self.inventory.get().is_none() {
-            let inventory = Inventory::new(self.unit.project, self.host)?;
-            self.inventory.get_or_init(|| inventory);
+        let lookup = &self.lookup;
+        let state = &lookup.state;
+        let catalog = lookup.catalog().clone();
+        if state.inventory.get().is_none() {
+            let inventory = Inventory::new(lookup.unit.project, lookup.host)?;
+            state.inventory.get_or_init(|| inventory);
         }
         let run = DispatchRun {
-            inventory: self.inventory.get().expect("initialized inventory").clone(),
+            inventory: state
+                .inventory
+                .get()
+                .expect("initialized inventory")
+                .clone(),
             catalog,
-            sources: ctx.sources().clone(),
-            token_accounting: self.token_accounting,
+            sources: self.sources().clone(),
+            token_accounting: lookup.token_accounting,
             stack: Vec::new(),
             requests: Arc::default(),
             pending: Arc::default(),
-            results: Arc::clone(&self.results),
+            results: Arc::clone(&state.results),
         };
         let output = render(Some(&run));
         let mut requests = run.requests.lock().expect("dispatch graph poisoned");
-        let mut results = self.results.lock().expect("role lookup poisoned");
+        let mut results = state.results.lock().expect("role lookup poisoned");
         results.last_requests = std::mem::take(&mut requests);
         let output = output?;
         let mut pending = run.pending.lock().expect("dispatch graph poisoned");
@@ -241,15 +263,10 @@ impl<'a> RoleLookup<'a> {
     }
 }
 
-/// A render context only a [`RoleLookup`] can build, so callers can't assemble a pair that
-/// disagrees. An [isolated](RoleLookup::isolated) copy of the lookup accepts it too.
-#[derive(Debug, Clone)]
-pub struct ScopedCtx<'a>(RenderCtx<'a>);
-
 impl<'a> Deref for ScopedCtx<'a> {
     type Target = RenderCtx<'a>;
 
     fn deref(&self) -> &RenderCtx<'a> {
-        &self.0
+        &self.render
     }
 }

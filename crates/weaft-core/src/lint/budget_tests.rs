@@ -100,7 +100,7 @@ fn codex_soft_budget_counts_rendered_dispatch_text() {
     let lookup = RoleLookup::new(unit, &CODEX, &params, &[]);
     let ctx = lookup.ctx();
     let artifact = &unit.artifacts()[0];
-    let rendered = render::render_scoped(artifact, &ctx, &lookup).unwrap();
+    let rendered = render::render_scoped(artifact, &ctx).unwrap();
     let count = tokens::count(&rendered, CODEX.tokenizer);
     assert!(
         count > tokens::count(source, CODEX.tokenizer) + 1,

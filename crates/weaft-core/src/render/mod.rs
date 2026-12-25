@@ -1,8 +1,8 @@
 //! Renders a compiled artifact to a host-specific string via minijinja.
 //!
-//! The files form a stack: error, context, values, condition and loader at the bottom, then
-//! environment, `read_companion`, operations, dispatch and install, with artifact, file and
-//! scoped on top. The one loop is artifact -> install -> operations -> `dispatch::run` -> artifact:
+//! The files form a stack: error, context, values, condition, loader and inventory at the bottom,
+//! then environment, `read_companion`, the dispatch state, operations and install, with artifact,
+//! file and scoped on top. The one loop is artifact -> install -> `dispatch::launch` -> artifact:
 //! a rendered body can call `dispatch()`, which renders a role through the same renderer.
 
 mod artifact;
@@ -13,6 +13,7 @@ mod environment;
 mod error;
 mod file;
 mod install;
+mod inventory;
 mod loader;
 mod operations;
 mod read_companion;
@@ -28,11 +29,15 @@ pub use dispatch::{
 };
 pub use error::{is_operation_failure, is_raw_variant_include};
 pub use file::{CompanionRender, render_companion, render_plugin_markdown};
-pub use operations::Inventory;
+pub use inventory::Inventory;
 pub use scoped::{
     render_companion_scoped, render_plugin_markdown_scoped, render_scoped,
     render_shared_markdown_scoped,
 };
 
+#[cfg(test)]
+mod companion_gating_tests;
+#[cfg(test)]
+mod companion_tests;
 #[cfg(test)]
 mod fixtures;

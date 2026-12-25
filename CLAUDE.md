@@ -103,10 +103,10 @@ matrix as data.
     (`render/templates/{ask,ops,workflow}.j2`) need no import: `template_imports/resolve.rs`
     rewrites them when a template loads (ADR-0046). `render/read_companion.rs` refers to a
     skill's companion file where the host ships it and copies the text elsewhere (ADR-0047).
-    `render/dispatch/` resolves roles for Codex dispatch; a `RoleLookup` builds its own
-    `ScopedCtx`, which the `render_*_scoped` entry points take. `render/operations/` is the
-    per-target inventory and the checked operation functions. `render/mod.rs` documents the
-    file layering.
+    `render/dispatch/` resolves roles for Codex dispatch; a `RoleLookup` builds a `ScopedCtx`
+    that keeps the two together, and the `render_*_scoped` entry points take it.
+    `render/inventory.rs` is the per-target inventory and `render/operations/` the checked
+    operation functions. `render/mod.rs` documents the file layering.
   - `pipeline/`: `resolve` (disposition per artifact × host, switched by `Scope::Project` vs
     `Scope::Package`), `overrides` (the effective `targets.<host>` view that `map` reads), `map`
     (canonical fields → host-keyed fields via `field_map` + `FieldTransformSet`), and `emit` (path

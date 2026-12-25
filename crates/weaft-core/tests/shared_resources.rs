@@ -226,7 +226,7 @@ fn shared_markdown_uses_each_recipient_and_its_include_root() {
                 .select("codex")
                 .find(|(path, _)| *path == Path::new(name))
                 .unwrap();
-            render_shared_markdown_scoped(file.unwrap(), &shared.root, &ctx, &lookup)
+            render_shared_markdown_scoped(file.unwrap(), &shared.root, &ctx)
         };
         let CompanionRender::Emitted { bytes, .. } = render("who.md").unwrap() else {
             panic!("shared file was omitted");

@@ -23,11 +23,8 @@ pub(super) fn write_plan(
         omitted,
         hooks,
     } = plan;
-    // Assets are read from the project here; a failure must not leave a half-written host.
-    let contents = members
-        .values()
-        .map(Member::bytes)
-        .collect::<miette::Result<Vec<_>>>()?;
+    // Assets are read one by one below; an unreadable one must not leave a half-written host.
+    members.values().try_for_each(Member::check_readable)?;
     let contained = hooks.carries_hooks();
     let relative_sidecar = sidecar_path(Path::new(""), host_id);
     let sidecar = out.join(&relative_sidecar);
@@ -44,17 +41,18 @@ pub(super) fn write_plan(
     }
     let mut files = Vec::new();
     let count = members.len();
-    for ((path, member), bytes) in members.iter().zip(contents) {
+    for (path, member) in members {
+        let bytes = member.bytes()?;
         if contained {
-            containment::write(&target_dir, path, &bytes, member.mode)?;
+            containment::write(&target_dir, &path, &bytes, member.mode)?;
         } else {
-            write_member(&target_dir, path, &bytes, member.mode)?;
+            write_member(&target_dir, &path, &bytes, member.mode)?;
         }
         if sourcemap && !matches!(member.kind, MemberKind::LegacyAsset(_)) {
             files.push(SourceMapFile {
-                path: filesystem_member_path(path),
+                path: filesystem_member_path(&path),
                 fnv1a64: fnv1a64_hex(&bytes),
-                sources: member.sources.clone(),
+                sources: member.sources,
             });
         }
     }

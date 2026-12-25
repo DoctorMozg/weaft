@@ -231,6 +231,13 @@ fn a_problem_shared_by_hosts_is_shown_once_outside_json() {
         ".claude/agents/review.md",
         "---\nname: other\ndescription: Reviews files.\n---\nBody.\n",
     );
+    tree.file(
+        "weaft-lint.toml",
+        "version = 1\nhosts = [\"claude-code\", \"cursor\"]\n",
+    );
+    let json = tree.cmd().args(["--format", "json"]).output().unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(json["summary"]["warnings"], 2);
     let log = concat!(
         "warning[WLS012 agent-name-filename-mismatch]: ",
         "Agent name `other` differs from filename stem `review`\n",

@@ -113,6 +113,8 @@ fn detects_ask_calls_whatever_the_tag_spacing() {
         "{{+ ask (\"q\") }}",
         "{{\n  ask(\"q\") }}",
         "{{ name }} {{ ask(\"q\") }}",
+        "{{ (ask(\"q\")) }}",
+        "{% set answer = ask(\"q\") %}",
     ] {
         assert!(uses_ask(body), "{body}");
     }
@@ -122,6 +124,8 @@ fn detects_ask_calls_whatever_the_tag_spacing() {
         "{{ ask_first(\"q\") }}",
         "{{ name }} ask(\"q\")",
         "{{ ask }}",
+        "{# {{- ask(\"q\") }} #}",
+        "{% raw %}{{ ask(\"q\") }}{% endraw %}",
     ] {
         assert!(!uses_ask(body), "{body}");
     }

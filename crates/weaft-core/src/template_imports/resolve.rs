@@ -49,6 +49,13 @@ pub(crate) fn calls_public_operation(source: &str, imports: &[TemplateImport]) -
     })
 }
 
+/// Whether `source` makes a bare call to the built-in `ask`.
+pub(crate) fn calls_ask(source: &str) -> bool {
+    bare_calls(source)
+        .into_iter()
+        .any(|call| &source[call] == "ask")
+}
+
 /// Install the functions that [`OPERATIONS_PRELUDE`] and [`resolve_calls`] rely on.
 pub(crate) fn register_operations(env: &mut Environment<'static>, imports: &[TemplateImport]) {
     let helpers: BTreeSet<String> = project_helpers(imports)

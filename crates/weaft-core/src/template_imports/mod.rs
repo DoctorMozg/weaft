@@ -11,7 +11,7 @@ mod validate;
 pub(crate) use bind::{prelude, register};
 pub(crate) use closure::fragment_closure;
 pub(crate) use resolve::{
-    OPERATIONS_PRELUDE, calls_public_operation, register_operations, resolve_calls,
+    OPERATIONS_PRELUDE, calls_ask, calls_public_operation, register_operations, resolve_calls,
 };
 pub(crate) use validate::check;
 

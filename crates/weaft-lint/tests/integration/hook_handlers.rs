@@ -491,7 +491,7 @@ fn malformed_json_at_a_line_end_has_no_column() {
     assert_eq!(
         lines,
         [
-            "WLH001 warning claude-code .claude/settings.json:2: Malformed hook JSON: EOF while parsing an object at line 2 column 0"
+            "WLH001 warning claude-code .claude/settings.json:2: Malformed hook JSON: EOF while parsing an object at line 2"
         ]
     );
 }

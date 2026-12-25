@@ -106,11 +106,11 @@ All notable changes to this project are documented here. The format is based on
 
 - Keep the exit code of `weaft` instead of panicking when the reader of its output closes the pipe, as `| head` does ([PR #91](https://github.com/DoctorMozg/weaft/pull/91), [SGO-220](https://linear.app/sgonai/issue/SGO-220))
 - Stop `WLC006` and `WLC007` from reporting a host where the `when` condition disables the artifact ([PR #91](https://github.com/DoctorMozg/weaft/pull/91), [SGO-220](https://linear.app/sgonai/issue/SGO-220))
-- Report `WLC006` and `WLC007` for `ask` calls written as `{{ask(...)}}` or `{{- ask(...) }}` ([PR #91](https://github.com/DoctorMozg/weaft/pull/91), [SGO-220](https://linear.app/sgonai/issue/SGO-220))
+- Report `WLC006` and `WLC007` for every bare `ask` call that renders, whatever its spacing, and not for calls inside comments or raw blocks ([PR #91](https://github.com/DoctorMozg/weaft/pull/91), [SGO-220](https://linear.app/sgonai/issue/SGO-220))
 - Reject an unknown `--target` in `weaft init` before creating the project directory ([PR #91](https://github.com/DoctorMozg/weaft/pull/91), [SGO-220](https://linear.app/sgonai/issue/SGO-220))
 - Point frontmatter type errors at the offending value in the file ([PR #91](https://github.com/DoctorMozg/weaft/pull/91), [SGO-220](https://linear.app/sgonai/issue/SGO-220))
-- Fail the build when an entry of a source folder cannot be read, instead of skipping it ([PR #91](https://github.com/DoctorMozg/weaft/pull/91), [SGO-220](https://linear.app/sgonai/issue/SGO-220))
-- Read every asset before writing a host folder, so an unreadable asset leaves no partial output ([PR #91](https://github.com/DoctorMozg/weaft/pull/91), [SGO-220](https://linear.app/sgonai/issue/SGO-220))
+- Fail the build when a source folder entry or a directory skill cannot be read, instead of skipping it ([PR #91](https://github.com/DoctorMozg/weaft/pull/91), [SGO-220](https://linear.app/sgonai/issue/SGO-220))
+- Check that every asset opens before writing a host folder, so an unreadable asset leaves no partial output ([PR #91](https://github.com/DoctorMozg/weaft/pull/91), [SGO-220](https://linear.app/sgonai/issue/SGO-220))
 - Omit integers above the TOML limit from Codex subagent files instead of writing them as floats ([PR #91](https://github.com/DoctorMozg/weaft/pull/91), [SGO-220](https://linear.app/sgonai/issue/SGO-220))
 - Render the `subagent` launch text from `dispatch` on Pi when the project selects the subagent extension ([PR #60](https://github.com/DoctorMozg/weaft/pull/60), [SGO-210](https://linear.app/sgonai/issue/SGO-210))
 

@@ -8,6 +8,7 @@ use super::conditions::{Conditions, LintScope};
 use super::hosts::{artifact_hosts, per_unit, registered_host};
 use crate::diag::Diagnostic;
 use crate::ir::{Project, Unit};
+use crate::template_imports::calls_ask;
 use weaft_hosts::capability::AskUserSupport;
 use weaft_hosts::rules;
 
@@ -83,21 +84,10 @@ fn check_unit(unit: Unit<'_>, lint: LintScope<'_>) -> Vec<Diagnostic> {
     out
 }
 
-/// Does the raw body rely on the ask-user primitive — via the built-in macro import or a
-/// direct `host.ask_user_primitive` reference?
+/// Does the raw body rely on the ask-user primitive — via the built-in macro, imported or called
+/// bare, or a direct `host.ask_user_primitive` reference?
 fn uses_ask(body: &str) -> bool {
     body.contains("weaft/ask.j2") || body.contains("ask_user_primitive") || calls_ask(body)
-}
-
-/// Does an expression tag open with an `ask(...)` call, whatever its spacing or trim marker?
-fn calls_ask(body: &str) -> bool {
-    body.split("{{").skip(1).any(|tag| {
-        tag.strip_prefix(['-', '+'])
-            .unwrap_or(tag)
-            .trim_start()
-            .strip_prefix("ask")
-            .is_some_and(|rest| rest.trim_start().starts_with('('))
-    })
 }
 
 #[cfg(test)]

@@ -571,3 +571,40 @@ fn an_unreadable_asset_leaves_the_host_folder_unwritten() {
 
     drop(std::fs::remove_dir_all(&root));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_skill_folder_that_cannot_be_searched_fails_the_build() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tmp_dir("unsearchable-skill");
+    let skill = root.join("skills/locked");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        root.join("weaft.yaml"),
+        "name: w\nversion: 0.1.0\ndescription: d\ntargets: {supported: [claude-code]}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: locked\ndescription: d.\n---\nBody\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&skill, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let searchable = std::fs::metadata(skill.join("SKILL.md")).is_ok();
+
+    let build = weaft()
+        .args(["build", "--manifest-path"])
+        .arg(&root)
+        .arg("--out")
+        .arg(root.join("dist"))
+        .assert();
+    std::fs::set_permissions(&skill, std::fs::Permissions::from_mode(0o700)).unwrap();
+    // Root searches any folder, so the failure cannot be provoked.
+    if !searchable {
+        build
+            .code(1)
+            .stderr(predicate::str::contains("failed to read"));
+    }
+
+    drop(std::fs::remove_dir_all(&root));
+}

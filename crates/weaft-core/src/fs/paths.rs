@@ -1,5 +1,6 @@
 use crate::diag::WeftError;
 use std::fs::FileType;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 /// Normalize an empty path to `.` before canonicalization.
@@ -79,6 +80,19 @@ pub(crate) fn entries(dir: &Path) -> Result<Vec<(PathBuf, FileType)>, WeftError>
             Ok((entry.path(), kind))
         })
         .collect()
+}
+
+/// Whether `path` leads to a file. Unlike [`Path::is_file`], a failed lookup is an error unless
+/// nothing is there.
+pub(crate) fn is_file(path: &Path) -> Result<bool, WeftError> {
+    match std::fs::metadata(path) {
+        Ok(metadata) => Ok(metadata.is_file()),
+        Err(source) if source.kind() == ErrorKind::NotFound => Ok(false),
+        Err(source) => Err(WeftError::Read {
+            path: path.to_path_buf(),
+            source,
+        }),
+    }
 }
 
 /// Every immediate subdirectory of `dir`, sorted. A missing directory yields none; an unreadable

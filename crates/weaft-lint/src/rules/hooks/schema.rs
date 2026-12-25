@@ -72,7 +72,9 @@ impl HookFile<'_> {
     fn malformed(&self, error: &serde_json::Error) -> Finding {
         // Columns are one-based; the parser reports zero when the input ends at a line break.
         let column = Some(error.column()).filter(|column| *column > 0);
-        self.finding(&WLH001, "Malformed hook JSON", error.to_string())
+        let message = error.to_string();
+        let message = message.strip_suffix(" column 0").unwrap_or(&message);
+        self.finding(&WLH001, "Malformed hook JSON", message)
             .at(Some(error.line()), column)
     }
 

@@ -220,8 +220,9 @@ fn mozg_t3_layer() {
     }
 }
 
+/// Checks the fixture, not weaft: the other tests here rely on workflows free of host details.
 #[test]
-fn mozg_workflows_are_clean() {
+fn mozg_fixture_workflows_name_no_host() {
     for (builder, workflows) in [(mozg as Builder, WORKFLOWS), (flat_mozg, FLAT_WORKFLOWS)] {
         let fx = fixture(builder, true);
         for rel in workflows {

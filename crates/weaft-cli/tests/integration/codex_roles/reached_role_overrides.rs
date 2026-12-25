@@ -1,5 +1,8 @@
 use super::*;
 
+use weaft_hosts::capability::CODEX;
+use weaft_hosts::tokens;
+
 const UPDATED_BENEFICIARY_PROMPT: &str = "Updated beneficiary prompt.";
 
 fn invalidate_reached_override(project: &Path) {
@@ -71,6 +74,7 @@ fn tokens_counts_one_rendered_source_body_for_multiple_role_copies() {
     let body = read_role("alpha");
     assert_eq!(read_role("delta"), body);
 
+    assert_eq!(tokens::count(&body, CODEX.tokenizer), 219);
     assert_eq!(reviewer, ["  [beta] reviewer (subagent): 219 (no budget)"]);
 
     let lint = run(&project, &["lint"]);
@@ -138,12 +142,20 @@ fn filtered_tokens_counts_each_shipped_role_body() {
         .collect();
     rows.sort_unstable();
     let expected = [
-        "  [alpha] local (subagent): 285 (no budget)",
-        "  [beta] companion (subagent): 5 (no budget)",
-        "  [beta] procedure (subagent): 4 (no budget)",
-        "  [beta] reviewer (subagent): 219 (no budget)",
-        "  [gamma] leaf (subagent): 3 (no budget)",
-    ];
+        ("alpha", "local", 285),
+        ("beta", "companion", 5),
+        ("beta", "procedure", 4),
+        ("beta", "reviewer", 219),
+        ("gamma", "leaf", 3),
+    ]
+    .map(|(owner, name, count)| {
+        let shipped = out
+            .path()
+            .join(format!("codex/plugins/alpha/roles/{name}.md"));
+        let body = fs::read_to_string(shipped).unwrap();
+        assert_eq!(tokens::count(&body, CODEX.tokenizer), count, "{name}");
+        format!("  [{owner}] {name} (subagent): {count} (no budget)")
+    });
     assert_eq!(rows, expected);
 }
 

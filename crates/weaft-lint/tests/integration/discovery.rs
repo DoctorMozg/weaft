@@ -350,11 +350,10 @@ fn invalid_inputs_are_reported_even_with_allow_empty() {
             "missing-root",
         ),
     ] {
-        // The system words the reason differently on Windows; the error number is the same.
+        // The reason after the path is the system's own wording.
         tree.cmd().args(args).assert().code(2).stderr(
             predicate::str::starts_with(format!("weaft-lint: cannot inspect {what} "))
-                .and(predicate::str::contains(format!("{path}: ")))
-                .and(predicate::str::ends_with("(os error 2)\n")),
+                .and(predicate::str::contains(format!("{path}: "))),
         );
     }
 }

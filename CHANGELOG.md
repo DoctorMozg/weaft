@@ -151,6 +151,14 @@ All notable changes to this project are documented here. The format is based on
 | `weaft::lint::unused_parameter` | `WLT002` | ([#8](https://github.com/DoctorMozg/weaft/pull/8)) |
 | `weaft::lint::asset_unsupported_by_target` (v1) | `WLC001` | ([#8](https://github.com/DoctorMozg/weaft/pull/8)) |
 | `weaft::lint::subagent_unsupported_by_target` (v1) | `WLC001` | ([#8](https://github.com/DoctorMozg/weaft/pull/8)) |
+- Move `weaft_core::compile` and `weaft_core::dispatch` to `weaft_core::render`, and `operations::Inventory` to `render::Inventory` ([PR #79](https://github.com/DoctorMozg/weaft/pull/79), [SGO-218](https://linear.app/sgonai/issue/SGO-218))
+- Take a `&ScopedCtx`, built by `RoleLookup::ctx`, instead of a `RenderCtx` and a `RoleLookup` in the `render_*_scoped` functions ([PR #79](https://github.com/DoctorMozg/weaft/pull/79), [SGO-218](https://linear.app/sgonai/issue/SGO-218))
+- Move `weaft_core::overrides` to `weaft_core::pipeline::overrides`, and `RolePin` and `RolePins` to `profiles` ([PR #76](https://github.com/DoctorMozg/weaft/pull/76), [SGO-218](https://linear.app/sgonai/issue/SGO-218))
+- Move the plugin collection, shared resource, model tier and template import data types to `weaft_core::ir`, `HookSourceError` to `diag`, and the file variant types to `variants` ([PR #76](https://github.com/DoctorMozg/weaft/pull/76), [SGO-218](https://linear.app/sgonai/issue/SGO-218))
+- Move `lint::info_hosts` and `lint::unit_hosts` to `weaft_core::ir` ([PR #77](https://github.com/DoctorMozg/weaft/pull/77), [SGO-218](https://linear.app/sgonai/issue/SGO-218))
+- Take a `LintRequest` in `lint::collect_with_params` and a `&FieldContext` in `FieldTransformSet::transform` ([PR #81](https://github.com/DoctorMozg/weaft/pull/81), [SGO-218](https://linear.app/sgonai/issue/SGO-218))
+- Remove `WeftError::FoldChainTooDeep`, which nothing returned ([PR #71](https://github.com/DoctorMozg/weaft/pull/71), [SGO-218](https://linear.app/sgonai/issue/SGO-218))
+- Remove `Target::post_emit` from `weaft-targets`; no backend used it ([ADR-0002](docs/decisions/0002-field-mapping-escape-hatch-tiers.md)) ([PR #74](https://github.com/DoctorMozg/weaft/pull/74), [SGO-218](https://linear.app/sgonai/issue/SGO-218))
 
 ### weaft-hosts
 
@@ -170,6 +178,7 @@ All notable changes to this project are documented here. The format is based on
 - Add the required `HostCapabilities` fields `operations` and `models`, with each host's tool names, locations and subagent model rules ([ADR-0048](docs/decisions/0048-host-operation-and-model-facts.md)) ([PR #88](https://github.com/DoctorMozg/weaft/pull/88), [SGO-218](https://linear.app/sgonai/issue/SGO-218))
 - Take `&HostCapabilities` instead of the host id in `operations::location` ([PR #88](https://github.com/DoctorMozg/weaft/pull/88), [SGO-218](https://linear.app/sgonai/issue/SGO-218))
 - Keep the original host's tool names, locations and model rules in a `HostCapabilities` copied under a new id; dated value tables stay tied to the registered id ([PR #88](https://github.com/DoctorMozg/weaft/pull/88), [SGO-218](https://linear.app/sgonai/issue/SGO-218))
+- Move `capability::Tokenizer` to `tokens::Tokenizer`, and the JSON value type and codec from `hooks` to `ordered_json` ([PR #73](https://github.com/DoctorMozg/weaft/pull/73), [SGO-218](https://linear.app/sgonai/issue/SGO-218))
 
 ### weaft-lint
 

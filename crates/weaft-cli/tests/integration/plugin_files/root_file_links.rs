@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg(unix)]
 use crate::support::template_imports::flat_stderr;
 
 fn default_approval_gate(t3: &str) -> String {

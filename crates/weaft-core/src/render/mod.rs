@@ -36,4 +36,8 @@ pub use scoped::{
 };
 
 #[cfg(test)]
+mod companion_gating_tests;
+#[cfg(test)]
+mod companion_tests;
+#[cfg(test)]
 mod fixtures;

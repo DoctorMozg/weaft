@@ -409,7 +409,8 @@ def checkout_state() -> dict[str, str]:
             folders[:] = [name for name in folders if name not in (".git", ".mz", "target")]
             files = [name for name in files if name != ".git"]
         # A folder's own time also gives away a file that was created and removed again.
-        for path in (folder, *(os.path.join(folder, name) for name in files)):
+        links = [name for name in folders if os.path.islink(os.path.join(folder, name))]
+        for path in (folder, *(os.path.join(folder, name) for name in files + links)):
             info = os.lstat(path)
             state[path] = f"{info.st_mode:o} {info.st_size} {info.st_mtime_ns} {info.st_ctime_ns}"
     return state
@@ -472,7 +473,8 @@ def scratch_roots(args: list[str]) -> list[Path]:
     base = Path(os.environ[TEST_FILES]).resolve()
     candidates = [Path.cwd(), *(Path(arg) for arg in args if arg.startswith("/"))]
     roots = set()
-    for path in candidates:
+    # Resolving first keeps `..` and links from naming a directory outside the run.
+    for path in (candidate.resolve() for candidate in candidates):
         if path.is_relative_to(base) and path != base:
             roots.add(base / path.relative_to(base).parts[0])
     return sorted(roots)
@@ -541,11 +543,10 @@ def with_restored(roots: list[Path], saved: Path, action: Callable[[], Result]) 
         if root.exists():
             copied = subprocess.run(
                 ["cp", "-a", root, saved / str(index)],
-                env={**os.environ, "LC_ALL": "C"},
                 capture_output=True,
                 check=False,
             )
-            if b"Permission denied" in copied.stderr:
+            if copied.returncode and any("unreadable" in entry for entry in tree(root).values()):
                 raise InputsUnreadable(root)
             copied.check_returncode()
     result = action()

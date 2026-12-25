@@ -522,7 +522,7 @@ mod tests {
 
     #[test]
     fn allow_selector_shared_by_two_plugins_is_ambiguous_and_suppresses_nothing() {
-        use crate::plugin::test_support::{collection_project, prose};
+        use crate::test_support::{collection_project, prose};
         let skill = || prose(ArtifactKind::Skill, "dup", "", "Body.");
         let mut project = collection_project(
             std::path::Path::new("/tmp/allow-two"),
@@ -559,7 +559,7 @@ mod tests {
 
     #[test]
     fn allow_selector_matches_only_the_owning_plugin() {
-        use crate::plugin::test_support::{collection_project, prose};
+        use crate::test_support::{collection_project, prose};
         let mut project = collection_project(
             std::path::Path::new("/tmp/allow-one"),
             &[(

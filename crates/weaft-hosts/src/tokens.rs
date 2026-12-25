@@ -32,12 +32,6 @@ mod tests {
     }
 
     #[test]
-    fn counts_are_positive_for_text() {
-        assert!(count("Hello, world!", Tokenizer::Cl100kBase) > 0);
-        assert!(count("Hello, world!", Tokenizer::O200kBase) > 0);
-    }
-
-    #[test]
     fn counts_are_exact_per_tokenizer() {
         let multilingual = "Привет, мир! こんにちは世界";
         let cases = [

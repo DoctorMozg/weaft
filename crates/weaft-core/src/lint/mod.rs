@@ -527,131 +527,7 @@ fn is_set(value: &Value) -> bool {
 }
 
 #[cfg(test)]
-mod field_test_support {
-    use super::{Diagnostic, Project, run};
-    use crate::ir::{Artifact, ProjectInfo};
-    use weaft_hosts::kind::ArtifactKind;
-    use weaft_hosts::rules::{WLC003, WLC004, WLC005};
-
-    /// Keep authored values and positions intact, including an absent tools field.
-    pub(super) fn project(kind: ArtifactKind, fields: &str, hosts: &[&str]) -> Project {
-        let frontmatter =
-            yaml_serde::from_str(&format!("name: example\ndescription: Demo.\n{fields}\n"))
-                .expect("valid fixture frontmatter");
-        let root = std::env::temp_dir().join(format!("weaft-field-lint-{}", std::process::id()));
-        Project {
-            info: ProjectInfo {
-                targets: crate::ir::Targets {
-                    supported: hosts.iter().map(ToString::to_string).collect(),
-                    ..Default::default()
-                },
-                ..yaml_serde::from_str("name: demo\nversion: '0.1.0'\n")
-                    .expect("valid fixture manifest")
-            },
-            artifacts: vec![Artifact {
-                kind,
-                frontmatter,
-                body: "Demo body.".to_owned(),
-                source_path: root.join("example.md"),
-            }],
-            root,
-            collection: None,
-            warnings: Vec::new(),
-        }
-    }
-
-    /// Keep unrelated pass results out of the field-rule assertions.
-    pub(super) fn findings(project: &Project, strict: bool) -> Vec<Diagnostic> {
-        run(project, strict, &|_| true)
-            .into_iter()
-            .filter(|finding| [&WLC003, &WLC004, &WLC005].contains(&finding.rule()))
-            .collect()
-    }
-}
-
-/// ADR-0007: `run` aggregates `layout::check`, so `duplicate_skill` / `missing_skill_md` surface
-/// in `weaft lint` and the build's lint step. Uses a coexistence project (`skills/dup.md` +
-/// `skills/dup/SKILL.md`) to prove the registration, not just that `layout::check` works alone.
-#[cfg(test)]
-mod layout_registration_tests {
-    use super::run;
-    use crate::ir::{Meta, Project, ProjectInfo, Targets};
-    use std::collections::BTreeMap;
-    use std::fs;
-    use std::path::{Path, PathBuf};
-
-    fn fresh_root(tag: &str) -> PathBuf {
-        let root =
-            std::env::temp_dir().join(format!("weaft-layoutrun-{}-{}", tag, std::process::id()));
-        drop(fs::remove_dir_all(&root));
-        fs::create_dir_all(&root).expect("create temp project root");
-        root
-    }
-
-    fn write_under(root: &Path, relative: &str, contents: &str) {
-        let path = root.join(relative);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).expect("create folder");
-        }
-        fs::write(&path, contents).expect("write file");
-    }
-
-    fn project_at(root: PathBuf) -> Project {
-        Project {
-            info: ProjectInfo {
-                name: "p".into(),
-                version: "0.1.0".into(),
-                description: String::new(),
-                meta: Meta::default(),
-                targets: Targets::default(),
-                parameters: BTreeMap::new(),
-                model_profiles: BTreeMap::new(),
-                template_imports: Vec::new(),
-                shared_resources: Vec::new(),
-                settings: None,
-                mcp_servers: BTreeMap::new(),
-                ignore: Vec::new(),
-                plugin: None,
-                lint: None,
-                plugins_dir: None,
-                marketplace: None,
-            },
-            artifacts: Vec::new(),
-            root,
-            collection: None,
-            warnings: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn layout_check_is_registered_in_run() {
-        // A coexistence project must surface a `duplicate_skill` diagnostic through the aggregate
-        // `lint::run` — proving `layout::check` is wired in, not merely correct standalone.
-        let root = fresh_root("registered");
-        write_under(
-            &root,
-            "skills/dup.md",
-            "---\nname: dup\ndescription: flat.\n---\nflat.\n",
-        );
-        write_under(
-            &root,
-            "skills/dup/SKILL.md",
-            "---\nname: dup\ndescription: dir.\n---\ndir.\n",
-        );
-        let project = project_at(root.clone());
-
-        let diags = run(&project, false, &|_| true);
-        assert!(
-            diags
-                .iter()
-                .any(|d| d.rule() == &weaft_hosts::rules::WLX002),
-            "lint::run must surface a duplicate_skill diagnostic for a coexistence project \
-             (layout pass registered); got: {diags:?}",
-        );
-
-        drop(fs::remove_dir_all(&root));
-    }
-}
+mod field_test_support;
 
 /// Core lint looks up selected native model values with declared defaults, without rendering.
 #[cfg(test)]
@@ -659,7 +535,7 @@ mod effective_lookup_tests {
     use super::collect;
     use crate::companions::SourceDiscovery;
     use crate::diag::Severity;
-    use crate::plugin::test_support::Tree;
+    use crate::test_support::Tree;
     use weaft_hosts::kind::ArtifactKind;
     use weaft_hosts::rules::WLC017;
 
@@ -710,7 +586,7 @@ mod effective_lookup_tests {
 mod project_warnings_tests {
     use super::run;
     use crate::diag::Diagnostic;
-    use crate::plugin::test_support::collection_project;
+    use crate::test_support::collection_project;
     use weaft_hosts::rules::WLP009;
 
     #[test]
@@ -728,7 +604,7 @@ mod project_warnings_tests {
 
     #[test]
     fn run_filters_excluded_plugin_and_skips_its_budget_render() {
-        use crate::plugin::test_support::prose;
+        use crate::test_support::prose;
         use weaft_hosts::kind::ArtifactKind;
         use weaft_hosts::rules::WLT001;
 

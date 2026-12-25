@@ -24,6 +24,8 @@ pub mod profiles;
 mod read_companion;
 pub mod shared_resources;
 pub mod template_imports;
+#[cfg(test)]
+mod test_support;
 
 pub use diag::{Diagnostic, Severity, WeftError};
 pub use ir::{

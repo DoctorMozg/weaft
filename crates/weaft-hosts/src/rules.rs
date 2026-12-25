@@ -852,26 +852,30 @@ mod tests {
         ));
     }
 
+    /// Redirects without a live target of the same owner.
+    fn broken_redirects(rules: &[&'static Rule]) -> Vec<&'static str> {
+        rules
+            .iter()
+            .filter(|rule| match rule.status() {
+                Status::Redirect(target) => !rules.iter().any(|other| {
+                    other.code() == target && other.is_live() && other.owner() == rule.owner()
+                }),
+                _ => false,
+            })
+            .map(|rule| rule.code())
+            .collect()
+    }
+
     #[test]
-    fn fixture_redirects_have_unique_sources_and_live_targets_of_the_same_owner() {
-        let mut sources = BTreeSet::new();
-        for rule in fixture() {
-            if let Status::Redirect(target_code) = rule.status() {
-                assert!(sources.insert(rule.code()));
-                assert!(
-                    !fixture()
-                        .iter()
-                        .any(|other| other.is_live() && other.code() == rule.code())
-                );
-                let target = fixture()
-                    .iter()
-                    .find(|other| other.code() == target_code)
-                    .unwrap();
-                assert_eq!(target.status(), Status::Live);
-                assert_eq!(target.owner(), rule.owner());
-            }
-        }
-        assert_eq!(sources, BTreeSet::from(["WLC101"]));
+    fn redirects_point_at_live_rules_of_the_same_owner() {
+        assert_eq!(broken_redirects(all()), Vec::<&str>::new());
+        assert_eq!(broken_redirects(fixture()), Vec::<&str>::new());
+        let without_target: Vec<_> = fixture()
+            .iter()
+            .copied()
+            .filter(|rule| rule.code() != "WLB101")
+            .collect();
+        assert_eq!(broken_redirects(&without_target), ["WLC101"]);
     }
 
     #[test]

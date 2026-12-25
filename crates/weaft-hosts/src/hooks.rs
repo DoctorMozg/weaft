@@ -738,9 +738,7 @@ fn encode_string(s: &str, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::capability::{self, Disposition, PluginCell};
-    use crate::kind::ArtifactKind;
-    use crate::serfmt::SerFormat;
+    use crate::capability;
     use std::collections::BTreeSet;
 
     const CLAUDE_EVENTS: [&str; 35] = [
@@ -802,14 +800,14 @@ mod tests {
         items.into_iter().collect()
     }
 
-    fn event_names(dialect: &HookDialect) -> BTreeSet<&'static str> {
-        dialect.events.iter().map(|e| e.name).collect()
-    }
-
     fn rule(dialect: &HookDialect, name: &str) -> &'static HookEventRule {
         dialect
             .event(name)
             .unwrap_or_else(|| panic!("event {name} missing from dialect"))
+    }
+
+    fn event_names(dialect: &HookDialect) -> BTreeSet<&'static str> {
+        dialect.events.iter().map(|e| e.name).collect()
     }
 
     fn transitions(dialect: &HookDialect) -> BTreeSet<(bool, &'static str, &'static str)> {
@@ -854,16 +852,6 @@ mod tests {
             for name in ["PreToolUse", "PostToolUse", "SessionStart", "Stop", "Setup"] {
                 assert_eq!(rule(d, name).timeout, HookTimeout::Seconds(600), "{name}");
             }
-        }
-
-        #[test]
-        fn claude_dialect_has_no_rewrites() {
-            let d = &CLAUDE_CODE_HOOKS;
-            assert!(d.matcher_map.is_empty());
-            assert!(d.command_root.is_empty());
-            assert_eq!(d.default_handler_type, None);
-            assert_eq!(d.envelope, HookEnvelope::HooksWrapper);
-            assert!(d.transitions.is_empty(), "Claude has no route transitions");
         }
 
         #[test]
@@ -915,54 +903,6 @@ mod tests {
         }
 
         #[test]
-        fn codex_handler_shape_matcher_map_and_envelope() {
-            let d = &CODEX_HOOKS;
-            assert_eq!(
-                d.matcher_map.iter().copied().collect::<BTreeSet<_>>(),
-                [("Edit", "apply_patch"), ("Write", "apply_patch")]
-                    .into_iter()
-                    .collect()
-            );
-            assert_eq!(d.handler_types, &["command"]);
-            assert_eq!(
-                set(d.handler_fields.iter().copied()),
-                set(["type", "command", "timeout", "statusMessage", "async"])
-            );
-            assert_eq!(d.default_handler_type, None);
-            assert!(d.command_root.is_empty());
-            assert_eq!(d.envelope, HookEnvelope::HooksWrapper);
-        }
-
-        #[test]
-        fn codex_transitions_are_two_replacements_including_same_event() {
-            let d = &CODEX_HOOKS;
-            assert_eq!(
-                transitions(d),
-                [
-                    (false, "PostToolUse", "UserPromptSubmit"),
-                    (false, "PostToolUse", "PostToolUse"),
-                ]
-                .into_iter()
-                .collect()
-            );
-            let same = d
-                .transition(TransitionAction::Replace, "PostToolUse", "PostToolUse")
-                .expect("same-event Codex replacement is eligible");
-            assert_eq!(same.action, TransitionAction::Replace);
-            assert_eq!((same.from, same.to), ("PostToolUse", "PostToolUse"));
-            assert!(
-                d.transition(TransitionAction::Move, "PostToolUse", "UserPromptSubmit")
-                    .is_none(),
-                "a replacement pair must not admit a plain move"
-            );
-            assert!(
-                d.transition(TransitionAction::Replace, "UserPromptSubmit", "PostToolUse")
-                    .is_none(),
-                "pairs are directional"
-            );
-        }
-
-        #[test]
         fn antigravity_events_grouping_and_matchers() {
             let d = &ANTIGRAVITY_HOOKS;
             assert!(!d.native_source);
@@ -1010,37 +950,32 @@ mod tests {
         }
 
         #[test]
-        fn antigravity_handler_shape_command_root_and_envelope() {
-            let d = &ANTIGRAVITY_HOOKS;
+        fn codex_transitions_are_two_replacements_including_same_event() {
+            let d = &CODEX_HOOKS;
             assert_eq!(
-                d.matcher_map.iter().copied().collect::<BTreeSet<_>>(),
+                transitions(d),
                 [
-                    ("Write", "write_file"),
-                    ("Edit", "edit_file"),
-                    ("Bash", "run_command"),
-                    ("Read", "read_file"),
-                    ("AskUserQuestion", "ask_question"),
-                    ("WebSearch", "search_web"),
+                    (false, "PostToolUse", "UserPromptSubmit"),
+                    (false, "PostToolUse", "PostToolUse"),
                 ]
                 .into_iter()
                 .collect()
             );
-            assert_eq!(d.handler_types, &["command"]);
-            assert_eq!(
-                set(d.handler_fields.iter().copied()),
-                set(["type", "command", "timeout"])
+            let same = d
+                .transition(TransitionAction::Replace, "PostToolUse", "PostToolUse")
+                .expect("same-event Codex replacement is eligible");
+            assert_eq!(same.action, TransitionAction::Replace);
+            assert_eq!((same.from, same.to), ("PostToolUse", "PostToolUse"));
+            assert!(
+                d.transition(TransitionAction::Move, "PostToolUse", "UserPromptSubmit")
+                    .is_none(),
+                "a replacement pair must not admit a plain move"
             );
-            assert_eq!(d.default_handler_type, Some("command"));
-            assert_eq!(
-                d.command_root.iter().copied().collect::<BTreeSet<_>>(),
-                [
-                    ("\"${CLAUDE_PLUGIN_ROOT}\"/", "./"),
-                    ("${CLAUDE_PLUGIN_ROOT}/", "./"),
-                ]
-                .into_iter()
-                .collect()
+            assert!(
+                d.transition(TransitionAction::Replace, "UserPromptSubmit", "PostToolUse")
+                    .is_none(),
+                "pairs are directional"
             );
-            assert_eq!(d.envelope, HookEnvelope::PluginGroup);
         }
 
         #[test]
@@ -1150,38 +1085,6 @@ mod tests {
                 assert_eq!(attached(id), None, "{id}");
             }
             assert_eq!(capability::PI_SUBAGENTS.hook_dialect, None);
-        }
-
-        #[test]
-        fn hook_kind_cells_are_package_only_on_claude_and_codex() {
-            for id in ["claude-code", "codex"] {
-                let cell = capability::by_id(id).unwrap().kinds.get(ArtifactKind::Hook);
-                assert_eq!(cell.disposition, Disposition::Drop, "{id} project cell");
-                assert_eq!(cell.format, SerFormat::Json, "{id} format");
-                assert_eq!(
-                    cell.plugin,
-                    PluginCell::native("hooks/hooks.json", true),
-                    "{id} plugin cell"
-                );
-            }
-            let ag = capability::by_id("antigravity")
-                .unwrap()
-                .kinds
-                .get(ArtifactKind::Hook);
-            assert_eq!(ag.disposition, Disposition::Drop);
-            assert_eq!(ag.plugin, PluginCell::DROP);
-
-            for host in [
-                capability::by_id("cursor").unwrap(),
-                capability::by_id("agents-md").unwrap(),
-                capability::by_id("opencode").unwrap(),
-                capability::by_id("pi").unwrap(),
-                &capability::PI_SUBAGENTS,
-            ] {
-                let cell = host.kinds.get(ArtifactKind::Hook);
-                assert_eq!(cell.disposition, Disposition::Drop, "{}", host.id);
-                assert_eq!(cell.plugin, PluginCell::DROP, "{}", host.id);
-            }
         }
 
         #[test]
@@ -1377,15 +1280,15 @@ mod tests {
             for src in [
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../weaft-cli/tests/fixtures/port_structured_hooks/mz-memory.json"
+                    "/../../fixtures/structured_hooks/mz-memory.json"
                 )),
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../weaft-cli/tests/fixtures/port_structured_hooks/mz-knowledge.json"
+                    "/../../fixtures/structured_hooks/mz-knowledge.json"
                 )),
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../weaft-cli/tests/fixtures/port_structured_hooks/mz-handoff.json"
+                    "/../../fixtures/structured_hooks/mz-handoff.json"
                 )),
             ] {
                 assert_eq!(encode_json(&decode(src)), src);

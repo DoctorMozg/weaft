@@ -355,7 +355,7 @@ mod tests {
 
     #[test]
     fn layout_scans_plugin_skills_dir() {
-        use crate::plugin::test_support::collection_project;
+        use crate::test_support::collection_project;
         let root = std::env::temp_dir().join(format!("weaft-layout-plugin-{}", std::process::id()));
         drop(fs::remove_dir_all(&root));
         let skills = root.join("plugins/alpha/skills");

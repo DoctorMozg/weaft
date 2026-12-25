@@ -122,17 +122,6 @@ pub enum WeftError {
         help: String,
     },
 
-    #[error("capability matrix error: {host} folds {from} into {into}, which is not a native kind")]
-    #[diagnostic(
-        code(weaft::capability::fold_chain),
-        help("a fold target must resolve Native within one hop (C-SUPPORT-DISPOSITION)")
-    )]
-    FoldChainTooDeep {
-        host: &'static str,
-        from: &'static str,
-        into: &'static str,
-    },
-
     #[error("invalid --param `{raw}`")]
     #[diagnostic(code(weaft::param::invalid), help("expected key=value"))]
     BadParam { raw: String },

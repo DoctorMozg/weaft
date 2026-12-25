@@ -434,7 +434,7 @@ fn references_param(src: &str, name: &str) -> bool {
 mod conditional_reference_tests {
     use super::check;
     use crate::companions::SourceDiscovery;
-    use crate::plugin::test_support::Tree;
+    use crate::test_support::Tree;
     use weaft_hosts::rules::WLT002;
 
     const PLUGIN: &str = "description: Demo.\nversion: 0.1.0\nauthor: {name: Fixture}\n";
@@ -652,7 +652,7 @@ mod tests {
     #[test]
     fn unused_param_counts_all_units() {
         use crate::ir::Parameter;
-        use crate::plugin::test_support::{collection_project, prose};
+        use crate::test_support::{collection_project, prose};
         use weaft_hosts::kind::ArtifactKind;
         let mut project = collection_project(
             Path::new("/tmp/unused-units"),

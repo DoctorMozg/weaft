@@ -175,7 +175,12 @@ mod tests {
     #[test]
     fn bad_bool_errors() {
         let ov = vec![("strict".to_string(), "maybe".to_string())];
-        assert!(resolve(&decl(), &ov).is_err());
+        let err = resolve(&decl(), &ov).unwrap_err();
+        assert!(
+            matches!(&err, WeftError::ParamType { name, expected: "bool", got }
+                if name == "strict" && got == "maybe"),
+            "{err:?}"
+        );
     }
 
     #[test]
@@ -184,6 +189,10 @@ mod tests {
             parse_override("a=b=c").unwrap(),
             ("a".to_string(), "b=c".to_string())
         );
-        assert!(parse_override("nokey").is_err());
+        let err = parse_override("nokey").unwrap_err();
+        assert!(
+            matches!(&err, WeftError::BadParam { raw } if raw == "nokey"),
+            "{err:?}"
+        );
     }
 }

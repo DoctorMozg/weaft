@@ -557,7 +557,7 @@ mod tests {
     }
 
     #[test]
-    fn null_top_level_tools_help_names_default_tools() {
+    fn claude_target_tools_override_silences_null_top_level_tools() {
         let actual = subagent_findings(
             "tools: null\ntargets:\n  claude-code:\n    tools: [Read]",
             &["claude-code"],
@@ -668,151 +668,67 @@ mod tests {
         assert!(actual.is_empty(), "{actual:?}");
     }
 
-    fn cursor_keeps_readonly(help: &str) -> bool {
-        let help = help.to_ascii_lowercase();
-        help.contains("default tools")
-            && [
-                "keeps read-only",
-                "read-only mode stays active",
-                "read-only mode remains active",
-            ]
-            .iter()
-            .any(|phrase| help.contains(phrase))
-            && ![
-                "drops read-only",
-                "loses read-only",
-                "read-only mode is disabled",
-                "read-only mode is inactive",
-                "read-only mode is not active",
-                "read-only restriction is not enforced",
-                "uses the authored tool allowlist",
-            ]
-            .iter()
-            .any(|phrase| help.contains(phrase))
-    }
+    const TOOLS_HELP: &str =
+        "The host uses its default tools. The authored tool allowlist is not enforced.";
 
-    fn codex_drops_restriction(help: &str, restriction: &str) -> bool {
-        let help = help.to_ascii_lowercase();
-        let clauses: Vec<_> = help
-            .split(['.', ';', '\n'])
-            .filter(|clause| clause.contains(restriction))
-            .collect();
-        clauses.iter().any(|clause| {
-            [
-                "not enforced",
-                "does not enforce",
-                "is dropped",
-                "drops ",
-                "is lost",
-            ]
+    fn texts(findings: &[Diagnostic]) -> Vec<(&str, Option<&str>)> {
+        findings
             .iter()
-            .any(|phrase| clause.contains(phrase))
-        }) && !clauses.iter().any(|clause| {
-            [
-                "is enforced",
-                "is active",
-                "still enforced",
-                "remains active",
-                "keeps ",
-                "retains ",
-            ]
-            .iter()
-            .any(|phrase| clause.contains(phrase))
-        })
-    }
-
-    #[test]
-    fn help_checks_allow_rephrasing_and_reject_appended_contradictions() {
-        let cursor = "Cursor uses its default tools. Read-only mode remains active.";
-        assert!(cursor_keeps_readonly(cursor));
-        for contradiction in [
-            "Read-only mode is disabled.",
-            "Read-only mode is inactive.",
-            "Cursor uses the authored tool allowlist.",
-        ] {
-            assert!(!cursor_keeps_readonly(&format!("{cursor} {contradiction}")));
-        }
-
-        let codex = "Codex drops the read-only restriction. The authored tool allowlist is lost.";
-        for restriction in ["read-only restriction", "authored tool allowlist"] {
-            assert!(codex_drops_restriction(codex, restriction));
-            for status in ["enforced", "active"] {
-                assert!(!codex_drops_restriction(
-                    &format!("{codex} The {restriction} is {status}."),
-                    restriction,
-                ));
-            }
-        }
+            .map(|finding| (finding.message.as_str(), finding.help.as_deref()))
+            .collect()
     }
 
     #[test]
     fn help_describes_the_restrictions_each_host_keeps() {
         let actual = subagent_findings("tools: [Read]\nreadonly: true", &["cursor", "codex"]);
-        assert_eq!(actual.len(), 3, "{actual:?}");
-        let cursor_tools = actual
-            .iter()
-            .find(|finding| {
-                finding.rule() == &WLC003
-                    && finding.message.contains("tools")
-                    && finding.message.contains("cursor")
-            })
-            .expect("cursor tools diagnostic");
-        let cursor_help = cursor_tools.help.as_deref().expect("cursor tools help");
-        assert!(cursor_keeps_readonly(cursor_help), "{cursor_help}");
-
-        let codex_readonly = actual
-            .iter()
-            .find(|finding| {
-                finding.rule() == &WLC003
-                    && finding.message.contains("readonly")
-                    && finding.message.contains("codex")
-            })
-            .expect("codex readonly diagnostic");
-        let codex_tools = actual
-            .iter()
-            .find(|finding| {
-                !std::ptr::eq(*finding, codex_readonly)
-                    && finding.rule() == &WLC003
-                    && finding.message.contains("tools")
-                    && finding.message.contains("codex")
-            })
-            .expect("codex tools diagnostic");
-        let tools_help = codex_tools.help.as_deref().expect("codex tools help");
-        assert!(
-            codex_drops_restriction(tools_help, "authored tool allowlist"),
-            "{tools_help}"
+        assert!(actual.iter().all(|finding| finding.rule() == &WLC003));
+        let cursor_help = format!("{TOOLS_HELP} Read-only mode remains active.");
+        let codex_help = format!("{TOOLS_HELP} The read-only restriction is not enforced.");
+        assert_eq!(
+            texts(&actual),
+            [
+                (
+                    "weaft does not emit the authored `tools` field for `cursor`",
+                    Some(cursor_help.as_str()),
+                ),
+                (
+                    "weaft does not emit the authored `readonly` field for `codex`",
+                    Some(codex_help.as_str()),
+                ),
+                (
+                    "weaft does not emit the authored `tools` field for `codex`",
+                    Some(codex_help.as_str()),
+                ),
+            ],
         );
-
-        let codex_help = codex_readonly.help.as_deref().expect("codex readonly help");
-        for restriction in ["read-only", "authored tool allowlist"] {
-            assert!(
-                codex_drops_restriction(codex_help, restriction),
-                "{codex_help}"
-            );
-        }
     }
 
     #[test]
     fn codex_tools_help_explains_the_lost_allowlist_with_tools_only() {
         let actual = subagent_findings("tools: [Read]", &["codex"]);
-        assert_eq!(actual.len(), 1, "{actual:?}");
-        assert_finding(&actual[0], &WLC003, &["tools", "codex"]);
-        let help = actual[0].help.as_deref().expect("codex tools help");
-        assert!(
-            codex_drops_restriction(help, "authored tool allowlist"),
-            "{help}"
+        assert_eq!(
+            texts(&actual),
+            [(
+                "weaft does not emit the authored `tools` field for `codex`",
+                Some(TOOLS_HELP),
+            )],
         );
+        assert_eq!(actual[0].rule(), &WLC003);
     }
 
     #[test]
     fn cursor_tools_help_without_readonly_names_only_the_default_tools() {
         for fields in ["tools: [Read]", "tools: [Read]\nreadonly: false"] {
             let actual = subagent_findings(fields, &["cursor"]);
-            assert_eq!(actual.len(), 1, "{actual:?}");
-            assert_finding(&actual[0], &WLC003, &["tools", "cursor"]);
-            let help = actual[0].help.as_deref().expect("cursor tools help");
-            assert!(help.contains("default tools"), "{help}");
-            assert!(!help.contains("read-only"), "{help}");
+            assert_eq!(
+                texts(&actual),
+                [(
+                    "weaft does not emit the authored `tools` field for `cursor`",
+                    Some(TOOLS_HELP),
+                )],
+                "{fields}",
+            );
+            assert_eq!(actual[0].rule(), &WLC003, "{fields}");
         }
     }
 
@@ -974,7 +890,7 @@ mod tests {
 
     #[test]
     fn represented_runs_per_unit() {
-        use crate::plugin::test_support::{collection_project, prose};
+        use crate::test_support::{collection_project, prose};
         let agent = prose(Subagent, "rev", "tools: [Read]\n", "Review.");
         let mut project = collection_project(
             std::path::Path::new("/tmp/represented-units"),
@@ -1006,7 +922,7 @@ mod tests {
 
     #[test]
     fn tools_not_enforced_plugin_subagent() {
-        use crate::plugin::test_support::{collection_project, prose};
+        use crate::test_support::{collection_project, prose};
         let agent = prose(Subagent, "rev", "tools: [Read]\n", "Review.");
         let mut project = collection_project(
             std::path::Path::new("/tmp/represented-plugin-subagent"),

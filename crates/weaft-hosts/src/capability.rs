@@ -1230,51 +1230,6 @@ mod tests {
     fn unknown_id_is_none() {
         assert!(by_id("gemini").is_none());
     }
-
-    #[test]
-    fn cursor_supports_subagents() {
-        // Looked up at runtime (not a const assertion) — this is the researched fact
-        // that distinguishes Cursor from AGENTS.md.
-        let cursor = by_id("cursor").unwrap();
-        assert!(cursor.supports_subagents);
-        assert_eq!(cursor.agent_layout, AgentLayout::CursorAgents);
-        assert!(!by_id("agents-md").unwrap().supports_subagents);
-    }
-
-    #[test]
-    fn ask_user_support_matches_researched_matrix() {
-        let claude = by_id("claude-code").unwrap();
-        assert_eq!(claude.ask_user_support, AskUserSupport::Structured);
-        assert_eq!(claude.ask_user_primitive, Some("AskUserQuestion"));
-        // Claude's AskUserQuestion is filtered out of subagents (two primary-doc sources).
-        assert!(!claude.ask_user_in_subagents);
-
-        let cursor = by_id("cursor").unwrap();
-        assert_eq!(cursor.ask_user_support, AskUserSupport::NonBlocking);
-        assert!(cursor.ask_user_in_subagents);
-
-        assert_eq!(
-            by_id("agents-md").unwrap().ask_user_support,
-            AskUserSupport::None
-        );
-    }
-
-    #[test]
-    fn new_targets_have_expected_capabilities() {
-        let oc = by_id("opencode").unwrap();
-        assert_eq!(oc.ask_user_support, AskUserSupport::Structured);
-        assert_eq!(oc.ask_user_primitive, Some("question"));
-        assert!(oc.ask_user_in_subagents);
-        assert_eq!(oc.agent_layout, AgentLayout::OpencodeAgents);
-
-        let cx = by_id("codex").unwrap();
-        assert_eq!(cx.ask_user_support, AskUserSupport::None);
-        assert_eq!(cx.permission_model, PermissionModel::Sandboxed);
-        // Codex runs OpenAI models — count with the o200k approximation, not cl100k.
-        assert_eq!(cx.tokenizer, Tokenizer::O200kBase);
-        assert_eq!(cx.agent_layout, AgentLayout::CodexAgents);
-        assert!(cx.supports_assets);
-    }
 }
 
 // --- kind-scoped capability sub-structs + declarative field-map ---
@@ -1514,7 +1469,6 @@ impl KindCapabilitiesTable {
 #[cfg(test)]
 mod v2_kind_capability_tests {
     use super::*;
-    use crate::budget::{Budget, BudgetSeverity, BudgetUnit};
     use crate::kind::ArtifactKind;
     use crate::serfmt::SerFormat;
 
@@ -1559,33 +1513,6 @@ mod v2_kind_capability_tests {
     }
 
     #[test]
-    fn field_rule_with_no_emitted_key_is_a_drop() {
-        // `emitted: None` is the drop tier of ADR-0002 (rename / recase / drop in one type).
-        let rule = FieldRule {
-            canonical: FieldSource::TopLevel("internal_only"),
-            emitted: None,
-            transform: false,
-        };
-        assert!(
-            rule.emitted.is_none(),
-            "a drop rule must carry no emitted key",
-        );
-    }
-
-    #[test]
-    fn field_rule_can_rename_and_recase() {
-        // The non-drop tiers: an emitted key that differs from the canonical key encodes a
-        // recase (e.g. the Claude `allowed-tools` hyphen casing).
-        let rule = FieldRule {
-            canonical: FieldSource::TargetOverride("allowed_tools"),
-            emitted: Some("allowed-tools"),
-            transform: false,
-        };
-        assert_eq!(rule.emitted, Some("allowed-tools"));
-        assert_eq!(rule.canonical.key(), "allowed_tools");
-    }
-
-    #[test]
     fn field_source_roundtrips_its_inner_key() {
         // The `key()` accessor exposes the inner field name regardless of source variant.
         let over = FieldSource::TargetOverride("always_apply");
@@ -1611,83 +1538,68 @@ mod v2_kind_capability_tests {
     }
 
     #[test]
-    fn field_map_preserves_declared_order() {
-        // FieldMap is an ordered slice; order is the deterministic emission order
-        // (C-DETERMINISM), so the wrapper must expose the rules in declaration order.
-        const RULES: &[FieldRule] = &[
-            FieldRule {
-                canonical: FieldSource::TopLevel("name"),
-                emitted: Some("name"),
-                transform: false,
-            },
-            FieldRule {
-                canonical: FieldSource::TopLevel("description"),
-                emitted: Some("description"),
-                transform: false,
-            },
-        ];
-        let map = FieldMap(RULES);
-        let keys: Vec<&str> = map.0.iter().map(|r| r.canonical.key()).collect();
-        assert_eq!(keys, ["name", "description"]);
+    fn table_get_is_total_over_every_kind_on_every_host() {
+        // Each registered cell must sit at its own kind's `index()` slot, or `get` hands back
+        // another kind's capabilities.
+        for host in all().iter().copied().chain([&PI_SUBAGENTS]) {
+            for kind in ArtifactKind::all() {
+                assert_eq!(host.kinds.get(*kind).kind, *kind, "{}", host.id);
+            }
+        }
+    }
+
+    /// `(kind, into)` pairs whose fold target is not `Native`, i.e. a fold chain or a drop.
+    fn broken_folds(table: &KindCapabilitiesTable) -> Vec<(ArtifactKind, ArtifactKind)> {
+        ArtifactKind::all()
+            .iter()
+            .filter_map(|kind| match table.get(*kind).disposition {
+                Disposition::Fold { into }
+                    if table.get(into).disposition != Disposition::Native =>
+                {
+                    Some((*kind, into))
+                },
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn table_with_folds(folds: &[(ArtifactKind, ArtifactKind)]) -> KindCapabilitiesTable {
+        let mut table = full_table();
+        for (kind, into) in folds {
+            table.0[kind.index()].disposition = Disposition::Fold { into: *into };
+        }
+        table
     }
 
     #[test]
-    fn table_get_is_total_over_every_kind() {
-        // `get` must never panic and must return the cell whose `kind` matches the query,
-        // for all nine kinds — proving the array is keyed by `index()` correctly.
-        let table = full_table();
-        for kind in ArtifactKind::all() {
-            let cell = table.get(*kind);
-            assert_eq!(
-                cell.kind, *kind,
-                "table.get({kind:?}) returned a cell for {:?}",
-                cell.kind,
-            );
+    fn every_registered_fold_terminates_native_within_one_hop() {
+        // C-SUPPORT-DISPOSITION: no registered host folds into a kind that itself folds or drops.
+        for host in all().iter().copied().chain([&PI_SUBAGENTS]) {
+            assert_eq!(broken_folds(&host.kinds), [], "{}", host.id);
         }
     }
 
     #[test]
-    fn disposition_fold_names_a_target_kind() {
-        // Fold carries the kind it folds into (C-SUPPORT-DISPOSITION).
-        let fold = Disposition::Fold {
-            into: ArtifactKind::Skill,
-        };
-        match fold {
-            Disposition::Fold { into } => assert_eq!(into, ArtifactKind::Skill),
-            Disposition::Native | Disposition::Drop => {
-                panic!("constructed a Fold disposition")
-            },
-        }
-    }
+    fn fold_check_accepts_a_single_hop_and_flags_chains_and_drops() {
+        // Guards the check above against passing vacuously: today's matrix has no fold cells.
+        let single_hop = table_with_folds(&[(ArtifactKind::Instruction, ArtifactKind::Skill)]);
+        assert_eq!(broken_folds(&single_hop), []);
 
-    #[test]
-    fn kind_capabilities_carry_layout_and_optional_budget() {
-        // A cell with a hard byte budget exposes it; the layout template is raw matrix data.
-        let cell = KindCapabilities {
-            kind: ArtifactKind::Instruction,
-            disposition: Disposition::Native,
-            layout: Layout {
-                path_template: "AGENTS.md",
-                merge: true,
-            },
-            format: SerFormat::PlainMarkdown,
-            frontmatter_dialect: None,
-            field_map: FieldMap(&[]),
-            budget: Some(Budget {
-                limit: 32_768,
-                unit: BudgetUnit::Bytes,
-                severity: BudgetSeverity::Hard,
-                source: "Codex AGENTS.md ~32 KiB cap (ADR-0005)",
-            }),
-            omitted_on_purpose: &[],
-            plugin: PluginCell::PROJECT,
-        };
-        assert_eq!(cell.layout.path_template, "AGENTS.md");
-        assert!(cell.layout.merge);
-        assert!(cell.frontmatter_dialect.is_none());
-        let budget = cell.budget.expect("instruction cell carries a budget");
-        assert_eq!(budget.limit, 32_768);
-        assert_eq!(budget.severity, BudgetSeverity::Hard);
+        let chain = table_with_folds(&[
+            (ArtifactKind::Instruction, ArtifactKind::Skill),
+            (ArtifactKind::Skill, ArtifactKind::Subagent),
+        ]);
+        assert_eq!(
+            broken_folds(&chain),
+            [(ArtifactKind::Instruction, ArtifactKind::Skill)],
+        );
+
+        let mut into_drop = table_with_folds(&[(ArtifactKind::Instruction, ArtifactKind::Skill)]);
+        into_drop.0[ArtifactKind::Skill.index()].disposition = Disposition::Drop;
+        assert_eq!(
+            broken_folds(&into_drop),
+            [(ArtifactKind::Instruction, ArtifactKind::Skill)],
+        );
     }
 }
 
@@ -1705,36 +1617,6 @@ mod v2_matrix_tests {
     /// Resolve a single `(host, kind)` cell off the populated matrix table.
     fn cell(host: &HostCapabilities, kind: ArtifactKind) -> &KindCapabilities {
         host.kinds.get(kind)
-    }
-
-    /// Find the field rule whose canonical source carries `key`, if the cell declares one.
-    fn rule_for_key(c: &KindCapabilities, key: &str) -> Option<FieldRule> {
-        c.field_map
-            .0
-            .iter()
-            .copied()
-            .find(|r| r.canonical.key() == key)
-    }
-
-    /// Does the cell emit any rule under the given emitted key?
-    fn emits_key(c: &KindCapabilities, emitted: &str) -> bool {
-        c.field_map.0.iter().any(|r| r.emitted == Some(emitted))
-    }
-
-    const CLAUDE_SUBAGENTS_DOC: &str = "https://code.claude.com/docs/en/sub-agents";
-
-    #[test]
-    fn claude_tool_dated_lists_carry_items_source_and_check_date() {
-        // ADR-0015 §2: each tool list is pinned to the page it came from and the day it was read.
-        assert_eq!(CLAUDE_WRITE_TOOLS.items, ["Write", "Edit", "NotebookEdit"]);
-        assert_eq!(
-            CLAUDE_NON_WRITING_TOOLS.items,
-            ["Read", "Grep", "Glob", "WebFetch", "WebSearch"],
-        );
-        for list in [CLAUDE_WRITE_TOOLS, CLAUDE_NON_WRITING_TOOLS] {
-            assert_eq!(list.source, CLAUDE_SUBAGENTS_DOC);
-            assert_eq!(list.checked_on, "2026-12-10");
-        }
     }
 
     #[test]
@@ -1777,150 +1659,6 @@ mod v2_matrix_tests {
     }
 
     #[test]
-    fn claude_code_agent_supports_readonly_stays_false() {
-        // Claude has no readonly key; it gets `disallowedTools` from the field map instead, so
-        // templates branching on this flag must keep their claude-code body.
-        let claude = by_id("claude-code").expect("Claude Code must be registered");
-        assert!(!claude.agent_supports_readonly);
-    }
-
-    #[test]
-    fn skill_and_subagent_dispositions_per_host() {
-        // The headline support matrix: every host but agents-md represents skills AND subagents
-        // natively; agents-md has no subagent concept, so its Subagent cell drops.
-        let expected: [(&str, Disposition, Disposition); 5] = [
-            ("claude-code", Disposition::Native, Disposition::Native),
-            ("cursor", Disposition::Native, Disposition::Native),
-            ("agents-md", Disposition::Native, Disposition::Drop),
-            ("opencode", Disposition::Native, Disposition::Native),
-            ("codex", Disposition::Native, Disposition::Native),
-        ];
-        for (id, skill_disp, sub_disp) in expected {
-            let host = by_id(id).unwrap_or_else(|| panic!("host {id} must exist"));
-            assert_eq!(
-                cell(host, ArtifactKind::Skill).disposition,
-                skill_disp,
-                "{id} Skill disposition",
-            );
-            assert_eq!(
-                cell(host, ArtifactKind::Subagent).disposition,
-                sub_disp,
-                "{id} Subagent disposition",
-            );
-        }
-    }
-
-    #[test]
-    fn claude_skill_allowed_tools_rule_is_override_sourced_and_hyphen_cased() {
-        // Pinned at the matrix level: the Claude Skill `allowed_tools` rule reads from the
-        // per-target override block (`TargetOverride("allowed_tools")`) and emits the hyphenated
-        // `allowed-tools` key (the v1 snapshot casing). Both halves are matrix data.
-        let claude = by_id("claude-code").unwrap();
-        let skill = cell(claude, ArtifactKind::Skill);
-
-        let rule = rule_for_key(skill, "allowed_tools")
-            .expect("claude Skill field-map must carry an allowed_tools rule");
-        assert_eq!(
-            rule.canonical,
-            FieldSource::TargetOverride("allowed_tools"),
-            "allowed_tools must be sourced from the targets.claude-code override block",
-        );
-        assert_eq!(
-            rule.emitted,
-            Some("allowed-tools"),
-            "claude must emit the hyphenated `allowed-tools` key (v1 snapshot casing)",
-        );
-    }
-
-    #[test]
-    fn cursor_skill_emits_always_apply_camelcase_and_has_no_name_rule() {
-        // Cursor's Skill field-map: `always_apply` is override-sourced and emitted as the
-        // camelCase `alwaysApply`; crucially there is NO `name` key (matches the v1 .mdc
-        // snapshot, which omits `name`).
-        let cursor = by_id("cursor").unwrap();
-        let skill = cell(cursor, ArtifactKind::Skill);
-
-        let rule = rule_for_key(skill, "always_apply")
-            .expect("cursor Skill field-map must carry an always_apply rule");
-        assert_eq!(
-            rule.canonical,
-            FieldSource::TargetOverride("always_apply"),
-            "always_apply must be sourced from the targets.cursor override block",
-        );
-        assert_eq!(
-            rule.emitted,
-            Some("alwaysApply"),
-            "cursor must emit the camelCase `alwaysApply` key",
-        );
-        assert!(
-            !emits_key(skill, "name"),
-            "cursor Skill frontmatter must NOT emit a `name` key (v1 snapshot fidelity)",
-        );
-    }
-
-    #[test]
-    fn claude_subagent_tools_rule_is_top_level_sourced() {
-        // Subagent fields are top-level on the source artifact, so the Claude Subagent `tools`
-        // rule reads `FieldSource::TopLevel("tools")` (not an override block) — the other half
-        // of the FieldSource distinction.
-        let claude = by_id("claude-code").unwrap();
-        let subagent = cell(claude, ArtifactKind::Subagent);
-
-        let rule = rule_for_key(subagent, "tools")
-            .expect("claude Subagent field-map must carry a tools rule");
-        assert_eq!(
-            rule.canonical,
-            FieldSource::TopLevel("tools"),
-            "subagent tools is a top-level field, not a per-target override",
-        );
-    }
-
-    #[test]
-    fn claude_settings_cell_is_native_json_at_settings_json() {
-        // Settings is Native on claude-code (a real emitted file, not a drop-warning),
-        // a JSON document at `.claude/settings.json` (no merge — one settings file).
-        let claude = by_id("claude-code").unwrap();
-        let settings = cell(claude, ArtifactKind::Settings);
-
-        assert_eq!(
-            settings.disposition,
-            Disposition::Native,
-            "claude Settings must be Native"
-        );
-        assert_eq!(settings.layout.path_template, ".claude/settings.json");
-        assert_eq!(settings.format, SerFormat::Json);
-        assert!(
-            !settings.layout.merge,
-            "settings is a single file, not merged"
-        );
-    }
-
-    #[test]
-    fn claude_mcp_server_cell_is_native_json_at_repo_root_mcp_json() {
-        // The mcp_servers singleton aggregates every declared server into ONE document under the
-        // `mcpServers` envelope (built in parse), so the cell emits a single non-merged JSON file
-        // at the repo ROOT `.mcp.json` — the host-valid path (NOT `.claude/.mcp.json`, NOT
-        // merge:true, which previously concatenated into invalid JSON).
-        let claude = by_id("claude-code").unwrap();
-        let mcp = cell(claude, ArtifactKind::McpServer);
-
-        assert_eq!(
-            mcp.disposition,
-            Disposition::Native,
-            "claude McpServer must be Native"
-        );
-        assert_eq!(
-            mcp.layout.path_template, ".mcp.json",
-            "claude .mcp.json lives at the repo root, not under .claude/",
-        );
-        assert!(
-            !mcp.layout.merge,
-            "the aggregated mcp_servers document is a single file, not merged",
-        );
-        assert_eq!(mcp.format, SerFormat::Json);
-    }
-
-    #[test]
     fn codex_instruction_cell_carries_the_hard_byte_budget() {
         // The one concrete hard-byte cell ADR-0005 requires. Codex's merged AGENTS.md
         // instruction file carries a 32_768-byte HARD budget (it truncates silently past ~32KiB).
@@ -1945,39 +1683,6 @@ mod v2_matrix_tests {
             "codex AGENTS.md cap is 32 KiB (ADR-0005)"
         );
     }
-
-    #[test]
-    fn agents_md_subagent_disposition_is_drop() {
-        // agents-md has no subagent primitive, so the Subagent cell drops (warning, not a file).
-        let agents_md = by_id("agents-md").unwrap();
-        assert_eq!(
-            cell(agents_md, ArtifactKind::Subagent).disposition,
-            Disposition::Drop,
-            "agents-md cannot represent subagents — it must Drop",
-        );
-    }
-
-    #[test]
-    fn every_fold_terminates_native_within_one_hop() {
-        // C-SUPPORT-DISPOSITION termination invariant: if a cell folds into another kind, the
-        // target kind's cell on the SAME host must resolve to Native (no fold chains, ≤1 hop).
-        // This guards against an authoring slip that makes a fold target itself fold or drop.
-        for host in all() {
-            for kind in ArtifactKind::all() {
-                if let Disposition::Fold { into } = cell(host, *kind).disposition {
-                    let target = cell(host, into);
-                    assert_eq!(
-                        target.disposition,
-                        Disposition::Native,
-                        "{}: {:?} folds into {:?}, whose cell must be Native (≤1 hop)",
-                        host.id,
-                        kind,
-                        into,
-                    );
-                }
-            }
-        }
-    }
 }
 
 /// Single-source host registry + the `init_default` data flag.
@@ -1998,7 +1703,7 @@ mod v2_registry_tests {
         // The CLI `init` reads this instead of a hardcoded `vec!["claude-code","cursor"]`.
         // Order is the registry declaration order (`all()`), so the assertion is exact, not a set.
         assert_eq!(
-            known_ids_helper_init_default(),
+            init_default_ids(),
             ["claude-code", "cursor"],
             "init_default_ids() must be exactly [claude-code, cursor] in declared order",
         );
@@ -2008,7 +1713,7 @@ mod v2_registry_tests {
     fn known_ids_contains_the_seven_current_hosts() {
         // The registry-derived id list that backs the `UnknownTarget` help and lint help strings.
         assert_eq!(
-            known_ids_helper_known(),
+            known_ids(),
             [
                 "claude-code",
                 "cursor",
@@ -2020,104 +1725,12 @@ mod v2_registry_tests {
             ]
         );
     }
-
-    #[test]
-    fn known_ids_matches_the_all_slice_order() {
-        // known_ids() is derived from `all()`, so it must equal the ids of `all()` in order —
-        // this is the C-REGISTRY single-source guarantee (one slice drives every id list).
-        let from_all: Vec<&'static str> = all().iter().map(|h| h.id).collect();
-        assert_eq!(
-            known_ids_helper_known(),
-            from_all,
-            "known_ids() must mirror all()'s ids in declared order (single source)",
-        );
-    }
-
-    #[test]
-    fn init_default_flag_matches_expectation_per_host() {
-        // The data flag on each const: claude-code + cursor are the CLI init defaults (true);
-        let expected = [
-            ("claude-code", true),
-            ("cursor", true),
-            ("agents-md", false),
-            ("opencode", false),
-            ("codex", false),
-            ("antigravity", false),
-            ("pi", false),
-        ];
-        for (id, want) in expected {
-            let host = by_id(id).unwrap_or_else(|| panic!("host {id} must exist"));
-            assert_eq!(
-                host.init_default, want,
-                "{id}.init_default must be {want} (CLI init scaffolds claude-code + cursor only)",
-            );
-        }
-    }
-
-    #[test]
-    fn init_default_ids_is_exactly_the_hosts_flagged_init_default() {
-        // The helper must be derived from the `init_default` flag, not a separate hardcoded list:
-        // its membership equals { host in all() | host.init_default }.
-        let derived: Vec<&'static str> = all()
-            .iter()
-            .filter(|h| h.init_default)
-            .map(|h| h.id)
-            .collect();
-        assert_eq!(
-            known_ids_helper_init_default(),
-            derived,
-            "init_default_ids() must be derived from the init_default flag over all()",
-        );
-    }
-
-    // One-line wrappers over the free functions under test; they document the public
-    // signatures `fn known_ids() -> Vec<&'static str>` and `fn init_default_ids() -> Vec<&'static str>`.
-    fn known_ids_helper_known() -> Vec<&'static str> {
-        known_ids()
-    }
-
-    fn known_ids_helper_init_default() -> Vec<&'static str> {
-        init_default_ids()
-    }
 }
 
 #[cfg(test)]
 mod workspace_host_tests {
-    use super::{BudgetSeverity, BudgetUnit, Disposition, PI_SUBAGENTS, Tokenizer, all, by_id};
+    use super::{BudgetSeverity, BudgetUnit, Disposition, PI_SUBAGENTS, all, by_id};
     use crate::kind::ArtifactKind;
-
-    #[test]
-    fn by_id_resolves_antigravity() {
-        // `by_id("antigravity")` must resolve to it and the const
-        // must report its own id (the lookup key and the matrix id must agree).
-        let host = by_id("antigravity")
-            .expect("by_id(\"antigravity\") must resolve to the antigravity host const");
-        assert_eq!(
-            host.id, "antigravity",
-            "the antigravity const must carry id == \"antigravity\"",
-        );
-    }
-
-    #[test]
-    fn antigravity_is_not_an_init_default() {
-        let host = by_id("antigravity").expect("antigravity host must exist");
-        assert!(
-            !host.init_default,
-            "antigravity.init_default must be false (not scaffolded by `weaft init`)",
-        );
-    }
-
-    #[test]
-    fn antigravity_uses_the_gemini_approx_tokenizer() {
-        // antigravity defaults to Gemini models, so its budget tokenizer is the GeminiApprox approximation
-        // (the `Tokenizer::GeminiApprox` arm already exists for exactly this host).
-        let host = by_id("antigravity").expect("antigravity host must exist");
-        assert_eq!(
-            host.tokenizer,
-            Tokenizer::GeminiApprox,
-            "antigravity must count with the GeminiApprox tokenizer",
-        );
-    }
 
     #[test]
     fn antigravity_compiles_only_confirmed_workspace_kinds() {

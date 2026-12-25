@@ -170,24 +170,9 @@ mod tests {
     }
 
     #[test]
-    fn all_returns_exactly_nine_kinds() {
-        assert_eq!(ArtifactKind::all().len(), 9);
-    }
-
-    #[test]
-    fn all_contains_no_duplicates() {
-        let kinds = ArtifactKind::all();
-        for (i, a) in kinds.iter().enumerate() {
-            for b in &kinds[i + 1..] {
-                assert_ne!(a, b, "ArtifactKind::all() must not contain duplicates");
-            }
-        }
-    }
-
-    #[test]
-    fn all_contains_every_named_variant() {
-        // Pin the closed nine-variant set so adding/removing a variant breaks this test
-        // (extending the set is a governance act per C-ARTIFACT-KINDS).
+    fn all_is_the_closed_set_in_index_order() {
+        // Extending the set is a governance act per C-ARTIFACT-KINDS; the array-backed
+        // capability table keys on `index()`, so it must equal the position here.
         let expected = [
             ArtifactKind::Instruction,
             ArtifactKind::Skill,
@@ -199,33 +184,10 @@ mod tests {
             ArtifactKind::Hook,
             ArtifactKind::Ignore,
         ];
-        let actual = ArtifactKind::all();
-        for kind in expected {
-            assert!(
-                actual.contains(&kind),
-                "ArtifactKind::all() is missing {kind:?}",
-            );
+        assert_eq!(ArtifactKind::all(), &expected);
+        for (position, kind) in expected.into_iter().enumerate() {
+            assert_eq!(kind.index(), position, "{kind:?}");
         }
-    }
-
-    #[test]
-    fn index_is_a_bijection_onto_zero_to_nine() {
-        // Every kind has a distinct index, and the indices cover exactly 0..9 — the
-        // determinism-friendly key for the array-backed capability table.
-        let mut seen = [false; 9];
-        for kind in ArtifactKind::all() {
-            let i = kind.index();
-            assert!(i < 9, "index {i} for {kind:?} is out of the 0..9 range");
-            assert!(
-                !seen[i],
-                "index {i} produced by {kind:?} collides with another kind",
-            );
-            seen[i] = true;
-        }
-        assert!(
-            seen.iter().all(|&hit| hit),
-            "index() must surject onto every slot in 0..9",
-        );
     }
 
     #[test]

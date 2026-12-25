@@ -1019,7 +1019,7 @@ mod tests {
     use crate::ir::{Artifact, Unit};
     use crate::params::{ParamValues, resolve};
     use crate::parse::load_project;
-    use crate::plugin::test_support::Tree;
+    use crate::test_support::Tree;
     use minijinja::ErrorKind;
     use std::error::Error;
     use std::fmt::Write as _;

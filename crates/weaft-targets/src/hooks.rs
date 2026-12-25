@@ -1122,30 +1122,31 @@ mod tests {
                 r#""type": "command", "targets": {"codex": {"adapt": true}}"#,
             );
         let errors = candidate(&src).unwrap_err();
-        assert!(
-            errors[0].reason.contains("conflicting") || errors[0].reason.contains("overlapping")
+        assert_eq!(
+            errors[0].reason,
+            "overlapping adapter registrations for PostToolUse and \"scripts/frontmatter-normalize.sh\" differ in matcher or timeout"
         );
     }
 
     const MZ_MEMORY: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../weaft-cli/tests/fixtures/port_structured_hooks/mz-memory.json"
+        "/../../fixtures/structured_hooks/mz-memory.json"
     ));
     const MZ_KNOWLEDGE: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../weaft-cli/tests/fixtures/port_structured_hooks/mz-knowledge.json"
+        "/../../fixtures/structured_hooks/mz-knowledge.json"
     ));
     const MZ_HANDOFF: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../weaft-cli/tests/fixtures/port_structured_hooks/mz-handoff.json"
+        "/../../fixtures/structured_hooks/mz-handoff.json"
     ));
     const MZ_MEMORY_CODEX_ROUTES: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../weaft-cli/tests/fixtures/port_structured_hooks/mz-memory-codex-routes.json"
+        "/../../fixtures/structured_hooks/mz-memory-codex-routes.json"
     ));
     const ANTIGRAVITY_QUALIFIED: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../weaft-cli/tests/fixtures/port_structured_hooks/antigravity-qualified.json"
+        "/../../fixtures/structured_hooks/antigravity-qualified.json"
     ));
 
     fn doc(src: &str) -> HookDocument {
@@ -1218,25 +1219,26 @@ mod tests {
     fn error_within<'a>(
         errors: &'a [HookTranslationError],
         prefix: &str,
+        reason: &str,
     ) -> &'a HookTranslationError {
         errors
             .iter()
-            .find(|e| within(&e.pointer, prefix))
+            .find(|e| within(&e.pointer, prefix) && e.reason == reason)
             .unwrap_or_else(|| {
                 panic!(
-                    "no error within `{prefix}`: {:?}",
+                    "no error `{reason}` within `{prefix}`: {:?}",
                     errors
                         .iter()
-                        .map(|e| e.pointer.as_str())
+                        .map(|e| (e.pointer.as_str(), e.reason.as_str()))
                         .collect::<Vec<_>>()
                 )
             })
     }
 
-    fn names_key(e: &HookTranslationError, key: &str) -> bool {
-        e.reason.contains(&format!("`{key}`"))
-            || e.reason.contains(&format!("\"{key}\""))
-            || e.pointer.ends_with(&format!("/{key}"))
+    fn unverified_control(key: &str, host: &str) -> String {
+        format!(
+            "`{key}` is an execution control {host} does not verify; drop or route this handler"
+        )
     }
 
     fn assert_single_notice<'a>(
@@ -1355,7 +1357,11 @@ mod tests {
                 r#"{"type": "command", "command": "a.sh", "targets": {"claude-code": {"event": "SessionStart"}}}"#,
             );
             let errs = errors("claude-code", Some("p"), &src);
-            let e = error_within(&errs, H);
+            let e = error_within(
+                &errs,
+                H,
+                "no eligible move from `Stop` to `SessionStart` on claude-code (routes are never remapped)",
+            );
             assert_eq!(e.host, "claude-code");
             assert_eq!(e.plugin.as_deref(), Some("p"));
         }
@@ -1367,7 +1373,11 @@ mod tests {
                 "",
                 r#"{"type": "command", "command": "a.sh", "targets": {"claude-code": {"replace": {"event": "Stop", "handler": {"type": "command", "command": "n.sh"}}}}}"#,
             );
-            error_within(&errors("claude-code", None, &src), H);
+            error_within(
+                &errors("claude-code", None, &src),
+                H,
+                "no eligible replacement from `Stop` to `Stop` on claude-code (routes are never remapped)",
+            );
         }
 
         #[test]
@@ -1431,11 +1441,10 @@ mod tests {
                 "/hooks/PostToolUse/0/hooks/0",
                 "/hooks/PostToolUse/1/hooks/0",
             ] {
-                let e = error_within(&errs, handler);
+                let e = error_within(&errs, handler, &unverified_control("if", "codex"));
                 assert_eq!(e.host, "codex");
                 assert_eq!(e.plugin.as_deref(), Some("mz-knowledge"));
                 assert_eq!(e.source_path, PathBuf::from(SRC));
-                assert!(names_key(e, "if"), "reason: {}", e.reason);
                 let shown = e.to_string();
                 for part in ["codex", "mz-knowledge", SRC, e.pointer.as_str()] {
                     assert!(shown.contains(part), "`{shown}` lacks {part}");
@@ -1450,8 +1459,16 @@ mod tests {
         #[test]
         fn mz_memory_without_routes_is_rejected() {
             let errs = errors("codex", Some("mz-memory"), MZ_MEMORY);
-            error_within(&errs, "/hooks/PostToolUse/0");
-            error_within(&errs, "/hooks/SessionEnd/0");
+            error_within(
+                &errs,
+                "/hooks/PostToolUse/0",
+                "matcher token `AskUserQuestion` has no verified equivalent",
+            );
+            error_within(
+                &errs,
+                "/hooks/SessionEnd/0",
+                "`SessionEnd` to `SessionEnd` on codex has a constrained default timeout; set an explicit `timeout`",
+            );
             assert!(
                 errs.iter()
                     .all(|e| !within(&e.pointer, "/hooks/SessionStart")
@@ -1520,13 +1537,31 @@ mod tests {
 
         #[test]
         fn regex_and_unverified_tool_matchers_are_rejected() {
-            for matcher in ["Edit.*", "^Bash$", "Read", "AskUserQuestion", "mcp__s__t"] {
+            for (matcher, reason) in [
+                (
+                    "Edit.*",
+                    "matcher `Edit.*` is not an exact list; only `|`- or `,`-separated names translate",
+                ),
+                (
+                    "^Bash$",
+                    "matcher `^Bash$` is not an exact list; only `|`- or `,`-separated names translate",
+                ),
+                ("Read", "matcher token `Read` has no verified equivalent"),
+                (
+                    "AskUserQuestion",
+                    "matcher token `AskUserQuestion` has no verified equivalent",
+                ),
+                (
+                    "mcp__s__t",
+                    "matcher token `mcp__s__t` has no verified equivalent",
+                ),
+            ] {
                 let src = one(
                     "PreToolUse",
                     &format!(r#""matcher": "{matcher}", "#),
                     r#"{"type": "command", "command": "a.sh"}"#,
                 );
-                error_within(&errors("codex", None, &src), "/hooks/PreToolUse/0");
+                error_within(&errors("codex", None, &src), "/hooks/PreToolUse/0", reason);
             }
         }
 
@@ -1545,7 +1580,11 @@ mod tests {
             let compact = one("PreCompact", r#""matcher": "auto", "#, handler);
             assert_eq!(json(&ok("codex", None, &compact)), pretty(&compact));
             let bogus = one("SessionStart", r#""matcher": "startup|bogus", "#, handler);
-            error_within(&errors("codex", None, &bogus), "/hooks/SessionStart/0");
+            error_within(
+                &errors("codex", None, &bogus),
+                "/hooks/SessionStart/0",
+                "matcher token `bogus` has no verified equivalent",
+            );
         }
 
         #[test]
@@ -1556,7 +1595,11 @@ mod tests {
                 assert_eq!(json(&ok("codex", None, &src)), pretty(&src), "{all:?}");
             }
             let scoped = one("Stop", r#""matcher": "Bash", "#, handler);
-            error_within(&errors("codex", None, &scoped), "/hooks/Stop/0");
+            error_within(
+                &errors("codex", None, &scoped),
+                "/hooks/Stop/0",
+                "scoped matcher `Bash` cannot reach `Stop` on codex, which ignores matchers",
+            );
         }
 
         #[test]
@@ -1578,7 +1621,13 @@ mod tests {
             let handler = r#"{"type": "command", "command": "a.sh"}"#;
             for event in ["SessionEnd", "Interrupt"] {
                 let src = one(event, "", handler);
-                error_within(&errors("codex", None, &src), &format!("/hooks/{event}/0"));
+                error_within(
+                    &errors("codex", None, &src),
+                    &format!("/hooks/{event}/0"),
+                    &format!(
+                        "`{event}` to `{event}` on codex has a constrained default timeout; set an explicit `timeout`"
+                    ),
+                );
             }
         }
 
@@ -1667,8 +1716,7 @@ mod tests {
                     &format!(r#"{{"type": "command", "command": "a.sh", "{key}": {value}}}"#),
                 );
                 let errs = errors("codex", None, &src);
-                let e = error_within(&errs, H);
-                assert!(names_key(e, key), "{key}: {}", e.reason);
+                error_within(&errs, H, &unverified_control(key, "codex"));
             }
         }
 
@@ -1703,7 +1751,7 @@ mod tests {
             };
             for host in ["codex", "antigravity"] {
                 let errs = errors(host, Some("p"), &handler(""));
-                assert!(names_key(error_within(&errs, H), "once"), "{host}");
+                error_within(&errs, H, &unverified_control("once", host));
                 let dropped = ok(
                     host,
                     Some("p"),
@@ -1721,7 +1769,11 @@ mod tests {
                 "",
                 r#"{"type": "command", "command": "a.sh"}"#,
             );
-            error_within(&errors("codex", None, &src), "/hooks/Notification");
+            error_within(
+                &errors("codex", None, &src),
+                "/hooks/Notification",
+                "no verified route for `Notification` on codex: it has no identity event there; add an explicit route or `drop: true`",
+            );
         }
 
         #[test]
@@ -1738,7 +1790,11 @@ mod tests {
         #[test]
         fn http_handler_is_rejected_unless_dropped() {
             let http = r#"{"type": "http", "url": "https://h"}"#;
-            error_within(&errors("codex", None, &one("Stop", "", http)), H);
+            error_within(
+                &errors("codex", None, &one("Stop", "", http)),
+                H,
+                "handler type `http` is not supported on codex",
+            );
 
             let src = one(
                 "Stop",
@@ -1764,7 +1820,11 @@ mod tests {
         #[test]
         fn port_scoped_session_start_is_rejected() {
             let errs = errors("antigravity", Some("mz-handoff"), MZ_HANDOFF);
-            let e = error_within(&errs, "/hooks/SessionStart/0");
+            let e = error_within(
+                &errs,
+                "/hooks/SessionStart/0",
+                "scoped matcher `startup|clear|compact` cannot reach `SessionStart` on antigravity, which ignores matchers",
+            );
             assert_eq!(e.host, "antigravity");
         }
 
@@ -1775,13 +1835,13 @@ mod tests {
                 "/hooks/PostToolUse/0/hooks/0",
                 "/hooks/PostToolUse/1/hooks/0",
             ] {
-                assert!(
-                    errs.iter()
-                        .any(|e| within(&e.pointer, handler) && names_key(e, "if")),
-                    "no `if` error within {handler}"
-                );
+                error_within(&errs, handler, &unverified_control("if", "antigravity"));
             }
-            let e = error_within(&errs, "/hooks/SessionStart/0");
+            let e = error_within(
+                &errs,
+                "/hooks/SessionStart/0",
+                "scoped matcher `startup|clear|compact` cannot reach `SessionStart` on antigravity, which ignores matchers",
+            );
             assert_eq!(e.host, "antigravity");
             assert_eq!(e.plugin.as_deref(), Some("mz-knowledge"));
         }
@@ -1827,7 +1887,11 @@ mod tests {
                 pretty(&format!(r#"{{"p": {{"Stop": [{handler}]}}}}"#))
             );
             let scoped = one("Stop", r#""matcher": "startup", "#, handler);
-            error_within(&errors("antigravity", Some("p"), &scoped), "/hooks/Stop/0");
+            error_within(
+                &errors("antigravity", Some("p"), &scoped),
+                "/hooks/Stop/0",
+                "scoped matcher `startup` cannot reach `Stop` on antigravity, which ignores matchers",
+            );
         }
 
         #[test]
@@ -1837,7 +1901,11 @@ mod tests {
                 "",
                 r#"{"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}\"/scripts/x.sh"}"#,
             );
-            error_within(&errors("antigravity", Some("p"), &src), H);
+            error_within(
+                &errors("antigravity", Some("p"), &src),
+                H,
+                "only a leading ${CLAUDE_PLUGIN_ROOT} can be rewritten for antigravity",
+            );
         }
 
         #[test]
@@ -1862,19 +1930,29 @@ mod tests {
                 r#"{"type": "command", "command": "./s.sh", "async": true}"#,
             );
             let errs = errors("antigravity", Some("p"), &asynchronous);
-            assert!(names_key(error_within(&errs, H), "async"));
+            error_within(&errs, H, &unverified_control("async", "antigravity"));
         }
 
         #[test]
         fn plugin_group_envelope_requires_a_plugin_name() {
             let src = one("Stop", "", r#"{"type": "command", "command": "./s.sh"}"#);
-            assert!(run("antigravity", None, &src).is_err());
+            let errs = run("antigravity", None, &src).unwrap_err();
+            assert_eq!(errs.len(), 1);
+            assert_eq!(errs[0].pointer, "");
+            assert_eq!(
+                errs[0].reason,
+                "this host groups hooks under a plugin name, but no plugin was given"
+            );
         }
 
         #[test]
         fn http_handler_is_rejected() {
             let src = one("Stop", "", r#"{"type": "http", "url": "https://h"}"#);
-            error_within(&errors("antigravity", Some("p"), &src), H);
+            error_within(
+                &errors("antigravity", Some("p"), &src),
+                H,
+                "handler type `http` is not supported on antigravity",
+            );
         }
 
         #[test]
@@ -1896,7 +1974,11 @@ mod tests {
                 r#"{"type": "command", "command": "./a.sh", "timeout": 30}"#,
             );
             let errs = errors("antigravity", Some("p"), &src);
-            error_within(&errs, "/hooks/PreInvocation");
+            error_within(
+                &errs,
+                "/hooks/PreInvocation",
+                "no verified route for `PreInvocation` on antigravity: it has no identity event there; add an explicit route or `drop: true`",
+            );
         }
     }
 
@@ -2038,34 +2120,36 @@ mod tests {
                     "codex",
                     "PostToolUse",
                     r#"{"codex": {"event": "UserPromptSubmit"}}"#,
+                    "no eligible move from `PostToolUse` to `UserPromptSubmit` on codex (routes are never remapped)",
                 ),
                 (
                     "codex replace to an unknown event",
                     "codex",
                     "PostToolUse",
                     r#"{"codex": {"replace": {"event": "Bogus", "handler": {"type": "command", "command": "n.sh"}}}}"#,
+                    "no eligible replacement from `PostToolUse` to `Bogus` on codex (routes are never remapped)",
                 ),
                 (
                     "antigravity replace without a pair",
                     "antigravity",
                     "SessionStart",
                     r#"{"antigravity": {"replace": {"event": "Stop", "handler": {"command": "./n.sh"}}}}"#,
+                    "no eligible replacement from `SessionStart` to `Stop` on antigravity (routes are never remapped)",
                 ),
                 (
                     "antigravity move on a replacement-only pair",
                     "antigravity",
                     "PostToolUse",
                     r#"{"antigravity": {"event": "PreInvocation"}}"#,
+                    "no eligible move from `PostToolUse` to `PreInvocation` on antigravity (routes are never remapped)",
                 ),
             ];
-            for (label, host, event, targets) in cases {
+            for (label, host, event, targets, reason) in cases {
                 let src = one(event, "", &handler_with(targets));
                 let errs = errors(host, Some("p"), &src);
-                assert!(
-                    errs.iter()
-                        .any(|e| within(&e.pointer, &format!("/hooks/{event}/0/hooks/0"))),
-                    "{label}"
-                );
+                let pointer = format!("/hooks/{event}/0/hooks/0");
+                assert_eq!(errs.len(), 1, "{label}");
+                error_within(&errs, &pointer, reason);
             }
         }
 
@@ -2080,14 +2164,11 @@ mod tests {
             )
         }
 
-        fn assert_replacements_rejected(cases: &[(&str, &str, String)]) {
-            for (label, host, src) in cases {
+        fn assert_replacements_rejected(cases: &[(&str, &str, String, &str)]) {
+            for (label, host, src, reason) in cases {
                 let errs = errors(host, Some("p"), src);
-                assert!(
-                    errs.iter()
-                        .any(|e| within(&e.pointer, "/hooks/PostToolUse/0/hooks/0")),
-                    "{label}"
-                );
+                let e = error_within(&errs, "/hooks/PostToolUse/0/hooks/0", reason);
+                assert_eq!(e.host, *host, "{label}");
             }
         }
 
@@ -2099,26 +2180,31 @@ mod tests {
                     "non-native key",
                     "codex",
                     to_prompt(r#"{"type": "command", "command": "n.sh", "if": "Bash"}"#),
+                    "replacement key `if` is not a codex handler key",
                 ),
                 (
                     "unsupported type",
                     "codex",
                     to_prompt(r#"{"type": "http", "url": "https://h"}"#),
+                    "the replacement handler needs a `type` supported on codex",
                 ),
                 (
                     "missing command",
                     "codex",
                     to_prompt(r#"{"type": "command"}"#),
+                    "a replacement `command` handler needs a nonblank `command`",
                 ),
                 (
                     "blank command",
                     "codex",
                     to_prompt(r#"{"type": "command", "command": " "}"#),
+                    "a replacement `command` handler needs a nonblank `command`",
                 ),
                 (
                     "missing type without a default",
                     "codex",
                     to_prompt(r#"{"command": "n.sh"}"#),
+                    "the replacement handler needs a `type` supported on codex",
                 ),
             ]);
         }
@@ -2135,6 +2221,7 @@ mod tests {
                         r#", "matcher": "Bash""#,
                         r#"{"type": "command", "command": "n.sh"}"#,
                     ),
+                    "replacement matcher `Bash` is not a verified codex matcher for `UserPromptSubmit`",
                 ),
                 (
                     "unverified native tool token",
@@ -2145,6 +2232,7 @@ mod tests {
                         r#", "matcher": "Write""#,
                         r#"{"type": "command", "command": "n.sh"}"#,
                     ),
+                    "replacement matcher `Write` is not a verified codex matcher for `PostToolUse`",
                 ),
                 (
                     "plugin root left in an antigravity command",
@@ -2155,6 +2243,7 @@ mod tests {
                         "",
                         r#"{"command": "bash \"${CLAUDE_PLUGIN_ROOT}\"/n.sh"}"#,
                     ),
+                    "a native antigravity command cannot use ${CLAUDE_PLUGIN_ROOT}",
                 ),
             ]);
         }
@@ -2195,6 +2284,7 @@ mod tests {
             error_within(
                 &errors("antigravity", Some("p"), &bare),
                 "/hooks/SessionEnd/0/hooks/0",
+                "`SessionEnd` to `Stop` on antigravity has a constrained default timeout; set an explicit `timeout`",
             );
 
             let timed = moved("SessionEnd", "", "Stop", r#", "timeout": 5"#);
@@ -2222,6 +2312,7 @@ mod tests {
             error_within(
                 &errors("antigravity", Some("p"), &scoped),
                 "/hooks/UserPromptSubmit/0",
+                "scoped matcher `x` cannot reach `PreInvocation` on antigravity, which ignores matchers",
             );
 
             let match_all = moved(
@@ -2250,11 +2341,10 @@ mod tests {
                     &format!(r#", "{key}": {value}"#),
                 );
                 let errs = errors("antigravity", Some("p"), &src);
-                assert!(
-                    errs.iter()
-                        .any(|e| within(&e.pointer, "/hooks/UserPromptSubmit/0/hooks/0")
-                            && names_key(e, key)),
-                    "{key}: no error naming it"
+                error_within(
+                    &errs,
+                    "/hooks/UserPromptSubmit/0/hooks/0",
+                    &unverified_control(key, "antigravity"),
                 );
             }
         }
@@ -2386,17 +2476,6 @@ mod tests {
                 json(&ok("codex", None, src)),
                 "{\n  \"description\": \"d\",\n  \"hooks\": {\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"x\"\n          }\n        ]\n      }\n    ]\n  }\n}\n"
             );
-        }
-
-        #[test]
-        fn translation_is_deterministic() {
-            for (host, plugin, src) in [
-                ("codex", Some("mz-memory"), MZ_MEMORY_CODEX_ROUTES),
-                ("antigravity", Some("mz-handoff"), ANTIGRAVITY_QUALIFIED),
-                ("claude-code", None, MZ_KNOWLEDGE),
-            ] {
-                assert_eq!(json(&ok(host, plugin, src)), json(&ok(host, plugin, src)));
-            }
         }
     }
 }

@@ -487,7 +487,7 @@ mod name_format_tests {
 
     #[test]
     fn lint_same_name_in_two_plugins_is_not_duplicate() {
-        use crate::plugin::test_support::{collection_project, prose};
+        use crate::test_support::{collection_project, prose};
         let skill = || prose(ArtifactKind::Skill, "dup", "", "Body.");
         let project = collection_project(
             std::path::Path::new("/tmp/req-two"),
@@ -498,7 +498,7 @@ mod name_format_tests {
 
     #[test]
     fn lint_same_name_twice_in_one_plugin_is_duplicate_tagged() {
-        use crate::plugin::test_support::{collection_project, prose};
+        use crate::test_support::{collection_project, prose};
         let skill = || prose(ArtifactKind::Skill, "dup", "", "Body.");
         let project = collection_project(
             std::path::Path::new("/tmp/req-one"),

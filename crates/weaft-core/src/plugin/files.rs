@@ -230,7 +230,7 @@ fn contained(root: &Path, path: &Path) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plugin::test_support::Tree;
+    use crate::test_support::Tree;
 
     fn discover_in(tree: &Tree) -> Result<RootFiles, WeftError> {
         discover(

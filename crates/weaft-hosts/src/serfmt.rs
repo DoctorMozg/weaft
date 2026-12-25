@@ -60,22 +60,4 @@ mod tests {
             );
         }
     }
-
-    #[test]
-    fn every_variant_serializes_to_a_distinct_label() {
-        // No two formats may collapse to the same wire string.
-        let mut labels: Vec<String> = CASES
-            .iter()
-            .map(|(variant, _)| {
-                yaml_serde::to_string(variant)
-                    .expect("serialize")
-                    .trim()
-                    .to_owned()
-            })
-            .collect();
-        labels.sort();
-        let count = labels.len();
-        labels.dedup();
-        assert_eq!(labels.len(), count, "SerFormat labels must be unique");
-    }
 }

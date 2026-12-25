@@ -60,83 +60,27 @@ mod tests {
         Value::Sequence(items.iter().map(|i| s(i)).collect())
     }
 
-    /// The dispatcher routes `YamlFrontmatterMarkdown` to the YAML framing — the smoke test
-    /// that `frame` exists and selects the YAML path (the byte-exactness is pinned in the
-    /// `yaml` submodule).
     #[test]
-    fn frame_dispatches_yaml_frontmatter() {
-        let fields = vec![("name".to_string(), s("x"))];
-        let out = frame(SerFormat::YamlFrontmatterMarkdown, &fields, "BODY");
-
-        assert!(
-            out.starts_with("---\n"),
-            "YAML route must open a frontmatter fence: {out:?}"
-        );
-        assert!(
-            out.ends_with("BODY"),
-            "YAML route must keep the body: {out:?}"
-        );
-    }
-
-    /// The dispatcher routes `PlainMarkdown` to the body-only framing (no fence).
-    #[test]
-    fn frame_dispatches_plain_markdown() {
-        let fields = vec![("name".to_string(), s("x"))];
-        let out = frame(SerFormat::PlainMarkdown, &fields, "BODY");
-
-        assert_eq!(out, "BODY", "PlainMarkdown route must emit only the body");
-    }
-
-    /// The dispatcher routes `Json` to a JSON object document.
-    #[test]
-    fn frame_dispatches_json() {
-        let fields = vec![("model".to_string(), s("claude-sonnet-4-5"))];
-        let out = frame(SerFormat::Json, &fields, "");
-
-        assert!(
-            out.trim().starts_with('{'),
-            "JSON route must produce an object: {out:?}"
-        );
-    }
-
-    /// **Cross-format determinism.** For every `SerFormat`, two `frame` calls with identical
-    /// input must produce byte-identical output (C-DETERMINISM). This is the single guard
-    /// that no format introduces nondeterministic ordering (e.g. a `HashMap` walk).
-    #[test]
-    fn frame_is_deterministic_for_every_format() {
+    fn frame_routes_each_format_to_its_exact_framing() {
         let fields = vec![
             ("name".to_string(), s("x")),
             ("allowed-tools".to_string(), seq(&["Read", "Bash"])),
         ];
-        let formats = [
-            SerFormat::YamlFrontmatterMarkdown,
-            SerFormat::Mdc,
-            SerFormat::PlainMarkdown,
-            SerFormat::Toml,
-            SerFormat::Json,
-        ];
-
-        for format in formats {
-            let first = frame(format, &fields, "BODY");
-            let second = frame(format, &fields, "BODY");
-            assert_eq!(
-                first, second,
-                "{format:?} framing must be byte-deterministic for identical input",
-            );
+        let yaml = "---\nname: x\nallowed-tools:\n- Read\n- Bash\n---\n\nBODY";
+        for (format, expected) in [
+            (SerFormat::YamlFrontmatterMarkdown, yaml),
+            (SerFormat::Mdc, yaml),
+            (SerFormat::PlainMarkdown, "BODY"),
+            (
+                SerFormat::Toml,
+                "allowed-tools = [\"Read\", \"Bash\"]\ndeveloper_instructions = \"BODY\"\nname = \"x\"\n",
+            ),
+            (
+                SerFormat::Json,
+                "{\n  \"allowed-tools\": [\n    \"Read\",\n    \"Bash\"\n  ],\n  \"name\": \"x\"\n}",
+            ),
+        ] {
+            assert_eq!(frame(format, &fields, "BODY"), expected, "{format:?}");
         }
-    }
-
-    /// The dispatcher accepts a `&MappedFields` (a `Vec<(String, Value)>` slice) — the exact
-    /// shape the `map` stage produces — confirming the public signature wires the pipeline
-    /// together. (Compile-level contract: this calls `frame` with the map-stage output type.)
-    #[test]
-    fn frame_accepts_mapped_fields_slice() {
-        let mapped: weaft_core::pipeline::map::MappedFields = vec![("name".to_string(), s("x"))];
-        let out = frame(SerFormat::YamlFrontmatterMarkdown, &mapped, "BODY");
-
-        assert!(
-            out.contains("name: x"),
-            "frame must consume the map-stage output: {out:?}"
-        );
     }
 }

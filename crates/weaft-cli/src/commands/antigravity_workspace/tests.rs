@@ -46,7 +46,11 @@ fn projection_requires_the_qualified_role_and_all_three_skills() {
         "---\nname: other\ndescription: An unapproved role\n---\nBody\n",
     );
     let project = super::super::load(&root).unwrap();
-    assert!(project_workspace(project).is_err());
+    let error = project_workspace(project).unwrap_err();
+    assert_eq!(
+        format!("{error:#}"),
+        "expected exactly the qualified workspace skills and child worker"
+    );
 
     fs::remove_file(root.join("plugins/mz-workspace/agents/other.md")).unwrap();
     fs::rename(
@@ -55,5 +59,9 @@ fn projection_requires_the_qualified_role_and_all_three_skills() {
     )
     .unwrap();
     let project = super::super::load(&root).unwrap();
-    assert!(project_workspace(project).is_err());
+    let error = project_workspace(project).unwrap_err();
+    assert_eq!(
+        format!("{error:#}"),
+        "expected exactly the qualified workspace skills and child worker"
+    );
 }

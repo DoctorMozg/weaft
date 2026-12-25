@@ -1,9 +1,13 @@
 //! Markdown companions and host-native dispatch share the role lookup without evaluating guards.
 
-use super::dispatch_fixtures::{CollectionFixture, alpha, entry, package_codex};
+use super::dispatch_fixtures::{
+    CollectionFixture, LaunchRoute, alpha, assert_codex_dispatch, entry, package_codex,
+};
 use super::fixtures::{defaults, describe_dispatch_error, find_artifact, newline_fixture};
-use crate::render::{CompanionRender, RoleLookup};
+use crate::ir::Unit;
+use crate::render::{CompanionRender, RenderCtx, RoleLookup};
 use crate::{companions, params, render};
+use std::path::Path;
 use weaft_hosts::capability::{self, AGENTS_MD};
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::WLC001;
@@ -113,4 +117,121 @@ fn native_dispatch_keeps_host_tools_and_unsupported_dispatch_keeps_drop_diagnost
                     .as_ref()
                     .is_some_and(|artifact| artifact.name == "reviewer"))
     );
+}
+
+fn markdown(output: CompanionRender) -> String {
+    let CompanionRender::Emitted { bytes, .. } = output else {
+        panic!("dispatch Markdown must render")
+    };
+    String::from_utf8(bytes).unwrap()
+}
+
+fn scoped_markdown_fixture() -> CollectionFixture {
+    let fixture = CollectionFixture::new();
+    fixture.skill("Primary skill.\n");
+    fixture.role(
+        "alpha",
+        "reviewer",
+        "targets: {codex: {model: fixture-review-model, model_reasoning_effort: high}}\n",
+        "Review prompt.\n",
+    );
+    fixture.file(
+        "plugins/alpha/skills/entry/local.j2",
+        "Companion loader root.\n",
+    );
+    fixture.file("plugins/alpha/local.j2", "Plugin Markdown loader root.\n");
+    fixture.file(
+        "plugins/alpha/skills/entry/references/step.md",
+        "{{ skill.name }}\n{% include 'local.j2' %}\n\
+             {{ ask('Companion question?') }}\n{{ dispatch('reviewer') }}\n",
+    );
+    fixture.file(
+        "plugins/alpha/shared/procedure.md",
+        "{%- from 'weaft/ask.j2' import ask -%}\n\
+             {{ plugin.name }}\n{% include 'local.j2' %}\n\
+             {{ ask('Plugin question?') }}\n{{ dispatch('reviewer') }}\n",
+    );
+    fixture.file(
+        "plugins/alpha/shared/no-import.md",
+        "{{ ask('No implicit plugin import?') }}\n",
+    );
+    fixture
+}
+
+fn assert_scoped_companion_dispatch(unit: Unit<'_>, ctx: &RenderCtx<'_>) {
+    let owner = entry(unit);
+    let companion_lookup = RoleLookup::new(unit, ctx.host, ctx.params, &[]);
+    let ctx = companion_lookup.ctx();
+
+    let discovery = companions::discover(owner, unit).unwrap();
+    let (_, companion) = discovery
+        .variants
+        .select(ctx.host.id)
+        .find(|(path, _)| *path == Path::new("references/step.md"))
+        .unwrap();
+    let rendered =
+        markdown(render::render_companion_scoped(owner, companion.unwrap(), &ctx).unwrap());
+    let launch = rendered
+        .strip_prefix(
+            "entry\nCompanion loader root.\n\n\
+                 Ask the user before crossing the sandbox boundary; Codex gates approvals itself. \
+                 Ask the user: \"Companion question?\".\n",
+        )
+        .unwrap_or_else(|| panic!("wrong companion content: {rendered}"));
+    assert_codex_dispatch(
+        launch,
+        LaunchRoute::ContainingSkill("reviewer"),
+        Some("fixture-review-model"),
+        Some("high"),
+    );
+    assert_eq!(companion_lookup.reached().len(), 1);
+    assert_eq!(companion_lookup.reached()[0].identity.name, "reviewer");
+}
+
+#[test]
+fn companion_and_plugin_markdown_share_dispatch_without_losing_local_context() {
+    let fixture = scoped_markdown_fixture();
+    let project = fixture.load();
+    let unit = alpha(&project);
+    let host = package_codex();
+    let params = defaults(&project);
+    let plugin_lookup = RoleLookup::new(unit, &host, &params, &[]);
+    let ctx = plugin_lookup.ctx();
+    let plugin_files = &unit.plugin.unwrap().root_files.files;
+    let get_plugin_markdown = |name| {
+        plugin_files
+            .select(host.id)
+            .find(|(path, _)| *path == Path::new(name))
+            .and_then(|(_, file)| file)
+            .unwrap()
+    };
+    let rendered = markdown(
+        render::render_plugin_markdown_scoped(get_plugin_markdown("shared/procedure.md"), &ctx)
+            .unwrap(),
+    );
+    let launch = rendered
+        .strip_prefix(
+            "alpha\nPlugin Markdown loader root.\n\n\
+                 Ask the user before crossing the sandbox boundary; Codex gates approvals itself. \
+                 Ask the user: \"Plugin question?\".\n",
+        )
+        .unwrap_or_else(|| panic!("wrong plugin Markdown content: {rendered}"));
+    assert_codex_dispatch(
+        launch,
+        LaunchRoute::Handoff("reviewer"),
+        Some("fixture-review-model"),
+        Some("high"),
+    );
+    assert_eq!(plugin_lookup.reached().len(), 1);
+    assert_eq!(plugin_lookup.reached()[0].identity.name, "reviewer");
+
+    let rendered = markdown(
+        render::render_plugin_markdown_scoped(get_plugin_markdown("shared/no-import.md"), &ctx)
+            .unwrap(),
+    );
+    assert!(
+        rendered.contains("Ask the user: \"No implicit plugin import?\""),
+        "{rendered}"
+    );
+    assert_scoped_companion_dispatch(unit, &ctx);
 }

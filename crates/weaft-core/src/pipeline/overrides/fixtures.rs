@@ -5,6 +5,7 @@ use crate::ir::{Artifact, Project, Unit};
 use crate::params;
 use crate::pipeline::overrides::{OverrideView, select};
 use crate::test_support::Tree;
+use serde_json::Value as Json;
 use std::path::Path;
 use weaft_hosts::rules::WLC016;
 
@@ -68,7 +69,7 @@ pub(super) fn flat_api_fixture(tag: &str, overrides: &str) -> Fixture {
     fixture
 }
 
-fn artifact<'a>(project: &'a Project, name: &str) -> &'a Artifact {
+pub(super) fn artifact<'a>(project: &'a Project, name: &str) -> &'a Artifact {
     project
         .units()
         .into_iter()
@@ -102,6 +103,14 @@ pub(super) fn errors(result: Result<OverrideView, Vec<Diagnostic>>) -> Vec<Diagn
         Ok(_) => panic!("expected conditional-override errors"),
         Err(errors) => errors,
     }
+}
+
+pub(super) fn json(value: &impl serde::Serialize) -> Json {
+    serde_json::to_value(value).unwrap()
+}
+
+pub(super) fn get(view: &OverrideView, key: &str) -> Option<Json> {
+    view.get(key).map(json)
 }
 
 /// Every error is a WLC016 finding for `host` and `artifact`, and one names `path`.

@@ -147,39 +147,6 @@ fn claude_metadata_conditions_need_their_receiving_type_even_when_inactive() {
     }
 }
 
-/// Typed conditional Claude metadata, `false` included, selects in either branch state, and
-/// direct values keep their unchecked compatibility.
-#[test]
-fn typed_claude_metadata_conditions_select_and_direct_values_stay_unchecked() {
-    let fixture = flat_fixture("claude-metadata-admitted", "claude-code");
-    fixture.agent(
-            "reviewer",
-            "targets:\n  claude-code:\n    max_turns: \"8\"\n    when:\n      fast: {max_turns: 3, color: red, omit_claude_md: false, memory: project, isolation: worktree}\n      deep: {omit_claude_md: true, max_turns: -1}\n",
-        );
-    fixture.source(
-            SKILL,
-            "Reviews.",
-            "targets:\n  claude-code:\n    user_invocable: \"no\"\n    when:\n      fast: {argument_hint: \"\", disable_model_invocation: false, user_invocable: false}\n",
-            "Review.",
-        );
-    let project = fixture.load();
-    let select = |name, params| view(select_flat(&project, name, "claude-code", params));
-    let base_agent = select("reviewer", &[]);
-    let base_skill = select("review", &[]);
-    let fast = [("fast", "true")];
-    let fast_agent = select("reviewer", &fast);
-    let fast_skill = select("review", &fast);
-    assert_eq!(get(&base_agent, "max_turns"), Some(json!("8")));
-    assert_eq!(get(&base_skill, "user_invocable"), Some(json!("no")));
-    assert_eq!(get(&fast_agent, "omit_claude_md"), Some(json!(false)));
-    assert_eq!(get(&fast_agent, "max_turns"), Some(json!(3)));
-    assert_eq!(get(&fast_skill, "user_invocable"), Some(json!(false)));
-    assert_eq!(
-        get(&fast_skill, "disable_model_invocation"),
-        Some(json!(false))
-    );
-}
-
 #[test]
 fn a_valid_conditional_always_apply_selects_the_cursor_value() {
     let fixture = flat_fixture("cursor-valid", "cursor");

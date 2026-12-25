@@ -475,8 +475,9 @@ fn module_path(relative: &Path) -> Vec<String> {
     module
 }
 
+/// Any non-ASCII character counts: Rust names may hold combining marks, which aren't alphanumeric.
 fn is_ident(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
+    c.is_ascii_alphanumeric() || c == '_' || !c.is_ascii()
 }
 
 fn leading_ident(text: &str) -> &str {
@@ -658,7 +659,7 @@ fn visibility_scopes(text: &str) -> BTreeSet<usize> {
 fn inline_modules(text: &str) -> Vec<String> {
     let code = code_only(text);
     code.match_indices("mod")
-        .filter(|(at, _)| !code[..*at].ends_with(is_ident))
+        .filter(|(at, _)| !code[..*at].ends_with(is_ident) && !code[..*at].ends_with("r#"))
         .filter_map(|(at, _)| after(&code[at..], "mod"))
         .filter_map(|declared| {
             let declared = declared.strip_prefix("r#").unwrap_or(declared);
@@ -745,11 +746,12 @@ fn operation_and_model_rules_name_no_host() {
         let text = fs::read_to_string(crates.join(file)).unwrap();
         for host in weaft_hosts::capability::all() {
             let constant = host.id.replace('-', "_").to_uppercase();
+            let variant = format!("{constant}_");
             assert!(
                 !text.contains(&format!("\"{}\"", host.id))
                     && !code_only(&text)
                         .split(|c| !is_ident(c))
-                        .any(|word| word == constant),
+                        .any(|word| word == constant || word.starts_with(&variant)),
                 "{file} names {}",
                 host.id
             );
@@ -799,6 +801,8 @@ fn inline_modules_are_told_from_declarations() {
         ("mod /* c */ a // d\n{\n}", vec!["a"]),
         ("fn modulo() {} struct Amod {}", vec![]),
         ("mod r#hidden {} mod café {}", vec!["hidden", "café"]),
+        ("mod cafe\u{301} {}", vec!["cafe\u{301}"]),
+        ("accepts! { r#mod fake {} }", vec![]),
         ("// mod a {}\n/* mod b {} */ \"mod c {}\"", vec![]),
         (
             r##"r#"" mod a {}"# b"\" mod b {}" br"\" mod c {}"##,

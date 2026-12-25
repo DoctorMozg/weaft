@@ -185,7 +185,9 @@ so source diagnostics and package output agree.
 `HostCapabilities` has two more fields, `operations: OperationProfile` and
 `models: Option<ModelRules>`. A full literal must fill both. A literal that copies a registered host,
 such as `HostCapabilities { id: "custom", ..CODEX }`, keeps that host's tool names, locations and
-model rules under the new id. `operations::location` takes the `&HostCapabilities` instead of the id.
+model rules under the new id. The dated tables of accepted values stay tied to the registered id, so
+such a copy of Codex rejects every `reasoning_effort` and a copy of Antigravity every model.
+`operations::location` takes the `&HostCapabilities` instead of the id.
 
 For projects without shared resources, set `shared_resources: Vec::new()` in
 `ProjectInfo` and `Collection` struct literals. Handle

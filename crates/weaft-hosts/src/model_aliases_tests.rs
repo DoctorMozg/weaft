@@ -1,5 +1,5 @@
 use super::*;
-use crate::capability::{EffortValues, ModelNames, all};
+use crate::capability::{EffortValues, ModelNames, PI_SUBAGENTS, all};
 use serde_json::Value as Json;
 use std::collections::BTreeSet;
 use std::fs;
@@ -244,34 +244,40 @@ fn the_pinned_port_inventory_uses_only_admitted_efforts() {
     assert_eq!(total, 107, "{counts:?}");
 }
 
-/// A lookup without a table accepts every value, so `DatedTable` rules need one.
+/// A lookup without a table accepts every value, and Antigravity has a second table of aliases.
 #[test]
-fn every_host_that_points_at_a_dated_table_has_one() {
-    let mut checked = Vec::new();
-    for host in all() {
+fn every_host_that_points_at_a_dated_table_checks_against_its_own_names() {
+    let mut fields = Vec::new();
+    for host in all().iter().copied().chain([&PI_SUBAGENTS]) {
         let Some(rules) = host.models else { continue };
         if rules.names == ModelNames::DatedTable {
-            checked.push((host.id, "model"));
+            fields.push((host.id, "model"));
         }
         if let Some(effort) = rules
             .effort
-            .filter(|e| e.values == EffortValues::DatedTable)
+            .filter(|effort| effort.values == EffortValues::DatedTable)
         {
-            checked.push((host.id, effort.field));
+            fields.push((host.id, effort.field));
         }
     }
-    assert_eq!(
-        checked,
-        [
-            ("codex", "model_reasoning_effort"),
-            ("antigravity", "model")
-        ]
-    );
-    for (host, field) in checked {
-        assert!(!subagent_tables(host, field).is_empty(), "{host} {field}");
-        assert!(
-            has_policy(host, ArtifactKind::Subagent, field),
-            "{host} {field}"
-        );
+    let own_names = [CODEX_REASONING_EFFORTS, ANTIGRAVITY_MODEL_NATIVE];
+    assert_eq!(fields, own_names.map(|table| (table.host, table.field)));
+
+    for table in own_names {
+        assert!(has_policy(table.host, table.kind, table.field));
+        let accepted = |value: &str| table.entries.iter().any(|(from, _)| *from == value);
+        for (value, _) in subagent_tables(table.host, table.field)
+            .iter()
+            .flat_map(|table| table.entries)
+            .chain(&[("unlisted", "")])
+        {
+            let found = lookup_override(table.host, table.kind, table.field, Some(value));
+            assert_eq!(
+                matches!(found, MappedValue::Mapped(_)),
+                accepted(value),
+                "{} {value}",
+                table.host
+            );
+        }
     }
 }

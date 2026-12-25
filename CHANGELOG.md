@@ -169,7 +169,7 @@ All notable changes to this project are documented here. The format is based on
 
 - Add the required `HostCapabilities` fields `operations` and `models`, with each host's tool names, locations and subagent model rules ([ADR-0048](docs/decisions/0048-host-operation-and-model-facts.md)) ([PR #88](https://github.com/DoctorMozg/weaft/pull/88), [SGO-218](https://linear.app/sgonai/issue/SGO-218))
 - Take `&HostCapabilities` instead of the host id in `operations::location` ([PR #88](https://github.com/DoctorMozg/weaft/pull/88), [SGO-218](https://linear.app/sgonai/issue/SGO-218))
-- Keep the original host's tool names, locations and model rules in a `HostCapabilities` copied under a new id ([PR #88](https://github.com/DoctorMozg/weaft/pull/88), [SGO-218](https://linear.app/sgonai/issue/SGO-218))
+- Keep the original host's tool names, locations and model rules in a `HostCapabilities` copied under a new id; dated value tables stay tied to the registered id ([PR #88](https://github.com/DoctorMozg/weaft/pull/88), [SGO-218](https://linear.app/sgonai/issue/SGO-218))
 
 ### weaft-lint
 

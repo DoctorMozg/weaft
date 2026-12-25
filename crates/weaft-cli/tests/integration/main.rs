@@ -1,0 +1,41 @@
+//! One integration binary for the whole crate; each module covers one feature.
+
+mod support;
+
+mod agent_fields;
+mod antigravity_hook_packages;
+mod artifact_when;
+mod codex_roles;
+mod commands;
+mod companion_files;
+mod companion_rebuild;
+mod compile;
+mod determinism;
+mod embedded_lint;
+mod golden;
+mod host_targets;
+mod import_free_operations;
+mod lint_params;
+mod manifest_metadata;
+mod model_profiles;
+mod operations;
+mod packages;
+mod plugin_file_selection;
+mod plugin_files;
+mod portable_matrix;
+mod portable_operations;
+mod portable_roles;
+mod read_companion;
+mod registry_consistency;
+mod rendered_variants;
+mod shared_resources;
+mod shared_resources_filter;
+mod shared_resources_parity;
+mod source_bundle;
+mod sourcemap;
+mod structured_hooks;
+mod template_imports;
+mod template_imports_lint;
+mod template_imports_mozg;
+mod workflow_ops;
+mod zip_archive;

@@ -37,7 +37,7 @@ WEAFT_LINT_BLESS=1 cargo test -p weaft-lint rules_reference
 
 **Snapshot tests** use `insta`. After an intentional output change, regenerate with
 `INSTA_UPDATE=always cargo test` and review the `.snap` diffs before committing.
-Snapshots live in `crates/weaft-cli/tests/snapshots/`.
+Snapshots live in `crates/weaft-cli/tests/integration/**/snapshots/`.
 
 **End-to-end demo check** (the project's reason to exist — keep these diffs meaningful):
 
@@ -154,7 +154,7 @@ matrix as data.
   module and re-export its const; re-export the const again in `capability.rs` and list it in
   `all()` in `capability/registry.rs`. Implement `Target` in a new module declared in
   `crates/weaft-targets/src/lib.rs` and register it at the same position in
-  `crates/weaft-targets/src/registry.rs` (`tests/registry_consistency.rs` fails on order
+  `crates/weaft-targets/src/registry.rs` (`tests/integration/registry_consistency.rs` fails on order
   drift). A host that emits manifests or marketplace indexes overrides `package_files` and
   needs a `ManifestRules` entry in `crates/weaft-targets/src/package/manifest_rules.rs`.
   Update the linter's discovery table in `crates/weaft-lint/src/discovery/table.rs` and its
@@ -181,7 +181,7 @@ matrix as data.
   the override key is `allowed_tools`; Cursor emits `alwaysApply` (camelCase).
 - A kind a host can't represent resolves to `Drop`: **skip with a warning** naming the
   artifact and host, never emit something broken. Only declared artifacts can drop.
-- **Determinism**: output is byte-identical across runs and platforms (`tests/determinism.rs`).
+- **Determinism**: output is byte-identical across runs and platforms (`tests/integration/determinism/`).
 
 ## Git
 

@@ -1400,6 +1400,7 @@ dependencies = [
  "regex-syntax",
  "serde",
  "serde_json",
+ "tempfile",
  "toml",
  "weaft-hosts",
  "yaml_serde",

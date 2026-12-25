@@ -3,7 +3,7 @@ use crate::diag::WeftError;
 use crate::ir::ProjectInfo;
 use crate::parse::load_project;
 use crate::parse::template_tags::{Blocks, split_tag};
-use crate::plugin::test_support::Tree;
+use crate::test_support::Tree;
 use std::collections::BTreeSet;
 
 fn entry(from: &str, names: &[&str]) -> TemplateImport {

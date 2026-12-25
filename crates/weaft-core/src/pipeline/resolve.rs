@@ -239,9 +239,7 @@ fn resolve_package<'a>(
 
 #[cfg(test)]
 mod tests {
-    use crate::ir::{Artifact, ArtifactMeta, Targets};
-    use std::collections::BTreeMap;
-    use std::path::PathBuf;
+    use crate::test_support::artifact;
     use weaft_hosts::capability::{
         self, Disposition, FieldMap, HostCapabilities, KindCapabilities, KindCapabilitiesTable,
         Layout, PluginCell,
@@ -250,25 +248,6 @@ mod tests {
     use weaft_hosts::serfmt::SerFormat;
 
     use crate::pipeline::resolve::{Placement, Resolved, Scope, resolve};
-
-    /// A bare file-backed artifact of `kind` named `name`, no targets/fields. The `map` stage is
-    /// what reads fields; `resolve` is a pure function of `(artifact.kind, host)`, so the
-    /// frontmatter contents are irrelevant to it.
-    fn artifact(kind: ArtifactKind, name: &str) -> Artifact {
-        Artifact {
-            kind,
-            frontmatter: ArtifactMeta {
-                name: name.to_string(),
-                description: format!("{name} description"),
-                targets: Targets::default(),
-                when: None,
-                kind_override: None,
-                fields: BTreeMap::new(),
-            },
-            body: String::new(),
-            source_path: PathBuf::from(format!("{}/{name}.md", kind.as_str())),
-        }
-    }
 
     /// A `Native` placeholder cell for `kind` — a synthetic fold *target* the resolver must
     /// land on. Layout/format are inert; only the disposition and kind are read by `resolve`.

@@ -631,7 +631,7 @@ mod empty_intersection_tests {
 #[cfg(test)]
 mod placement_warning_tests {
     use super::placement_warnings;
-    use crate::plugin::test_support::Tree;
+    use crate::test_support::Tree;
     use weaft_hosts::capability;
     use weaft_hosts::rules;
 

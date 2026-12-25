@@ -527,72 +527,7 @@ fn is_set(value: &Value) -> bool {
 }
 
 #[cfg(test)]
-mod field_test_support {
-    use super::{Diagnostic, Project, run};
-    use crate::ir::{Artifact, ArtifactMeta, ProjectInfo, Targets};
-    use std::collections::BTreeMap;
-    use std::path::PathBuf;
-    use weaft_hosts::kind::ArtifactKind;
-    use weaft_hosts::rules::{WLC003, WLC004, WLC005};
-
-    /// A file-backed artifact with only the structural frontmatter set.
-    pub(super) fn artifact(
-        kind: ArtifactKind,
-        name: &str,
-        body: &str,
-        targets: Targets,
-        source_path: PathBuf,
-    ) -> Artifact {
-        Artifact {
-            kind,
-            frontmatter: ArtifactMeta {
-                name: name.into(),
-                description: "d".into(),
-                targets,
-                kind_override: None,
-                when: None,
-                fields: BTreeMap::new(),
-            },
-            body: body.into(),
-            source_path,
-        }
-    }
-
-    /// Keep authored values and positions intact, including an absent tools field.
-    pub(super) fn project(kind: ArtifactKind, fields: &str, hosts: &[&str]) -> Project {
-        let frontmatter =
-            yaml_serde::from_str(&format!("name: example\ndescription: Demo.\n{fields}\n"))
-                .expect("valid fixture frontmatter");
-        let root = std::env::temp_dir().join(format!("weaft-field-lint-{}", std::process::id()));
-        Project {
-            info: ProjectInfo {
-                targets: Targets {
-                    supported: hosts.iter().map(ToString::to_string).collect(),
-                    ..Default::default()
-                },
-                ..yaml_serde::from_str("name: demo\nversion: '0.1.0'\n")
-                    .expect("valid fixture manifest")
-            },
-            artifacts: vec![Artifact {
-                kind,
-                frontmatter,
-                body: "Demo body.".to_owned(),
-                source_path: root.join("example.md"),
-            }],
-            root,
-            collection: None,
-            warnings: Vec::new(),
-        }
-    }
-
-    /// Keep unrelated pass results out of the field-rule assertions.
-    pub(super) fn findings(project: &Project, strict: bool) -> Vec<Diagnostic> {
-        run(project, strict, &|_| true)
-            .into_iter()
-            .filter(|finding| [&WLC003, &WLC004, &WLC005].contains(&finding.rule()))
-            .collect()
-    }
-}
+mod field_test_support;
 
 /// Core lint looks up selected native model values with declared defaults, without rendering.
 #[cfg(test)]
@@ -600,7 +535,7 @@ mod effective_lookup_tests {
     use super::collect;
     use crate::companions::SourceDiscovery;
     use crate::diag::Severity;
-    use crate::plugin::test_support::Tree;
+    use crate::test_support::Tree;
     use weaft_hosts::kind::ArtifactKind;
     use weaft_hosts::rules::WLC017;
 
@@ -651,7 +586,7 @@ mod effective_lookup_tests {
 mod project_warnings_tests {
     use super::run;
     use crate::diag::Diagnostic;
-    use crate::plugin::test_support::collection_project;
+    use crate::test_support::collection_project;
     use weaft_hosts::rules::WLP009;
 
     #[test]
@@ -669,7 +604,7 @@ mod project_warnings_tests {
 
     #[test]
     fn run_filters_excluded_plugin_and_skips_its_budget_render() {
-        use crate::plugin::test_support::prose;
+        use crate::test_support::prose;
         use weaft_hosts::kind::ArtifactKind;
         use weaft_hosts::rules::WLT001;
 

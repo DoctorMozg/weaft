@@ -135,7 +135,7 @@ mod tests {
     use crate::diag::WeftError;
     use crate::ir::{Parameter, ProjectInfo, SINGLETON_KEY};
     use crate::plugin::PluginManifest;
-    use crate::plugin::test_support::Tree;
+    use crate::test_support::Tree;
     use weaft_hosts::kind::ArtifactKind;
 
     fn project(yaml: &str) -> ProjectInfo {

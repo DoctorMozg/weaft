@@ -687,7 +687,7 @@ fn scan_dir(dir: &Path, top: bool, scan: &mut Scan) -> Result<(), WeftError> {
 mod tests {
     use super::*;
     use crate::ir::Artifact;
-    use crate::plugin::test_support::Tree;
+    use crate::test_support::Tree;
     use std::path::{Path, PathBuf};
     use weaft_hosts::hooks::encode_json;
     use weaft_hosts::kind::ArtifactKind;

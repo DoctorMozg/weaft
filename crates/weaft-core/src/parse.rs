@@ -1479,7 +1479,7 @@ mod tests {
 
     #[test]
     fn settings_and_ignore_are_project_level_in_collections() {
-        use crate::plugin::test_support::Tree;
+        use crate::test_support::Tree;
         let tree = Tree::collection(
             "project-level",
             "settings: {a: 1}\nignore: [x]\nmcp_servers:\n  fs: {command: npx}\nplugin: {name: id}\n",
@@ -1516,7 +1516,7 @@ mod tests {
         assert_eq!(kinds_and_names(&project), expected);
         assert!(project.collection.is_none() && project.warnings.is_empty());
 
-        let tree = crate::plugin::test_support::Tree::new(
+        let tree = crate::test_support::Tree::new(
             "flat-singletons",
             "settings: {a: 1}\nignore: [x]\nmcp_servers:\n  fs: {command: npx}\nplugin: {name: id}\n",
         );
@@ -2440,7 +2440,7 @@ mod hook_loader_tests {
     use crate::diag::Diagnostic;
     use crate::hooks::HookDocument;
     use crate::ir::{Artifact, Project};
-    use crate::plugin::test_support::Tree;
+    use crate::test_support::Tree;
     use std::path::Path;
     use weaft_hosts::kind::ArtifactKind;
 

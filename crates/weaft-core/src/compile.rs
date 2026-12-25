@@ -1598,7 +1598,7 @@ mod tests {
 
     #[test]
     fn plugin_markdown_unknown_function_keeps_template_location() {
-        let tree = crate::plugin::test_support::Tree::new("plugin-markdown-location", "");
+        let tree = crate::test_support::Tree::new("plugin-markdown-location", "");
         let loaded = tree.load().unwrap();
         let params = ParamValues::new();
         let ctx = RenderCtx::for_unit(loaded.units()[0], &CLAUDE_CODE, &params);
@@ -1663,7 +1663,7 @@ mod tests {
         };
         use crate::companions::discover;
         use crate::params::ParamValues;
-        use crate::plugin::test_support::Tree;
+        use crate::test_support::Tree;
         use minijinja::ErrorKind;
         use std::error::Error;
         use std::fmt::Write as _;
@@ -2347,7 +2347,7 @@ mod skill_dir_loader_tests {
 mod unit_context_tests {
     use super::*;
     use crate::ir::Unit;
-    use crate::plugin::test_support::{Tree, collection_project, prose};
+    use crate::test_support::{Tree, collection_project, prose};
     use std::path::PathBuf;
     use weaft_hosts::capability::CLAUDE_CODE;
 

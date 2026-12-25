@@ -1,6 +1,6 @@
 use crate::diag::WeftError;
-use crate::plugin::test_support::Tree;
 use crate::template_imports::{TemplateImport, check, fragment_closure};
+use crate::test_support::Tree;
 
 fn declared(from: &str) -> Vec<TemplateImport> {
     vec![TemplateImport {

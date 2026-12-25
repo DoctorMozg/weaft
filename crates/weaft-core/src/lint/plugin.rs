@@ -210,7 +210,7 @@ mod tests {
     use super::{check, missing_plugins_dir};
     use crate::ir::{Meta, PluginIdentity, Project, ProjectInfo, Targets};
     use crate::lint;
-    use crate::plugin::test_support::{collection_project, prose};
+    use crate::test_support::{collection_project, prose};
     use std::collections::BTreeMap;
     use std::fs;
     use std::path::{Path, PathBuf};

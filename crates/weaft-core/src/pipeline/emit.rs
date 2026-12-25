@@ -72,30 +72,11 @@ pub fn emit(resolved: &Resolved<'_>, name: &str, framed: String) -> EmittedSpec 
 #[cfg(test)]
 mod tests {
     use super::{EmittedSpec, emit};
-    use crate::ir::{Artifact, ArtifactMeta, Targets};
     use crate::pipeline::resolve::{Resolved, Scope, resolve};
-    use std::collections::BTreeMap;
-    use std::path::{Path, PathBuf};
+    use crate::test_support::artifact;
+    use std::path::Path;
     use weaft_hosts::capability;
     use weaft_hosts::kind::ArtifactKind;
-
-    /// A bare file-backed artifact of `kind` named `name`. `emit` reads only the name (for path
-    /// templating); the rest of the frontmatter is irrelevant to a pure path/spec computation.
-    fn artifact(kind: ArtifactKind, name: &str) -> Artifact {
-        Artifact {
-            kind,
-            frontmatter: ArtifactMeta {
-                name: name.to_string(),
-                description: format!("{name} description"),
-                targets: Targets::default(),
-                when: None,
-                kind_override: None,
-                fields: BTreeMap::new(),
-            },
-            body: String::new(),
-            source_path: PathBuf::from(format!("{}/{name}.md", kind.as_str())),
-        }
-    }
 
     #[test]
     fn claude_skill_path_comes_from_the_matrix_template() {

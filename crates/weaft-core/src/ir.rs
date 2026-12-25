@@ -528,6 +528,7 @@ impl ArtifactMeta {
 #[cfg(test)]
 mod v2_artifact_ir_tests {
     use super::*;
+    use crate::test_support::artifact;
     use std::path::PathBuf;
     use weaft_hosts::kind::ArtifactKind;
 
@@ -803,23 +804,6 @@ plugin:
     fn minimal_info() -> ProjectInfo {
         yaml_serde::from_str("name: demo\nversion: 0.1.0\n").expect("minimal manifest")
     }
-
-    /// A file-backed artifact of a given kind with a `name` and an empty body.
-    fn artifact(kind: ArtifactKind, name: &str) -> Artifact {
-        Artifact {
-            kind,
-            frontmatter: ArtifactMeta {
-                name: name.to_string(),
-                description: format!("{name} description"),
-                targets: Targets::default(),
-                kind_override: None,
-                when: None,
-                fields: BTreeMap::new(),
-            },
-            body: String::new(),
-            source_path: PathBuf::from(format!("{}/{name}.md", kind.as_str())),
-        }
-    }
 }
 
 /// `Artifact::from_singleton` constructor.
@@ -869,7 +853,7 @@ mod v2_singleton_ir_tests {
 #[cfg(test)]
 mod unit_tests {
     use super::*;
-    use crate::plugin::test_support::collection_project;
+    use crate::test_support::collection_project;
     use std::path::Path;
     use weaft_hosts::kind::ArtifactKind;
 

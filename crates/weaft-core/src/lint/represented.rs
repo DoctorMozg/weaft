@@ -890,7 +890,7 @@ mod tests {
 
     #[test]
     fn represented_runs_per_unit() {
-        use crate::plugin::test_support::{collection_project, prose};
+        use crate::test_support::{collection_project, prose};
         let agent = prose(Subagent, "rev", "tools: [Read]\n", "Review.");
         let mut project = collection_project(
             std::path::Path::new("/tmp/represented-units"),
@@ -922,7 +922,7 @@ mod tests {
 
     #[test]
     fn tools_not_enforced_plugin_subagent() {
-        use crate::plugin::test_support::{collection_project, prose};
+        use crate::test_support::{collection_project, prose};
         let agent = prose(Subagent, "rev", "tools: [Read]\n", "Review.");
         let mut project = collection_project(
             std::path::Path::new("/tmp/represented-plugin-subagent"),

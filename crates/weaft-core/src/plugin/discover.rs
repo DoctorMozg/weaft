@@ -403,7 +403,7 @@ fn value_text(value: &Value) -> String {
 mod tests {
     use super::*;
     use crate::diag::WeftError;
-    use crate::plugin::test_support::Tree;
+    use crate::test_support::Tree;
     use weaft_hosts::kind::ArtifactKind;
     use weaft_hosts::rules::WLP009;
 

@@ -341,7 +341,7 @@ mod tests {
     // BEGIN D13 TOKEN COMPANION PROBE FS FIXTURES
     #[test]
     fn strict_companion_walk_preserves_directory_failure_order() {
-        use crate::plugin::test_support::Tree;
+        use crate::test_support::Tree;
 
         let tree = Tree::new("strict-companion-failure-order", "");
         tree.file("skills/check/a-early/SKILL.md", "nested")

@@ -1,6 +1,7 @@
 //! Source and native package metadata through the public compiler.
 
 mod codex_destination_inspection;
+#[cfg(unix)]
 mod codex_withdrawn_rebuilds;
 mod competing_codex_roots;
 mod metadata_warnings;

@@ -1,6 +1,5 @@
 use super::*;
 
-#[cfg(unix)]
 fn rebuild_with_denied_path(
     project: &Collection,
     directory: &Path,
@@ -51,7 +50,6 @@ fn rebuild_with_denied_path(
     outcome
 }
 
-#[cfg(unix)]
 fn assert_denied_operation(diagnostics: &str, path: &str, mode: u32, operation: &str) {
     let diagnostic_path = if mode == 0o444 {
         format!("{path}/plugin.json")
@@ -103,7 +101,6 @@ fn assert_denied_operation(diagnostics: &str, path: &str, mode: u32, operation: 
     );
 }
 
-#[cfg(unix)]
 fn assert_absent_manifest_rebuild(project: &Collection, directory: &Path) {
     assert_eq!(
         fs::symlink_metadata(directory.join("plugin.json"))
@@ -114,7 +111,6 @@ fn assert_absent_manifest_rebuild(project: &Collection, directory: &Path) {
     assert_successful_codex_rebuild(project);
 }
 
-#[cfg(unix)]
 #[test]
 fn withdrawn_file_link_allows_rebuild_and_does_not_hide_later_conflicts() {
     for competing in [false, true] {
@@ -159,7 +155,6 @@ fn withdrawn_file_link_allows_rebuild_and_does_not_hide_later_conflicts() {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn denied_codex_directory_reports_the_failed_operation() {
     use std::os::unix::fs::symlink;

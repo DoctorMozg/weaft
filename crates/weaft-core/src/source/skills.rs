@@ -15,7 +15,8 @@ use weaft_hosts::kind::ArtifactKind;
 /// excluded here and returned as shadowed (the `duplicate_skill` lint surfaces the coexistence in
 /// flat projects). A missing `skills/`
 /// directory yields an empty list — a project need not have skills. Both forms go through the same
-/// [`parse_artifact`] path, so a `kind:` frontmatter override still reclassifies either form.
+/// [`parse_artifact`](super::artifact::parse_artifact) path, so a `kind:` frontmatter override
+/// still reclassifies either form.
 pub(super) fn load_skill_dir(
     plugin_root: &Path,
     skills_dir: &Path,

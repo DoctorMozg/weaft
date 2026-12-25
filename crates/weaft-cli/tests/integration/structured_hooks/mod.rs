@@ -4,6 +4,7 @@
 mod embedded_lint_and_stale_hooks;
 mod failed_route_hosts;
 mod hook_file_modes;
+#[cfg(unix)]
 mod linked_destinations;
 mod package_pointers;
 mod project_scope_and_tokens;

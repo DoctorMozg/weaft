@@ -9,10 +9,18 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::support::Scratch;
+use crate::support::template_imports::flat_stderr;
 use crate::support::zip::files::{inventory, materialize, write};
 
 use crate::support::weaft;
 use crate::support::zip::{build, example, read_stored_zip};
+
+/// The message can wrap anywhere, because its length depends on the temporary directory.
+fn assert_rejected(command: &mut Command, message: &str) {
+    let result = command.assert().code(1);
+    let stderr = flat_stderr(result.get_output());
+    assert!(stderr.contains(message), "{stderr}");
+}
 
 fn bundle(source: &Path, out: &Path) -> Command {
     let mut command = weaft();
@@ -139,10 +147,10 @@ fn successful_repack_replaces_the_previous_source_archive() {
 #[test]
 fn manifest_file_cannot_stand_in_for_a_source_directory() {
     let fixture = SourceFixture::new();
-    bundle(&fixture.project.join("weaft.yaml"), &fixture.archive)
-        .assert()
-        .code(1)
-        .stderr(predicate::str::contains("must be a real"));
+    assert_rejected(
+        &mut bundle(&fixture.project.join("weaft.yaml"), &fixture.archive),
+        "must be a real directory",
+    );
     fixture.assert_preserved();
 }
 
@@ -211,10 +219,10 @@ fn a_symlink_to_the_source_root_is_rejected() {
     let fixture = SourceFixture::new();
     let alias = fixture.scratch.join("alias");
     std::os::unix::fs::symlink(&fixture.project, &alias).unwrap();
-    bundle(&alias, &fixture.archive)
-        .assert()
-        .code(1)
-        .stderr(predicate::str::contains("must be a real"));
+    assert_rejected(
+        &mut bundle(&alias, &fixture.archive),
+        "must be a real directory",
+    );
     fixture.assert_preserved();
 }
 
@@ -223,10 +231,10 @@ fn a_symlink_to_the_source_root_is_rejected() {
 fn a_symlink_inside_source_is_rejected_even_if_the_loader_ignores_it() {
     let fixture = SourceFixture::new();
     std::os::unix::fs::symlink("weaft.yaml", fixture.project.join("linked.yaml")).unwrap();
-    bundle(&fixture.project, &fixture.archive)
-        .assert()
-        .code(1)
-        .stderr(predicate::str::contains("linked.yaml is a"));
+    assert_rejected(
+        &mut bundle(&fixture.project, &fixture.archive),
+        "linked.yaml is a",
+    );
     fixture.assert_preserved();
 }
 
@@ -236,10 +244,10 @@ fn a_socket_inside_source_is_rejected_even_if_the_loader_ignores_it() {
     let fixture = SourceFixture::new();
     let socket = fixture.project.join("runtime.sock");
     let _listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
-    bundle(&fixture.project, &fixture.archive)
-        .assert()
-        .code(1)
-        .stderr(predicate::str::contains("regular file or directory"));
+    assert_rejected(
+        &mut bundle(&fixture.project, &fixture.archive),
+        "regular file or directory",
+    );
     fixture.assert_preserved();
 }
 

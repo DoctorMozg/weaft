@@ -9,7 +9,9 @@ use weaft_hosts::capability::{self, HostCapabilities};
 use weaft_hosts::kind::ArtifactKind;
 use yaml_serde::Value;
 
-use crate::{Target, reject_agent_overrides, serialize};
+use crate::restrictions::reject_agent_overrides;
+use crate::serialize;
+use crate::target::Target;
 
 pub struct Pi {
     subagents: bool,
@@ -22,10 +24,6 @@ impl Pi {
 }
 
 impl Target for Pi {
-    fn id(&self) -> &'static str {
-        capability::PI.id
-    }
-
     fn capabilities(&self) -> &'static HostCapabilities {
         if self.subagents {
             &capability::PI_SUBAGENTS

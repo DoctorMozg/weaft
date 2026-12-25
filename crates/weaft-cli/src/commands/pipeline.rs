@@ -313,9 +313,8 @@ pub(crate) struct CompileOutput {
 ///   `Target::emit_artifact` (targets, path from the matrix layout). Each emitted file is tagged
 ///   with its cell's budget + host id for the byte check.
 ///
-/// After the per-artifact loop the host's `post_emit` seam runs over the file list; the returned
-/// [`TaggedSpec`]s are then merged and byte-checked by `merge_and_check`.
-/// Per-target working buffers accumulated across units before `post_emit`.
+/// The returned [`TaggedSpec`]s are merged and byte-checked by `merge_and_check`.
+/// Per-target working buffers accumulated across units.
 #[derive(Default)]
 struct TargetAcc<'a> {
     mode: CompileMode,
@@ -333,8 +332,7 @@ struct TargetAcc<'a> {
     omitted: Vec<SourceMapOmitted>,
     incomplete_companion_roots: Vec<String>,
     entries: Vec<GateEntry>,
-    // Budget + host id keyed by normalized emit path: path-scoped metadata that survives any
-    // reordering `post_emit` might do, mirroring how `merge_and_check` keys budgets by path.
+    // Budget + host id keyed by normalized emit path, mirroring how `merge_and_check` keys budgets.
     path_meta: BTreeMap<String, (Option<Budget>, &'static str)>,
     // Valid override views by (unit, artifact) position, selected before any render.
     views: BTreeMap<(usize, usize), OverrideView>,
@@ -655,7 +653,6 @@ fn compile_output(
         acc.report_unrepresented_roles(input, target.capabilities());
     }
 
-    target.post_emit(&mut acc.files);
     let emits_packages = input.project.is_collection() && !named && acc.mode != CompileMode::Tokens;
     if emits_packages {
         acc.retain_emitted_package_paths();
@@ -1274,7 +1271,6 @@ impl TargetAcc<'_> {
         resolved: &Resolved<'_>,
         sources: &SourceDiscovery,
     ) -> miette::Result<()> {
-        // A host overriding post_emit would need to resolve its post-emit paths here too.
         self.unrendered.push(Unrendered {
             plugin: resolved.plugin.map(str::to_owned),
             path: output_path(resolved, &artifact.frontmatter.name),

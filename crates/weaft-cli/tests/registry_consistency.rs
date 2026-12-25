@@ -91,7 +91,7 @@ fn both_slices_are_the_same_length() {
 }
 
 #[test]
-fn package_hosts_override_package_files() {
+fn only_package_hosts_emit_package_files() {
     use std::path::PathBuf;
     use weaft_core::plugin::{Author, PluginManifest};
     use weaft_targets::PluginPackage;

@@ -15,7 +15,8 @@
 //! here, applied to this host's `PlainMarkdown` sections, reproducing the v1 bytes the
 //! `hello` agents-md snapshot is pinned to.
 
-use crate::{EmittedFile, Target};
+use crate::emitted::EmittedFile;
+use crate::target::Target;
 use weaft_core::pipeline::emit::emit;
 use weaft_hosts::capability::{self, HostCapabilities};
 use weaft_hosts::serfmt::SerFormat;
@@ -23,10 +24,6 @@ use weaft_hosts::serfmt::SerFormat;
 pub struct AgentsMd;
 
 impl Target for AgentsMd {
-    fn id(&self) -> &'static str {
-        "agents-md"
-    }
-
     fn capabilities(&self) -> &'static HostCapabilities {
         &capability::AGENTS_MD
     }

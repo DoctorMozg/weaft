@@ -1,9 +1,5 @@
-//! Serialization-format selector.
-//!
-//! [`SerFormat`] is the matrix-side *selector* — a capability cell names the format it
-//! emits in. The framing *impls* (which pull in `toml`/`serde_json`) live in
-//! `weaft-targets`, since framing is emission (ADR-0006); core owns only this enum so the
-//! choice is reachable as matrix data and surfaces in `{{ host.* }}` introspection.
+//! The output format a capability cell names. Framing itself is part of emission, so it
+//! lives in `weaft-targets` (ADR-0006).
 
 use serde::Serialize;
 

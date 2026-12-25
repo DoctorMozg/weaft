@@ -1,9 +1,12 @@
 use super::*;
-use crate::Target;
 use crate::claude_code::ClaudeCode;
 use crate::codex::Codex;
 use crate::cursor::Cursor;
-use weaft_core::plugin::{Author, Owner};
+use crate::target::Target;
+use serde_json::Value;
+use std::path::PathBuf;
+use weaft_core::plugin::{Author, Marketplace, Owner, PluginManifest};
+use weaft_hosts::kind::ArtifactKind;
 
 fn reviewer_kit_manifest() -> PluginManifest {
     PluginManifest {

@@ -1,10 +1,5 @@
-//! Token counting per target tokenizer.
-//!
-//! BPE tables are loaded lazily and cached, since `tiktoken-rs` init costs ~100ms.
-//!
-//! **Honesty note:** Claude's real tokenizer is not public. `Cl100kBase` is a close
-//! approximation (within ~5–10% for typical English+code). `GeminiApprox` reuses the
-//! cl100k tables as a rough estimate. These counts are guidance, not billing-accurate.
+//! Token counts are guidance, not billing-accurate: Claude's tokenizer is not public, so
+//! `Cl100kBase` approximates it (~5-10% off) and `GeminiApprox` reuses the same tables.
 
 use std::sync::LazyLock;
 
@@ -23,6 +18,7 @@ pub enum Tokenizer {
     GeminiApprox,
 }
 
+// Loading a BPE table takes about 100 ms, so each loads on first use.
 static CL100K: LazyLock<CoreBPE> = LazyLock::new(|| cl100k_base().expect("cl100k_base BPE table"));
 static O200K: LazyLock<CoreBPE> = LazyLock::new(|| o200k_base().expect("o200k_base BPE table"));
 

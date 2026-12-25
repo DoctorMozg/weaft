@@ -59,12 +59,9 @@ impl fmt::Debug for Lowercase<'_> {
     }
 }
 
-/// The `{{ host.* }}` render context: host-wide facts (flattened, so
-/// `host.display_name` stays addressable independently of kind), the capability cell for the
-/// artifact being rendered (`host.kind.disposition`, `host.kind.format`), and a
-/// `host.supports.<kind>` map answering whether the host can represent each kind.
-///
-/// The flattened host fields preserve the v1 template interface.
+/// The `{{ host.* }}` render context: host-wide facts (flattened, so `host.display_name` is
+/// addressable independently of kind), the capability cell of the artifact being rendered
+/// (`host.kind.disposition`, `host.kind.format`), and `host.supports.<kind>`.
 #[derive(Serialize)]
 pub(super) struct HostView<'a> {
     #[serde(flatten)]

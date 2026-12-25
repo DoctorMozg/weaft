@@ -4,12 +4,10 @@
 //! public; weaft uses `cl100k_base`). Budgets (8000/6000) are weaft **heuristics**, not
 //! host-documented limits. Treat the numbers as guidance, not billing accuracy.
 //!
-//! Per-artifact reporting is gated on the **placement resolver**: a line is printed
-//! only when `resolved.writes_file()` is true, i.e. only for artifacts the host
-//! actually emits. Reporting a budget for a file that is never produced would be dishonest, so a
-//! artifact targeting a dropped cell is omitted. The budget unit is
-//! taken from the resolved cell, so byte budgets are labeled distinctly from token budgets.
-//! Package roles use the final output inventory and are counted once per authored source.
+//! Per-artifact lines print only when `resolved.writes_file()` holds: a budget for a file the host
+//! never produces would be dishonest, so artifacts on a dropped cell are omitted. The budget unit
+//! comes from the resolved cell, so byte budgets are labeled apart from token budgets. Package
+//! roles use the final output inventory and are counted once per authored source.
 
 mod admit;
 mod roles;

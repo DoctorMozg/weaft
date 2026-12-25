@@ -8,15 +8,13 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use weaft_hosts::kind::ArtifactKind;
 
-/// Load Skill-kind artifacts from `skills_dir` in both supported forms (ADR-0007): the flat
-/// `skills/<name>.md` file and the directory `skills/<name>/SKILL.md`. Descent is exactly one
-/// level — files deeper than a skill's own `SKILL.md` (e.g. `phases/*.md`) are never collected.
-/// When both forms resolve to the same stem the directory form wins and the flat file is silently
-/// excluded here and returned as shadowed (the `duplicate_skill` lint surfaces the coexistence in
-/// flat projects). A missing `skills/`
-/// directory yields an empty list — a project need not have skills. Both forms go through the same
-/// [`parse_artifact`](super::artifact::parse_artifact) path, so a `kind:` frontmatter override
-/// still reclassifies either form.
+/// Load Skill-kind artifacts from `skills_dir` in both forms (ADR-0007): flat `skills/<name>.md`
+/// and directory `skills/<name>/SKILL.md`. Descent is one level, so `phases/*.md` is never
+/// collected.
+///
+/// When both forms share a stem the directory form wins and the flat file is returned as shadowed
+/// (the `duplicate_skill` lint reports it in flat projects). Both forms go through
+/// [`parse_artifact`](super::artifact::parse_artifact), so a `kind:` override reclassifies either.
 pub(super) fn load_skill_dir(
     plugin_root: &Path,
     skills_dir: &Path,

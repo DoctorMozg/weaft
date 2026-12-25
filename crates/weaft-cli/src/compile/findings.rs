@@ -191,9 +191,8 @@ pub(super) fn retains(filter: &PluginFilter, diag: &Diagnostic) -> bool {
     filter.keeps(diag) || diag.rule() == &rules::WLC016
 }
 
-/// The matrix-driven drop warning for a present `(artifact, host)` pair whose cell is `Drop`.
-/// Replaces the v1 hardcoded backend skip (e.g. agents-md subagents) with one generic, data-driven
-/// diagnostic naming both the artifact and the host (C-SUPPORT-DISPOSITION).
+/// The drop warning for a present `(artifact, host)` pair whose cell is `Drop`, naming both
+/// (C-SUPPORT-DISPOSITION).
 pub(super) fn drop_warning(artifact: &Artifact, host_id: &str) -> Diagnostic {
     Diagnostic::warning(
         &rules::WLC001,

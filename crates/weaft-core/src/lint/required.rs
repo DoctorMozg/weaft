@@ -1,11 +1,8 @@
-//! Required-field lint: the project and every *prose* artifact must carry non-empty identifying
-//! metadata. Hard errors.
+//! Required-field lint: hard errors for a missing project or prose-artifact identity.
 //!
-//! The lint iterates the generic `project.artifacts` and is **kind-aware**: prose kinds
-//! (instructions / skills / subagents / commands / hooks) require a non-empty `name` and
-//! `description`, while manifest-only config singletons (settings / mcp_server / plugin / ignore)
-//! are exempt — their payload is the document, so an empty description is legitimate (permissive
-//! per-kind validity, C-OPEN-QUESTIONS).
+//! Prose kinds (instructions, skills, subagents, commands, hooks) need a non-empty `name` and
+//! `description`. Config singletons (settings, mcp_server, plugin, ignore) are exempt: their
+//! payload is the document (C-OPEN-QUESTIONS).
 
 use super::hosts::per_unit;
 use crate::diag::Diagnostic;

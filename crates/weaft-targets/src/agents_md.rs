@@ -1,19 +1,11 @@
 //! Generic AGENTS.md backend.
 //!
-//! A thin shell since the v2 migration: the host's layout, format, and disposition are
-//! matrix data (`weaft_hosts::capability::AGENTS_MD`). Skills and instructions fold into a
-//! single root `AGENTS.md` as plain-Markdown sections (`merge=true`, no frontmatter);
-//! subagents resolve `Drop`, so the generic driver emits a warning and no file (the drop is
-//! matrix-driven now, not a hardcoded skip here).
+//! Layout and disposition come from `weaft_hosts::capability::AGENTS_MD`: skills and instructions
+//! fold into one root `AGENTS.md` of plain-Markdown sections, and subagents resolve `Drop`.
 //!
-//! ## Why this backend overrides `emit_artifact`
-//!
-//! v1 emitted each agents-md section as `format!("{}\n", rendered_body.trim_end())` — it
-//! trimmed trailing whitespace and appended exactly one newline. The `PlainMarkdown`
-//! serializer is deliberately *verbatim* (`frame(PlainMarkdown, .., body) == body`), so the
-//! trim cannot live in the shared framing without breaking its contract. It therefore lives
-//! here, applied to this host's `PlainMarkdown` sections, reproducing the v1 bytes the
-//! `hello` agents-md snapshot is pinned to.
+//! `emit_artifact` is overridden to trim each section's trailing whitespace and end it with one
+//! newline. The `PlainMarkdown` serializer is verbatim by contract, so the trim cannot live in the
+//! shared framing; the `hello` agents-md snapshot pins these bytes.
 
 use crate::emitted::EmittedFile;
 use crate::target::Target;
@@ -35,9 +27,7 @@ impl Target for AgentsMd {
         framed: String,
     ) -> EmittedFile {
         let spec = emit(resolved, name, framed);
-        // Reproduce v1's per-section framing for the merged AGENTS.md: trim trailing
-        // whitespace and append a single newline. Confined to PlainMarkdown sections so a
-        // future frontmatter-bearing agents-md cell would not be silently trimmed.
+        // Confined to PlainMarkdown so a frontmatter-bearing agents-md cell is never trimmed.
         let contents = if resolved.cell.format == SerFormat::PlainMarkdown {
             format!("{}\n", spec.contents.trim_end())
         } else {

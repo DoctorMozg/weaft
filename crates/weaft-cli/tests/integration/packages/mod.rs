@@ -20,10 +20,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// A temp collection on disk: `weaft.yaml` with `plugins_dir: plugins` and a marketplace, plus
-/// whatever plugins the test writes. Each helper lands with its first caller.
+/// whatever plugins the test writes.
 struct Fixture {
     root: Scratch,
-    // `out()` used to sit beside the root, so it gets its own scratch directory.
+    // `out()` gets its own scratch directory, apart from the root.
     dist: Scratch,
     hosts: Vec<String>,
     marketplace: bool,

@@ -1,5 +1,5 @@
 //! Stale and unsafe destination checks and link-free writes for directory builds of hosts that
-//! carry hooks (ADR-0027 D6 determinations 5 and 12).
+//! carry hooks (ADR-0027 determination 12).
 
 use super::check_relative;
 use crate::paths::filesystem_member_path;

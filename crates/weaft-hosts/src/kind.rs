@@ -58,11 +58,10 @@ impl ArtifactKind {
         }
     }
 
-    /// The canonical snake_case identifier for this kind — the same string the derived
-    /// `Serialize` emits (`Subagent` → `"subagent"`). Distinct from [`ArtifactKind::as_str`],
-    /// which returns the *folder* name (`Subagent` → `"agents"`). This is the template-facing
-    /// key, e.g. the `host.supports.<kind>` map keys built in `compile.rs`. The exhaustive
-    /// match keeps it in lockstep with the `#[serde(rename_all = "snake_case")]` derive.
+    /// The snake_case identifier the derived `Serialize` emits (`Subagent` → `"subagent"`), unlike
+    /// [`ArtifactKind::as_str`], which returns the folder name (`"agents"`). It is the key of the
+    /// template-facing `host.supports.<kind>` map. The exhaustive match keeps it in lockstep with
+    /// `#[serde(rename_all = "snake_case")]`.
     #[must_use]
     pub const fn serde_name(self) -> &'static str {
         match self {

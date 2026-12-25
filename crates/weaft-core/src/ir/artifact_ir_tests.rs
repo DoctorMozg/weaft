@@ -271,7 +271,7 @@ plugin:
 #[test]
 fn project_info_singletons_default_when_absent() {
     // Absence must produce defaults, not errors: empty mcp_servers/ignore, None settings,
-    // None plugin. A bare manifest (the v1 shape) must still deserialize unchanged.
+    // None plugin. A bare manifest must still deserialize unchanged.
     let info: ProjectInfo =
         yaml_serde::from_str("name: demo\nversion: 0.1.0\n").expect("bare manifest must parse");
 

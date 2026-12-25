@@ -5,13 +5,9 @@ fn instruction_output(target_id: &str, instruction_name: &str) -> String {
     compile_artifact(target_id, ArtifactKind::Instruction, instruction_name)
 }
 
-// --- New-kind and new-host snapshots ---
-//
-// The five snapshots above pin the v1 artifacts on the three v1 hosts (byte-preserved across the
-// matrix migration). The four below extend coverage to a NEW kind (the `overview` instruction) and
-// two NEW hosts (opencode, codex) so the demo proves *meaningful* per-host, per-format divergence:
-// the same source compiles to plain Markdown (claude `CLAUDE.md`), YAML-frontmatter Markdown
-// (opencode `SKILL.md`), and a TOML document (codex subagent).
+// The snapshots below cover the `overview` instruction and the opencode and codex hosts: one source
+// compiles to plain Markdown (claude `CLAUDE.md`), YAML-frontmatter Markdown (opencode `SKILL.md`)
+// and a TOML document (codex subagent).
 
 /// New kind: the `overview` instruction renders to claude-code's `CLAUDE.md` as plain Markdown
 /// (no frontmatter), with `{{ project.name }}` / `{{ host.display_name }}` interpolated.

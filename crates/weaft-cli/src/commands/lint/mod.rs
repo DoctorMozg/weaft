@@ -1,10 +1,8 @@
 //! `weaft lint` — run all lint passes and report findings.
 //!
-//! Besides the core lint passes, `lint` runs a **dry-run** of the build pipeline through the same
-//! [`finish_target`] path `weaft build` uses: the hard-byte cap (ADR-0005, e.g. codex's
-//! 32 KiB `AGENTS.md`) needs the *merged* emitted bytes, which core lint cannot see, so it is
-//! enforced here by driving the real merge stage without writing any files. This guarantees `lint`
-//! and `build` agree on the byte cap because they exercise one code path, not two.
+//! Besides the core passes, `lint` dry-runs the build through the same [`finish_target`] path as
+//! `weaft build`: the hard-byte cap (ADR-0005, e.g. codex's 32 KiB `AGENTS.md`) needs the merged
+//! bytes core lint cannot see, so `lint` and `build` share one code path to agree on it.
 
 mod embedded;
 
@@ -97,10 +95,9 @@ pub(super) fn run_with_targets(
 /// Drive the build pipeline's finish stage for every target the project compiles for, returning
 /// non-core diagnostics (such as the hard-byte cap) without writing any files.
 ///
-/// This reuses [`compile_lint_target`] + [`finish_target`] verbatim, so the hard-byte cap activates
-/// for `lint` exactly when it activates for `build` — including for any host (e.g. codex) whose
-/// backend is registered later. Rules listed in [`COMPILE_OWNED`] are dropped here because the
-/// core `targets` lint already emits them, avoiding double-reporting.
+/// This reuses [`compile_lint_target`] and [`finish_target`], so the hard-byte cap applies to
+/// `lint` exactly when it applies to `build`. Rules in [`COMPILE_OWNED`] are dropped here because
+/// the core `targets` lint already emits them.
 ///
 /// Render errors collected here supplement the core budget checks without hiding other files.
 fn dry_run(

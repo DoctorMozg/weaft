@@ -2,8 +2,8 @@ use super::*;
 use crate::ir::Artifact;
 use crate::test_support::Tree;
 use std::path::{Path, PathBuf};
-use weaft_hosts::hooks::encode_json;
 use weaft_hosts::kind::ArtifactKind;
+use weaft_hosts::ordered_json::encode_json;
 
 const SRC_PATH: &str = "plugins/p/hooks/hooks.json";
 const H: &str = "/hooks/Stop/0/hooks/0";

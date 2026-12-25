@@ -10,8 +10,9 @@ use std::path::{Path, PathBuf};
 use weaft_core::hooks::{HookDocument, HookEvent, HookGroup, HookHandler, JsonValue, RouteAction};
 use weaft_hosts::hooks::{
     CLAUDE_CODE_HOOKS, HookDialect, HookEnvelope, HookEventRule, HookGrouping, HookTimeout,
-    MatcherDomain, TransitionAction, encode_json, pointer_push,
+    MatcherDomain, TransitionAction,
 };
+use weaft_hosts::ordered_json::{encode_json, pointer_push};
 
 /// Who the translation is for: host id, owning plugin and the source file.
 #[derive(Debug, Clone, Copy)]

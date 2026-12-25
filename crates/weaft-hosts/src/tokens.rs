@@ -6,9 +6,22 @@
 //! approximation (within ~5–10% for typical English+code). `GeminiApprox` reuses the
 //! cl100k tables as a rough estimate. These counts are guidance, not billing-accurate.
 
-use crate::capability::Tokenizer;
 use std::sync::LazyLock;
+
+use serde::Serialize;
 use tiktoken_rs::{CoreBPE, cl100k_base, o200k_base};
+
+/// Which BPE table approximates a host's tokenizer.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Tokenizer {
+    /// Approximates Claude / GPT-4 family.
+    Cl100kBase,
+    /// GPT-4o family.
+    O200kBase,
+    /// Rough approximation for Gemini (uses cl100k tables).
+    GeminiApprox,
+}
 
 static CL100K: LazyLock<CoreBPE> = LazyLock::new(|| cl100k_base().expect("cl100k_base BPE table"));
 static O200K: LazyLock<CoreBPE> = LazyLock::new(|| o200k_base().expect("o200k_base BPE table"));

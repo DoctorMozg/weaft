@@ -8,11 +8,12 @@ use crate::diag::{Diagnostic, WeftError};
 use crate::ir::{Artifact, SINGLETON_KEY};
 use std::path::{Path, PathBuf};
 use weaft_hosts::capability;
-use weaft_hosts::hooks::{CLAUDE_CODE_HOOKS, claude_handler_keys, decode_json, pointer_push};
+use weaft_hosts::hooks::{CLAUDE_CODE_HOOKS, claude_handler_keys};
 use weaft_hosts::kind::ArtifactKind;
+use weaft_hosts::ordered_json::{decode_json, pointer_push};
 use weaft_hosts::rules::{WLC005, WLP022};
 
-pub use weaft_hosts::hooks::JsonValue;
+pub use weaft_hosts::ordered_json::JsonValue;
 
 /// One parsed `hooks/hooks.json`.
 #[derive(Debug, Clone, PartialEq, Eq)]

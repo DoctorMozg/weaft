@@ -10,6 +10,7 @@ pub mod hooks;
 pub mod kind;
 pub mod model_aliases;
 pub mod operations;
+pub mod ordered_json;
 pub mod rules;
 pub mod serfmt;
 pub mod sourcemap;

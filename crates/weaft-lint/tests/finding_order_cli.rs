@@ -301,7 +301,7 @@ fn mixed_tree() -> Tree {
             "hooks": {
                 "Bogus": [],
                 "SessionStart": [{"hooks": [
-                    {"type": "command", "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/missing.sh"}
+                    {"type": "command", "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/missing.sh", "shell": "bash"}
                 ]}],
                 "PreToolUse": [{"matcher": "[", "hooks": []}]
             }

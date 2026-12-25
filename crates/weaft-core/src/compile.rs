@@ -24,9 +24,8 @@ use crate::operations::Caller;
 use crate::params::{ParamValues, SelectionParams};
 use crate::pipeline::resolve::Scope;
 use crate::read_companion::{CompanionReader, CopiedCompanions};
-use crate::source_text::frontmatter::{declares_when, leading_frontmatter};
+use crate::source_text::frontmatter::{companion_header, declares_when};
 use crate::source_text::template_tags::{INCLUDE_GUARD, guard_includes};
-use crate::source_text::yaml::{parse_yaml, yaml_label, yaml_span};
 use crate::template_imports;
 use minijinja::value::{DynObject, Enumerator, Object, Rest, ValueKind};
 use minijinja::{
@@ -50,7 +49,6 @@ use weaft_hosts::kind::ArtifactKind;
 /// Registered as a borrowed template, which minijinja resolves *before* consulting the
 /// project-root loader — so it coexists with `{% include "fragments/..." %}` without
 /// shadowing project files.
-pub(crate) const ASK_NAME: &str = "weaft/ask.j2";
 const ASK_J2: &str = include_str!("templates/ask.j2");
 
 /// The auto-prepended import that makes the [`ASK_J2`] `ask` macro callable without a manual
@@ -367,7 +365,7 @@ fn render_environment(
     let mut env = expression_environment(host);
     env.set_keep_trailing_newline(true);
     // A parse error here is a weaft bug, not user input — fail loudly at first render.
-    env.add_template(ASK_NAME, ASK_J2)
+    env.add_template(template_imports::ASK_NAME, ASK_J2)
         .expect("built-in weaft/ask.j2 macro template must compile");
     check_fragment_root(project_root, enforce_containment).map_err(|source| {
         let error = Error::new(ErrorKind::InvalidOperation, source.to_string()).with_source(source);
@@ -1102,47 +1100,6 @@ fn install_dispatch(
             run.launch(&role, &site)
         });
     }
-}
-
-pub(crate) fn companion_header<'a>(
-    path: &Path,
-    source: &'a str,
-) -> Result<(Option<String>, &'a str), WeftError> {
-    let Some((header, body)) = leading_frontmatter(source) else {
-        return Ok((None, source));
-    };
-    if header.trim().is_empty() {
-        return Ok((None, body));
-    }
-    let invalid = |label, span| WeftError::Frontmatter {
-        path: path.to_path_buf(),
-        src: header.to_owned(),
-        span,
-        label,
-    };
-    let mapping = parse_yaml::<yaml_serde::Mapping>(header)
-        .map_err(|err| invalid(yaml_label(&err), yaml_span(&err, header)))?;
-    let span = (0, header.len()).into();
-    for key in mapping.keys() {
-        if key.as_str() != Some("when") {
-            return Err(invalid(
-                format!("unknown companion frontmatter key {key:?}; expected `when`"),
-                span,
-            ));
-        }
-    }
-    let when = mapping
-        .get("when")
-        .map(|value| {
-            value.as_str().map(str::to_owned).ok_or_else(|| {
-                invalid(
-                    "`when` must be a YAML string containing an expression".to_owned(),
-                    span,
-                )
-            })
-        })
-        .transpose()?;
-    Ok((when, body))
 }
 
 /// Check target support and evaluate the artifact condition without reading its body.

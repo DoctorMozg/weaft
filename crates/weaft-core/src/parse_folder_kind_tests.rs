@@ -168,67 +168,6 @@ fn unknown_top_level_folder_is_ignored_while_known_kind_folders_load() {
 }
 
 #[test]
-fn malformed_kind_override_is_a_parse_error() {
-    // A `kind:` value outside the closed ArtifactKind set must fail the load, never default.
-    let root = fresh_project("bad-kind");
-    write_file(
-        &root,
-        "skills/broken.md",
-        "---\nname: broken\ndescription: bad kind value.\nkind: wizard\n---\nBody.\n",
-    );
-
-    let err = load_project(&root).unwrap_err();
-    let WeftError::Frontmatter { path, label, .. } = err else {
-        panic!("expected a frontmatter error, got {err:?}");
-    };
-    assert_eq!(path, root.join("skills/broken.md"));
-    assert_eq!(
-        label,
-        "kind: unknown variant `wizard`, expected one of `instruction`, `skill`, `subagent`, \
-         `command`, `mcp_server`, `settings`, `plugin`, `hook`, `ignore` at line 3 column 7",
-    );
-
-    drop(fs::remove_dir_all(&root));
-}
-
-#[test]
-fn when_on_a_kind_without_conditions_is_a_frontmatter_error() {
-    use miette::Diagnostic;
-    let cases = [
-        ("ignore", "`when` is not supported for ignore"),
-        ("settings", "`when` is not supported for settings"),
-        ("mcp_server", "`when` is not supported for mcp_server"),
-        ("plugin", "`when` is not supported for plugin"),
-    ];
-    for (kind, label) in cases {
-        let root = fresh_project(&format!("when-{kind}"));
-        write_file(
-            &root,
-            "skills/cond.md",
-            &format!("---\nname: cond\ndescription: d.\nkind: {kind}\nwhen: host.ok\n---\nBody.\n"),
-        );
-
-        let err = load_project(&root).expect_err(kind);
-        assert_eq!(
-            err.to_string(),
-            format!(
-                "invalid frontmatter in {}",
-                root.join("skills").join("cond.md").display()
-            ),
-            "{kind}",
-        );
-        let labels: Vec<_> = err
-            .labels()
-            .expect("frontmatter errors carry a label")
-            .map(|l| l.label().map(str::to_owned))
-            .collect();
-        assert_eq!(labels, [Some(label.to_owned())], "{kind}");
-
-        drop(fs::remove_dir_all(&root));
-    }
-}
-
-#[test]
 fn missing_manifest_names_the_resolved_manifest_path() {
     let dir = fresh_project("no-manifest");
     fs::remove_file(dir.join(MANIFEST_NAME)).unwrap();

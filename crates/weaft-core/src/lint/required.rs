@@ -51,7 +51,7 @@ fn check_unit(unit: Unit<'_>, overrides: &[(String, String)]) -> Vec<Diagnostic>
             check_name_format(artifact, &mut out);
         }
     }
-    for (first, artifact) in duplicates(unit, &super::unit_hosts(unit), overrides) {
+    for (first, artifact) in duplicates(unit, &crate::ir::unit_hosts(unit), overrides) {
         let first_path = first.source_path.display();
         out.push(
             Diagnostic::error(

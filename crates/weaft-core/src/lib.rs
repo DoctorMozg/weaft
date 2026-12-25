@@ -23,6 +23,7 @@ pub mod plugin;
 pub mod profiles;
 mod read_companion;
 pub mod shared_resources;
+mod source;
 mod source_text;
 pub mod template_imports;
 #[cfg(test)]

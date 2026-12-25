@@ -4,13 +4,12 @@
 use crate::companions::{
     CompanionCandidate, CompanionDiscovery, CompanionFinding, SourceDiscovery,
 };
-use crate::compile::{
-    CompanionTemplate, RenderCtx, check_standalone_markdown, companion_header, condition_holds,
-};
+use crate::compile::{CompanionTemplate, RenderCtx, check_standalone_markdown, condition_holds};
 use crate::diag::WeftError;
 use crate::ir::Artifact;
 use crate::operations::{check_name, invalid};
 use crate::pipeline::resolve::resolve;
+use crate::source_text::frontmatter::companion_header;
 use minijinja::{Error, ErrorKind, State, Value};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;

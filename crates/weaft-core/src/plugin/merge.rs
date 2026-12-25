@@ -1,8 +1,7 @@
 //! `plugin.yaml` merge rules: a plugin's effective info is the project's, narrowed and extended.
 
 use crate::diag::WeftError;
-use crate::ir::{Parameter, PluginManifest, ProjectInfo, Targets};
-use crate::lint::info_hosts;
+use crate::ir::{Parameter, PluginManifest, ProjectInfo, Targets, info_hosts};
 
 /// The plugin's effective [`ProjectInfo`] (plan decision 7):
 /// - `targets`: absent or an empty `supported` inherits the project's; a non-empty list narrows

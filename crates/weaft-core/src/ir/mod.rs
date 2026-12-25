@@ -3,6 +3,7 @@
 
 mod artifact;
 mod collection;
+mod hosts;
 mod manifest;
 pub(crate) mod model_profiles;
 mod parameter;
@@ -17,6 +18,8 @@ pub use collection::{
     Author, CodexInterface, CodexPluginTarget, Collection, Marketplace, Owner, Plugin,
     PluginManifest, PluginTargets, package_root,
 };
+pub use hosts::{info_hosts, unit_hosts};
+pub(crate) use manifest::INVALID_LINT_TAG;
 pub use manifest::{Meta, PluginIdentity, ProjectInfo};
 pub use model_profiles::{ModelProfiles, ModelSelection, ModelTier};
 pub use parameter::Parameter;

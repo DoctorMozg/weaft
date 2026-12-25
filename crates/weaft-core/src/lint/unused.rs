@@ -3,15 +3,15 @@
 
 use super::{Conditions, HostView, registered_host};
 use crate::companions::{SourceDiscovery, TemplateSelection, declared_fragments};
-use crate::compile::companion_header;
 use crate::diag::Diagnostic;
 use crate::fragments::{check_fragment_root, fragment_files, fragment_variants};
 use crate::fs::CompanionFile;
-use crate::ir::{Artifact, Project, Unit};
-use crate::lint::{artifact_hosts, unit_hosts};
+use crate::ir::{Artifact, Project, Unit, unit_hosts};
+use crate::lint::artifact_hosts;
 use crate::pipeline::overrides;
 use crate::pipeline::resolve::{Placement, Scope, resolve};
 use crate::plugin::files::renders_markdown;
+use crate::source_text::frontmatter::companion_header;
 use crate::source_text::template_tags::{Blocks, literal_name, split_tag};
 use crate::template_imports::fragment_closure;
 use crate::variants::{VariantInventory, markdown, variant_for_host};

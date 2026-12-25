@@ -5,9 +5,10 @@ use crate::diag::{Diagnostic, WeftError};
 use crate::fs::{check_contained_path, read, relative_display, subdirectories};
 use crate::hooks::HookAdvisory;
 use crate::ir::{Collection, Marketplace, Plugin, PluginManifest, ProjectInfo};
-use crate::parse::{
-    ArtifactObserver, LoadedArtifacts, load_artifacts_with_shadowed, plugin_singletons,
-};
+use crate::source::ROOT_SOURCES;
+use crate::source::read::ArtifactObserver;
+use crate::source::singletons::plugin_singletons;
+use crate::source::walk::{LoadedArtifacts, load_artifacts_with_shadowed};
 use crate::source_text::yaml::{parse_yaml, yaml_label, yaml_span};
 use std::path::{Component, Path, PathBuf};
 use weaft_hosts::kind::ArtifactKind;
@@ -20,16 +21,6 @@ const PREFIX_REASON: &str = "must not start with `claude-` or `anthropic-`";
 const RELATIVE_REASON: &str = "must be a relative path inside the project";
 const RESERVED_REASON: &str = "must not be fragments, assets or a kind folder";
 const MISSING_REASON: &str = "does not exist or is not a directory";
-
-/// Source folders that must live inside a plugin once `plugins_dir:` is set.
-pub(crate) const ROOT_SOURCES: [&str; 6] = [
-    "skills",
-    "agents",
-    "instructions",
-    "commands",
-    "hooks",
-    "assets",
-];
 
 /// Whether `name` is kebab-case: `^[a-z0-9]+(-[a-z0-9]+)*$`.
 pub fn is_kebab_name(name: &str) -> bool {

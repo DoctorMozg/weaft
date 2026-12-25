@@ -6,6 +6,9 @@ use super::template_import::TemplateImport;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// Carries a YAML decoding error from the lint subtree to the lint command.
+pub(crate) const INVALID_LINT_TAG: &str = "weaft-invalid-lint";
+
 /// Contents of `weaft.yaml`: project-wide metadata, target config, shared parameters, and
 /// the manifest-only singleton config (`settings` / `mcp_servers` / `ignore` / `plugin`).
 #[derive(Debug, Clone, Serialize, Deserialize)]

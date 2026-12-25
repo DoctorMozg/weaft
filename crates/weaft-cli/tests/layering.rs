@@ -16,12 +16,13 @@ const CRATE_ROOT: &str = "the crate root";
 /// A module with the modules it may name, lowest layer first.
 type Layers = &'static [(&'static str, &'static [&'static str])];
 
-/// Crates join this table once their modules are layered (SGO-218).
+/// Every crate's modules are layered (SGO-218); a new crate joins this table with its own layers.
 const CRATES: &[(&str, Layers)] = &[
     ("weaft-hosts", HOSTS),
     ("weaft-core", CORE),
     ("weaft-targets", TARGETS),
     ("weaft-lint", LINT),
+    ("weaft-cli", CLI),
 ];
 
 const HOSTS: Layers = &[
@@ -275,6 +276,27 @@ const LINT: Layers = &[
     ),
     ("output", &["cli", "finding", "run", "sourcemap"]),
     ("cli_runner", &["cli", "error", "finding", "output", "run"]),
+];
+
+/// `main.rs` declares these modules and is skipped by the check.
+const CLI: Layers = &[
+    ("paths", &[]),
+    ("diagnostics", &[]),
+    ("target_selection", &[]),
+    ("output", &["paths"]),
+    ("compile", &["output", "paths"]),
+    ("preflight", &["compile", "diagnostics"]),
+    (
+        "commands",
+        &[
+            "compile",
+            "diagnostics",
+            "output",
+            "paths",
+            "preflight",
+            "target_selection",
+        ],
+    ),
 ];
 
 struct SourceFile {

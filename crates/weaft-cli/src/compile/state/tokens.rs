@@ -51,6 +51,16 @@ impl TokenState {
         std::mem::take(&mut self.hook_errors)
     }
 
+    /// A relevant package blocks on hook errors; they report only then.
+    pub(crate) fn admit_hook_errors(&mut self, plugin: &str) -> Vec<Diagnostic> {
+        let errors = self.take_hook_errors();
+        if self.is_relevant(plugin) && !errors.is_empty() {
+            self.block_package(plugin);
+            return errors;
+        }
+        Vec::new()
+    }
+
     /// Keep the relevant plugins that publish something, and hand over the gates and failures.
     pub(crate) fn finish(
         self,

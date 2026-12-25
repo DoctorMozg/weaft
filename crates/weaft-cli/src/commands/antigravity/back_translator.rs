@@ -2,7 +2,7 @@
 
 pub use super::staging::Args;
 use super::staging::{self, HOST, Members, ReadReplyTarget, SourcePin};
-use crate::compile::pipeline::unit_params;
+use crate::compile::preselect::unit_params;
 use miette::{bail, miette};
 use std::path::Path;
 use std::process::ExitCode;

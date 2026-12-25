@@ -37,27 +37,24 @@ use yaml_serde::Value;
 /// for the serialize stage to frame.
 pub type MappedFields = Vec<(String, Value)>;
 
+/// The decision context of one `transform: true` field: where it is emitted and what it reads.
+pub struct FieldContext<'a> {
+    pub host_id: &'a str,
+    /// The effective kind of the artifact on this host.
+    pub kind: ArtifactKind,
+    /// The canonical field name.
+    pub field: &'a str,
+    pub artifact: &'a Artifact,
+}
+
 /// The transform-hook seam (ADR-0002): a per-`(host, kind, field)` decorator over the generic
 /// field-map read. The trait lives in core so [`map_fields`] stays pure; the concrete impls live
 /// in `weaft-targets`, injected here as `&dyn FieldTransformSet`.
 pub trait FieldTransformSet {
     /// Compute the value for a field flagged `transform: true`. `current` is whatever the generic
     /// read produced for that field; a decorator impl may use it, replace it, or drop it
-    /// (returning `None`). `field` is the canonical field name; `kind` is the effective kind.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the hook needs the full (host, kind, field, current, artifact) decision context \
-                  to decorate one field's value; collapsing into a params struct would obscure the \
-                  per-field decorator contract"
-    )]
-    fn transform(
-        &self,
-        host_id: &str,
-        kind: ArtifactKind,
-        field: &str,
-        current: Option<Value>,
-        artifact: &Artifact,
-    ) -> Option<Value>;
+    /// (returning `None`).
+    fn transform(&self, ctx: &FieldContext<'_>, current: Option<Value>) -> Option<Value>;
 }
 
 /// The no-op transform set: every field flows through the generic mapping unchanged. Most hosts
@@ -65,14 +62,7 @@ pub trait FieldTransformSet {
 pub struct NoTransforms;
 
 impl FieldTransformSet for NoTransforms {
-    fn transform(
-        &self,
-        _host_id: &str,
-        _kind: ArtifactKind,
-        _field: &str,
-        current: Option<Value>,
-        _artifact: &Artifact,
-    ) -> Option<Value> {
+    fn transform(&self, _ctx: &FieldContext<'_>, current: Option<Value>) -> Option<Value> {
         current
     }
 }
@@ -122,13 +112,13 @@ pub fn map_fields(
         // A rejected value is reported by `mapped_value_findings`; the field is omitted here.
         let generic = select_value(resolved, artifact, view, rule.canonical).unwrap_or(None);
         let value = if rule.transform {
-            transforms.transform(
-                resolved.host_id,
-                resolved.effective_kind,
-                canonical_key,
-                generic,
+            let ctx = FieldContext {
+                host_id: resolved.host_id,
+                kind: resolved.effective_kind,
+                field: canonical_key,
                 artifact,
-            )
+            };
+            transforms.transform(&ctx, generic)
         } else {
             generic
         };

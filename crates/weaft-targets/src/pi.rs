@@ -2,7 +2,7 @@
 
 use weaft_core::diag::WeftError;
 use weaft_core::ir::Artifact;
-use weaft_core::pipeline::map::{FieldTransformSet, MappedFields};
+use weaft_core::pipeline::map::{FieldContext, FieldTransformSet, MappedFields};
 use weaft_core::pipeline::overrides::OverrideView;
 use weaft_core::pipeline::resolve::Resolved;
 use weaft_hosts::capability::{self, HostCapabilities};
@@ -143,17 +143,10 @@ fn closed_tools(artifact: &Artifact) -> Result<Option<Vec<&'static str>>, String
 struct AgentTools;
 
 impl FieldTransformSet for AgentTools {
-    fn transform(
-        &self,
-        _host_id: &str,
-        _kind: ArtifactKind,
-        field: &str,
-        current: Option<Value>,
-        artifact: &Artifact,
-    ) -> Option<Value> {
+    fn transform(&self, ctx: &FieldContext<'_>, current: Option<Value>) -> Option<Value> {
         // Validation reports unsupported tools before rendering. Keep this seam closed if called alone.
-        let tools = closed_tools(artifact).unwrap_or_else(|_| Some(Vec::new()))?;
-        match field {
+        let tools = closed_tools(ctx.artifact).unwrap_or_else(|_| Some(Vec::new()))?;
+        match ctx.field {
             "tools" => Some(Value::String(tools.join(", "))),
             "extensions" | "subagentOnlyExtensions" => Some(Value::String(String::new())),
             _ => current,

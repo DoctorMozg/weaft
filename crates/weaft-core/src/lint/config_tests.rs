@@ -1,5 +1,7 @@
 use super::*;
+use crate::ir::Artifact;
 use std::path::PathBuf;
+use weaft_hosts::kind::ArtifactKind;
 
 /// Build the IR directly to exercise the artifact identities carried by diagnostics.
 fn project(config: &str, artifacts: Vec<Artifact>) -> Project {
@@ -32,7 +34,7 @@ fn manifest_plugin_selector_matches_the_authored_diagnostic_name() {
 
 #[test]
 fn unique_bare_name_and_budget_alias_match_both_bands() {
-    let mut project = super::super::field_test_support::project(ArtifactKind::Skill, "", &[]);
+    let mut project = crate::lint::test_support::project(ArtifactKind::Skill, "", &[]);
     project.info.lint =
         yaml_serde::from_str("{allow: {token_budget: [example]}}").expect("valid lint YAML");
     let mut findings = [&rules::WLB001, &rules::WLB002]

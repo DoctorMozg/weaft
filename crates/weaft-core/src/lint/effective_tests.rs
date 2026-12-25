@@ -1,8 +1,8 @@
 //! Core lint looks up selected native model values with declared defaults, without rendering.
 
-use super::collect;
 use crate::companions::SourceDiscovery;
 use crate::diag::Severity;
+use crate::lint::collect;
 use crate::test_support::Tree;
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::WLC017;

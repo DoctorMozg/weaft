@@ -11,6 +11,8 @@
 //!
 //! Budgets are weaft heuristics, not host-documented limits (see `capability.rs`).
 
+use super::conditions::{Conditions, LintScope};
+use super::hosts::registered_host;
 use crate::companions::SourceDiscovery;
 use crate::diag::Diagnostic;
 use crate::ir::{Artifact, Project, Unit};
@@ -30,28 +32,25 @@ pub fn check(
     include: &dyn Fn(Option<&str>) -> bool,
     sources: &SourceDiscovery,
 ) -> Vec<Diagnostic> {
-    let conditions = super::Conditions::evaluate(project, &super::registered_host, include);
-    let mut out = check_with_host_view(
-        project,
-        include,
-        sources,
-        &super::registered_host,
-        &conditions,
-    );
+    let conditions = Conditions::evaluate(project, &registered_host, include);
+    let lint = LintScope {
+        host_view: &registered_host,
+        conditions: &conditions,
+    };
+    let mut out = check_with_scope(project, include, sources, lint);
     out.extend(conditions.errors);
     out
 }
 
-pub(super) fn check_with_host_view(
+pub(super) fn check_with_scope(
     project: &Project,
     include: &dyn Fn(Option<&str>) -> bool,
     sources: &SourceDiscovery,
-    host_view: super::HostView<'_>,
-    conditions: &super::Conditions<'_>,
+    lint: LintScope<'_>,
 ) -> Vec<Diagnostic> {
     // A bad project-level value is reported once, untagged, rather than again by every plugin
     // that inherits it; a plugin unit then reports only its own parameter errors.
-    if let Err(e) = params::resolve(&project.info.parameters, conditions.overrides) {
+    if let Err(e) = params::resolve(&project.info.parameters, lint.conditions.overrides) {
         return vec![Diagnostic::error(&rules::WLT001, e.to_string())];
     }
     project
@@ -61,21 +60,21 @@ pub(super) fn check_with_host_view(
         .flat_map(|unit| {
             let hosts: Vec<_> = crate::ir::unit_hosts(unit)
                 .into_iter()
-                .map(host_view)
+                .map(|host| lint.host(host))
                 .collect();
-            check_unit(unit, sources, &hosts, conditions)
+            check_unit(unit, sources, &hosts, lint.conditions)
                 .into_iter()
                 .map(move |d| d.with_plugin(unit.plugin_name()))
         })
         .collect()
 }
 
-/// The pass for one unit; [`super::per_unit`] tags each finding with the unit's plugin.
+/// The pass for one unit; [`per_unit`](super::hosts::per_unit) tags each finding with the unit's plugin.
 fn check_unit(
     unit: Unit<'_>,
     sources: &SourceDiscovery,
     hosts: &[&HostCapabilities],
-    conditions: &super::Conditions<'_>,
+    conditions: &Conditions<'_>,
 ) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let overrides = conditions.overrides;

@@ -113,8 +113,12 @@ matrix as data.
     from the layout template).
   - `plugin/`: collection discovery, `plugin.yaml` merge and plugin diagnostics. `Unit` borrows
     project-level or per-plugin state for lint and compilation.
-  - `lint/`: passes aggregated by `run()`: `plugin`, `required`, `targets`, `layout`,
-    `ask_user`, `represented`, `unknown_field`, `unused`, `budget`. Findings carry `WL` rule
+  - `lint/`: `mod.rs` is the facade (`run`, `collect*`, `LintRequest`, config and guard entry
+    points) and lists the passes: `plugin`, `required`, `targets`, `layout`, `ask_user`,
+    `portable`, `represented`, `unknown_field`, `unused`, `budget`, plus `effective` and
+    `field_findings`. Layers, each importing only the ones above it: `hosts` → `conditions`
+    (`Conditions`, `LintScope`) and `fields` → passes → `effective`, `field_findings` → `mod.rs`.
+    `config` applies the manifest's `lint:` levels and allowances. Findings carry `WL` rule
     IDs through typed `&'static Rule` handles from `crates/weaft-hosts/src/rules.rs`.
     `--strict` upgrades warnings according to each rule's `escalates` column.
   - also `params.rs`, `diag/`, `fs/`, `source_text/` (frontmatter, YAML spans, template tag lexer),

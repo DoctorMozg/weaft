@@ -11,44 +11,41 @@
 //! (only declared singletons are materialized), so it never floods the lint. The hard-byte budget
 //! check is *not* here — it needs the merged bytes, so it lives in `weaft-cli/merge_and_check`.
 
+use super::conditions::{Conditions, LintScope};
+use super::hosts::{artifact_hosts, per_unit, registered_host};
+use super::target_ids::check_ids;
 use crate::diag::Diagnostic;
 use crate::fs;
-use crate::ir::{Artifact, Project, Targets, Unit};
+use crate::ir::{Artifact, Project, Unit};
 use crate::pipeline::emit::output_path;
 use crate::pipeline::resolve::{Placement, Scope, resolve};
 use crate::plugin::diags;
-use weaft_hosts::capability::{self, HostCapabilities};
+use weaft_hosts::capability::HostCapabilities;
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules;
 
 pub fn check(project: &Project) -> Vec<Diagnostic> {
-    let conditions = super::Conditions::evaluate(project, &super::registered_host, &|_| true);
-    let mut out = check_with_host_view(project, &super::registered_host, &conditions);
+    let conditions = Conditions::evaluate(project, &registered_host, &|_| true);
+    let lint = LintScope {
+        host_view: &registered_host,
+        conditions: &conditions,
+    };
+    let mut out = check_with_scope(project, lint);
     out.extend(conditions.errors);
     out
 }
 
-pub(super) fn check_with_host_view(
-    project: &Project,
-    host_view: super::HostView<'_>,
-    conditions: &super::Conditions<'_>,
-) -> Vec<Diagnostic> {
+pub(super) fn check_with_scope(project: &Project, lint: LintScope<'_>) -> Vec<Diagnostic> {
     let mut out = Vec::new();
 
     // Unknown target ids — hard errors — across the project and every artifact.
     check_ids(&project.info.targets, None, &mut out);
-    out.extend(super::per_unit(project, |unit| {
-        check_unit(unit, host_view, conditions)
-    }));
+    out.extend(per_unit(project, |unit| check_unit(unit, lint)));
     out
 }
 
 /// Artifact ids, drops and empty intersections for one unit, against its effective hosts.
-fn check_unit(
-    unit: Unit<'_>,
-    host_view: super::HostView<'_>,
-    conditions: &super::Conditions<'_>,
-) -> Vec<Diagnostic> {
+fn check_unit(unit: Unit<'_>, lint: LintScope<'_>) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for artifact in unit.artifacts() {
         check_ids(&artifact.frontmatter.targets, Some(artifact), &mut out);
@@ -57,9 +54,9 @@ fn check_unit(
     // Placement-driven warnings (drops, opencode pending, outside-package, inline-assets),
     // scoped to present artifacts.
     for artifact in unit.artifacts() {
-        for host in super::artifact_hosts(unit, &artifact.frontmatter.targets) {
-            let host = host_view(host);
-            if conditions.includes(artifact, host) {
+        for host in artifact_hosts(unit, &artifact.frontmatter.targets) {
+            let host = lint.host(host);
+            if lint.includes(artifact, host) {
                 out.extend(placement_warnings(unit, artifact, host));
             }
         }
@@ -70,9 +67,7 @@ fn check_unit(
     // configuration mistake, not an intentional no-op.
     for artifact in unit.artifacts() {
         let explicit = &artifact.frontmatter.targets.supported;
-        if !explicit.is_empty()
-            && super::artifact_hosts(unit, &artifact.frontmatter.targets).is_empty()
-        {
+        if !explicit.is_empty() && artifact_hosts(unit, &artifact.frontmatter.targets).is_empty() {
             out.push(
                 Diagnostic::warning(
                     &rules::WLC002,
@@ -140,38 +135,6 @@ fn drop_warning(artifact: &Artifact, host_id: &str) -> Diagnostic {
     .with_artifact(artifact.kind, &artifact.frontmatter.name)
 }
 
-/// Validate both declared targets and override keys, which build otherwise ignores when unknown.
-fn check_ids(targets: &Targets, artifact: Option<&Artifact>, out: &mut Vec<Diagnostic>) {
-    let ids = targets.supported.iter().map(|id| (id, "target"));
-    let overrides = targets.overrides.keys().map(|id| (id, "override target"));
-    for (id, label) in ids.chain(overrides) {
-        if capability::by_id(id).is_none() {
-            let diagnostic =
-                Diagnostic::error(&rules::WLF002, format!("unknown {label} id `{id}`")).with_help(
-                    format!("known targets: {}", capability::known_ids().join(", ")),
-                );
-            out.push(match artifact {
-                Some(artifact) => {
-                    diagnostic.with_artifact(artifact.kind, &artifact.frontmatter.name)
-                },
-                None => diagnostic.with_location("weaft.yaml"),
-            });
-        }
-    }
-}
-
 #[cfg(test)]
-#[path = "targets_disposition_drop_tests.rs"]
-mod disposition_drop_tests;
-
-#[cfg(test)]
-#[path = "targets_override_key_tests.rs"]
-mod override_key_tests;
-
-#[cfg(test)]
-#[path = "targets_empty_intersection_tests.rs"]
-mod empty_intersection_tests;
-
-#[cfg(test)]
-#[path = "targets_placement_warning_tests.rs"]
-mod placement_warning_tests;
+#[path = "targets_tests.rs"]
+mod tests;

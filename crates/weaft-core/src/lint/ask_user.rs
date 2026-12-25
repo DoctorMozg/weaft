@@ -4,16 +4,17 @@
 //! warnings — the built-in `ask` macro degrades to prose, but the author should know the
 //! structured experience is lost for that target.
 
+use super::hosts::{artifact_hosts, per_unit};
 use crate::diag::Diagnostic;
 use crate::ir::{Project, Unit};
 use weaft_hosts::capability::AskUserSupport;
 use weaft_hosts::rules;
 
 pub fn check(project: &Project) -> Vec<Diagnostic> {
-    super::per_unit(project, check_unit)
+    per_unit(project, check_unit)
 }
 
-/// The pass for one unit; [`super::per_unit`] tags each finding with the unit's plugin.
+/// The pass for one unit; [`per_unit`] tags each finding with the unit's plugin.
 fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
     let mut out = Vec::new();
 
@@ -22,7 +23,7 @@ fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
         if !uses_ask(&agent.body) {
             continue;
         }
-        for host in super::artifact_hosts(unit, &agent.frontmatter.targets) {
+        for host in artifact_hosts(unit, &agent.frontmatter.targets) {
             if host.ask_user_support != AskUserSupport::None && !host.ask_user_in_subagents {
                 out.push(
                     Diagnostic::warning(
@@ -47,7 +48,7 @@ fn check_unit(unit: Unit<'_>) -> Vec<Diagnostic> {
             continue;
         }
         let name = &artifact.frontmatter.name;
-        for host in super::artifact_hosts(unit, &artifact.frontmatter.targets) {
+        for host in artifact_hosts(unit, &artifact.frontmatter.targets) {
             if host.ask_user_support == AskUserSupport::None {
                 out.push(
                     Diagnostic::warning(

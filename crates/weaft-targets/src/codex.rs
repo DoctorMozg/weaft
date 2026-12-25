@@ -29,10 +29,9 @@ use crate::emitted::EmittedFile;
 use crate::package::{PluginPackage, manifest_and_index};
 use crate::target::Target;
 use weaft_core::diag::Diagnostic;
-use weaft_core::ir::{Artifact, Marketplace};
-use weaft_core::pipeline::map::FieldTransformSet;
+use weaft_core::ir::Marketplace;
+use weaft_core::pipeline::map::{FieldContext, FieldTransformSet};
 use weaft_hosts::capability::{self, HostCapabilities};
-use weaft_hosts::kind::ArtifactKind;
 use yaml_serde::Value;
 
 /// The codex subagent body-carrier field. Kept in sync with
@@ -74,15 +73,8 @@ static CODEX_TRANSFORMS: CodexTransforms = CodexTransforms;
 pub struct CodexTransforms;
 
 impl FieldTransformSet for CodexTransforms {
-    fn transform(
-        &self,
-        _host_id: &str,
-        _kind: ArtifactKind,
-        field: &str,
-        current: Option<Value>,
-        _artifact: &Artifact,
-    ) -> Option<Value> {
-        if field == DEVELOPER_INSTRUCTIONS {
+    fn transform(&self, ctx: &FieldContext<'_>, current: Option<Value>) -> Option<Value> {
+        if ctx.field == DEVELOPER_INSTRUCTIONS {
             // Suppress the carrier field so `serialize::frame` injects the *rendered* body under
             // it (the only stage that sees the rendered body). A stray frontmatter value would
             // otherwise win over the rendered body and leak stale text.

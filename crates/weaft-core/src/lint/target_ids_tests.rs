@@ -1,9 +1,11 @@
-use super::*;
 use crate::ir::{Artifact, Meta, Project, ProjectInfo, Targets};
-use crate::lint::field_test_support::artifact;
+use crate::lint::targets::check;
+use crate::lint::test_support::artifact;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use weaft_hosts::capability;
 use weaft_hosts::kind::ArtifactKind;
+use weaft_hosts::rules;
 
 fn skill_with_override(name: &str, supported: &[&str], override_key: &str) -> Artifact {
     artifact(

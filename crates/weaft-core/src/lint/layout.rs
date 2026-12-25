@@ -8,6 +8,7 @@
 //! - `missing_skill_md` (ADR §7): a `skills/<name>/` directory holds `.md` files but no
 //!   `SKILL.md` — its content is ignored. Always a warning (never escalated under `--strict`).
 
+use super::hosts::per_unit;
 use crate::diag::Diagnostic;
 use crate::ir::{Project, Unit};
 use std::collections::BTreeMap;
@@ -17,7 +18,7 @@ use weaft_hosts::rules;
 
 pub fn check(project: &Project) -> Vec<Diagnostic> {
     let flat = !project.is_collection();
-    super::per_unit(project, |unit| check_unit(unit, flat))
+    per_unit(project, |unit| check_unit(unit, flat))
 }
 
 /// Scan one unit's `skills/` directory. `duplicate_skill` is a flat-project warning; in a

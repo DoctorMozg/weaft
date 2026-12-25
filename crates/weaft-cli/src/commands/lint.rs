@@ -53,14 +53,14 @@ pub(super) fn run_with_targets(
 
     let sources = SourceDiscovery::new(&project);
     let targets = project_targets(&project, lookup);
-    let mut diags = lint::collect_with_params(
-        &project,
-        args.strict,
-        &|p| filter.includes(p),
-        &sources,
-        &|host| lookup(host).map_or(host, Target::capabilities),
-        &overrides,
-    );
+    let mut diags = lint::collect_with_params(lint::LintRequest {
+        project: &project,
+        strict: args.strict,
+        include: &|p| filter.includes(p),
+        sources: &sources,
+        host_view: &|host| lookup(host).map_or(host, Target::capabilities),
+        overrides: &overrides,
+    });
     let profiles = lint::profiles(&project);
     if project.is_collection() {
         diags.extend(logical_duplicates(&project, &targets, &overrides));

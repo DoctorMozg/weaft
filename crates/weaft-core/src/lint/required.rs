@@ -7,6 +7,7 @@
 //! are exempt — their payload is the document, so an empty description is legitimate (permissive
 //! per-kind validity, C-OPEN-QUESTIONS).
 
+use super::hosts::per_unit;
 use crate::diag::Diagnostic;
 use crate::ir::{Artifact, Project, Unit};
 use std::collections::HashMap;
@@ -37,7 +38,7 @@ pub(super) fn check_with_overrides(
         ));
     }
 
-    out.extend(super::per_unit(project, |unit| check_unit(unit, overrides)));
+    out.extend(per_unit(project, |unit| check_unit(unit, overrides)));
     out
 }
 
@@ -172,13 +173,5 @@ pub fn check_prose(artifact: &Artifact, out: &mut Vec<Diagnostic>) {
 }
 
 #[cfg(test)]
-#[path = "required_kind_aware_required_tests.rs"]
-mod kind_aware_required_tests;
-
-#[cfg(test)]
-#[path = "required_duplicate_name_tests.rs"]
-mod duplicate_name_tests;
-
-#[cfg(test)]
-#[path = "required_name_format_tests.rs"]
-mod name_format_tests;
+#[path = "required_tests.rs"]
+mod tests;

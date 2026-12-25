@@ -1,6 +1,6 @@
 use crate::diag::{Diagnostic, Severity};
 use crate::ir::Artifact;
-use crate::lint::field_test_support::{findings, project};
+use crate::lint::test_support::{findings, project};
 use weaft_hosts::kind::ArtifactKind::{Command, Instruction, McpServer, Skill, Subagent};
 use weaft_hosts::rules::{WLC003, WLC004, WLC005};
 

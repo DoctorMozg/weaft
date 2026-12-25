@@ -35,11 +35,9 @@ pub(super) fn check_with_scope(
 ) -> Vec<Diagnostic> {
     let mut out = Vec::new();
 
-    // Concatenate every artifact body once; parameter references are project-wide. Singleton
-    // config artifacts carry an empty body, so they contribute nothing (generic iteration).
-    // In a collection the bodies and declarations of every unit count, so a parameter used only
-    // by one plugin is not flagged, and one declared in several places is reported once. This
-    // project-wide union is intentional (plan M5).
+    // References are project-wide on purpose: in a collection every unit's bodies and declarations
+    // count, so a parameter used by only one plugin is not flagged and one declared in several
+    // places is reported once.
     let units = project.units();
     let mut references = References::new(project);
     for unit in &units {

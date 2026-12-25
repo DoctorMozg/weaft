@@ -1,9 +1,9 @@
 //! Snapshot tests proving capability-aware compilation: one source artifact compiled to
 //! two targets must differ *meaningfully* (the launch demo and the subagent demo).
 //!
-//! These helpers drive the generic v2 pipeline directly — find the kind-tagged
-//! artifact, then `resolve → render → map_fields → frame_artifact → emit_artifact` — exactly
-//! as the build driver does. The `.snap` files pin the current rendered output byte for byte.
+//! These helpers find the kind-tagged artifact, then run
+//! `resolve → render → map_fields → frame_artifact → emit_artifact` as the build driver does.
+//! The `.snap` files pin the rendered output byte for byte.
 
 mod dispatch_contract;
 mod host_specific_output;

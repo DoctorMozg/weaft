@@ -163,9 +163,9 @@ and omits the empty field. Strict readers must accept the additive key.
 
 Resolve the artifact's effective `OverrideView` through `weaft_core::pipeline::overrides::select`.
 Pass that view to `map_fields`, `Target::preflight` and
-`Target::validate_artifact`. Use `render_scoped`, `render_companion_scoped` or
-`render_plugin_markdown_scoped` with a `RoleLookup` for sources that use
-`dispatch(role)`. Handle `PluginDisposition::ReferenceFile` in exhaustive matches. Update literals for the typed fields in `PluginManifest`,
+`Target::validate_artifact`. For sources that use `dispatch(role)`, build a `RoleLookup` and pass
+`&lookup.ctx()` to `render_scoped`, `render_companion_scoped`, `render_plugin_markdown_scoped` or
+`render_shared_markdown_scoped`, which still takes the resource root before it. Handle `PluginDisposition::ReferenceFile` in exhaustive matches. Update literals for the typed fields in `PluginManifest`,
 `PluginTargets` and `Marketplace`. When constructing `PluginPackage`, pass the
 resolved host-relative `icon_path` from its final inventory, or `None` when
 there is no icon.
@@ -192,9 +192,35 @@ such a copy of Codex and every model on a copy of Antigravity.
 
 For projects without shared resources, set `shared_resources: Vec::new()` in
 `ProjectInfo` and `Collection` struct literals. Handle
-`WeftError::SharedResource` in exhaustive matches. The existing lint entry
-points retain their signatures. Use `lint::collect_with_params` with the host
-resolver to pass invocation overrides.
+`WeftError::SharedResource` in exhaustive matches. To pass invocation overrides to lint, call
+`lint::collect_with_params` with a `LintRequest` that also names the host resolver.
+
+These public items moved. The old paths are gone:
+
+| Old path | New path |
+| --- | --- |
+| `weaft_hosts::capability::Tokenizer` | `weaft_hosts::tokens::Tokenizer` |
+| `weaft_hosts::hooks::{JsonValue, JsonDecodeError, decode_json, encode_json, pointer_push}` | `weaft_hosts::ordered_json` |
+| `weaft_core::compile` | `weaft_core::render` |
+| `weaft_core::dispatch`, except the two types below | `weaft_core::render` |
+| `weaft_core::dispatch::{RolePin, RolePins}` | `weaft_core::profiles` |
+| `weaft_core::operations::Inventory` | `weaft_core::render::Inventory` |
+| `weaft_core::overrides` | `weaft_core::pipeline::overrides` |
+| `weaft_core::plugin::{Author, CodexInterface, CodexPluginTarget, Collection, Marketplace, Owner, Plugin, PluginManifest, PluginTargets, package_root}` | `weaft_core::ir` |
+| `weaft_core::plugin::files::{Icon, RootFiles}` | `weaft_core::ir` |
+| `weaft_core::plugin::diags::malformed_variant` | `weaft_core::variants` |
+| `weaft_core::companions::{MalformedVariant, VariantInventory}` | `weaft_core::variants` |
+| `weaft_core::companions::variant_path` | `weaft_hosts::variants::variant_path` |
+| `weaft_core::profiles::{ModelProfiles, ModelSelection, ModelTier}` | `weaft_core::ir` |
+| `weaft_core::shared_resources::{SharedResource, SharedResourceDecl}` | `weaft_core::ir` |
+| `weaft_core::template_imports::TemplateImport` | `weaft_core::ir` |
+| `weaft_core::hooks::HookSourceError` | `weaft_core::diag` |
+| `weaft_core::lint::{info_hosts, unit_hosts}` | `weaft_core::ir` |
+
+A `FieldTransformSet::transform` implementation reads the host id, kind, field and artifact from
+`&FieldContext`. `Target::post_emit` and `WeftError::FoldChainTooDeep` are removed.
+`post_emit` could rewrite every file a host emitted, and nothing replaces it. `emit_artifact` changes
+the output of one artifact. `package_files` adds manifests and indexes, only for plugin collections.
 
 [ADR-0023](../decisions/0023-conditional-files.md),
 [ADR-0031](../decisions/0031-conditional-frontmatter.md),

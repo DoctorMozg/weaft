@@ -374,7 +374,7 @@ fn malformed_main_agent_preserves_the_existing_antigravity_archive() {
 }
 
 #[test]
-fn fr4_guard_preserves_the_existing_antigravity_archive() {
+fn guard_error_preserves_the_existing_antigravity_archive() {
     let source = antigravity_source();
     let fixture = BuildFixture::new("antigravity", &source);
     for (fields, leaf) in [

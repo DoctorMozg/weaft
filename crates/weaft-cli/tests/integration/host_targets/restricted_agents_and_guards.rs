@@ -146,7 +146,7 @@ fn targets_keeps_antigravity_agent_tools_unsupported_and_packaged_agents_dropped
 }
 
 #[test]
-fn fr4_guard_coalesces_malformed_positions_across_commands() {
+fn conditional_guard_coalesces_malformed_positions_across_commands() {
     let fixture = Fixture::new(
         "malformed-conditional-guard",
         &format!("{CLAUDE_AND_ANTIGRAVITY}{PARAMS}lint: {{rules: {{WLC018: off}}}}\n"),
@@ -197,7 +197,7 @@ fn fr4_guard_coalesces_malformed_positions_across_commands() {
 }
 
 #[test]
-fn fr4_guard_leaves_readable_metadata_selector_errors_to_selection() {
+fn conditional_guard_leaves_readable_metadata_selector_errors_to_selection() {
     for (tag, selector, declaration) in [
         ("undeclared", "missing", ""),
         (

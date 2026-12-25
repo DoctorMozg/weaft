@@ -1,15 +1,10 @@
-//! Token-budget lint. Renders each present artifact for each supported host and compares the
-//! token count against that `(host, kind)` cell's soft token budget. Also surfaces render
-//! failures (including undefined `host.*` references caught by strict-undefined mode) as hard
-//! errors.
+//! Token-budget lint: renders each present artifact for each supported host and compares its token
+//! count with that `(host, kind)` cell's soft budget. Render failures, including undefined
+//! `host.*` references caught by strict-undefined mode, are hard errors.
 //!
-//! Core keeps **only** the soft-token branch: the hard-byte cap needs the merged
-//! emitted bytes, which core cannot see, so it is enforced in `weaft-cli/merge_and_check`. The
-//! per-artifact gate is the kind-cell disposition — an artifact a host drops (e.g. an agents-md
-//! subagent) is skipped here, exactly as it is at emit time — not the legacy `supports_subagents`
-//! bool.
-//!
-//! Budgets are weaft heuristics, not host-documented limits (see `capability.rs`).
+//! Only the soft-token branch lives here: the hard-byte cap needs the final bytes, which core
+//! cannot see, so `weaft-cli`'s `compile/finish.rs` enforces it. An artifact the host's kind cell
+//! drops is skipped, as at emit time. Budgets are weaft heuristics, not host-documented limits.
 
 use super::conditions::{Conditions, LintScope};
 use super::hosts::registered_host;

@@ -1,7 +1,8 @@
 use super::*;
 
-// Canonical (2-space, source-ordered) hook documents: authored sources with D7 `targets`, and the
-// bytes each host must emit. `*_STRIPPED` is the source minus compiler keys (Claude identity).
+// Canonical (2-space, source-ordered) hook documents: authored sources with ADR-0028 `targets`
+// routes, and the bytes each host must emit. `*_STRIPPED` is the source minus compiler keys
+// (Claude identity).
 const REPLACE_OTHER: &str = r#"{
   "description": "Journals answered questions.",
   "hooks": {

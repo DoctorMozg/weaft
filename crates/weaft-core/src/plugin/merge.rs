@@ -3,7 +3,7 @@
 use crate::diag::WeftError;
 use crate::ir::{Parameter, PluginManifest, ProjectInfo, Targets, info_hosts};
 
-/// The plugin's effective [`ProjectInfo`] (plan decision 7):
+/// The plugin's effective [`ProjectInfo`] (ADR-0012 item 6, ADR-0013 item 9 for settings):
 /// - `targets`: absent or an empty `supported` inherits the project's; a non-empty list narrows
 ///   the project's effective hosts, in project order, and may not name any other host;
 /// - `parameters`: merged by name; a redeclared parameter keeps its type, and an omitted or

@@ -3,10 +3,8 @@
 use crate::ir::{Artifact, ProjectInfo};
 use weaft_hosts::kind::ArtifactKind;
 
-/// Synthesize the project-level singleton config artifacts from the declared manifest fields
-/// (C-SOURCE-LAYOUT). Each is built via [`Artifact::from_singleton`], which packs the opaque value
-/// under [`crate::ir::SINGLETON_KEY`]. Conditional synthesis (only when declared) keeps undeclared
-/// config kinds out of the pipeline entirely.
+/// Synthesize the project-level singleton config artifacts for the sections the manifest declares
+/// (C-SOURCE-LAYOUT), each packed under [`crate::ir::SINGLETON_KEY`].
 ///
 /// A flat project gets `mcp_servers`, `settings`, `plugin` and `ignore`, in that order. A
 /// collection's project level gets only `settings` and `ignore`: each plugin carries its own
@@ -36,13 +34,12 @@ pub(crate) fn plugin_singletons(effective: &ProjectInfo) -> Vec<Artifact> {
     mcp_singleton(effective).into_iter().collect()
 }
 
-/// Aggregate every declared server into ONE `McpServer` artifact under the standard `mcpServers`
-/// envelope — the host `.mcp.json` shape: a single document nesting each server under its name
-/// key (`{ "mcpServers": { "<name>": <decl>, ... } }`). `McpServer` is Native only on claude-code
-/// today, so the claude shape is the one emitted; a per-host MCP transform (e.g. Codex's TOML
-/// `[mcp_servers.<name>]`) would be a future map-stage transform. One document is also why the
-/// cell is merge:false — multiple artifacts would have concatenated into invalid JSON. The
-/// `BTreeMap` iteration is key-sorted, so the envelope's order is deterministic (C-DETERMINISM).
+/// Aggregate every declared server into one `McpServer` artifact in the `.mcp.json` shape,
+/// `{ "mcpServers": { "<name>": <decl>, ... } }`.
+///
+/// Only claude-code emits `McpServer`, so only its shape exists. All servers share one JSON
+/// document, which can't be concatenated, so the cell is `merge: false`. `BTreeMap` iteration is
+/// key-sorted, which keeps the order deterministic (C-DETERMINISM).
 fn mcp_singleton(info: &ProjectInfo) -> Option<Artifact> {
     if info.mcp_servers.is_empty() {
         return None;

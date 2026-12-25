@@ -126,9 +126,9 @@ fn artifacts_are_sorted_by_kind_index_then_path_deterministically() {
 #[test]
 fn unknown_top_level_folder_is_ignored_while_known_kind_folders_load() {
     // Two-part contract: (a) a folder that maps to no kind (e.g. random/) is silently skipped,
-    // and (b) the v2 prose folders beyond skills/agents (here instructions/) DO load. Binding
-    // both into one expected-set assertion means the test only passes when the loader
-    // loads instructions/ AND ignores random/.
+    // and (b) prose folders beyond skills/agents (here instructions/) load. One expected-set
+    // assertion binds both, so the test passes only if the loader loads instructions/ AND
+    // ignores random/.
     let root = fresh_project("unknown-folder");
     write_file(
         &root,

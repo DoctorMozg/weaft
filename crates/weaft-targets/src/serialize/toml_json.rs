@@ -68,8 +68,7 @@ impl Serializer for JsonDocument {
 /// Convert a `yaml_serde::Value` to a `toml::Value`.
 ///
 /// TOML has no null, so `Null` (and any unrepresentable shape) yields `None` and the caller
-/// omits the key — matching the v1 frontmatter rule of dropping absent fields. `Tagged` values
-/// are unwrapped to their inner value (weaft never authors YAML tags).
+/// omits the key. `Tagged` values are unwrapped to their inner value (weaft never authors tags).
 fn yaml_to_toml(value: &Value) -> Option<toml::Value> {
     match value {
         Value::Null => None,

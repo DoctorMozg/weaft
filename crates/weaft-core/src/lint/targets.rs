@@ -1,15 +1,10 @@
-//! Target-validity lints: unknown target ids (hard errors) and the disposition-driven drop
-//! warning.
+//! Target-validity lints: unknown target ids (hard errors) and the disposition-driven drop warning.
 //!
-//! The drop rule is a single generic pass over [`weaft_hosts::capability::Disposition`]: for
-//! every artifact genuinely *present* in `project.artifacts`, each host the artifact targets is
-//! resolved; a host whose capability cell resolves [`weaft_hosts::capability::Disposition::Drop`] yields one warning naming
-//! both the artifact and the host (C-SUPPORT-DISPOSITION). This replaces the two bespoke v1
-//! warnings that hardcoded `supports_assets` / `supports_subagents` bools.
-//!
-//! Scope is **present artifacts only**: an undeclared config kind synthesizes no artifact
-//! (only declared singletons are materialized), so it never floods the lint. The hard-byte budget
-//! check is *not* here — it needs the merged bytes, so it lives in `weaft-cli/merge_and_check`.
+//! The drop rule is one generic pass over [`weaft_hosts::capability::Disposition`]: a host whose
+//! cell resolves to `Drop` for a present artifact yields one warning naming both
+//! (C-SUPPORT-DISPOSITION). Only present artifacts are checked, since an undeclared config kind
+//! synthesizes none. The hard-byte budget needs the final bytes, so it lives in
+//! `weaft-cli`'s `compile/finish.rs`.
 
 use super::conditions::{Conditions, LintScope};
 use super::hosts::{artifact_hosts, per_unit, registered_host};

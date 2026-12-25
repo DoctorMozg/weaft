@@ -1,16 +1,11 @@
 //! Builds the minijinja environment one artifact renders in.
 //!
-//! **Loader root** is per-skill-type: flat skills (`skills/name.md`) use the project root;
-//! directory skills (`skills/name/SKILL.md`) use the skill's own directory so that
-//! `{% include "phases/..." %}` paths resolve relative to the skill.
-//!
-//! **Fragment pre-registration**: at environment setup, all files under `fragments/` at
-//! the project root are registered as named templates (e.g. `"fragments/footer.md.j2"`).
-//! Named templates resolve before the loader, so `{% include "fragments/..." %}` works
-//! from both flat and directory skills, and flat-skill output is byte-identical before
-//! and after this change.
-//!
-//! `UndefinedBehavior::Strict` is set — a `{{ host.* }}` typo is a hard error by design.
+//! The loader root is per skill type: flat skills use their unit's source directory (the project
+//! root or the plugin's directory), directory skills their own directory, so
+//! `{% include "phases/..." %}` resolves relative to the skill. Files under
+//! `fragments/` are pre-registered as named templates, which minijinja resolves before the loader,
+//! so `{% include "fragments/..." %}` works from both. `UndefinedBehavior::Strict` makes a
+//! `{{ host.* }}` typo a hard error by design.
 
 use super::condition::expression_environment;
 use super::context::RenderCtx;
@@ -31,19 +26,13 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-/// The built-in `ask` macro. Skills and subagents get the import auto-prepended by the
-/// compiler, so their bodies call `{{ ask("...", ...) }}` directly with no manual import.
-/// Instructions still import it explicitly with `{% from "weaft/ask.j2" import ask %}`.
-/// Registered as a borrowed template, which minijinja resolves *before* consulting the
-/// project-root loader — so it coexists with `{% include "fragments/..." %}` without
-/// shadowing project files.
+/// The built-in `ask` macro. Skill and subagent bodies get the import prepended; instructions
+/// import it explicitly. It is a named template, so it resolves before the project-root loader
+/// and cannot shadow project files.
 pub(super) const ASK_J2: &str = include_str!("templates/ask.j2");
 
-/// The auto-prepended import that makes the [`ASK_J2`] `ask` macro callable without a manual
-/// `{% from ... %}` in skill and subagent bodies. The `{%- -%}` whitespace control is load-bearing:
-/// a bare `{% %}` tag leaves the trailing newline in place, leaking a leading `\n` into every
-/// rendered artifact; the trimming variant renders to an empty string so output stays byte-identical
-/// to rendering the body alone.
+/// The prepended import of [`ASK_J2`]. The `{%- -%}` trim is load-bearing: a bare `{% %}` tag
+/// would leak a leading `\n` into every rendered artifact.
 pub(super) const ASK_IMPORT: &str = "{%- from \"weaft/ask.j2\" import ask -%}";
 pub(super) const DISPATCH_IMPORT: &str = "{%- from \"weaft/dispatch.j2\" import dispatch -%}";
 
@@ -85,15 +74,11 @@ pub(super) fn check_include(
     Ok(argument)
 }
 
-/// Build a minijinja environment whose loader is rooted at `loader_root` and whose named-template
-/// table is pre-seeded from `project_root/fragments/`.
+/// Build a minijinja environment rooted at `loader_root`, with `project_root/fragments/` pre-seeded
+/// as named templates keyed by their project-root-relative, forward-slash paths.
 ///
-/// `loader_root` serves `{% include "phases/..." %}` (relative to a directory skill, or the
-/// project root for flat sources). Eligible files under `project_root/fragments/` are keyed by
-/// their project-root-relative, forward-slash paths, so
-/// `{% include "fragments/..." %}` resolves via the table for both flat and directory skills —
-/// named templates resolve before the loader is consulted. A missing `fragments/` directory is not
-/// an error; a read failure on a file that exists is (ADR-0007 §4).
+/// A missing `fragments/` directory is not an error; a read failure on a file that exists is
+/// (ADR-0007 §4).
 pub(super) fn environment(
     loader_root: &Path,
     ctx: &RenderCtx<'_>,

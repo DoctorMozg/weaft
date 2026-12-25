@@ -1,29 +1,12 @@
 //! Codex backend.
 //!
-//! A mostly-thin shell: the host's layout, frontmatter keys, and disposition are matrix data
-//! (`weaft_hosts::capability::CODEX`), so the generic [`crate::target::Target::emit_artifact`] default
-//! produces the files. For reference, the matrix declares: skills → the Agent Skills standard
-//! `.agents/skills/<name>/SKILL.md` (YAML frontmatter, *not* codex's own `.codex/` tree);
-//! subagents → `.codex/agents/<name>.toml`, a TOML document whose rendered body rides in the
-//! `developer_instructions` field rather than as trailing prose.
+//! Layout and frontmatter come from `weaft_hosts::capability::CODEX`. Skills use the Agent Skills
+//! tree `.agents/skills/`, not codex's own `.codex/`; project subagents are TOML in
+//! `.codex/agents/`, packaged ones are Markdown in `roles/`.
 //!
-//! Codex is the one host that opens ADR-0002's first seam: it overrides
-//! [`crate::target::Target::field_transforms`] with [`CodexTransforms`]. The codex subagent field map
-//! in the capability matrix flags `developer_instructions` with `transform: true`; the
-//! transform forces that field to `None` so the value never comes from a stray top-level
-//! frontmatter field, leaving the rendered body as the single source.
-//!
-//! ## Where the body injection happens (no double-injection)
-//!
-//! The body reaches the TOML in exactly one place: the `serialize` stage. The `map` stage and
-//! its transform hook only ever see the *un-rendered* `artifact.body` (the map driver passes
-//! `&Artifact`, not the rendered output), whereas `serialize::frame` receives the *rendered*
-//! body — so only `frame` can carry the correct text. `TomlDocument::frame` injects the
-//! rendered body under `developer_instructions` precisely when that key is absent from the mapped
-//! fields. [`CodexTransforms`] therefore returns `None` for `developer_instructions`, keeping the
-//! carrier key out of the mapped fields so `frame` always injects the rendered body. There is no
-//! double-injection: if the field were present `frame` would skip injection, and if it is absent
-//! (the case the transform guarantees) `frame` injects exactly once.
+//! [`CodexTransforms`] uses ADR-0002's transform seam to drop the `developer_instructions` carrier
+//! field so `TomlDocument::frame` injects the rendered body. The map stage only sees the
+//! un-rendered `artifact.body`, so only `frame` can supply it.
 
 use crate::emitted::EmittedFile;
 use crate::package::{PluginPackage, manifest_and_index};

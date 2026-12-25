@@ -138,8 +138,8 @@ fn build_writes_files() {
     assert!(out.join("claude-code/agents/code-reviewer.md").is_file());
     assert!(out.join("agents-md/AGENTS.md").is_file());
 
-    // v2 quickstart additions: claude-code natively emits the instruction (CLAUDE.md) and the
-    // two declared config singletons (settings + the single mcp_server) as real files.
+    // claude-code natively emits the instruction (CLAUDE.md) and the two declared config
+    // singletons (settings and the single mcp_server) as real files.
     assert!(
         out.join("claude-code/CLAUDE.md").is_file(),
         "claude-code must emit the instruction artifact as CLAUDE.md",
@@ -148,8 +148,7 @@ fn build_writes_files() {
         out.join("claude-code/.claude/settings.json").is_file(),
         "claude-code must emit the declared settings singleton as .claude/settings.json",
     );
-    // Claude Code's `.mcp.json` lives at the repo ROOT, not under `.claude/`. The legacy
-    // `.claude/.mcp.json` path was host-invalid and must no longer be emitted.
+    // Claude Code's `.mcp.json` lives at the repo ROOT, not under `.claude/`, where it is invalid.
     assert!(
         out.join("claude-code/.mcp.json").is_file(),
         "claude-code must emit the mcp_servers singleton as repo-root .mcp.json",

@@ -1,12 +1,9 @@
-//! Skill-layout lint passes (ADR-0007): on-disk checks over the `skills/` directory.
-//!
-//! Two passes re-derive the raw on-disk facts from `project.root.join("skills")` (not from
-//! `project.artifacts`, which the parser has already de-duplicated):
-//! - `duplicate_skill` (ADR §6): both `skills/<name>.md` and `skills/<name>/SKILL.md` exist —
-//!   the directory form wins, the flat file is shadowed. Warn-by-default, hard error under
-//!   `--strict`.
+//! Skill-layout lint passes (ADR-0007), read from `skills/` on disk because the parser has already
+//! de-duplicated `project.artifacts`.
+//! - `duplicate_skill` (ADR §6): `skills/<name>.md` and `skills/<name>/SKILL.md` both exist and
+//!   the directory form wins. A warning, a hard error under `--strict`.
 //! - `missing_skill_md` (ADR §7): a `skills/<name>/` directory holds `.md` files but no
-//!   `SKILL.md` — its content is ignored. Always a warning (never escalated under `--strict`).
+//!   `SKILL.md`, so its content is ignored. Always a warning, even under `--strict`.
 
 use super::hosts::per_unit;
 use crate::diag::Diagnostic;
@@ -30,13 +27,10 @@ fn check_unit(unit: Unit<'_>, flat: bool) -> Vec<Diagnostic> {
         return out;
     }
 
-    // Re-derive the raw on-disk facts: the parser has already dropped shadowed flat files
-    // from `project.artifacts`, so coexistence is only visible by reading `skills/` directly.
+    // The parser already dropped shadowed flat files, so only the directory shows the coexistence.
     let (flat_stems, subdirs) = read_skills_dir(&skills_dir);
 
-    // duplicate_skill (ADR §6): both `skills/<name>.md` and `skills/<name>/SKILL.md` exist. The
-    // directory form wins at parse time; surface the ambiguity here. Warn-by-default, hard error
-    // under `--strict`.
+    // duplicate_skill (ADR §6): the directory form wins at parse time; surface the ambiguity.
     for (stem, flat_path) in flat_stems.iter().filter(|_| flat) {
         if subdirs.contains_key(stem.as_str()) {
             let message = format!(
@@ -51,9 +45,8 @@ fn check_unit(unit: Unit<'_>, flat: bool) -> Vec<Diagnostic> {
         }
     }
 
-    // missing_skill_md (ADR §7): a `skills/<name>/` subdir holding `.md` files but no `SKILL.md`
-    // is silently ignored by the parser. Always a warning (never escalated under `--strict`); a
-    // pure-asset subdir with no `.md` files at all stays silent.
+    // missing_skill_md (ADR §7): the parser ignores such a directory silently. A pure-asset
+    // subdir with no `.md` files stays quiet.
     for (dir_name, has_skill_md) in &subdirs {
         if !has_skill_md && has_md_files(&skills_dir.join(dir_name)) {
             out.push(

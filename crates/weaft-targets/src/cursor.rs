@@ -1,12 +1,8 @@
 //! Cursor backend.
 //!
-//! A thin shell since the v2 migration: the host's layout, frontmatter keys, and
-//! disposition are all matrix data (`weaft_hosts::capability::CURSOR`), so the generic
-//! [`crate::target::Target::emit_artifact`] default produces the files. For reference, the matrix
-//! declares: skills → `rules/<name>.mdc` with `description`/`globs`/`alwaysApply`
-//! (camelCase, no `name`); subagents → `agents/<name>.md` with
-//! `name`/`description`/`model`/`readonly`/`is_background`. Assets are not supported; the
-//! build/lint layer warns when assets are present.
+//! Layout, frontmatter keys and disposition are matrix data (`weaft_hosts::capability::CURSOR`),
+//! so the generic [`crate::target::Target::emit_artifact`] default produces the files. Cursor
+//! cannot bundle skill assets (`supports_assets`), so a build leaves them out.
 
 use crate::emitted::EmittedFile;
 use crate::package::{PluginPackage, manifest_and_index};

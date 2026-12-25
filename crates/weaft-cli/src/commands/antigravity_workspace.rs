@@ -150,4 +150,5 @@ fn same_origin(artifact: &Artifact, kind: ArtifactKind, name: &str, path: &Path)
 }
 
 #[cfg(test)]
+#[path = "antigravity_workspace_tests.rs"]
 mod tests;

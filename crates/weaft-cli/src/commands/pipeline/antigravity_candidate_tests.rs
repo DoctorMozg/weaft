@@ -75,7 +75,11 @@ fn candidate_target(host: &HostCapabilities) -> Option<&'static dyn Target> {
 }
 
 const COMMAND_INPUT: &str = "WEAFT_TEST_ANTIGRAVITY_COMMAND";
-const COMMAND_TEST: &str = "commands::pipeline::antigravity_candidate_tests::antigravity_candidate_compiles_unrestricted_package";
+/// This file's own test that runs the CLI, as `--exact` in a child process expects it.
+fn command_test() -> String {
+    let (_crate_name, module) = module_path!().split_once("::").unwrap();
+    format!("{module}::antigravity_candidate_compiles_unrestricted_package")
+}
 const MANIFEST: &str = "weaft.yaml";
 const AGENT: &str = "plugins/review-kit/agents/reviewer.md";
 const SKILL: &str = "plugins/review-kit/skills/review/SKILL.md";
@@ -87,7 +91,7 @@ const HOST_ZIP: &str = "antigravity.zip";
 /// Reuse the real CLI parser and capture stdout, stderr and the command's exit code.
 fn invoke(manifest: &Path, args: &[&str]) -> Output {
     Process::new(env::current_exe().unwrap())
-        .args(["--exact", COMMAND_TEST, "--nocapture"])
+        .args(["--exact", command_test().as_str(), "--nocapture"])
         .env(
             COMMAND_INPUT,
             serde_json::to_string(&(manifest, args)).unwrap(),

@@ -269,4 +269,5 @@ pub(super) fn stage_bundle(
 }
 
 #[cfg(test)]
+#[path = "antigravity_hook_packages_tests.rs"]
 mod tests;

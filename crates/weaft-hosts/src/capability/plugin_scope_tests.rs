@@ -207,3 +207,13 @@ fn assert_plugin_scope_invariants(host: &capability::HostCapabilities) {
         }
     }
 }
+
+#[test]
+fn only_codex_folds_subagents_into_reference_files() {
+    let with_reference_roles: Vec<_> = capability::all()
+        .iter()
+        .filter(|host| host.has_reference_roles())
+        .map(|host| host.id)
+        .collect();
+    assert_eq!(with_reference_roles, ["codex"]);
+}

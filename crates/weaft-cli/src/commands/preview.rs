@@ -1,12 +1,15 @@
 //! `weaft preview` — render artifacts for one target and print to stdout (no files).
 
-use super::build::{
-    Member, MemberKind, TargetLookup, filesystem_member_path, report_logical_duplicates,
-    report_param_errors, select_targets, validate_flat_compile_params, withholds_target,
-};
-use super::pipeline::{CompileInput, compile_target, finish_target, parse_overrides};
-use super::plugin_filter::{PluginArgs, PluginFilter};
-use super::report;
+use crate::compile::input::CompileInput;
+use crate::compile::load;
+use crate::compile::merge::{Member, MemberKind};
+use crate::compile::pipeline::{compile_target, finish_target, parse_overrides};
+use crate::compile::plugin_filter::{PluginArgs, PluginFilter};
+use crate::compile::withhold::withholds_target;
+use crate::diagnostics::{report, report_param_errors};
+use crate::paths::filesystem_member_path;
+use crate::preflight::{report_logical_duplicates, validate_flat_compile_params};
+use crate::target_selection::{TargetLookup, select_targets};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -34,7 +37,7 @@ pub(super) fn run_with_targets(
     args: &Args,
     lookup: TargetLookup,
 ) -> miette::Result<ExitCode> {
-    let project = super::load(manifest)?;
+    let project = load(manifest)?;
     let filter = PluginFilter::from_names(&project, args.plugins.names())?;
     let overrides = parse_overrides(&args.params)?;
 

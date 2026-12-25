@@ -128,14 +128,27 @@ matrix as data.
   already-rendered body; most are a few lines because layout and fields are matrix data.
   `serialize/` frames output as YAML-frontmatter Markdown, `.mdc`, plain Markdown, TOML
   or JSON.
-- **`weaft-cli`**: `commands/` holds one module per subcommand (`build`, `preview`, `lint`,
-  `tokens`, `targets`, `init`). `build.rs` owns the shared `compile_target` driver and
-  `merge_and_check`. That is the merge stage: it concatenates files that share a path
-  (`AGENTS.md`) and enforces hard byte budgets on the final bytes. `build`, `preview` and
-  `lint` all go through it. `build` also copies skill `assets/` to the matrix-derived skill
-  directory.
-  With `--sourcemap`, `build.rs` writes `<out>/.weaft/<host>.sourcemap.json` for each host
-  that emitted at least one compiled file. Copying just the host directory leaves the
+- **`weaft-cli`**: layered `commands` → `preflight` → `compile` → `output` → `paths`, with
+  `diagnostics` and `target_selection` beside them. Nothing below `commands` imports from it.
+  - `commands/` holds one module per subcommand (`build`, `preview`, `lint`, `tokens`,
+    `targets`, `init`, `bundle_source`). `build/` splits into `plan.rs` (what one host writes,
+    a `HostPlan`), `write.rs` (writing it, source map last), `zip.rs` and `codex_manifests.rs`.
+    `tokens/` and `lint/` keep their helpers beside the command. `commands/antigravity/` holds
+    the maintainer staging commands (ADR-0029, ADR-0042): `hooks`, `handoff`, `workspace`,
+    `back_translator` and their shared `staging`.
+  - `compile/` is the per-target driver. `pipeline.rs` is `compile_target` and its accumulator.
+    Around it: `merge.rs` (the merge stage: concatenates files that share a path (`AGENTS.md`),
+    enforces hard byte budgets on the final bytes, and defines `Member`), `gate/` and `claims.rs`
+    (collision gate), `package.rs` (manifests and marketplace index), `hook_publish.rs`,
+    `hook_outputs.rs` (stale-hook gate), `unread_routes.rs`, `logical_duplicates.rs`,
+    `withhold.rs`, `plugin_filter.rs` and `fence.rs`.
+  - `output/` is everything written to disk: `write_file`, `containment.rs` (link-free writes) and
+    `archive/` (`mod.rs` writes ZIPs, `inventory.rs` validates member names). `paths.rs` holds
+    the path spellings and file modes. `preflight.rs` has the checks run before the host loop.
+  - `build` and `preview` and `lint` all go through `compile`. `build` also copies skill `assets/`
+    to the matrix-derived skill directory.
+  With `--sourcemap`, `commands/build/write.rs` writes `<out>/.weaft/<host>.sourcemap.json` for each
+  host that emitted at least one compiled file. Copying just the host directory leaves the
   sidecar under the output root. Plain builds remove existing sidecars for the hosts they
   build. `preview` and `weaft lint` leave sidecars untouched. The version 1 type is in
   `crates/weaft-hosts/src/sourcemap.rs`. Each entry covers a whole compiled file that

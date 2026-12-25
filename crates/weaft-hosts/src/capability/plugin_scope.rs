@@ -130,6 +130,15 @@ impl PackageSpec {
     }
 }
 
+impl crate::capability::HostCapabilities {
+    /// Whether the host folds plugin subagents into reference files instead of native agents.
+    #[must_use]
+    pub fn has_reference_roles(&self) -> bool {
+        self.kinds.get(ArtifactKind::Subagent).plugin.disposition
+            == PluginDisposition::ReferenceFile
+    }
+}
+
 #[cfg(test)]
 #[path = "plugin_scope_tests.rs"]
 #[expect(

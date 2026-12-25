@@ -475,9 +475,9 @@ fn module_path(relative: &Path) -> Vec<String> {
     module
 }
 
-/// Any non-ASCII character counts: Rust names may hold combining marks, which aren't alphanumeric.
+/// Non-ASCII characters count unless they are spaces: Rust names may hold combining marks.
 fn is_ident(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_' || !c.is_ascii()
+    c.is_ascii_alphanumeric() || c == '_' || !(c.is_ascii() || c.is_whitespace())
 }
 
 fn leading_ident(text: &str) -> &str {
@@ -802,6 +802,7 @@ fn inline_modules_are_told_from_declarations() {
         ("fn modulo() {} struct Amod {}", vec![]),
         ("mod r#hidden {} mod café {}", vec!["hidden", "café"]),
         ("mod cafe\u{301} {}", vec!["cafe\u{301}"]),
+        ("mod\u{2028}apart {}", vec!["apart"]),
         ("accepts! { r#mod fake {} }", vec![]),
         ("// mod a {}\n/* mod b {} */ \"mod c {}\"", vec![]),
         (

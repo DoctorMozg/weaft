@@ -186,7 +186,8 @@ so source diagnostics and package output agree.
 `models: Option<ModelRules>`. A full literal must fill both. A literal that copies a registered host,
 such as `HostCapabilities { id: "custom", ..CODEX }`, keeps that host's tool names, locations and
 model rules under the new id. The dated tables of accepted values stay tied to the registered id, so
-such a copy of Codex rejects every `reasoning_effort` and a copy of Antigravity every model.
+for a role that sets `model_tier` or `reasoning_effort`, `profiles::resolve` rejects every effort on
+such a copy of Codex and every model on a copy of Antigravity.
 `operations::location` takes the `&HostCapabilities` instead of the id.
 
 For projects without shared resources, set `shared_resources: Vec::new()` in

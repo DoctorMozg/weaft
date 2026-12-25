@@ -1,5 +1,5 @@
-//! Token counts are guidance, not billing-accurate: Claude's tokenizer is not public, so
-//! `Cl100kBase` approximates it (~5-10% off) and `GeminiApprox` reuses the same tables.
+//! Token counts are guidance, not billing-accurate. Claude's tokenizer is not public;
+//! `Cl100kBase` is within ~5-10% for typical English and code, and `GeminiApprox` reuses it.
 
 use std::sync::LazyLock;
 

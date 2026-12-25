@@ -6,7 +6,7 @@ use yaml_serde::{Mapping, Value};
 
 use crate::config::PORTABLE;
 use crate::context::{CheckedFile, Context};
-use crate::discovery::FileKind;
+use crate::file_kind::FileKind;
 use crate::finding::{Finding, Severity};
 use crate::frontmatter::Frontmatter;
 use crate::hosts::rules::{WLA001, WLA002, WLA003, WLA004, WLA005, WLA006, WLA007};

@@ -1,13 +1,17 @@
-//! The `OpenCode` and Codex backends, driven through the real pipeline.
+//! Backends driven through the real pipeline, and the trait's defaults.
 
 use crate::emitted::EmittedFile;
+use crate::package::PluginPackage;
 use crate::registry::target_by_id;
+use crate::target::Target;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use weaft_core::ir::{Artifact, ArtifactMeta, Targets};
 use weaft_core::pipeline::map::map_fields;
 use weaft_core::pipeline::overrides::OverrideView;
 use weaft_core::pipeline::resolve::{Scope, resolve};
+use weaft_core::plugin::PluginManifest;
+use weaft_hosts::capability::{CLAUDE_CODE, HostCapabilities};
 use weaft_hosts::kind::ArtifactKind;
 
 /// A bare file-backed artifact of `kind` named `name`, with no per-target overrides and an
@@ -204,4 +208,30 @@ fn opencode_skill_emits_to_opencode_skills_path() {
         Path::new(".opencode/skills/safe-deleter/SKILL.md"),
         "opencode Skill must emit to `.opencode/skills/<name>/SKILL.md`",
     );
+}
+
+#[test]
+fn a_backend_without_built_in_package_rules_emits_no_package_files() {
+    const ACME: HostCapabilities = HostCapabilities {
+        id: "acme",
+        ..CLAUDE_CODE
+    };
+    struct Acme;
+    impl Target for Acme {
+        fn capabilities(&self) -> &'static HostCapabilities {
+            &ACME
+        }
+    }
+    let manifest = PluginManifest::default();
+    let package = PluginPackage {
+        name: "kit",
+        manifest: &manifest,
+        icon_path: None,
+        files: vec!["plugins/kit/skills/a/SKILL.md".into()],
+        inline: Vec::new(),
+    };
+
+    let files = Acme.package_files(&ACME, &[package], None).unwrap();
+
+    assert_eq!(files.len(), 0);
 }

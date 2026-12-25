@@ -4,22 +4,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use crate::config::{self, Config};
-use crate::context::{CheckedFile, Context};
+use crate::context::{AssetEvidence, CheckedFile, Context};
 use crate::discovery::Discovery;
 use crate::finding::Finding;
 use crate::hosts::ArtifactKind;
-use crate::{frontmatter, hosts, rules};
+use crate::{frontmatter, hosts, paths, rules};
 
 /// One surviving file and its UTF-8 text when available.
 pub struct CompiledFile {
     pub path: String,
     pub contents: Option<String>,
-}
-
-/// Evidence available for a planned asset. Its presence is distinct from readable text.
-pub struct AssetEvidence {
-    pub contents: Option<String>,
-    pub executable: Option<bool>,
 }
 
 /// Inputs for linting one host's compilation result.
@@ -41,7 +35,7 @@ impl CompilerInput<'_> {
             finding.missing_reference.as_ref().is_none_or(|path| {
                 !roots
                     .iter()
-                    .any(|root| config::path_prefix_matches(path, root))
+                    .any(|root| paths::path_prefix_matches(path, root))
             })
         });
         findings

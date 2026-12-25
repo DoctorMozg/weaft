@@ -83,7 +83,7 @@ pub trait Target {
     /// Emit host-specific plugin package manifests and marketplace index files (ADR-0013).
     /// Use the selected host view that resolved the package contents.
     ///
-    /// The default follows the host's `package` capability, so a host without one emits nothing.
+    /// The default emits nothing for a host without a `package` capability or built-in rules.
     fn package_files(
         &self,
         host: &HostCapabilities,

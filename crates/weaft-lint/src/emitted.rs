@@ -5,24 +5,17 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
-use crate::config::path_prefix_matches;
-use crate::context::CheckedFile;
+use crate::context::{CheckedFile, EmittedScope};
 use crate::discovery::{Discovered, Discovery, is_evidence};
+use crate::error::ToolError;
 use crate::hosts::emitted_project_kind;
-use crate::run::ToolError;
+use crate::paths::path_prefix_matches;
 use crate::walk::{self, FileFailure};
-
-/// Directories eligible for Codex chains and unsupported files to report.
-#[derive(Default)]
-pub struct Scope {
-    pub directories: Vec<PathBuf>,
-    pub skipped: Vec<(String, &'static str)>,
-}
 
 /// The outcome of walking a single host's output directory.
 pub struct Collection {
     pub inventory: walk::Collection,
-    pub scope: Scope,
+    pub scope: EmittedScope,
 }
 
 /// Walk the output tree independently of the installed discovery layouts.
@@ -34,7 +27,7 @@ pub fn collect(root: &Path, host: &str, exclude: &[String]) -> Result<Collection
             skipped: Vec::new(),
             discovery: Discovery::default(),
         },
-        scope: Scope::default(),
+        scope: EmittedScope::default(),
     };
     let files = collect_paths(root, exclude, &mut scan.scope)?;
     let mut evidence: BTreeMap<_, _> = files
@@ -81,7 +74,7 @@ pub fn collect(root: &Path, host: &str, exclude: &[String]) -> Result<Collection
 fn collect_paths(
     root: &Path,
     exclude: &[String],
-    scope: &mut Scope,
+    scope: &mut EmittedScope,
 ) -> Result<BTreeMap<PathBuf, bool>, ToolError> {
     let mut files = BTreeMap::new();
     let mut pending = vec![root.to_owned()];

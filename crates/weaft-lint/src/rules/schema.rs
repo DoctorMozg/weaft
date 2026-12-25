@@ -3,7 +3,7 @@
 use yaml_serde::Mapping;
 
 use crate::context::{CheckedFile, Context};
-use crate::discovery::FileKind;
+use crate::file_kind::FileKind;
 use crate::finding::{Finding, Severity};
 use crate::frontmatter::Frontmatter;
 use crate::hosts::rules::{WLS006, WLS007, WLS008, WLS009};

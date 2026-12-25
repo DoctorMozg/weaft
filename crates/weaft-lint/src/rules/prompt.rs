@@ -2,7 +2,7 @@
 
 use super::budget::body;
 use crate::context::{CheckedFile, Context};
-use crate::discovery::FileKind;
+use crate::file_kind::FileKind;
 use crate::finding::{Finding, Severity};
 use crate::hosts::{
     Cl100kBase, count_tokens,

@@ -15,6 +15,13 @@ pub use weaft_hosts::sourcemap::{SourceMap, SourceMapError, fnv1a64_hex};
 pub use weaft_hosts::tokens::Tokenizer::Cl100kBase;
 pub(crate) use weaft_hosts::variants::variant_path;
 
+pub(crate) const CLAUDE: &str = "claude-code";
+pub(crate) const CURSOR: &str = "cursor";
+pub(crate) const CODEX: &str = "codex";
+pub(crate) const OPENCODE: &str = "opencode";
+pub(crate) const ANTIGRAVITY: &str = "antigravity";
+pub(crate) const PI: &str = "pi";
+
 /// Previously accepted host IDs and their canonical replacements.
 pub const HOST_ALIASES: &[(&str, &str)] = &[];
 

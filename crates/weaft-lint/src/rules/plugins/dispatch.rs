@@ -3,11 +3,11 @@
 use crate::context::CheckedFile;
 use crate::file_kind::FileKind;
 use crate::finding::Finding;
+use crate::hosts::CLAUDE;
 use crate::hosts::rules::{WLP016, WLX007};
 use crate::paths::normalize_from;
 use crate::paths::path_prefix_matches;
 use crate::rules::plain_files::{excluded, plain_metadata};
-use crate::rules::plugins::HOST;
 use crate::rules::plugins::model::{
     Manifest, Marketplace, MarketplaceEntry, Plugins, dependency, identifier, manifest_name,
     unique, warning,
@@ -19,8 +19,8 @@ use std::path::Path;
 use yaml_serde::Value as Yaml;
 
 impl Plugins<'_> {
-    pub(crate) fn dispatch(&self, file: &CheckedFile, findings: &mut Vec<Finding>) {
-        let caller_root = self.ctx.discovery.plugin_root(HOST, &file.rel);
+    pub(super) fn dispatch(&self, file: &CheckedFile, findings: &mut Vec<Finding>) {
+        let caller_root = self.ctx.discovery.plugin_root(CLAUDE, &file.rel);
         let caller_market = caller_root.and_then(|root| self.location(root));
         let caller_manifest = caller_root.and_then(|root| self.manifests.get(root));
         let mut missing_dependencies = BTreeSet::new();
@@ -29,9 +29,8 @@ impl Plugins<'_> {
             let target = self.namespace(caller_root, caller_market.map(|pair| pair.0), namespace);
             if let Some((identity, target_root)) = target {
                 let different_plugin = caller_root.is_some_and(|root| Some(root) != target_root);
-                let same_market = caller_market.is_some()
-                    || (self.ctx.virtual_assets.is_some()
-                        && self.ctx.compiler_plugins.contains_key(identity));
+                let same_market =
+                    caller_market.is_some() || self.ctx.evidence.knows_plugin(identity);
                 if different_plugin
                     && same_market
                     && self.missing_declaration(caller_manifest, caller_market, identity)
@@ -57,7 +56,7 @@ impl Plugins<'_> {
         }
     }
 
-    pub(crate) fn namespace<'b>(
+    fn namespace<'b>(
         &'b self,
         caller_root: Option<&'b str>,
         market: Option<&'b Marketplace<'_>>,
@@ -73,17 +72,13 @@ impl Plugins<'_> {
             if let Some(first) = matches.next() {
                 return matches.next().is_none().then_some(first);
             }
-            return self
-                .ctx
-                .compiler_plugins
-                .contains_key(name)
-                .then_some((name, None));
+            return self.ctx.evidence.knows_plugin(name).then_some((name, None));
         }
-        if self.ctx.virtual_assets.is_some() {
+        if self.ctx.evidence.is_compiled() {
             let local = unique(self.manifests.iter().filter_map(|(&root, manifest)| {
                 (manifest_name(manifest) == Some(name)).then_some(root)
             }));
-            if local.is_some() || self.ctx.compiler_plugins.contains_key(name) {
+            if local.is_some() || self.ctx.evidence.knows_plugin(name) {
                 return Some((name, local));
             }
         }
@@ -112,7 +107,7 @@ impl Plugins<'_> {
         };
         let market = location
             .map(|(market, _)| market.name.as_str())
-            .or(self.ctx.compiler_marketplace.as_deref());
+            .or(self.ctx.evidence.marketplace());
         values.iter().all(|value| {
             dependency(value).is_some_and(|dependency| {
                 dependency.name != target
@@ -138,8 +133,8 @@ impl Plugins<'_> {
         let mut present = BTreeSet::new();
         for file in self.ctx.files.iter().filter(|file| {
             file.kind == FileKind::ClaudeSubagent
-                && self.ctx.host_reads(HOST, file)
-                && self.ctx.discovery.plugin_root(HOST, &file.rel) == Some(root)
+                && self.ctx.host_reads(CLAUDE, file)
+                && self.ctx.discovery.plugin_root(CLAUDE, &file.rel) == Some(root)
         }) {
             let agent = match file.frontmatter.as_ref() {
                 Some(frontmatter) => frontmatter
@@ -154,8 +149,8 @@ impl Plugins<'_> {
             }
             present.insert(file.rel.as_str());
         }
-        if let Some(assets) = &self.ctx.virtual_assets {
-            return !assets.iter().any(|(path, asset)| {
+        if let Some(compiled) = self.ctx.evidence.compiled() {
+            return !compiled.assets.iter().any(|(path, asset)| {
                 asset.contents.is_none() && path_prefix_matches(path, &prefix)
             });
         }
@@ -201,7 +196,7 @@ fn tool_dispatches(value: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-pub(crate) fn dispatches(file: &CheckedFile) -> BTreeMap<String, Option<usize>> {
+fn dispatches(file: &CheckedFile) -> BTreeMap<String, Option<usize>> {
     let mut references = BTreeMap::new();
     if let Some(frontmatter) = &file.frontmatter {
         let Some(mapping) = &frontmatter.mapping else {

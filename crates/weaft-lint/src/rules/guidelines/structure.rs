@@ -48,8 +48,9 @@ impl Content<'_> {
         } else {
             format!("{directory}/")
         };
-        if let Some(assets) = &self.ctx.virtual_assets {
-            return assets
+        if let Some(compiled) = self.ctx.evidence.compiled() {
+            return compiled
+                .assets
                 .iter()
                 .filter_map(|(path, evidence)| {
                     let relative = path.strip_prefix(&prefix)?;

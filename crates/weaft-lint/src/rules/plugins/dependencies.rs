@@ -10,10 +10,10 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 impl Plugins<'_> {
-    pub(crate) fn declared(&self, findings: &mut Vec<Finding>) {
+    pub(super) fn declared(&self, findings: &mut Vec<Finding>) {
         for (root, manifest) in &self.manifests {
             let market = self.location(root).map(|(market, _)| market);
-            if market.is_none() && self.ctx.virtual_assets.is_none() {
+            if market.is_none() && !self.ctx.evidence.is_compiled() {
                 continue;
             }
             self.check_declarations(manifest.file, &manifest.data, market, findings);
@@ -48,7 +48,7 @@ impl Plugins<'_> {
         };
         let marketplace = market
             .map(|market| market.name.as_str())
-            .or(self.ctx.compiler_marketplace.as_deref());
+            .or(self.ctx.evidence.marketplace());
         let local: BTreeSet<_> = values
             .iter()
             .filter_map(dependency)
@@ -71,7 +71,7 @@ impl Plugins<'_> {
         }
     }
 
-    pub(crate) fn version(
+    fn version(
         &self,
         market: &Marketplace<'_>,
         entry: &MarketplaceEntry,

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::cli::Args;
 use crate::context::Context;
 use crate::error::ToolError;
+use crate::evidence::Evidence;
 use crate::file_kind::{FileKind, codex_doc_kind};
 use crate::finding::{Finding, Severity};
 use crate::hosts::resolve_host;
@@ -114,10 +115,7 @@ fn build_context_for(
         unreadable_candidates,
         discovery,
         skipped,
-        virtual_paths: BTreeSet::new(),
-        virtual_assets: None,
-        compiler_plugins: BTreeMap::new(),
-        compiler_marketplace: None,
+        evidence: Evidence::Disk,
         emitted,
         config,
         config_notices,
@@ -162,12 +160,11 @@ fn execute_context(
     mut context: Context,
     sidecar: Option<&Path>,
 ) -> Result<Outcome, ToolError> {
-    let (mut findings, chain_files) = rules::run(&context, &context.cwd, &opts.paths);
-    for pending in
-        std::mem::take(&mut context.unreadable_candidates.pending_fallbacks).into_values()
-    {
-        if !pending.claimed_by_codex.get() {
-            return Err(with_notices(pending.error, context.config_notices));
+    let (mut findings, chain) = rules::run(&context, &context.cwd, &opts.paths);
+    let chain_files = chain.files;
+    for (rel, error) in std::mem::take(&mut context.unreadable_candidates.pending_fallbacks) {
+        if !chain.claimed.contains(&rel) {
+            return Err(with_notices(error, context.config_notices));
         }
     }
     // An endpoint can be checked even when no native file made it into inventory.

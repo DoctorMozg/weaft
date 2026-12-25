@@ -3,11 +3,11 @@
 use crate::config::CodexConfig;
 use crate::context::Context;
 use crate::finding::Finding;
+use crate::hosts::CODEX;
 use crate::rules::codex::layer::{Budget, Candidate, DocumentError, Layer};
-use crate::rules::codex::scope::valid_fallbacks;
 use crate::rules::codex::scope::{Scope, has_git_marker};
 use crate::rules::codex::scope::{display_path, report_path};
-use crate::rules::codex::{CONFIG, DEFAULT_CAP, HOST, INVALID_CONFIG};
+use crate::rules::codex::{CONFIG, DEFAULT_CAP, INVALID_CONFIG};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -51,11 +51,12 @@ pub(crate) struct Scan<'a> {
     pub(crate) layers: BTreeMap<PathBuf, Layer>,
     pub(crate) used_layers: BTreeSet<PathBuf>,
     pub(crate) chain_files: BTreeSet<String>,
+    pub(crate) claimed: BTreeSet<String>,
 }
 
 impl Scan<'_> {
     fn visible_path(&self, path: &Path) -> Option<String> {
-        report_path(&self.ctx.root, path).filter(|rel| self.scope.reports(self.ctx, path, rel))
+        self.scope.visible_path(path)
     }
 
     /// Report on the selected local document only when it belongs to the scan.
@@ -94,12 +95,17 @@ impl Scan<'_> {
                 .or_insert_with(|| Layer::read(&ancestor.join(CONFIG), bound));
         }
         let settings = Effective::for_chain(&directories, &self.layers, &self.ctx.config.codex);
-        self.claim_configured_fallbacks(&[directory], settings.fallback_names);
+        self.scope
+            .claim_fallbacks(&mut self.claimed, &[directory], settings.fallback_names);
         let selected_directory = self.scope.selects(directory, settings.fallback_names);
         if settings.cap == 0 {
             if selected_directory {
                 // A walked directory can use fallbacks omitted from ordinary discovery.
-                self.claim_configured_fallbacks(&directories[1..], settings.fallback_names);
+                self.scope.claim_fallbacks(
+                    &mut self.claimed,
+                    &directories[1..],
+                    settings.fallback_names,
+                );
             }
             if selected_directory || has_checked_file {
                 self.used_layers
@@ -120,26 +126,22 @@ impl Scan<'_> {
             }
             return;
         }
-        self.claim_configured_fallbacks(&directories[1..], settings.fallback_names);
+        self.scope.claim_fallbacks(
+            &mut self.claimed,
+            &directories[1..],
+            settings.fallback_names,
+        );
         self.used_layers
             .extend(directories.iter().map(|path| (*path).to_owned()));
 
-        let local_file = local.as_ref().ok().and_then(Option::as_ref);
-        let local_path = local.as_ref().map_or_else(
-            |error| Some(error.path.as_path()),
-            |candidate| candidate.as_ref().map(|file| file.path.as_path()),
-        );
-        let anchor = self.local_anchor(local_file);
+        let anchor = self.local_anchor(local.as_ref().ok().and_then(Option::as_ref));
         // An ancestor probe can fail before this endpoint reaches the budget pass.
         if self.ctx.emitted.is_some() {
             if let Some(path) = &anchor {
                 self.chain_files.insert(path.clone());
             }
         }
-        let anchor = anchor.or(config);
-        let warning_anchor = local_path
-            .and_then(|path| self.visible_path(path))
-            .or_else(|| anchor.clone());
+        let (anchor, warning_anchor) = self.anchors(&local, anchor, config);
         let cap = settings.cap;
         let candidates = select_chain(&directories[1..], settings.fallback_names, local);
         match candidates
@@ -150,24 +152,22 @@ impl Scan<'_> {
         }
     }
 
-    /// A configured fallback can belong to Codex even when its probe is skipped.
-    fn claim_configured_fallbacks(&self, directories: &[&Path], names: &[String]) {
-        let pending = &self.ctx.unreadable_candidates.pending_fallbacks;
-        if pending.is_empty() || names.is_empty() {
-            return;
-        }
-        for directory in directories {
-            for name in valid_fallbacks(names) {
-                let path = directory.join(name);
-                if self.scope.includes(&path) {
-                    if let Some(failure) =
-                        self.visible_path(&path).and_then(|rel| pending.get(&rel))
-                    {
-                        failure.claimed_by_codex.set(true);
-                    }
-                }
-            }
-        }
+    /// The anchors for the size finding and for a warning about an unreadable document.
+    fn anchors(
+        &self,
+        local: &Result<Option<Candidate>, DocumentError>,
+        local_anchor: Option<String>,
+        config: Option<String>,
+    ) -> (Option<String>, Option<String>) {
+        let local_path = local.as_ref().map_or_else(
+            |error| Some(error.path.as_path()),
+            |candidate| candidate.as_ref().map(|file| file.path.as_path()),
+        );
+        let anchor = local_anchor.or(config);
+        let warning_anchor = local_path
+            .and_then(|path| self.visible_path(path))
+            .or_else(|| anchor.clone());
+        (anchor, warning_anchor)
     }
 
     /// Record selected documents that the ordinary inventory may not include.
@@ -216,7 +216,7 @@ impl Scan<'_> {
             };
             out.extend(layer.problems.iter().map(|problem| {
                 Finding::new(INVALID_CONFIG.rule, INVALID_CONFIG.default, &path, problem)
-                    .for_host(HOST)
+                    .for_host(CODEX)
                     .with_help("Recommendation. weaft-lint uses the next valid layer for invalid settings. Codex's handling of invalid project config is unverified.")
             }));
         }

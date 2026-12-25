@@ -1,36 +1,14 @@
 //! What templates see as `host`: host-wide fields, `host.kind` and `host.supports.<kind>`.
 //! Printing an unknown field must fail the render.
 
-use super::tests::fixture;
-use super::*;
-use crate::ir::Targets;
+use super::project_view;
+use crate::ir::ProjectInfo;
+use crate::render::context::flat_ctx;
+use crate::render::fixtures::{project, skill};
+use crate::render::render;
 use std::collections::BTreeMap;
+use std::path::Path;
 use weaft_hosts::capability::{AGENTS_MD, CLAUDE_CODE, HostCapabilities};
-
-fn skill(body: &str) -> Artifact {
-    fixture(ArtifactKind::Skill, "demo", body, "demo.md")
-}
-
-fn project() -> ProjectInfo {
-    ProjectInfo {
-        name: "proj".into(),
-        version: "0.1.0".into(),
-        description: String::new(),
-        meta: Default::default(),
-        targets: Targets::default(),
-        parameters: BTreeMap::new(),
-        model_profiles: BTreeMap::new(),
-        template_imports: Vec::new(),
-        shared_resources: Vec::new(),
-        settings: None,
-        mcp_servers: BTreeMap::new(),
-        ignore: Vec::new(),
-        plugin: None,
-        lint: None,
-        plugins_dir: None,
-        marketplace: None,
-    }
-}
 
 /// Render a skill body against a host, returning the rendered string (panics on error).
 /// Used where a successful render is expected so the assertion is on the output text.
@@ -125,3 +103,52 @@ fn unknown_kind_scoped_field_is_a_hard_render_error_while_real_ones_resolve() {
         "host.kind.nonexistent must be a hard render error under UndefinedBehavior::Strict",
     );
 }
+
+/// Every expected line is the v0.1.0 binary's output for the same template.
+#[test]
+fn printed_values_keep_lowercase_literals() {
+    for (body, expected) in [
+        ("{{ true }} {{ false }} {{ none }}", "true false none"),
+        ("{{ 1 == 1 }} {{ 1 in [2] }}", "true false"),
+        (
+            r#"{{ [true, none, "a", 1.0, 2] }}"#,
+            r#"[true, none, "a", 1.0, 2]"#,
+        ),
+        (
+            r#"{{ {"k": true, "n": {"x": none}} }}"#,
+            r#"{"k": true, "n": {"x": none}}"#,
+        ),
+        (
+            "{{ [[true], (none,)] }} {{ {true: 1} }}",
+            "[[true], [none]] {true: 1}",
+        ),
+        ("{{ [] }} {{ {} }} {{ range(3) }}", "[] {} [0, 1, 2]"),
+        (r#"{{ ["a\"b\nc'"] }}"#, r#"["a\"b\nc'"]"#),
+        ("{{ [true] | reverse }}", "[true]"),
+        ("{% set y %}{{ true }}{% endset %}{{ y ~ '!' }}", "true!"),
+        ("{{ 'True' }} {{ ['None'] }}", r#"True ["None"]"#),
+    ] {
+        let rendered = render(
+            &skill(body),
+            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
+        )
+        .unwrap();
+        assert_eq!(rendered, expected, "{body}");
+    }
+}
+
+// BEGIN SGO-175 TEMPLATE IMPORTS TESTS
+#[test]
+fn project_view_omits_template_imports() {
+    let info: ProjectInfo = yaml_serde::from_str(
+        "name: proj\nversion: 0.1.0\ntemplate_imports:\n  - {from: fragments/a.j2, names: [helper]}\n",
+    )
+    .unwrap();
+    // The manifest keeps the declaration; only the template view hides it.
+    let manifest = yaml_serde::to_string(&info).unwrap();
+    assert!(manifest.contains("template_imports"), "{manifest}");
+    let view = project_view(&info);
+    assert!(view.get_attr("template_imports").unwrap().is_undefined());
+    assert_eq!(view.get_attr("name").unwrap().as_str(), Some("proj"));
+}
+// END SGO-175 TEMPLATE IMPORTS TESTS

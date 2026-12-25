@@ -2,9 +2,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use weaft_core::companions::SourceDiscovery;
-use weaft_core::compile::{CompanionRender, RenderCtx, render_shared_markdown_scoped};
-use weaft_core::dispatch::RoleLookup;
 use weaft_core::parse::load_project;
+use weaft_core::render::{CompanionRender, RoleLookup, render_shared_markdown_scoped};
 use weaft_core::{ParamValue, ParamValues, Project, WeftError, lint};
 use weaft_hosts::capability::CODEX;
 
@@ -219,8 +218,8 @@ fn shared_markdown_uses_each_recipient_and_its_include_root() {
             .into_iter()
             .find(|u| u.plugin_name() == Some(recipient))
             .unwrap();
-        let ctx = RenderCtx::for_unit(unit, &CODEX, &params);
         let lookup = RoleLookup::new(unit, &CODEX, &params, &[]);
+        let ctx = lookup.ctx();
         let render = |name| {
             let (_, file) = shared
                 .files

@@ -94,7 +94,7 @@ pub fn duplicates<'a>(
                 unit.info().targets.supports(host.id)
                     && [*first, artifact].iter().all(|item| {
                         matches!(
-                            crate::compile::lint_artifact_enabled_for(item, host, values),
+                            crate::render::lint_artifact_enabled_for(item, host, values),
                             Ok(Some(true))
                         )
                     })

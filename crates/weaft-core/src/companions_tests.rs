@@ -1,10 +1,10 @@
 use super::{CompanionCandidate, CompanionDiscovery, CompanionFinding, discover};
-use crate::compile::{CompanionRender, RenderCtx, render, render_companion};
 use crate::diag::WeftError;
 use crate::fs::relative_display;
 use crate::ir::{Artifact, Unit};
 use crate::params::{ParamValues, resolve};
 use crate::parse::load_project;
+use crate::render::{CompanionRender, RenderCtx, render, render_companion};
 use crate::test_support::Tree;
 use minijinja::ErrorKind;
 use std::error::Error;
@@ -1871,7 +1871,7 @@ fn partial_alias_tree() -> Tree {
 #[cfg(unix)]
 fn token_companion_probe_admits_only_its_owners_partial_aliases() {
     use super::SourceDiscovery;
-    use crate::compile::is_raw_variant_include;
+    use crate::render::is_raw_variant_include;
 
     let tree = partial_alias_tree();
     let project = tree.load().unwrap();
@@ -1932,7 +1932,7 @@ fn token_companion_probe_admits_only_its_owners_partial_aliases() {
 #[cfg(unix)]
 fn token_companion_probe_preserves_distinct_strict_walk_and_raw_include_errors() {
     use super::SourceDiscovery;
-    use crate::compile::is_raw_variant_include;
+    use crate::render::is_raw_variant_include;
     use std::os::unix::fs::symlink;
 
     let tree = tree("token-probe-dual-errors", "{% include 'bridge.txt' %}");
@@ -2146,7 +2146,7 @@ fn token_companion_probe_rejects_reached_templates_in_pruned_subtrees() {
 #[cfg(unix)]
 fn token_companion_probe_preserves_a_raw_claim_under_an_unencodable_directory() {
     use super::SourceDiscovery;
-    use crate::compile::is_raw_variant_include;
+    use crate::render::is_raw_variant_include;
     use std::ffi::OsString;
     use std::os::unix::{ffi::OsStringExt, fs::symlink};
 

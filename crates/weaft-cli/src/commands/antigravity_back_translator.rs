@@ -6,8 +6,8 @@ use super::pipeline::unit_params;
 use miette::{bail, miette};
 use std::path::Path;
 use std::process::ExitCode;
-use weaft_core::compile::{CompanionRender, RenderCtx, render_plugin_markdown};
 use weaft_core::ir::Project;
+use weaft_core::render::{CompanionRender, RenderCtx, render_plugin_markdown};
 use weaft_hosts::capability::{ANTIGRAVITY, HostCapabilities, PackageSpec, PluginCell};
 use weaft_hosts::kind::ArtifactKind;
 

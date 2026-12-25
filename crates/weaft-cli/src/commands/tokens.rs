@@ -25,12 +25,12 @@ use super::report;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use weaft_core::compile::{self, RenderCtx};
 use weaft_core::diag::{Diagnostic, WeftError};
-use weaft_core::dispatch::{DependencyParameterError, RoleLookup};
 use weaft_core::ir::{Artifact, Project, Unit, unit_hosts};
 use weaft_core::params::{self, ParamValues, SelectionParams};
 use weaft_core::pipeline::resolve::{Resolved, Scope, resolve};
+use weaft_core::render::{self, RenderCtx};
+use weaft_core::render::{DependencyParameterError, RoleLookup};
 use weaft_hosts::budget::{Budget, BudgetUnit};
 use weaft_hosts::capability::HostCapabilities;
 use weaft_hosts::kind::ArtifactKind;
@@ -235,15 +235,15 @@ fn print_rows(
     let sources = input.sources();
     let overrides = input.overrides;
     for (unit, params, rows) in admitted {
-        let ctx = RenderCtx::with_sources(*unit, host, params, sources);
         let token_accounting = unit.plugin.is_some() && has_reference_roles(host);
         let lookup = if token_accounting {
             RoleLookup::for_tokens(*unit, host, params, overrides)
         } else {
             RoleLookup::new(*unit, host, params, overrides)
         };
+        let ctx = lookup.ctx_with_sources(sources);
         for (artifact, resolved) in rows {
-            let body = match compile::render_scoped(artifact, &ctx, &lookup) {
+            let body = match render::render_scoped(artifact, &ctx, &lookup) {
                 Ok(body) => body,
                 Err(error @ (WeftError::Render { .. } | WeftError::Read { .. })) => {
                     if let Some(cause) = DependencyParameterError::from_render(&error) {
@@ -256,7 +256,7 @@ fn print_rows(
                         }
                         continue;
                     }
-                    if token_accounting && compile::is_raw_variant_include(&error) {
+                    if token_accounting && render::is_raw_variant_include(&error) {
                         pending
                             .reported_raw_includes
                             .push(artifact_token_render_error(
@@ -298,11 +298,11 @@ fn check_companion_operations(
     lookup: &RoleLookup<'_>,
 ) -> miette::Result<()> {
     let probe = sources.token_companion_probe(owner, unit);
-    let scoped = RenderCtx::with_sources(unit, ctx.host, ctx.params, &probe.sources);
+    let scoped = lookup.ctx_with_sources(&probe.sources);
     for (_, candidate) in probe.discovery.variants.select(ctx.host.id) {
         if let Some(file) = candidate.filter(|file| file.is_markdown()) {
-            if let Err(error) = compile::render_companion_scoped(owner, file, &scoped, lookup) {
-                if compile::is_operation_failure(&error) {
+            if let Err(error) = render::render_companion_scoped(owner, file, &scoped, lookup) {
+                if render::is_operation_failure(&error) {
                     return Err(error.into());
                 }
             }

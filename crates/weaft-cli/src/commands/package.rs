@@ -476,7 +476,7 @@ pub(crate) mod hooks {
                         };
                         // Core lint owns invalid condition diagnostics.
                         if !matches!(
-                            weaft_core::compile::lint_artifact_enabled_for(artifact, host, &values),
+                            weaft_core::render::lint_artifact_enabled_for(artifact, host, &values),
                             Ok(Some(true))
                         ) {
                             continue;

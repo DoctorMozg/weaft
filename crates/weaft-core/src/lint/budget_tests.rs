@@ -73,9 +73,8 @@ fn over_budget_diags<'a>(diags: &'a [Diagnostic], name: &str) -> Vec<&'a Diagnos
 
 #[test]
 fn codex_soft_budget_counts_rendered_dispatch_text() {
-    use crate::compile::{self, RenderCtx};
-    use crate::dispatch::RoleLookup;
     use crate::ir::ArtifactMeta;
+    use crate::render::{self, RoleLookup};
     use weaft_hosts::budget::{Budget, BudgetSeverity, BudgetUnit};
     use weaft_hosts::capability::CODEX;
     use weaft_hosts::kind::ArtifactKind;
@@ -98,10 +97,10 @@ fn codex_soft_budget_counts_rendered_dispatch_text() {
     });
     let unit = project.units()[0];
     let params = crate::params::resolve(&unit.info().parameters, &[]).unwrap();
-    let ctx = RenderCtx::for_unit(unit, &CODEX, &params);
     let lookup = RoleLookup::new(unit, &CODEX, &params, &[]);
+    let ctx = lookup.ctx();
     let artifact = &unit.artifacts()[0];
-    let rendered = compile::render_scoped(artifact, &ctx, &lookup).unwrap();
+    let rendered = render::render_scoped(artifact, &ctx, &lookup).unwrap();
     let count = tokens::count(&rendered, CODEX.tokenizer);
     assert!(
         count > tokens::count(source, CODEX.tokenizer) + 1,
@@ -175,7 +174,7 @@ fn soft_token_overflow_errors_with_strict() {
 #[test]
 fn one_lint_invocation_discovers_sources_once() {
     use crate::companions::DISCOVERIES;
-    use crate::compile::{RenderCtx, render};
+    use crate::render::{RenderCtx, render};
     let hosts = ["claude-code", "cursor"];
     let p = project(vec![
         skill("first", "a few words", &hosts),

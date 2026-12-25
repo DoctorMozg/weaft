@@ -7,21 +7,18 @@
 //! source compiles to meaningfully different output per target.
 
 pub mod companions;
-pub mod compile;
 pub mod diag;
-pub mod dispatch;
 mod fragments;
 pub mod fs;
 pub mod hooks;
 pub mod ir;
 pub mod lint;
-pub mod operations;
 pub mod params;
 pub mod parse;
 pub mod pipeline;
 pub mod plugin;
 pub mod profiles;
-mod read_companion;
+pub mod render;
 pub mod shared_resources;
 mod source;
 mod source_text;

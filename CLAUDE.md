@@ -95,14 +95,18 @@ matrix as data.
   - `source/`: artifact loading. It walks the kind folders (flat `name.md` or directory
     `name/SKILL.md` skills, ADR-0007), parses one file's text into an artifact and synthesizes
     manifest singletons.
-  - `compile.rs`: `render` uses minijinja with **`UndefinedBehavior::Strict`** (a
+  - `render/`: `render` uses minijinja with **`UndefinedBehavior::Strict`** (a
     `{{ host.* }}` typo is a hard error, by design). Templates see `host` as a kind-scoped
     view: host-wide fields, `host.kind` (the current cell) and `host.supports.<kind>`. A
     directory skill's loader root is its own directory (`phases/…` includes); `fragments/`
     resolves from the project root. Bare calls to the built-in operations
-    (`templates/{ask,ops,workflow}.j2`) need no import: `template_imports/resolve.rs`
-    rewrites them when a template loads (ADR-0046). `read_companion.rs` refers to a skill's
-    companion file where the host ships it and copies the text elsewhere (ADR-0047).
+    (`render/templates/{ask,ops,workflow}.j2`) need no import: `template_imports/resolve.rs`
+    rewrites them when a template loads (ADR-0046). `render/read_companion.rs` refers to a
+    skill's companion file where the host ships it and copies the text elsewhere (ADR-0047).
+    `render/dispatch/` resolves roles for Codex dispatch; a `RoleLookup` builds its own
+    `ScopedCtx`, which the `render_*_scoped` entry points take. `render/operations/` is the
+    per-target inventory and the checked operation functions. `render/mod.rs` documents the
+    file layering.
   - `pipeline/`: `resolve` (disposition per artifact × host, switched by `Scope::Project` vs
     `Scope::Package`), `overrides` (the effective `targets.<host>` view that `map` reads), `map`
     (canonical fields → host-keyed fields via `field_map` + `FieldTransformSet`), and `emit` (path

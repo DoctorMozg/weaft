@@ -16,11 +16,7 @@ use std::error::Error as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use weaft_core::companions::{self, CompanionCandidate, CompanionFinding, SourceDiscovery};
-use weaft_core::compile::{self, CompanionRender, RenderCtx};
 use weaft_core::diag::{Diagnostic, WeftError};
-use weaft_core::dispatch::{
-    DependencyParameterError, RoleIdentity, RoleLookup, has_direct_reference_dependency,
-};
 use weaft_core::fs;
 use weaft_core::ir::{Artifact, Project, Unit, package_root};
 use weaft_core::params::{self, ParamValues, SelectionParams};
@@ -29,6 +25,10 @@ use weaft_core::pipeline::map::{map_fields, mapped_value_findings};
 use weaft_core::pipeline::overrides::{self, OverrideView};
 use weaft_core::pipeline::resolve::{Placement, Resolved, Scope, resolve};
 use weaft_core::plugin::{diags, files};
+use weaft_core::render::{self, CompanionRender, RenderCtx, ScopedCtx};
+use weaft_core::render::{
+    DependencyParameterError, RoleIdentity, RoleLookup, has_direct_reference_dependency,
+};
 use weaft_core::variants::VariantInventory;
 use weaft_hosts::budget::Budget;
 use weaft_hosts::capability::HostCapabilities;
@@ -156,9 +156,9 @@ impl<'a> CompileInput<'a> {
                     continue;
                 }
                 let enabled = if linting {
-                    compile::lint_artifact_enabled_for(artifact, host, &values)
+                    render::lint_artifact_enabled_for(artifact, host, &values)
                 } else {
-                    compile::artifact_enabled_for(artifact, host, &values.values).map(Some)
+                    render::artifact_enabled_for(artifact, host, &values.values).map(Some)
                 };
                 match enabled {
                     Ok(Some(true)) => continue,
@@ -368,7 +368,7 @@ enum CompanionPlan<'a, 'ctx> {
 
 struct UnitRender<'a> {
     unit: Unit<'a>,
-    ctx: RenderCtx<'a>,
+    ctx: ScopedCtx<'a>,
     roles: Rc<RoleLookup<'a>>,
 }
 
@@ -556,10 +556,11 @@ fn compile_token_unit(
 
     // A selected site can make a beneficiary relevant even when its render later fails.
     let params = acc.params.remove(&index).unwrap_or_default();
+    let roles = Rc::new(RoleLookup::for_tokens(unit, host, &params, input.overrides));
     let render = UnitRender {
         unit,
-        ctx: RenderCtx::with_sources(unit, host, &params, input.sources()),
-        roles: Rc::new(RoleLookup::for_tokens(unit, host, &params, input.overrides)),
+        ctx: roles.ctx_with_sources(input.sources()),
+        roles,
     };
     let hook_only_root = placement.anchor == AnchorPlacement::HookWithRootDependency;
     let role_relevant = placement.own_role || hook_only_root;
@@ -852,10 +853,13 @@ fn compile_unit(
     }
     let host = target.capabilities();
     let params = acc.params.remove(&index);
-    let render = params.as_ref().map(|params| UnitRender {
-        unit,
-        ctx: RenderCtx::with_sources(unit, host, params, input.sources()),
-        roles: Rc::new(RoleLookup::new(unit, host, params, input.overrides)),
+    let render = params.as_ref().map(|params| {
+        let roles = Rc::new(RoleLookup::new(unit, host, params, input.overrides));
+        UnitRender {
+            unit,
+            ctx: roles.ctx_with_sources(input.sources()),
+            roles,
+        }
     });
     let result = compile_unit_artifacts(input, (index, unit), target, acc, render.as_ref())
         .and_then(|reserves_package| {
@@ -1378,7 +1382,7 @@ impl TargetAcc<'_> {
         resolved: &Resolved<'_>,
         render: &UnitRender<'_>,
     ) -> Result<Option<String>, WeftError> {
-        match compile::render_scoped(artifact, &render.ctx, &render.roles) {
+        match render::render_scoped(artifact, &render.ctx, &render.roles) {
             Ok(body) => Ok(Some(body)),
             Err(error)
                 if retain_dependency_parameter_error(&mut self.token_parameter_errors, &error) =>
@@ -1387,7 +1391,7 @@ impl TargetAcc<'_> {
             },
             Err(error @ WeftError::Render { host, .. }) => {
                 let diagnose =
-                    self.mode.collects_render_errors() || compile::is_raw_variant_include(&error);
+                    self.mode.collects_render_errors() || render::is_raw_variant_include(&error);
                 let relevant = self.mode != CompileMode::Tokens
                     || resolved.is_reference_file()
                     || (resolved.plugin.is_some() && is_blocked_include(&error))
@@ -1616,10 +1620,11 @@ impl TargetAcc<'_> {
             .extend(prepared.variants.diagnostics(unit, root, Some(host.id)));
 
         let incomplete = malformed || !probe.errors.is_empty();
+        let roles = render.site_roles(malformed);
         let scoped = UnitRender {
             unit,
-            ctx: RenderCtx::with_sources(unit, host, render.ctx.params, &probe.sources),
-            roles: render.site_roles(malformed),
+            ctx: roles.ctx_with_sources(&probe.sources),
+            roles,
         };
         let plan = if malformed {
             self.render_artifact_body(owner, resolved, &scoped)?;
@@ -1974,8 +1979,8 @@ impl TargetAcc<'_> {
         let ctx = &render.ctx;
         let plugin = render.unit.plugin_name();
         let result = match shared_root {
-            Some(root) => compile::render_shared_markdown_scoped(file, root, ctx, &render.roles),
-            None => compile::render_plugin_markdown_scoped(file, ctx, &render.roles),
+            Some(root) => render::render_shared_markdown_scoped(file, root, ctx, &render.roles),
+            None => render::render_plugin_markdown_scoped(file, ctx, &render.roles),
         };
         let incidental = self.mode == CompileMode::Tokens
             && result.is_err()
@@ -2060,7 +2065,7 @@ impl TargetAcc<'_> {
             }
             // Checking a failed skill's companion cannot commit its dependency copies.
             let lookup = render.site_roles(diagnose_only);
-            let result = compile::render_companion_scoped(owner, candidate, &render.ctx, &lookup);
+            let result = render::render_companion_scoped(owner, candidate, &render.ctx, &lookup);
             requested = self.mode == CompileMode::Tokens && !lookup.last_requests().is_empty();
             if diagnose_only {
                 self.collect_role_findings(render.unit, render.ctx.host, &lookup);
@@ -2133,7 +2138,7 @@ impl TargetAcc<'_> {
             },
             Err(error) => {
                 let diagnose =
-                    self.mode.collects_render_errors() || compile::is_raw_variant_include(&error);
+                    self.mode.collects_render_errors() || render::is_raw_variant_include(&error);
                 if relevant && (diagnose || nested_render_error(&error).is_some()) {
                     self.diags
                         .push(companion_error(&error, host, source_path).with_plugin(plugin));
@@ -2297,7 +2302,7 @@ fn companion_discovery_error(
 }
 
 fn render_rule(error: &WeftError) -> &'static Rule {
-    if compile::is_raw_variant_include(error) {
+    if render::is_raw_variant_include(error) {
         &rules::WLP019
     } else {
         &rules::WLT001
@@ -2305,11 +2310,11 @@ fn render_rule(error: &WeftError) -> &'static Rule {
 }
 
 fn required_companion_error(error: &WeftError) -> bool {
-    is_blocked_include(error) || compile::is_operation_failure(error)
+    is_blocked_include(error) || render::is_operation_failure(error)
 }
 
 fn is_blocked_include(error: &WeftError) -> bool {
-    compile::is_raw_variant_include(error) || companions::is_rejected_companion_include(error)
+    render::is_raw_variant_include(error) || companions::is_rejected_companion_include(error)
 }
 
 fn companion_error(error: &WeftError, host: &'static str, path: &str) -> Diagnostic {

@@ -1,34 +1,17 @@
 //! Where includes load from (ADR-0007): a directory skill's own folder, and the project root for
 //! `fragments/`.
 
-use super::tests::fixture;
-use super::*;
-use crate::ir::Targets;
+use crate::diag::WeftError;
+use crate::ir::Artifact;
+use crate::render::context::flat_ctx;
+use crate::render::fixtures::{fixture, project};
+use crate::render::loader::skill_loader_root;
+use crate::render::render;
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use weaft_hosts::capability::CLAUDE_CODE;
-
-fn project() -> ProjectInfo {
-    ProjectInfo {
-        name: "proj".into(),
-        version: "0.1.0".into(),
-        description: String::new(),
-        meta: Default::default(),
-        targets: Targets::default(),
-        parameters: BTreeMap::new(),
-        model_profiles: BTreeMap::new(),
-        template_imports: Vec::new(),
-        shared_resources: Vec::new(),
-        settings: None,
-        mcp_servers: BTreeMap::new(),
-        ignore: Vec::new(),
-        plugin: None,
-        lint: None,
-        plugins_dir: None,
-        marketplace: None,
-    }
-}
+use weaft_hosts::kind::ArtifactKind;
 
 /// A `Skill` named `name` with the given body and `source_path`. The `source_path` is what
 /// `render` keys on to derive the per-skill loader root (`file_name` == "SKILL.md").

@@ -5,13 +5,13 @@ mod plan;
 mod write;
 mod zip;
 
-use self::plan::HostPlan;
+use self::plan::{HostOutcome, HostResult, plan_host};
 use self::write::write_plan;
 use self::zip::build_zip;
 use crate::compile::load;
-use crate::compile::pipeline::{CompileInput, parse_overrides};
+use crate::compile::pipeline::{CompileFailure, CompileInput, parse_overrides};
 use crate::compile::plugin_filter::{PluginArgs, PluginFilter};
-use crate::diagnostics::{DiagTally, report};
+use crate::diagnostics::{DiagTally, report, report_param_errors};
 use crate::preflight::{report_logical_duplicates, validate_flat_compile_params};
 use crate::target_selection::{TargetLookup, select_targets};
 use miette::IntoDiagnostic;
@@ -109,7 +109,7 @@ pub(super) fn run_with_targets(
     })
 }
 
-pub(super) fn report_build_diagnostics(diags: &mut Vec<Diagnostic>) -> DiagTally {
+fn report_build_diagnostics(diags: &mut Vec<Diagnostic>) -> DiagTally {
     // Each host pass already groups affected plugins by field. Repeated passes use the same input.
     let is_metadata = |diag: &Diagnostic| diag.rule() == &rules::WLP023;
     diags.sort_by(|a, b| {
@@ -134,9 +134,21 @@ fn build_directory_target(
     all_diags: &mut Vec<Diagnostic>,
     inspection_failed: &mut bool,
 ) -> miette::Result<usize> {
-    let Some(plan) = HostPlan::compute(input, target, &args.out, all_diags, inspection_failed)?
-    else {
-        return Ok(0);
+    let HostResult { diags, outcome } = match plan_host(input, target, &args.out) {
+        Ok(result) => result,
+        Err(failure) => return report_compile_failure(failure, all_diags).map(|()| 0),
+    };
+    all_diags.extend(diags);
+    let plan = match outcome {
+        HostOutcome::Ready(plan) => plan,
+        HostOutcome::Withheld => return Ok(0),
+        HostOutcome::InspectionFailed(errors) => {
+            *inspection_failed = true;
+            for error in errors {
+                eprintln!("{error:?}");
+            }
+            return Ok(0);
+        },
     };
     let written = plan
         .hooks
@@ -146,10 +158,30 @@ fn build_directory_target(
                 all_diags.push(diag);
                 Ok(0)
             } else {
-                write_plan(target, args, plan)
+                write_plan(plan, target.id(), &args.out, args.sourcemap)
             }
         });
     written.inspect_err(|_| {
         report_build_diagnostics(all_diags);
     })
+}
+
+/// When retained findings already withhold the host, print the compile error beside them and let
+/// later hosts build; otherwise the error stops the build (ADR-0031 D4).
+fn report_compile_failure(
+    failure: CompileFailure,
+    all_diags: &mut Vec<Diagnostic>,
+) -> miette::Result<()> {
+    let withholds = failure.withholds();
+    all_diags.extend(failure.diags);
+    if !withholds {
+        report_build_diagnostics(all_diags);
+    }
+    report_param_errors(&failure.param_errors);
+    if withholds {
+        eprintln!("{:?}", failure.error);
+        Ok(())
+    } else {
+        Err(failure.error)
+    }
 }

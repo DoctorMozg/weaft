@@ -322,7 +322,7 @@ struct TargetAcc<'a> {
     param_errors: BTreeMap<usize, miette::Report>,
     token_parameter_errors: BTreeMap<usize, miette::Report>,
     token_relevance: BTreeSet<String>,
-    token_gates: super::gate::RoleGates,
+    token_gates: super::gate::findings::RoleGates,
     token_hook_errors: Vec<Diagnostic>,
 }
 
@@ -393,7 +393,7 @@ struct RenderedCompanion {
 
 pub(crate) struct TokenInventory {
     pub output: CompileOutput,
-    pub gates: super::gate::RoleGates,
+    pub gates: super::gate::findings::RoleGates,
     pub parameter_errors: BTreeMap<usize, miette::Report>,
     pub errors: Vec<miette::Report>,
 }

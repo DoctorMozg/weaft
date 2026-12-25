@@ -1,6 +1,6 @@
 //! Package stage: build per-plugin manifests and the per-host marketplace index (ADR-0013).
 
-use super::gate::RoleGates;
+use super::gate::findings::RoleGates;
 use super::merge::TaggedSpec;
 use super::pipeline::{CompileInput, CompileOutput, same_role_finding};
 use std::collections::BTreeSet;

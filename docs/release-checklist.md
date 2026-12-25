@@ -41,9 +41,10 @@ under the owning record for the remaining ADR-0011 D15 items. RFD-0004 is settle
 2026-12-24, and the evidence is in ADR-0020.
 
 RFD-0002's closing note, both ADR-0013 amendments with their four waivers, and the ADR-0014,
-ADR-0015 and ADR-0011 D15 amendments are signed. `v0.2.0` still needs the manual ZIP checks on
-Windows, the comparison of the ported plugins with their old renderer, and acceptance of the Claude
-icon path by Anthropic's directory.
+ADR-0015 and ADR-0011 D15 amendments are signed. `v0.2.0-rc.2` proved OIDC publishing across
+crates.io, npm and PyPI on 2026-12-25. The manual ZIP checks on Windows, the comparison of the
+ported plugins with their old renderer, and acceptance of the Claude icon path by Anthropic's
+directory were deferred past `v0.2.0` (recorded in ADR-0020).
 
 Apply ADR-0018's first-shipment conditions.
 The rule IDs, selectors and compiler schema freeze when either command first ships. The
@@ -110,8 +111,7 @@ version` in `Cargo.toml`.
    cargo refuses to resolve a stale pin. Run `cargo check` to refresh `Cargo.lock`.
 2. Rename `## [Unreleased]` in `CHANGELOG.md` to `## [X.Y.Z] - YYYY-MM-DD`. Use one
    line per change with a PR link and a task link when one exists. The release workflow
-   refuses a stable tag without that heading. For v0.2.0, also remove the "Not available yet"
-   note from the README's install section and update its status line.
+   refuses a stable tag without that heading.
 3. Merge to `master` with CI green, then push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
    A `-suffix` tag (for example `v0.3.0-rc.1`) is a prerelease. It skips the changelog check,
    publishes to npm under `next`, stays out of `releases/latest`, and leaves the `v0` major tag

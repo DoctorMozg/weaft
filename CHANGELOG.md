@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-25
 
 ### License
 
@@ -160,6 +160,7 @@ All notable changes to this project are documented here. The format is based on
 | `weaft::lint::unused_parameter` | `WLT002` | ([#8](https://github.com/DoctorMozg/weaft/pull/8)) |
 | `weaft::lint::asset_unsupported_by_target` (v1) | `WLC001` | ([#8](https://github.com/DoctorMozg/weaft/pull/8)) |
 | `weaft::lint::subagent_unsupported_by_target` (v1) | `WLC001` | ([#8](https://github.com/DoctorMozg/weaft/pull/8)) |
+
 - Move `weaft_core::compile` and `weaft_core::dispatch` to `weaft_core::render`, and `operations::Inventory` to `render::Inventory` ([PR #79](https://github.com/DoctorMozg/weaft/pull/79), [SGO-218](https://linear.app/sgonai/issue/SGO-218))
 - Take a `&ScopedCtx`, built by `RoleLookup::ctx`, instead of a `RenderCtx` and a `RoleLookup` in the `render_*_scoped` functions ([PR #79](https://github.com/DoctorMozg/weaft/pull/79), [SGO-218](https://linear.app/sgonai/issue/SGO-218))
 - Move `weaft_core::overrides` to `weaft_core::pipeline::overrides`, and `RolePin` and `RolePins` to `profiles` ([PR #76](https://github.com/DoctorMozg/weaft/pull/76), [SGO-218](https://linear.app/sgonai/issue/SGO-218))
@@ -246,4 +247,5 @@ All notable changes to this project are documented here. The format is based on
 
 - Token budgets are weaft heuristics, not host-documented limits; token counts use an approximate (`cl100k_base`) tokenizer ([6d55200](https://github.com/DoctorMozg/weaft/commit/6d552007b2c1abde9c4dbaf1edf016558c9dc21f))
 
+[0.2.0]: https://github.com/DoctorMozg/weaft/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/doctormozg/weaft/releases/tag/v0.1.0

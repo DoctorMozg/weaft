@@ -30,7 +30,7 @@ own UI and runs agents read-only. **weaft** keeps **one** source project and com
 host, branching on a capability matrix so every target gets output adapted to what it can
 actually do — different instructions and different frontmatter, not a renamed file.
 
-> **Status:** pre-1.0, preparing v0.2.0. Targets include `claude-code`, `cursor`, `agents-md`,
+> **Status:** pre-1.0 (v0.2.0). Targets include `claude-code`, `cursor`, `agents-md`,
 > `opencode`, `codex`, `antigravity`, and `pi`. Antigravity emits project rules,
 > skills, and unrestricted subagents. Pi emits skills and supports subagents
 > through an explicit manifest opt-in. Antigravity package support is pending
@@ -104,13 +104,13 @@ for that target with a warning.
 
 ### Install
 
-> **Not available yet:** the prebuilt binaries, `install.sh` and the GitHub Action start with
-> v0.2.0. Until it is released, [build from source](#build-from-source).
-
 Every release from v0.2.0 on ships both executables, `weaft` and `weaft-lint`, for Linux
 (x64 and arm64, static musl), macOS 11 or later (x64 and arm64) and Windows (x64 and arm64):
 
 ```bash
+npm install -g @doctormozg/weaft        # or: npx @doctormozg/weaft build
+pipx install weaft                      # or: pip install weaft / uv tool install weaft
+cargo install weaft-cli weaft-lint      # builds from crates.io (MSRV 1.85)
 curl -fsSL https://github.com/DoctorMozg/weaft/releases/latest/download/install.sh | bash
 ```
 

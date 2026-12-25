@@ -221,4 +221,4 @@ jobs:
         run: weaft-lint --strict --format github --allow-empty
 ```
 
-Replace `<sha>` with the commit you want. Prebuilt releases start with 0.2.0, which is not released yet.
+Replace `<sha>` with the commit you want, or install prebuilt binaries from a release with `DoctorMozg/weaft@v0` or `install.sh`.

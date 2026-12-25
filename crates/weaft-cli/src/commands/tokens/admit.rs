@@ -1,6 +1,7 @@
 //! Which artifacts a unit counts on a host, decided before any render.
 
-use crate::compile::pipeline::{admit_overrides, restriction_finding};
+use crate::compile::findings::restriction_finding;
+use crate::compile::preselect::admit_overrides;
 use weaft_core::diag::{Diagnostic, WeftError};
 use weaft_core::ir::{Artifact, Unit};
 use weaft_core::params::{self, ParamValues, SelectionParams};
@@ -59,7 +60,7 @@ fn admit(
     params: &SelectionParams,
     findings: &mut Vec<Diagnostic>,
 ) -> Result<bool, WeftError> {
-    let (view, selected_findings) = admit_overrides(target, (unit, artifact), resolved, params);
+    let (view, selected_findings) = admit_overrides(target, unit, artifact, resolved, params);
     findings.extend(selected_findings);
     let Some(view) = view else {
         return Ok(false);

@@ -10,18 +10,27 @@ const MAX_FILE_LINES: usize = 400;
 /// Test helpers that don't carry the `_tests.rs` suffix.
 const TEST_HELPERS: [&str; 2] = ["fixtures.rs", "test_support.rs"];
 
-/// Reported when a path stops at the crate root, since an alias of it can reach any module.
+/// Reported when a path stops at the crate root or a nested table's parent module, since an
+/// alias of either can reach any module below it.
 const CRATE_ROOT: &str = "the crate root";
+const PARENT: &str = "the parent module";
 
 /// A module with the modules it may name, lowest layer first.
 type Layers = &'static [(&'static str, &'static [&'static str])];
 
-/// Crates join this table once their modules are layered (SGO-218).
+/// Every crate's modules are layered (SGO-218); a new crate joins this table with its own layers.
 const CRATES: &[(&str, Layers)] = &[
     ("weaft-hosts", HOSTS),
     ("weaft-core", CORE),
     ("weaft-targets", TARGETS),
     ("weaft-lint", LINT),
+    ("weaft-cli", CLI),
+];
+
+/// Modules big enough to need layers of their own, by crate and path.
+const NESTED: &[(&str, &[&str], Layers)] = &[
+    ("weaft-cli", &["compile"], COMPILE),
+    ("weaft-cli", &["compile", "stage"], STAGE),
 ];
 
 const HOSTS: Layers = &[
@@ -277,6 +286,144 @@ const LINT: Layers = &[
     ("cli_runner", &["cli", "error", "finding", "output", "run"]),
 ];
 
+/// `main.rs` declares these modules and is skipped by the check.
+const CLI: Layers = &[
+    ("paths", &[]),
+    ("diagnostics", &[]),
+    ("target_selection", &[]),
+    ("output", &["paths"]),
+    ("compile", &["output", "paths"]),
+    ("preflight", &["compile", "diagnostics"]),
+    (
+        "commands",
+        &[
+            "compile",
+            "diagnostics",
+            "output",
+            "paths",
+            "preflight",
+            "target_selection",
+        ],
+    ),
+];
+
+const COMPILE: Layers = &[
+    ("fence", &[]),
+    ("hook_publish", &[]),
+    ("logical_duplicates", &[]),
+    ("plugin_filter", &[]),
+    ("site", &[]),
+    ("withhold", &[]),
+    ("findings", &["plugin_filter"]),
+    ("merge", &["fence"]),
+    ("output", &["merge", "withhold"]),
+    ("input", &["findings", "plugin_filter"]),
+    ("mode", &["input"]),
+    ("locations", &["output"]),
+    ("name_findings", &["findings", "input"]),
+    ("claims", &["output"]),
+    ("gate", &["claims", "output"]),
+    ("package", &["findings", "input", "merge", "output"]),
+    ("hook_outputs", &["output", "plugin_filter"]),
+    ("unread_routes", &["hook_publish", "plugin_filter"]),
+    (
+        "finish",
+        &[
+            "findings",
+            "gate",
+            "merge",
+            "output",
+            "plugin_filter",
+            "withhold",
+        ],
+    ),
+    ("state", &["findings", "merge", "output", "plugin_filter"]),
+    (
+        "preselect",
+        &["findings", "input", "name_findings", "state"],
+    ),
+    (
+        "stage",
+        &[
+            "findings",
+            "hook_publish",
+            "input",
+            "locations",
+            "mode",
+            "output",
+            "plugin_filter",
+            "site",
+            "state",
+        ],
+    ),
+    (
+        "host_build",
+        &[
+            "findings",
+            "finish",
+            "input",
+            "mode",
+            "output",
+            "package",
+            "plugin_filter",
+            "preselect",
+            "stage",
+            "state",
+        ],
+    ),
+    (
+        "units",
+        &[
+            "findings",
+            "host_build",
+            "input",
+            "mode",
+            "name_findings",
+            "output",
+            "preselect",
+            "site",
+            "stage",
+            "state",
+        ],
+    ),
+    (
+        "token_inventory",
+        &[
+            "gate",
+            "host_build",
+            "input",
+            "mode",
+            "output",
+            "package",
+            "site",
+            "stage",
+            "state",
+            "units",
+        ],
+    ),
+    (
+        "driver",
+        &[
+            "host_build",
+            "input",
+            "merge",
+            "mode",
+            "name_findings",
+            "output",
+            "units",
+        ],
+    ),
+];
+
+const STAGE: Layers = &[
+    ("intake", &[]),
+    ("hooks", &[]),
+    ("render", &[]),
+    ("roles", &["render"]),
+    ("companions", &["render", "roles"]),
+    ("plugin_files", &["companions"]),
+];
+
 struct SourceFile {
     path: PathBuf,
     /// The module path below the crate root, such as `["capability", "hosts"]`.
@@ -329,7 +476,7 @@ fn module_path(relative: &Path) -> Vec<String> {
 }
 
 fn is_ident(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_'
+    c.is_alphanumeric() || c == '_'
 }
 
 fn leading_ident(text: &str) -> &str {
@@ -361,6 +508,53 @@ fn comment_len(text: &str) -> Option<usize> {
         }
     }
     Some(text.len())
+}
+
+/// The length of the string, raw string or character literal `text` opens with.
+fn literal_len(text: &str) -> Option<usize> {
+    let body = text.trim_start_matches(['b', 'c']);
+    if let Some(raw) = body.strip_prefix('r') {
+        let quote = raw.trim_start_matches('#');
+        let hashes = raw.len() - quote.len();
+        let inner = quote.strip_prefix('"')?;
+        let close = format!("\"{}", "#".repeat(hashes));
+        let end = inner
+            .find(&close)
+            .map_or(inner.len(), |at| at + close.len());
+        return Some(text.len() - inner.len() + end);
+    }
+    let quote = body.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let inner = &body[1..];
+    // A lifetime opens with the same quote as a character and never closes it.
+    let is_char = inner.starts_with('\\') || inner.chars().nth(1) == Some('\'');
+    if quote == '\'' && !is_char {
+        return None;
+    }
+    let mut escaped = false;
+    let end = inner.find(|c| {
+        let closes = c == quote && !escaped;
+        escaped = c == '\\' && !escaped;
+        closes
+    });
+    Some(text.len() - inner.len() + end.map_or(inner.len(), |at| at + 1))
+}
+
+/// `text` with a space in place of every comment and literal.
+fn code_only(text: &str) -> String {
+    let mut code = String::new();
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        let len = if let Some(len) = comment_len(rest).or_else(|| literal_len(rest)) {
+            code.push(' ');
+            len
+        } else {
+            let len = leading_ident(rest).len().max(c.len_utf8());
+            code.push_str(&rest[..len]);
+            len
+        };
+        rest = &rest[len..];
+    }
+    code
 }
 
 /// Skip the whitespace and comments Rust allows between two tokens.
@@ -412,8 +606,8 @@ fn group_members(text: &str) -> Vec<&str> {
     members
 }
 
-/// Resolve a path or use tree against `base` and collect the crate-root names it reaches.
-fn collect_roots<'a>(tree: &'a str, mut base: Vec<&'a str>, roots: &mut BTreeSet<&'a str>) {
+/// Resolve a path or use tree against `base` and collect the paths from the crate root it names.
+fn collect_paths<'a>(tree: &'a str, mut base: Vec<&'a str>, paths: &mut BTreeSet<Vec<&'a str>>) {
     let mut rest = skip_trivia(tree);
     loop {
         let name = leading_ident(rest);
@@ -436,37 +630,87 @@ fn collect_roots<'a>(tree: &'a str, mut base: Vec<&'a str>, roots: &mut BTreeSet
                 if skip_trivia(member).is_empty() {
                     continue;
                 }
-                collect_roots(member, base.clone(), roots);
+                collect_paths(member, base.clone(), paths);
             }
             return;
         }
     }
-    roots.insert(base.first().copied().unwrap_or(CRATE_ROOT));
+    paths.insert(base);
 }
 
-/// Every name directly under the crate root that `text`, the source of `module`, refers to.
-fn named_roots<'a>(text: &'a str, module: &'a [String]) -> BTreeSet<&'a str> {
+/// What follows `word` and any trivia, if `text` opens with that word or symbol.
+fn after<'a>(text: &'a str, word: &str) -> Option<&'a str> {
+    let rest = text.strip_prefix(word)?;
+    let cut_short = word.ends_with(is_ident) && rest.starts_with(is_ident);
+    (!cut_short).then(|| skip_trivia(rest))
+}
+
+/// Where the paths of `pub(in …)` start: they name a scope, not a dependency.
+fn visibility_scopes(text: &str) -> BTreeSet<usize> {
+    text.match_indices("pub")
+        .filter(|(at, _)| !text[..*at].ends_with(is_ident))
+        .filter_map(|(at, _)| after(after(after(&text[at..], "pub")?, "(")?, "in"))
+        .map(|path| text.len() - path.len())
+        .collect()
+}
+
+/// The modules `text` declares with a body instead of a file.
+fn inline_modules(text: &str) -> Vec<String> {
+    let code = code_only(text);
+    code.match_indices("mod")
+        .filter(|(at, _)| !code[..*at].ends_with(is_ident))
+        .filter_map(|(at, _)| after(&code[at..], "mod"))
+        .filter_map(|declared| {
+            let declared = declared.strip_prefix("r#").unwrap_or(declared);
+            let name = leading_ident(declared);
+            let opens = skip_trivia(&declared[name.len()..]).starts_with('{');
+            (opens && !name.is_empty()).then(|| name.to_owned())
+        })
+        .collect()
+}
+
+/// Every path from the crate root that `text`, the source of `module`, refers to.
+fn named_paths<'a>(text: &'a str, module: &'a [String]) -> BTreeSet<Vec<&'a str>> {
     let base: Vec<&str> = module.iter().map(String::as_str).collect();
-    let mut roots = BTreeSet::new();
+    let scopes = visibility_scopes(text);
+    let mut paths = BTreeSet::new();
     for keyword in ["crate", "super", "self"] {
         for (at, _) in text.match_indices(keyword) {
             let continues_a_path = text[..at].ends_with(|c| is_ident(c) || c == ':');
-            if !continues_a_path && starts_a_path(&text[at..]) {
-                collect_roots(&text[at..], base.clone(), &mut roots);
+            if !continues_a_path && !scopes.contains(&at) && starts_a_path(&text[at..]) {
+                collect_paths(&text[at..], base.clone(), &mut paths);
             }
         }
     }
-    roots
+    paths
 }
 
-fn violations(module: &[String], text: &str, layers: Layers) -> Vec<String> {
-    let top = module[0].as_str();
-    let Some((_, allowed)) = layers.iter().find(|(name, _)| *name == top) else {
-        return vec![format!("{top}: not listed in the layer table")];
+/// The names directly under `parent` that `text` reaches; an empty `parent` is the crate root.
+fn named_children<'a>(
+    text: &'a str,
+    module: &'a [String],
+    parent: &[&'a str],
+) -> BTreeSet<&'a str> {
+    let whole = if parent.is_empty() {
+        CRATE_ROOT
+    } else {
+        PARENT
     };
-    named_roots(text, module)
+    named_paths(text, module)
+        .iter()
+        .filter_map(|path| path.strip_prefix(parent))
+        .map(|below| below.first().copied().unwrap_or(whole))
+        .collect()
+}
+
+fn violations(module: &[String], text: &str, parent: &[&str], layers: Layers) -> Vec<String> {
+    let own = module[parent.len()].as_str();
+    let Some((_, allowed)) = layers.iter().find(|(name, _)| *name == own) else {
+        return vec![format!("{own}: not listed in the layer table")];
+    };
+    named_children(text, module, parent)
         .into_iter()
-        .filter(|name| *name != top && !allowed.contains(name))
+        .filter(|name| *name != own && !allowed.contains(name))
         .map(|name| format!("{} names {name}", module.join("::")))
         .collect()
 }
@@ -479,7 +723,7 @@ fn modules_only_name_lower_layers() -> io::Result<()> {
             if matches!(file.module.as_slice(), [name] if name == "lib" || name == "main") {
                 continue;
             }
-            for violation in violations(&file.module, &file.text, layers) {
+            for violation in violations(&file.module, &file.text, &[], layers) {
                 found.push(format!("{crate_name}: {violation}"));
             }
         }
@@ -489,8 +733,71 @@ fn modules_only_name_lower_layers() -> io::Result<()> {
 }
 
 #[test]
+fn nested_modules_only_name_lower_layers() -> io::Result<()> {
+    let mut found = Vec::new();
+    for (crate_name, parent, layers) in NESTED {
+        let mut checked = BTreeSet::new();
+        for file in production_files(crate_name)? {
+            let below = file.module.len() > parent.len();
+            if below && file.module.iter().zip(*parent).all(|(a, b)| a == b) {
+                checked.insert(file.module[parent.len()].clone());
+                found.extend(violations(&file.module, &file.text, parent, layers));
+            }
+        }
+        let listed: BTreeSet<_> = layers.iter().map(|(name, _)| (*name).to_owned()).collect();
+        assert_eq!(checked, listed, "modules with files under {parent:?}");
+    }
+    assert!(found.is_empty(), "module layering broken: {found:#?}");
+    Ok(())
+}
+
+/// The checks read a file as one module, so a module inside it would escape them.
+#[test]
+fn production_modules_live_in_their_own_files() -> io::Result<()> {
+    let mut found = Vec::new();
+    for (crate_name, _) in CRATES {
+        for file in production_files(crate_name)? {
+            for name in inline_modules(&file.text) {
+                found.push(format!("{} declares {name} inline", file.path.display()));
+            }
+        }
+    }
+    assert!(found.is_empty(), "inline modules: {found:#?}");
+    Ok(())
+}
+
+#[test]
+fn inline_modules_are_told_from_declarations() {
+    for (text, expected) in [
+        ("mod a;\npub(crate) mod b;", vec![]),
+        ("pub(super) mod a { fn f() {} }", vec!["a"]),
+        ("mod /* c */ a // d\n{\n}", vec!["a"]),
+        ("fn modulo() {} struct Amod {}", vec![]),
+        ("mod r#hidden {} mod café {}", vec!["hidden", "café"]),
+        ("// mod a {}\n/* mod b {} */ \"mod c {}\"", vec![]),
+        (
+            r##"r#"" mod a {}"# b"\" mod b {}" br"\" mod c {}"##,
+            vec!["c"],
+        ),
+        (
+            r#"fn f<'a>(c: char) { c == '"' } mod a {} '\'' "mod b {}""#,
+            vec!["a"],
+        ),
+    ] {
+        assert_eq!(inline_modules(text), expected, "{text}");
+    }
+}
+
+#[test]
 fn layer_tables_only_point_down() {
-    for (crate_name, layers) in CRATES {
+    let nested = NESTED
+        .iter()
+        .map(|(_, parent, layers)| (parent[parent.len() - 1], layers));
+    for (crate_name, layers) in CRATES
+        .iter()
+        .map(|(name, layers)| (*name, layers))
+        .chain(nested)
+    {
         let mut lower = BTreeSet::new();
         for (module, allowed) in *layers {
             for name in *allowed {
@@ -529,7 +836,7 @@ const SAMPLE: Layers = &[("low", &[]), ("mid", &["low"]), ("high", &["low", "mid
 
 fn sample_violations(module: &str, text: &str) -> Vec<String> {
     let module: Vec<String> = module.split("::").map(String::from).collect();
-    violations(&module, text, SAMPLE)
+    violations(&module, text, &[], SAMPLE)
 }
 
 #[test]
@@ -627,4 +934,41 @@ fn comments_do_not_hide_a_higher_module() {
 fn the_check_rejects_a_module_missing_from_the_table() {
     let expected = ["new: not listed in the layer table"];
     assert_eq!(sample_violations("new", ""), expected);
+}
+
+#[test]
+fn a_nested_table_checks_names_below_its_parent() {
+    for (case, text, named) in [
+        ("sibling by super", "use super::high::A;", Some("high")),
+        (
+            "sibling by crate",
+            "use crate::outer::high::A;",
+            Some("high"),
+        ),
+        ("aliased parent", "use super as outer;", Some(PARENT)),
+        ("lower sibling", "use super::low::A;", None),
+        ("visibility", "pub(in crate::outer) fn f() {}", None),
+        (
+            "visibility with trivia",
+            "pub ( in /* scope */\n crate::outer) fn f() {}",
+            None,
+        ),
+        (
+            "import behind a visibility",
+            "pub(in crate::outer) use super::high::A;",
+            Some("high"),
+        ),
+        ("outside the parent", "use crate::high::A;", None),
+    ] {
+        let module = ["outer", "mid"].map(String::from);
+        let expected: Vec<String> = named
+            .map(|name| format!("outer::mid names {name}"))
+            .into_iter()
+            .collect();
+        assert_eq!(
+            violations(&module, text, &["outer"], SAMPLE),
+            expected,
+            "{case}"
+        );
+    }
 }

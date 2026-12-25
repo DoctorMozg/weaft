@@ -1,7 +1,7 @@
 //! Pack a curated project as a source ZIP for runtime compilation.
 
 use crate::compile::load;
-use crate::compile::pipeline::shared_name_findings;
+use crate::compile::name_findings::shared_name_findings;
 use crate::diagnostics::report;
 use crate::output::archive::inventory::{EntryKind, validate_inventory};
 use crate::output::archive::{ArchiveEntry, publish_archive};

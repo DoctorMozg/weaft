@@ -129,19 +129,28 @@ matrix as data.
   `serialize/` frames output as YAML-frontmatter Markdown, `.mdc`, plain Markdown, TOML
   or JSON.
 - **`weaft-cli`**: layered `commands` → `preflight` → `compile` → `output` → `paths`, with
-  `diagnostics` and `target_selection` beside them. Nothing below `commands` imports from it.
+  `diagnostics` and `target_selection` beside them. Nothing below `commands` imports from it;
+  `tests/layering.rs` enforces this table, the layers inside `compile/` and `compile/stage/`, and a
+  400-line cap on production files.
   - `commands/` holds one module per subcommand (`build`, `preview`, `lint`, `tokens`,
     `targets`, `init`, `bundle_source`). `build/` splits into `plan.rs` (what one host writes,
     a `HostPlan`), `write.rs` (writing it, source map last), `zip.rs` and `codex_manifests.rs`.
     `tokens/` and `lint/` keep their helpers beside the command. `commands/antigravity/` holds
     the maintainer staging commands (ADR-0029, ADR-0042): `hooks`, `handoff`, `workspace`,
     `back_translator` and their shared `staging`.
-  - `compile/` is the per-target driver. `pipeline.rs` is `compile_target` and its accumulator.
-    Around it: `merge.rs` (the merge stage: concatenates files that share a path (`AGENTS.md`),
-    enforces hard byte budgets on the final bytes, and defines `Member`), `gate/` and `claims.rs`
-    (collision gate), `package.rs` (manifests and marketplace index), `hook_publish.rs`,
-    `hook_outputs.rs` (stale-hook gate), `unread_routes.rs`, `logical_duplicates.rs`,
-    `withhold.rs`, `plugin_filter.rs` and `fence.rs`.
+  - `compile/` is the per-target compile; `driver.rs` holds the entry points and the pipeline doc.
+    Layers, each importing only the ones above it: leaf helpers (`mode.rs` has `HostRun`, the
+    read-only side of a compile; `site.rs`, `findings.rs`, `locations.rs`, `input.rs`, `output.rs`)
+    → `state/` (what a compile builds: `Built` = findings, emissions, tokens; `Selection`) →
+    `stage/` (`intake`, `render`, `hooks`, `companions/`, `plugin_files`, `roles/`; a stage takes
+    `Built` when it uses findings, emissions and tokens, otherwise only the parts it uses) with
+    `preselect.rs` and `name_findings.rs` → `host_build.rs` (`HostBuild` and `compile_output`) → `units.rs` (the unit loop) →
+    `token_inventory.rs` → `driver.rs`. Beside them: `finish.rs` (final files after the collision
+    gate), `merge.rs` (the merge stage: concatenates files that share a path (`AGENTS.md`), enforces
+    hard byte budgets on the final bytes, and defines `Member`), `gate/` and `claims.rs` (collision
+    gate), `package.rs` (manifests and marketplace index), `hook_publish.rs`, `hook_outputs.rs`
+    (stale-hook gate), `unread_routes.rs`, `logical_duplicates.rs`, `withhold.rs`,
+    `plugin_filter.rs` and `fence.rs`.
   - `output/` is everything written to disk: `write_file`, `containment.rs` (link-free writes) and
     `archive/` (`mod.rs` writes ZIPs, `inventory.rs` validates member names). `paths.rs` holds
     the path spellings and file modes. `preflight.rs` has the checks run before the host loop.

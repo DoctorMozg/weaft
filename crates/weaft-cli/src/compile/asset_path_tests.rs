@@ -1,6 +1,6 @@
 //! Skill assets go beside the host's `SKILL.md`, which is not `skills/<name>/` on every host.
 
-use super::pipeline::skill_asset_dir;
+use super::locations::skill_asset_dir;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use weaft_core::ir::{Artifact, ArtifactMeta, Targets};

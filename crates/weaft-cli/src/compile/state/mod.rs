@@ -1,11 +1,13 @@
 //! The state one host compile accumulates, split by who owns each piece.
 
+mod built;
 mod emissions;
 mod lint;
 mod role_findings;
 mod selection;
 mod tokens;
 
+pub(super) use built::Built;
 pub(super) use emissions::Emissions;
 pub(super) use lint::LintState;
 pub(super) use role_findings::RoleFindings;

@@ -636,10 +636,8 @@ is_background: false
     #[test]
     fn agent_metadata_survives_the_generic_form() {
         let yaml = "name: a\ndescription: d\ntools: [Read]\nmodel: fast\nreadonly: true\nis_background: true\n";
-        let agent: super::AgentMeta = yaml_serde::from_str(yaml).unwrap();
-        let back = super::ArtifactMeta::from_agent_meta(agent.clone())
-            .to_agent_meta()
-            .unwrap();
+        let agent: AgentMeta = yaml_serde::from_str(yaml).unwrap();
+        let back = ArtifactMeta::from_agent_meta(agent.clone()).to_agent_meta();
         assert_eq!(
             yaml_serde::to_value(back).unwrap(),
             yaml_serde::to_value(agent).unwrap()

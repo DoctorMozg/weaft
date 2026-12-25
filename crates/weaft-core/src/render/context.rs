@@ -48,7 +48,7 @@ impl<'a> RenderCtx<'a> {
 
     /// The context for rendering `unit`'s artifacts on `host`. A plugin unit loads flat sources
     /// from its plugin directory and exposes `{{ plugin.* }}`; a flat or project-level unit loads
-    /// from the project root and has no `plugin` variable (ADR-0012 item 4).
+    /// from the project root and has no `plugin` variable (ADR-0012 items 4 and 8).
     pub fn for_unit(unit: Unit<'a>, host: &'a HostCapabilities, params: &'a ParamValues) -> Self {
         Self::with_sources(unit, host, params, &SourceDiscovery::new(unit.project))
     }

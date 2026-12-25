@@ -3,7 +3,7 @@
 /// A module with the modules it may name, lowest layer first.
 pub(crate) type Layers = &'static [(&'static str, &'static [&'static str])];
 
-/// Every crate's modules are layered (SGO-218); a new crate joins this table with its own layers.
+/// Every crate's modules are layered; a new crate joins this table with its own layers.
 pub(crate) const CRATES: &[(&str, Layers)] = &[
     ("weaft-hosts", HOSTS),
     ("weaft-core", CORE),

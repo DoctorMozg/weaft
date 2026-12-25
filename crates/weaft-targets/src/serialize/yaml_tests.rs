@@ -25,7 +25,7 @@ fn claude_skill_fields() -> Vec<(String, Value)> {
 /// claude-code snapshot is built from: `---\n<yaml>---\n` (a zero-indent block sequence), then a
 /// single `\n` and the body.
 #[test]
-fn yaml_framing_equals_v1_frontmatter_bytes() {
+fn yaml_framing_matches_the_pinned_frontmatter_bytes() {
     let out = frame(
         SerFormat::YamlFrontmatterMarkdown,
         &claude_skill_fields(),
@@ -36,7 +36,7 @@ fn yaml_framing_equals_v1_frontmatter_bytes() {
     let expected = "---\nname: x\nallowed-tools:\n- Read\n- Bash\n---\n\nBODY";
     assert_eq!(
         out, expected,
-        "YAML framing must reproduce v1 bytes exactly"
+        "YAML framing must reproduce the pinned bytes exactly"
     );
 }
 

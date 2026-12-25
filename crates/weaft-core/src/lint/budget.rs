@@ -111,7 +111,7 @@ fn check_unit(
             let Some(budget) = soft_token_budget(cell.cell.budget) else {
                 continue;
             };
-            match render::render_scoped(artifact, &lookup.ctx_with_sources(sources), lookup) {
+            match render::render_scoped(artifact, &lookup.ctx_with_sources(sources)) {
                 Ok(body) => out.extend(check_one(artifact, host.id, &budget, &body)),
                 Err(e) => out.push(render_error(artifact, host.id, &e)),
             }

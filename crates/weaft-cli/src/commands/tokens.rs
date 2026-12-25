@@ -243,7 +243,7 @@ fn print_rows(
         };
         let ctx = lookup.ctx_with_sources(sources);
         for (artifact, resolved) in rows {
-            let body = match render::render_scoped(artifact, &ctx, &lookup) {
+            let body = match render::render_scoped(artifact, &ctx) {
                 Ok(body) => body,
                 Err(error @ (WeftError::Render { .. } | WeftError::Read { .. })) => {
                     if let Some(cause) = DependencyParameterError::from_render(&error) {
@@ -301,7 +301,7 @@ fn check_companion_operations(
     let scoped = lookup.ctx_with_sources(&probe.sources);
     for (_, candidate) in probe.discovery.variants.select(ctx.host.id) {
         if let Some(file) = candidate.filter(|file| file.is_markdown()) {
-            if let Err(error) = render::render_companion_scoped(owner, file, &scoped, lookup) {
+            if let Err(error) = render::render_companion_scoped(owner, file, &scoped) {
                 if render::is_operation_failure(&error) {
                     return Err(error.into());
                 }

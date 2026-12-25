@@ -6,11 +6,11 @@ use crate::registry::target_by_id;
 use crate::target::Target;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use weaft_core::ir::PluginManifest;
 use weaft_core::ir::{Artifact, ArtifactMeta, Targets};
 use weaft_core::pipeline::map::map_fields;
 use weaft_core::pipeline::overrides::OverrideView;
 use weaft_core::pipeline::resolve::{Scope, resolve};
-use weaft_core::plugin::PluginManifest;
 use weaft_hosts::capability::{CLAUDE_CODE, HostCapabilities};
 use weaft_hosts::kind::ArtifactKind;
 

@@ -1,6 +1,11 @@
 //! Pack a curated project as a source ZIP for runtime compilation.
 
-use super::archive::{ArchiveEntry, EntryKind, file_mode, publish_archive, validate_inventory};
+use crate::compile::load;
+use crate::compile::pipeline::shared_name_findings;
+use crate::diagnostics::report;
+use crate::output::archive::inventory::{EntryKind, validate_inventory};
+use crate::output::archive::{ArchiveEntry, publish_archive};
+use crate::paths::file_mode;
 use miette::{IntoDiagnostic, Result, WrapErr, bail, miette};
 #[cfg(unix)]
 use std::collections::HashSet;
@@ -34,9 +39,9 @@ pub fn run(args: &Args) -> Result<ExitCode> {
             .map(|(path, kind)| (path.as_path(), *kind)),
     )?;
 
-    let project = super::load(&source.join(MANIFEST))?;
+    let project = load(&source.join(MANIFEST))?;
     let sources = SourceDiscovery::new(&project);
-    if super::report(&source_diagnostics(&project, &sources)?).has_errors() {
+    if report(&source_diagnostics(&project, &sources)?).has_errors() {
         return Ok(ExitCode::FAILURE);
     }
 
@@ -72,7 +77,7 @@ pub fn run(args: &Args) -> Result<ExitCode> {
 
 fn source_diagnostics(project: &Project, sources: &SourceDiscovery) -> Result<Vec<Diagnostic>> {
     let mut diagnostics = project.warnings.clone();
-    diagnostics.extend(super::pipeline::shared_name_findings(project, None));
+    diagnostics.extend(shared_name_findings(project, None));
     for unit in project.units() {
         if let Some(plugin) = unit.plugin {
             diagnostics.extend(plugin.root_files.files.diagnostics(unit, &plugin.dir, None));

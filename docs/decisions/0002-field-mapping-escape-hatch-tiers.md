@@ -117,6 +117,7 @@ the cross-artifact work it was meant for is done by `Target::package_files` (ADR
 CLI's merge stage. Two tiers remain: field-map data first, then a field-transform hook. A host
 that needs to rewrite files after emission brings the hook back together with its first use.
 
-Later ADRs that mention the post-emit tier rejected it or found it unused, so their decisions
-stand. Proposed by Claude Code (`claude-opus-5-6`) in the refactoring plan for SGO-218 and
+Later ADRs still name the stage: some rejected it as an option, and ADR-0013 and ADR-0014 place
+other steps around it. Those mentions are historical. The stage never did anything, so removing
+it leaves their decisions intact. Proposed by Claude Code (`claude-opus-5-6`) in the refactoring plan for SGO-218 and
 approved by drmozg with that plan on 2026-12-25.

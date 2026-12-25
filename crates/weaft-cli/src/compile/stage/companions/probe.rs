@@ -1,14 +1,17 @@
 //! Rendering a skill together with its companions, or probing them for the `tokens` compile.
 
 use super::context::{CompanionCx, CompanionPreparation, PreparedCompanions};
+use super::outcome::{RenderedAt, handle_companion_render};
 use super::prepare::{prepare_companions, take_copied_companions};
 use crate::compile::findings::companion_discovery_error;
 use crate::compile::locations::companion_skill_dir;
 use crate::compile::mode::CompileMode;
 use crate::compile::site::{ArtifactSite, CompanionPlan, UnitRender};
 use crate::compile::stage::render::{render_artifact, render_artifact_body};
+use crate::paths::filesystem_member_path;
 use weaft_core::companions;
 use weaft_core::pipeline::overrides::OverrideView;
+use weaft_core::render;
 
 impl CompanionCx<'_, '_> {
     /// Render a skill and plan its companions; the `tokens` compile probes directory skills instead.
@@ -91,7 +94,14 @@ impl CompanionCx<'_, '_> {
             plan
         };
         let copied = take_copied_companions(&mut self.built.diags, site, &scoped.ctx);
-        let companion_requested = self.plan_companions(site, plan, copied, &prepared)?;
+        let mut companion_requested = self.plan_companions(site, plan, copied, &prepared)?;
+        if let Some(skill_dir) = prepared
+            .skill_dir
+            .as_deref()
+            .filter(|_| !probe.errors.is_empty())
+        {
+            companion_requested |= self.probe_rejected_companions(site, &scoped, skill_dir)?;
+        }
         self.roles
             .collect(self.built.tokens.as_mut(), unit, host, scoped.roles());
         if companion_requested {
@@ -100,5 +110,50 @@ impl CompanionCx<'_, '_> {
             }));
         }
         Ok(())
+    }
+
+    /// Check Markdown companions pruned by a nested `SKILL.md` for role dispatches so `weaft
+    /// tokens` reports the discovery error instead of silently omitting those roles.
+    fn probe_rejected_companions(
+        &mut self,
+        site: &ArtifactSite<'_>,
+        render: &UnitRender<'_>,
+        skill_dir: &std::path::Path,
+    ) -> miette::Result<bool> {
+        let (unit, owner, resolved) = (render.unit, site.artifact, &site.resolved);
+        let host = render.ctx.host;
+        let Some(pruned) = self
+            .run
+            .input
+            .sources()
+            .rejected_companion_probe(owner, unit, host.id)
+        else {
+            return Ok(false);
+        };
+        let mut requested = false;
+        for candidate in &pruned.candidates {
+            let isolated = render.scoped(true);
+            let scoped = isolated.lookup().ctx_with_sources(&pruned.sources);
+            let result = render::render_companion_scoped(owner, candidate, &scoped);
+            if scoped.lookup().last_requests().is_empty() {
+                continue;
+            }
+            requested = true;
+            self.roles
+                .collect(self.built.tokens.as_mut(), unit, host, scoped.lookup());
+            if result.is_ok() {
+                continue;
+            }
+            let source_path = filesystem_member_path(&candidate.source_path);
+            let path = skill_dir.join(&candidate.relative_path);
+            let at = RenderedAt {
+                path: &path,
+                source_path: &source_path,
+                host: resolved.host_id,
+                plugin: resolved.plugin,
+            };
+            handle_companion_render(self.run.mode, self.built, result, true, &at)?;
+        }
+        Ok(requested)
     }
 }

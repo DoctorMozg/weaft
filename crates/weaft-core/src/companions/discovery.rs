@@ -22,6 +22,8 @@ pub(super) struct SourceSnapshot {
 pub(super) struct ProbeScope {
     pub(super) root: PathBuf,
     pub(super) scope: VariantScope,
+    /// Only the diagnostic probe over pruned subtrees may follow includes inside them.
+    pub(super) allow_rejected_includes: bool,
 }
 
 /// A snapshot of accepted source walks, shared across hosts and render environments.
@@ -102,6 +104,9 @@ impl SourceDiscovery {
 
     pub(super) fn rejected_marker(&self, authored: &Path, target: &Path) -> Option<&Path> {
         let probe = self.probe.as_ref()?;
+        if probe.allow_rejected_includes {
+            return None;
+        }
         let walk = self.walk(&probe.root).ok()?;
         walk.inventory.rejected.marker(authored, target)
     }

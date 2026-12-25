@@ -70,12 +70,25 @@ pub(crate) fn walk_companions(
 pub(crate) struct RejectedSubtrees {
     targets: BTreeMap<PathBuf, PathBuf>,
     authored: BTreeMap<PathBuf, PathBuf>,
+    /// Directories rejected for nested `SKILL.md`, with ancestor chains for cycle-safe probing.
+    dirs: Vec<(PathBuf, PathBuf, Vec<PathBuf>)>,
+    /// Safe files disqualified only because a nested `SKILL.md` sits in their subtree or target.
+    pub(crate) pruned_files: Vec<CompanionFile>,
 }
 
 impl RejectedSubtrees {
-    fn record(&mut self, authored: PathBuf, target: PathBuf, marker: PathBuf) {
-        self.targets.entry(target).or_insert_with(|| marker.clone());
-        self.authored.insert(authored, marker);
+    fn record(
+        &mut self,
+        authored: PathBuf,
+        target: PathBuf,
+        marker: PathBuf,
+        ancestors: Vec<PathBuf>,
+    ) {
+        self.targets
+            .entry(target.clone())
+            .or_insert_with(|| marker.clone());
+        self.authored.insert(authored.clone(), marker);
+        self.dirs.push((authored, target, ancestors));
     }
 
     fn target_marker(&self, target: &Path) -> Option<&PathBuf> {
@@ -90,7 +103,12 @@ impl RejectedSubtrees {
             .map(PathBuf::as_path)
     }
 
-    fn prune(mut self, inventory: &mut CompanionFiles, aliases: Vec<(PathBuf, PathBuf)>) {
+    fn prune(
+        mut self,
+        canonical_root: &Path,
+        inventory: &mut CompanionFiles,
+        aliases: Vec<(PathBuf, PathBuf)>,
+    ) {
         if self.targets.is_empty() {
             return;
         }
@@ -106,17 +124,64 @@ impl RejectedSubtrees {
                 .any(|dir| rejected_aliases.contains_key(dir))
         };
         // An alias can be visited on either side of the rejection in traversal order.
-        inventory.files.retain(|file| {
-            self.target_marker(&file.target).is_none() && !under_rejected_alias(&file.authored)
-        });
+        let mut kept = Vec::with_capacity(inventory.files.len());
+        for file in inventory.files.drain(..) {
+            if self.target_marker(&file.target).is_none() && !under_rejected_alias(&file.authored) {
+                kept.push(file);
+            } else {
+                self.pruned_files.push(file);
+            }
+        }
+        inventory.files = kept;
         inventory
             .marker_dirs
             .retain(|path| !path.parent().is_some_and(under_rejected_alias));
         for (alias, marker) in rejected_aliases {
             self.authored.entry(alias).or_insert(marker);
         }
+        let dirs = std::mem::take(&mut self.dirs);
+        collect_rejected_files(canonical_root, dirs, &mut self.pruned_files);
         inventory.rejected = self;
     }
+}
+
+/// Collect safe files inside rejected nested-`SKILL.md` subtrees without raising new walk errors.
+/// Token probing inspects these so a skipped role dispatch cannot disappear silently.
+fn collect_rejected_files(
+    canonical_root: &Path,
+    mut stack: Vec<(PathBuf, PathBuf, Vec<PathBuf>)>,
+    pruned: &mut Vec<CompanionFile>,
+) {
+    while let Some((dir, canonical_dir, ancestors)) = stack.pop() {
+        let Ok(entries) = companion_entries(&dir, &canonical_dir) else {
+            continue;
+        };
+        for entry in entries {
+            let name = entry.file_name();
+            if hidden(&name) {
+                continue;
+            }
+            let path = dir.join(&name);
+            let entry_path = entry.path();
+            let Ok(Some((target, metadata))) =
+                checked_companion(canonical_root, &path, &entry_path, &ancestors)
+            else {
+                continue;
+            };
+            if metadata.is_dir() {
+                let mut next = ancestors.clone();
+                next.push(target.clone());
+                stack.push((path, target, next));
+            } else if metadata.is_file() && name != "SKILL.md" {
+                pruned.push(CompanionFile {
+                    authored: path,
+                    target,
+                });
+            }
+        }
+    }
+    pruned.sort_by(|a, b| a.authored.cmp(&b.authored));
+    pruned.dedup_by(|a, b| a.authored == b.authored);
 }
 
 fn companion_entries(
@@ -183,7 +248,7 @@ fn walk_checked(
                 if skill && name == "SKILL.md" {
                     on_error(invalid_companion(&path, NESTED_SKILL_ERROR))?;
                     // A nested skill disqualifies the whole directory, queued children included.
-                    rejected.record(dir, canonical_dir, path);
+                    rejected.record(dir, canonical_dir, path, ancestors);
                     inventory.files.truncate(file_start);
                     dirs.truncate(dir_start);
                     continue 'directories;
@@ -195,7 +260,7 @@ fn walk_checked(
             }
         }
     }
-    rejected.prune(&mut inventory, aliases);
+    rejected.prune(canonical_root, &mut inventory, aliases);
     inventory.marker_dirs.sort();
     inventory.files.sort_by(|a, b| a.authored.cmp(&b.authored));
     Ok(inventory)

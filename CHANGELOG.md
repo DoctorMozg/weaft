@@ -104,6 +104,7 @@ All notable changes to this project are documented here. The format is based on
 
 #### Fixes
 
+- Report the nested `SKILL.md` `WLT001` error and exit `1` in `weaft tokens` when a Markdown file inside a skipped nested-`SKILL.md` folder (or aliased into it) dispatches a role ([PR #92](https://github.com/DoctorMozg/weaft/pull/92), [SGO-232](https://linear.app/sgonai/issue/SGO-232))
 - Keep the exit code of `weaft` instead of panicking when the reader of its output closes the pipe, as `| head` does ([PR #91](https://github.com/DoctorMozg/weaft/pull/91), [SGO-220](https://linear.app/sgonai/issue/SGO-220))
 - Stop `WLC006` and `WLC007` from reporting a host where the `when` condition disables the artifact ([PR #91](https://github.com/DoctorMozg/weaft/pull/91), [SGO-220](https://linear.app/sgonai/issue/SGO-220))
 - Report `WLC006` and `WLC007` for every bare `ask` call that renders, whatever its spacing, and not for calls inside comments or raw blocks ([PR #91](https://github.com/DoctorMozg/weaft/pull/91), [SGO-220](https://linear.app/sgonai/issue/SGO-220))

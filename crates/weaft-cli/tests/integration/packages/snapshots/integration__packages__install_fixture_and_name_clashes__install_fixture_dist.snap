@@ -1,0 +1,405 @@
+---
+source: crates/weaft-cli/tests/integration/packages/install_fixture_and_name_clashes.rs
+expression: rendered
+---
+# files
+agents-md/AGENTS.md
+claude-code/.claude-plugin/marketplace.json
+claude-code/.claude/settings.json
+claude-code/CLAUDE.md
+claude-code/plugins/greeter/.claude-plugin/plugin.json
+claude-code/plugins/greeter/.mcp.json
+claude-code/plugins/greeter/skills/greet/SKILL.md
+claude-code/plugins/greeter/skills/greet/greeting.txt
+claude-code/plugins/reviewer-kit/.claude-plugin/plugin.json
+claude-code/plugins/reviewer-kit/agents/code-reviewer.md
+claude-code/plugins/reviewer-kit/skills/review-checklist/SKILL.md
+codex/.agents/plugins/marketplace.json
+codex/AGENTS.md
+codex/plugins/greeter/.codex-plugin/plugin.json
+codex/plugins/greeter/skills/greet/SKILL.md
+codex/plugins/greeter/skills/greet/greeting.txt
+codex/plugins/reviewer-kit/.codex-plugin/plugin.json
+codex/plugins/reviewer-kit/roles/code-reviewer.md
+codex/plugins/reviewer-kit/skills/review-checklist/SKILL.md
+cursor/.cursor-plugin/marketplace.json
+cursor/plugins/greeter/.cursor-plugin/plugin.json
+cursor/plugins/greeter/rules/greet.mdc
+cursor/plugins/reviewer-kit/.cursor-plugin/plugin.json
+cursor/plugins/reviewer-kit/agents/code-reviewer.md
+cursor/plugins/reviewer-kit/rules/review-checklist.mdc
+opencode/plugins/greeter/index.ts
+opencode/plugins/reviewer-kit/index.ts
+
+=== agents-md/AGENTS.md ===
+<!-- weaft:plugin greeter -->
+# Plugin: greeter
+
+# greeter: greet
+
+Greet the user in a friendly tone, then point them to `greeting.txt`.
+
+_Built by weaft for AGENTS.md (generic)._
+<!-- weaft:end plugin -->
+
+<!-- weaft:plugin reviewer-kit -->
+# Plugin: reviewer-kit
+
+# Review rules
+
+Never approve your own change.
+
+# Review checklist
+
+- Tests cover the change.
+- Names say what things do.
+
+_Built by weaft for AGENTS.md (generic)._
+<!-- weaft:end plugin -->
+
+=== claude-code/.claude-plugin/marketplace.json ===
+{
+  "name": "weaft-examples",
+  "owner": {
+    "name": "weaft"
+  },
+  "plugins": [
+    {
+      "description": "Greets the user in a configurable tone.",
+      "name": "greeter",
+      "source": "./plugins/greeter",
+      "version": "1.0.0"
+    },
+    {
+      "description": "Review helpers for pull requests.",
+      "name": "reviewer-kit",
+      "source": "./plugins/reviewer-kit",
+      "version": "0.2.0"
+    }
+  ]
+}
+<no trailing newline>
+
+=== claude-code/.claude/settings.json ===
+{
+  "permissions": {
+    "defaultMode": "acceptEdits"
+  }
+}
+<no trailing newline>
+
+=== claude-code/CLAUDE.md ===
+<!-- weaft:plugin reviewer-kit -->
+# Plugin: reviewer-kit
+
+# Review rules
+
+Never approve your own change.
+<!-- weaft:end plugin -->
+
+=== claude-code/plugins/greeter/.claude-plugin/plugin.json ===
+{
+  "author": {
+    "name": "weaft"
+  },
+  "description": "Greets the user in a configurable tone.",
+  "keywords": [
+    "demo",
+    "greeting"
+  ],
+  "license": "MIT",
+  "name": "greeter",
+  "version": "1.0.0"
+}
+<no trailing newline>
+
+=== claude-code/plugins/greeter/.mcp.json ===
+{
+  "mcpServers": {
+    "fs": {
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-filesystem",
+        "."
+      ],
+      "command": "npx"
+    }
+  }
+}
+<no trailing newline>
+
+=== claude-code/plugins/greeter/skills/greet/SKILL.md ===
+---
+name: greet
+description: Greet the user in the configured tone.
+---
+
+# greeter: greet
+
+Greet the user in a friendly tone, then point them to `greeting.txt`.
+
+_Built by weaft for Claude Code._
+
+
+=== claude-code/plugins/greeter/skills/greet/greeting.txt ===
+<asset: 31 bytes>
+
+=== claude-code/plugins/reviewer-kit/.claude-plugin/plugin.json ===
+{
+  "author": {
+    "email": "weaft@example.com",
+    "name": "weaft",
+    "url": "https://example.com/weaft"
+  },
+  "description": "Review helpers for pull requests.",
+  "homepage": "https://example.com/weaft/reviewer-kit",
+  "license": "MIT",
+  "name": "reviewer-kit",
+  "repository": "https://example.com/weaft/reviewer-kit.git",
+  "version": "0.2.0"
+}
+<no trailing newline>
+
+=== claude-code/plugins/reviewer-kit/agents/code-reviewer.md ===
+---
+name: code-reviewer
+description: Reviews a diff for correctness and style.
+tools:
+- Read
+- Grep
+model: inherit
+---
+
+Review the diff with high strictness. Report each finding with its file and line.
+
+=== claude-code/plugins/reviewer-kit/skills/review-checklist/SKILL.md ===
+---
+name: review-checklist
+description: Checklist to run before approving a pull request.
+---
+
+# Review checklist
+
+- Tests cover the change.
+- Names say what things do.
+
+_Built by weaft for Claude Code._
+
+
+=== codex/.agents/plugins/marketplace.json ===
+{
+  "name": "weaft-examples",
+  "owner": {
+    "name": "weaft"
+  },
+  "plugins": [
+    {
+      "description": "Greets the user in a configurable tone.",
+      "name": "greeter",
+      "source": {
+        "path": "./plugins/greeter",
+        "source": "local"
+      },
+      "version": "1.0.0"
+    },
+    {
+      "description": "Review helpers for pull requests.",
+      "name": "reviewer-kit",
+      "source": {
+        "path": "./plugins/reviewer-kit",
+        "source": "local"
+      },
+      "version": "0.2.0"
+    }
+  ]
+}
+<no trailing newline>
+
+=== codex/AGENTS.md ===
+<!-- weaft:plugin reviewer-kit -->
+# Plugin: reviewer-kit
+
+# Review rules
+
+Never approve your own change.
+<!-- weaft:end plugin -->
+
+=== codex/plugins/greeter/.codex-plugin/plugin.json ===
+{
+  "author": {
+    "name": "weaft"
+  },
+  "description": "Greets the user in a configurable tone.",
+  "keywords": [
+    "demo",
+    "greeting"
+  ],
+  "license": "MIT",
+  "name": "greeter",
+  "version": "1.0.0"
+}
+<no trailing newline>
+
+=== codex/plugins/greeter/skills/greet/SKILL.md ===
+---
+name: greet
+description: Greet the user in the configured tone.
+---
+
+# greeter: greet
+
+Greet the user in a friendly tone, then point them to `greeting.txt`.
+
+_Built by weaft for OpenAI Codex._
+
+
+=== codex/plugins/greeter/skills/greet/greeting.txt ===
+<asset: 31 bytes>
+
+=== codex/plugins/reviewer-kit/.codex-plugin/plugin.json ===
+{
+  "author": {
+    "email": "weaft@example.com",
+    "name": "weaft",
+    "url": "https://example.com/weaft"
+  },
+  "description": "Review helpers for pull requests.",
+  "homepage": "https://example.com/weaft/reviewer-kit",
+  "license": "MIT",
+  "name": "reviewer-kit",
+  "repository": "https://example.com/weaft/reviewer-kit.git",
+  "version": "0.2.0"
+}
+<no trailing newline>
+
+=== codex/plugins/reviewer-kit/roles/code-reviewer.md ===
+Review the diff with high strictness. Report each finding with its file and line.
+
+=== codex/plugins/reviewer-kit/skills/review-checklist/SKILL.md ===
+---
+name: review-checklist
+description: Checklist to run before approving a pull request.
+---
+
+# Review checklist
+
+- Tests cover the change.
+- Names say what things do.
+
+_Built by weaft for OpenAI Codex._
+
+
+=== cursor/.cursor-plugin/marketplace.json ===
+{
+  "name": "weaft-examples",
+  "owner": {
+    "name": "weaft"
+  },
+  "plugins": [
+    {
+      "description": "Greets the user in a configurable tone.",
+      "name": "greeter",
+      "source": "./plugins/greeter",
+      "version": "1.0.0"
+    },
+    {
+      "description": "Review helpers for pull requests.",
+      "name": "reviewer-kit",
+      "source": "./plugins/reviewer-kit",
+      "version": "0.2.0"
+    }
+  ]
+}
+<no trailing newline>
+
+=== cursor/plugins/greeter/.cursor-plugin/plugin.json ===
+{
+  "author": {
+    "name": "weaft"
+  },
+  "description": "Greets the user in a configurable tone.",
+  "keywords": [
+    "demo",
+    "greeting"
+  ],
+  "license": "MIT",
+  "name": "greeter",
+  "version": "1.0.0"
+}
+<no trailing newline>
+
+=== cursor/plugins/greeter/rules/greet.mdc ===
+---
+description: Greet the user in the configured tone.
+---
+
+# greeter: greet
+
+Greet the user in a friendly tone, then point them to `greeting.txt`.
+
+_Built by weaft for Cursor._
+
+
+=== cursor/plugins/reviewer-kit/.cursor-plugin/plugin.json ===
+{
+  "author": {
+    "email": "weaft@example.com",
+    "name": "weaft"
+  },
+  "description": "Review helpers for pull requests.",
+  "homepage": "https://example.com/weaft/reviewer-kit",
+  "license": "MIT",
+  "name": "reviewer-kit",
+  "repository": "https://example.com/weaft/reviewer-kit.git",
+  "version": "0.2.0"
+}
+<no trailing newline>
+
+=== cursor/plugins/reviewer-kit/agents/code-reviewer.md ===
+---
+name: code-reviewer
+description: Reviews a diff for correctness and style.
+model: inherit
+---
+
+Review the diff with high strictness. Report each finding with its file and line.
+
+=== cursor/plugins/reviewer-kit/rules/review-checklist.mdc ===
+---
+description: Checklist to run before approving a pull request.
+---
+
+# Review checklist
+
+- Tests cover the change.
+- Names say what things do.
+
+_Built by weaft for Cursor._
+
+
+=== opencode/plugins/greeter/index.ts ===
+// Generated by weaft. Do not edit.
+// plugin: greeter 1.0.0
+// opencode plugin API: v2.4.4 (ADR-0013 item 8)
+import { Plugin } from "@opencode/plugin";
+
+export default Plugin.define({
+  id: "weaft.greeter",
+  async setup(ctx) {
+    await ctx.skill.transform((e) => e.add({ id: "greeter/greet", name: "greet", description: "Greet the user in the configured tone.", path: "skill://greeter/greet", content: "# greeter: greet\n\nGreet the user in a friendly tone, then point them to `greeting.txt`.\n\n_Built by weaft for opencode._\n\n" }));
+  },
+});
+
+=== opencode/plugins/reviewer-kit/index.ts ===
+// Generated by weaft. Do not edit.
+// plugin: reviewer-kit 0.2.0
+// opencode plugin API: v2.4.4 (ADR-0013 item 8)
+import { Plugin } from "@opencode/plugin";
+
+export default Plugin.define({
+  id: "weaft.reviewer-kit",
+  async setup(ctx) {
+    await ctx.skill.transform((e) => e.add({ id: "reviewer-kit/review-checklist", name: "review-checklist", description: "Checklist to run before approving a pull request.", path: "skill://reviewer-kit/review-checklist", content: "# Review checklist\n\n- Tests cover the change.\n- Names say what things do.\n\n_Built by weaft for opencode._\n\n" }));
+    await ctx.agent.transform((e) => e.update("reviewer-kit/code-reviewer", (a) => Object.assign(a, { system: "Review the diff with high strictness. Report each finding with its file and line.\n", description: "Reviews a diff for correctness and style.", mode: "subagent" })));
+  },
+});

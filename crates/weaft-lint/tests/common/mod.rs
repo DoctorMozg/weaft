@@ -2,13 +2,13 @@
 
 use assert_cmd::Command;
 use std::fs;
-use std::io::{self, ErrorKind};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::io;
+use std::path::Path;
+use tempfile::TempDir;
 
 /// A fixture tree removed when its owner is dropped.
 pub struct Tree {
-    root: PathBuf,
+    dir: TempDir,
 }
 
 impl Tree {
@@ -21,30 +21,22 @@ impl Tree {
 
     /// Create a fresh tree under a caller-selected base.
     pub fn new_in(base: &Path) -> io::Result<Self> {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-
-        let base = base.canonicalize()?;
-        loop {
-            let id = NEXT.fetch_add(1, Ordering::Relaxed);
-            let root = base.join(format!("weaft-lint-{}-{id}", std::process::id()));
-            match fs::create_dir(&root) {
-                Ok(()) => return Ok(Self { root }),
-                Err(error) if error.kind() == ErrorKind::AlreadyExists => {},
-                Err(error) => return Err(error),
-            }
-        }
+        let dir = tempfile::Builder::new()
+            .prefix("weaft-lint-")
+            .tempdir_in(base.canonicalize()?)?;
+        Ok(Self { dir })
     }
 
     /// Write a file, creating its parent directories.
     pub fn file(&self, rel: &str, contents: impl AsRef<[u8]>) {
-        let path = self.root.join(rel);
+        let path = self.path().join(rel);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, contents).unwrap();
     }
 
     /// Create a directory and its parents.
     pub fn dir(&self, rel: &str) {
-        fs::create_dir_all(self.root.join(rel)).unwrap();
+        fs::create_dir_all(self.path().join(rel)).unwrap();
     }
 
     /// Mark the named directory as a normal checkout.
@@ -60,14 +52,14 @@ impl Tree {
     /// Install a link. Relative targets start at the fixture root.
     #[cfg(unix)]
     pub fn symlink(&self, link_rel: &str, target: impl AsRef<Path>) {
-        let link = self.root.join(link_rel);
+        let link = self.path().join(link_rel);
         fs::create_dir_all(link.parent().unwrap()).unwrap();
-        std::os::unix::fs::symlink(self.root.join(target), link).unwrap();
+        std::os::unix::fs::symlink(self.path().join(target), link).unwrap();
     }
 
     /// Return the absolute fixture root.
     pub fn path(&self) -> &Path {
-        &self.root
+        self.dir.path()
     }
 
     /// Run the CLI from the fixture root.
@@ -78,11 +70,5 @@ impl Tree {
         let mut command = Command::new(executable);
         command.current_dir(self.path());
         command
-    }
-}
-
-impl Drop for Tree {
-    fn drop(&mut self) {
-        drop(fs::remove_dir_all(&self.root));
     }
 }

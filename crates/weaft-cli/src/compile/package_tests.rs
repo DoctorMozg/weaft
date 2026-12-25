@@ -1,4 +1,5 @@
-use crate::compile::pipeline::{CompileInput, compile_target, finish_target};
+use crate::compile::input::CompileInput;
+use crate::compile::pipeline::{compile_target, finish_target};
 use crate::compile::plugin_filter::PluginFilter;
 use std::path::Path;
 use weaft_core::diag::Diagnostic;

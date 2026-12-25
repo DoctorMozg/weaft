@@ -18,10 +18,9 @@ mod rows;
 use self::admit::admit_unit;
 use self::roles::print_reference_roles;
 use self::rows::{TokenRowReport, print_rows};
+use crate::compile::input::CompileInput;
 use crate::compile::load;
-use crate::compile::pipeline::{
-    CompileInput, compile_token_roles, parse_overrides, shared_name_findings,
-};
+use crate::compile::pipeline::{compile_token_roles, parse_overrides, shared_name_findings};
 use crate::compile::plugin_filter::{PluginArgs, PluginFilter};
 use crate::diagnostics::report;
 use crate::preflight::validate_flat_params;

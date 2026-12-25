@@ -1,15 +1,23 @@
 //! The per-target compile driver shared by `build`, `preview`, `lint` and `tokens`.
 
 use self::CompanionPreparation::{Render, Reserve, Validate};
-use super::gate::GateEntry;
-use super::merge::{Member, MemberKind, TaggedSpec, check_hard_bytes, merge_and_check};
+use super::findings::{
+    artifact_render_message, dependency_role_findings, for_beneficiary, nested_render_error,
+};
+use super::input::{CompileInput, unit_supports_host};
+use super::merge::{Member, MemberKind, check_hard_bytes, merge_and_check};
+use super::output::{
+    AssetCopy, Companion, CompileFailure, CompileOutput, GateEntry, TokenInventory, Unrendered,
+};
 use super::plugin_filter::PluginFilter;
+use super::state::{
+    Emissions, LintState, RoleFindings, Selection, TokenState, retain_dependency_parameter_error,
+};
 use super::withhold::withholds_target;
 use crate::output::archive::inventory::FileOrigin;
 use crate::paths::{file_mode, filesystem_member_path, normalize_separators};
 use miette::{IntoDiagnostic, WrapErr, bail};
 use std::borrow::Cow;
-use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error as _;
 use std::path::{Path, PathBuf};
@@ -18,270 +26,24 @@ use weaft_core::diag::{Diagnostic, WeftError};
 use weaft_core::fs;
 use weaft_core::ir::{Artifact, Project, Unit, package_root};
 use weaft_core::params::{self, ParamValues, SelectionParams};
-use weaft_core::pipeline::emit::{EmittedSpec, output_path};
+use weaft_core::pipeline::emit::output_path;
 use weaft_core::pipeline::map::{map_fields, mapped_value_findings};
 use weaft_core::pipeline::overrides::{self, OverrideView};
 use weaft_core::pipeline::resolve::{Placement, Resolved, Scope, resolve};
 use weaft_core::plugin::{diags, files};
 use weaft_core::render::{self, CompanionRender, RenderCtx, ScopedCtx};
-use weaft_core::render::{
-    DependencyParameterError, RoleIdentity, RoleLookup, has_direct_reference_dependency,
-};
+use weaft_core::render::{RoleIdentity, RoleLookup, has_direct_reference_dependency};
 use weaft_core::variants::VariantInventory;
-use weaft_hosts::budget::Budget;
 use weaft_hosts::capability::HostCapabilities;
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::{self, Rule};
 use weaft_hosts::sourcemap::{SourceEntry, SourceMapOmitted};
-use weaft_targets::{ArtifactEmission, EmittedFile, InlineArtifact, Target};
+use weaft_targets::{InlineArtifact, Target};
 
 /// Rules emitted by [`compile_target`] that `weaft lint` already owns through its core passes
 /// (`lint/targets.rs`), so lint drops the compile copies from [`finish_target`] instead of
 /// double-reporting them (plan "Diagnostic ownership", alignment A4).
 pub(crate) const COMPILE_OWNED: &[&Rule] = &[&rules::WLP001, &rules::WLP004, &rules::WLP014];
-
-/// A host compile stopped by `error`, with the findings retained before it (ADR-0030 D6).
-#[derive(Debug)]
-pub(crate) struct CompileFailure {
-    pub diags: Vec<Diagnostic>,
-    pub error: miette::Report,
-    pub(crate) param_errors: Vec<miette::Report>,
-}
-
-impl CompileFailure {
-    /// Whether a retained finding already withholds the host, so `error` joins the report and
-    /// later hosts still build (ADR-0031 D4).
-    pub(crate) fn withholds(&self) -> bool {
-        withholds_target(&self.diags)
-    }
-}
-
-/// What one compile needs besides the target: the project, parsed `--param` overrides, whether
-/// `--target` was passed explicitly, and the active `--plugin` filter.
-pub(crate) struct CompileInput<'a> {
-    pub project: &'a Project,
-    pub overrides: &'a [(String, String)],
-    pub explicit_target: bool,
-    pub filter: &'a PluginFilter,
-    pub(crate) flat_params: Option<ParamValues>,
-    sources: OnceCell<SourceDiscovery>,
-}
-
-impl<'a> CompileInput<'a> {
-    pub(crate) fn new(
-        project: &'a Project,
-        overrides: &'a [(String, String)],
-        explicit_target: bool,
-        filter: &'a PluginFilter,
-    ) -> Self {
-        Self {
-            project,
-            overrides,
-            explicit_target,
-            filter,
-            flat_params: None,
-            sources: OnceCell::new(),
-        }
-    }
-
-    /// Like [`Self::new`], but reuses a discovery the caller already built.
-    pub(crate) fn with_sources(
-        project: &'a Project,
-        overrides: &'a [(String, String)],
-        explicit_target: bool,
-        filter: &'a PluginFilter,
-        sources: SourceDiscovery,
-    ) -> Self {
-        Self {
-            sources: OnceCell::from(sources),
-            ..Self::new(project, overrides, explicit_target, filter)
-        }
-    }
-
-    // Select before package planning so dispatch, collisions and emission see the same inventory.
-    pub(crate) fn selected_project(
-        &self,
-        host: &HostCapabilities,
-        findings: &mut Vec<Diagnostic>,
-    ) -> Option<Project> {
-        self.select_guarded_artifacts(host, findings, false)
-    }
-
-    fn select_guarded_artifacts(
-        &self,
-        host: &HostCapabilities,
-        findings: &mut Vec<Diagnostic>,
-        linting: bool,
-    ) -> Option<Project> {
-        let mut omitted = BTreeSet::new();
-        for unit in self.project.units() {
-            if !unit_supports_host(unit, host.id) {
-                continue;
-            }
-            let mut guarded = unit
-                .artifacts()
-                .iter()
-                .filter(|a| a.frontmatter.when.is_some() && a.frontmatter.targets.supports(host.id))
-                .peekable();
-            if guarded.peek().is_none() {
-                continue;
-            }
-            let included = self.filter.includes(unit.plugin_name());
-            let overrides = self.selection_overrides(linting, included);
-            let values = params::resolve_for_selection(&unit.info().parameters, &overrides);
-            if !linting && included {
-                if let Some(error) = &values.error {
-                    findings.push(
-                        Diagnostic::error(&rules::WLT001, error.to_string())
-                            .with_host(host.id)
-                            .with_plugin(unit.plugin_name()),
-                    );
-                }
-            }
-            for artifact in guarded {
-                let cell = resolve(artifact, host, Scope::for_unit(unit));
-                if linting && !included && !(cell.layout.merge && cell.writes_file()) {
-                    continue;
-                }
-                let enabled = if linting {
-                    render::lint_artifact_enabled_for(artifact, host, &values)
-                } else {
-                    render::artifact_enabled_for(artifact, host, &values.values).map(Some)
-                };
-                match enabled {
-                    Ok(Some(true)) => continue,
-                    Ok(_) => (),
-                    Err(error) => {
-                        // Unselected dependency roles report their errors only on lookup.
-                        if !included && cell.is_reference_file() {
-                            continue;
-                        }
-                        if included || (cell.layout.merge && cell.writes_file()) {
-                            findings.push(self.condition_finding(
-                                artifact,
-                                host.id,
-                                unit.plugin_name().filter(|_| included),
-                                &error,
-                            ));
-                        }
-                    },
-                }
-                omitted.insert(&artifact.source_path);
-            }
-        }
-        self.without_artifacts(&omitted)
-    }
-
-    fn selection_overrides(&self, linting: bool, included: bool) -> Cow<'_, [(String, String)]> {
-        if linting && !included {
-            Cow::Owned(
-                self.overrides
-                    .iter()
-                    .filter(|(name, _)| self.project.info.parameters.contains_key(name))
-                    .cloned()
-                    .collect(),
-            )
-        } else {
-            Cow::Borrowed(self.overrides)
-        }
-    }
-
-    fn condition_finding(
-        &self,
-        artifact: &Artifact,
-        host: &'static str,
-        plugin: Option<&str>,
-        error: &WeftError,
-    ) -> Diagnostic {
-        let path = artifact
-            .source_path
-            .strip_prefix(&self.project.root)
-            .unwrap_or(&artifact.source_path);
-        Diagnostic::error(&rules::WLT001, artifact_render_message(error))
-            .with_host(host)
-            .with_plugin(plugin)
-            .with_location(filesystem_member_path(path))
-    }
-
-    fn without_artifacts(&self, omitted: &BTreeSet<&PathBuf>) -> Option<Project> {
-        if omitted.is_empty() {
-            return None;
-        }
-        let mut project = self.project.clone();
-        let keep = |artifact: &Artifact| !omitted.contains(&artifact.source_path);
-        project.artifacts.retain(keep);
-        if let Some(collection) = &mut project.collection {
-            for plugin in &mut collection.plugins {
-                plugin.artifacts.retain(keep);
-            }
-        }
-        Some(project)
-    }
-
-    pub(crate) fn for_project<'b>(&'b self, project: &'b Project) -> CompileInput<'b> {
-        CompileInput {
-            flat_params: self.flat_params.clone(),
-            ..CompileInput::with_sources(
-                project,
-                self.overrides,
-                self.explicit_target,
-                self.filter,
-                self.sources().clone(),
-            )
-        }
-    }
-
-    pub(crate) fn sources(&self) -> &SourceDiscovery {
-        self.sources
-            .get_or_init(|| SourceDiscovery::new(self.project))
-    }
-}
-
-/// One planned skill-asset copy: `dest` is relative to `dist/<host>/`.
-#[derive(Debug, Clone)]
-pub(crate) struct AssetCopy {
-    pub plugin: Option<String>,
-    pub source: PathBuf,
-    pub dest: PathBuf,
-    pub source_path: String,
-    pub mode: u32,
-}
-
-pub(crate) struct Unrendered {
-    pub plugin: Option<String>,
-    pub path: PathBuf,
-    pub source: Option<SourceEntry>,
-}
-
-pub(crate) struct Companion {
-    pub path: PathBuf,
-    pub plugin: Option<String>,
-    pub source: SourceEntry,
-    pub bytes: Option<Vec<u8>>,
-    pub mode: u32,
-    pub budget: Option<Budget>,
-    pub icon: bool,
-    pub origin: FileOrigin,
-    pub reserved: bool,
-}
-
-/// One target's compile result: the emitted specs, planned asset copies, package metadata inputs,
-/// gate inventory and diagnostics.
-pub(crate) struct CompileOutput {
-    pub is_collection: bool,
-    pub host: &'static HostCapabilities,
-    pub specs: Vec<TaggedSpec>,
-    pub diags: Vec<Diagnostic>,
-    pub(crate) dependency_role_diags: Vec<Diagnostic>,
-    pub assets: Vec<AssetCopy>,
-    pub inline: BTreeMap<String, Vec<InlineArtifact>>,
-    pub package_paths: BTreeMap<String, Vec<PathBuf>>,
-    pub(crate) unrendered: Vec<Unrendered>,
-    pub(crate) companions: Vec<Companion>,
-    pub(crate) omitted: Vec<SourceMapOmitted>,
-    pub(crate) incomplete_companion_roots: Vec<String>,
-    pub entries: Vec<GateEntry>,
-}
 
 /// The generic pipeline driver: drive resolve → render → map → serialize → emit over every
 /// artifact of every unit for one target (ADR-0001).
@@ -294,36 +56,49 @@ pub(crate) struct CompileOutput {
 ///   `Target::emit_artifact` (targets, path from the matrix layout). Each emitted file is tagged
 ///   with its cell's budget + host id for the byte check.
 ///
-/// The returned [`TaggedSpec`]s are merged and byte-checked by `merge_and_check`.
+/// The returned [`TaggedSpec`](super::merge::TaggedSpec)s are merged and byte-checked by `merge_and_check`.
 /// Per-target working buffers accumulated across units.
 #[derive(Default)]
 struct TargetAcc<'a> {
     mode: CompileMode,
-    lint_filter: Option<&'a PluginFilter>,
-    files: Vec<ArtifactEmission>,
+    // Findings are owned here and handed to the helpers that report, so their order stays visible.
     diags: Vec<Diagnostic>,
-    dependency_role_diags: Vec<Diagnostic>,
-    emitted_roles: BTreeSet<PathBuf>,
-    checked_role_fields: BTreeSet<(String, PathBuf)>,
-    assets: Vec<AssetCopy>,
-    inline: BTreeMap<String, Vec<InlineArtifact>>,
-    package_paths: BTreeMap<String, Vec<PathBuf>>,
-    unrendered: Vec<Unrendered>,
-    companions: Vec<Companion>,
-    omitted: Vec<SourceMapOmitted>,
-    incomplete_companion_roots: Vec<String>,
-    entries: Vec<GateEntry>,
-    // Budget + host id keyed by normalized emit path, mirroring how `merge_and_check` keys budgets.
-    path_meta: BTreeMap<String, (Option<Budget>, &'static str)>,
-    // Valid override views by (unit, artifact) position, selected before any render.
-    views: BTreeMap<(usize, usize), OverrideView>,
-    params: BTreeMap<usize, ParamValues>,
-    // Selected units whose parameters failed, kept until the compile loop reaches them.
-    param_errors: BTreeMap<usize, miette::Report>,
-    token_parameter_errors: BTreeMap<usize, miette::Report>,
-    token_relevance: BTreeSet<String>,
-    token_gates: super::gate::RoleGates,
-    token_hook_errors: Vec<Diagnostic>,
+    selection: Selection,
+    emissions: Emissions,
+    role_findings: RoleFindings,
+    lint: Option<LintState<'a>>,
+    tokens: Option<TokenState>,
+}
+
+impl<'a> TargetAcc<'a> {
+    fn new(mode: CompileMode, filter: &'a PluginFilter) -> Self {
+        Self {
+            mode,
+            lint: (mode == CompileMode::Lint).then(|| LintState::new(filter)),
+            tokens: (mode == CompileMode::Tokens).then(TokenState::default),
+            ..Self::default()
+        }
+    }
+
+    fn tokens_mut(&mut self) -> &mut TokenState {
+        self.tokens.as_mut().expect("tokens compile")
+    }
+
+    fn is_token_relevant(&self, plugin: &str) -> bool {
+        self.tokens
+            .as_ref()
+            .is_some_and(|tokens| tokens.is_relevant(plugin))
+    }
+
+    /// A relevant package blocks on hook errors; they report only then.
+    fn admit_token_hook_errors(&mut self, plugin: &str) {
+        let tokens = self.tokens_mut();
+        let errors = tokens.take_hook_errors();
+        if tokens.is_relevant(plugin) && !errors.is_empty() {
+            tokens.block_package(plugin);
+            self.diags.extend(errors);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -391,13 +166,6 @@ struct RenderedCompanion {
     findings: Vec<CompanionFinding>,
 }
 
-pub(crate) struct TokenInventory {
-    pub output: CompileOutput,
-    pub gates: super::gate::RoleGates,
-    pub parameter_errors: BTreeMap<usize, miette::Report>,
-    pub errors: Vec<miette::Report>,
-}
-
 pub(crate) fn compile_target(
     input: &CompileInput<'_>,
     target: &dyn Target,
@@ -420,10 +188,7 @@ pub(crate) fn compile_lint_target(
 }
 
 pub(crate) fn compile_token_roles(input: &CompileInput<'_>, target: &dyn Target) -> TokenInventory {
-    let mut acc = TargetAcc {
-        mode: CompileMode::Tokens,
-        ..TargetAcc::default()
-    };
+    let mut acc = TargetAcc::new(CompileMode::Tokens, input.filter);
     let host = target.capabilities();
     let selected: Vec<_> = input
         .project
@@ -443,17 +208,19 @@ pub(crate) fn compile_token_roles(input: &CompileInput<'_>, target: &dyn Target)
     let mut errors = Vec::new();
     for (index, (unit, placement)) in selected.into_iter().enumerate() {
         if let Err(error) = compile_token_unit(input, (index, unit, placement), target, &mut acc) {
+            let tokens = acc.tokens_mut();
             if let Some(name) = unit.plugin_name() {
-                acc.token_gates.block_package(name);
+                tokens.block_package(name);
             }
-            acc.token_hook_errors.clear();
+            tokens.clear_hook_errors();
             errors.push(error);
         }
     }
-    let mut relevant = std::mem::take(&mut acc.token_relevance);
-    relevant.retain(|name| acc.package_paths.contains_key(name) || acc.inline.contains_key(name));
-    let mut gates = std::mem::take(&mut acc.token_gates);
-    let parameter_errors = std::mem::take(&mut acc.token_parameter_errors);
+    let (relevant, mut gates, parameter_errors) = acc
+        .tokens
+        .take()
+        .expect("tokens compile")
+        .finish(|name| acc.emissions.has_package(name));
     let mut output = compile_output(input, target, acc, false);
     super::package::token_role_package_gates(input, target, &mut output, &relevant, &mut gates);
     let collisions = super::gate::token_role_collisions(&output, &relevant, &mut gates);
@@ -537,10 +304,11 @@ fn compile_token_unit(
         return compile_unit(input, (index, unit), target, acc);
     };
     let name = plugin.name.as_str();
-    acc.record_token_root_names(unit, plugin, host.id);
+    let tokens = acc.tokens.as_mut().expect("tokens compile");
+    record_token_root_names(tokens, &mut acc.diags, (unit, plugin, host.id));
 
     // A selected site can make a beneficiary relevant even when its render later fails.
-    let params = acc.params.remove(&index).unwrap_or_default();
+    let params = acc.selection.take_params(index).unwrap_or_default();
     let roles = RoleLookup::for_tokens(unit, host, &params, input.overrides);
     let render = UnitRender {
         unit,
@@ -548,13 +316,13 @@ fn compile_token_unit(
     };
     let hook_only_root = placement.anchor == AnchorPlacement::HookWithRootDependency;
     let role_relevant = placement.own_role || hook_only_root;
-    if let Some(error) = acc.param_errors.remove(&index) {
+    if let Some(error) = acc.selection.take_error(index) {
         // An eligible own role can surface coercion errors before a package is admitted.
         if role_relevant {
-            acc.token_relevance.insert(name.to_owned());
-            acc.token_parameter_errors
-                .entry(index)
-                .or_insert_with(|| error.wrap_err(format!("[{name}] {}", host.id)));
+            let tokens = acc.tokens_mut();
+            tokens.mark_relevant(name);
+            tokens
+                .record_parameter_error(index, || error.wrap_err(format!("[{name}] {}", host.id)));
         }
         for skill in unit
             .skills()
@@ -567,25 +335,22 @@ fn compile_token_unit(
     }
 
     compile_unit_artifacts(input, (index, unit), target, acc, Some(&render))?;
-    let has_anchor = acc.package_paths.contains_key(name) || acc.inline.contains_key(name);
+    let has_anchor = acc.emissions.has_package(name);
+    let tokens = acc.tokens_mut();
     // A hard rejection still admits prerequisite diagnostics for a potential root caller.
-    let rejected_hook_prerequisite = hook_only_root && !acc.token_hook_errors.is_empty();
+    let rejected_hook_prerequisite = hook_only_root && tokens.has_hook_errors();
     if placement.own_role {
-        acc.token_relevance.insert(name.to_owned());
+        tokens.mark_relevant(name);
     }
     if has_anchor || placement.anchor == AnchorPlacement::NonHook || rejected_hook_prerequisite {
         acc.plan_plugin_files(unit, host, Some(&render), true)?;
     }
     if hook_only_root {
-        acc.token_relevance.insert(name.to_owned());
+        acc.tokens_mut().mark_relevant(name);
     }
     acc.collect_role_findings(unit, host, render.roles());
 
-    let hook_errors = std::mem::take(&mut acc.token_hook_errors);
-    if acc.token_relevance.contains(name) && !hook_errors.is_empty() {
-        acc.token_gates.block_package(name);
-        acc.diags.extend(hook_errors);
-    }
+    acc.admit_token_hook_errors(name);
 
     if has_anchor {
         acc.publish_roles((index, unit), target, &render)?;
@@ -600,11 +365,7 @@ fn compile(
     target: &dyn Target,
     mode: CompileMode,
 ) -> Result<CompileOutput, CompileFailure> {
-    let mut acc = TargetAcc {
-        mode,
-        lint_filter: (mode == CompileMode::Lint).then_some(input.filter),
-        ..TargetAcc::default()
-    };
+    let mut acc = TargetAcc::new(mode, input.filter);
 
     let selected = input.select_guarded_artifacts(
         target.capabilities(),
@@ -634,56 +395,21 @@ fn compile_output(
     named: bool,
 ) -> CompileOutput {
     if !named {
-        acc.report_unrepresented_roles(input, target.capabilities());
+        let unrepresented =
+            unrepresented_role_findings(&acc.emissions, input, target.capabilities());
+        acc.diags.extend(unrepresented);
     }
 
     let emits_packages = input.project.is_collection() && !named && acc.mode != CompileMode::Tokens;
     if emits_packages {
-        acc.retain_emitted_package_paths();
+        acc.emissions.retain_emitted_package_paths();
     }
 
-    let specs = acc
-        .files
-        .into_iter()
-        .map(|ArtifactEmission { file, source }| {
-            let key = normalize_separators(&file.relative_path);
-            let (budget, host_id) = acc.path_meta.get(&key).copied().unwrap_or((None, ""));
-            // EmittedFile contents are built from a String (text/section/emit_artifact), so the
-            // bytes are provably valid UTF-8 — the conversion cannot fail on real input.
-            let contents = String::from_utf8(file.contents).expect(
-                "emitted files are rendered UTF-8 text (built from String, never raw bytes)",
-            );
-            TaggedSpec {
-                spec: EmittedSpec {
-                    relative_path: file.relative_path,
-                    contents,
-                    merge: file.concatenate,
-                    plugin: file.plugin,
-                },
-                budget,
-                host_id,
-                source: Some(source),
-            }
-        })
-        .collect();
-
-    acc.omitted
-        .sort_by(|a, b| (&a.path, &a.source_path).cmp(&(&b.path, &b.source_path)));
-    let mut out = CompileOutput {
-        is_collection: input.project.is_collection(),
-        host: target.capabilities(),
-        specs,
-        diags: acc.diags,
-        dependency_role_diags: acc.dependency_role_diags,
-        assets: acc.assets,
-        inline: acc.inline,
-        package_paths: acc.package_paths,
-        unrendered: acc.unrendered,
-        companions: acc.companions,
-        omitted: acc.omitted,
-        incomplete_companion_roots: acc.incomplete_companion_roots,
-        entries: acc.entries,
-    };
+    let mut out = acc.emissions.into_output(
+        (input.project.is_collection(), target.capabilities()),
+        acc.diags,
+        acc.role_findings.into_vec(),
+    );
     if emits_packages {
         super::package::package_stage(input, target, &mut out);
     }
@@ -771,18 +497,18 @@ pub(crate) fn selection_findings(
     target: &dyn Target,
     flat_params_failed: bool,
 ) -> (Vec<Diagnostic>, Vec<miette::Report>) {
-    let mut acc = TargetAcc::default();
-    let selected = input.selected_project(target.capabilities(), &mut acc.diags);
+    let mut diags = Vec::new();
+    let selected = input.selected_project(target.capabilities(), &mut diags);
     let scoped = selected.as_ref().map(|project| input.for_project(project));
     let input = scoped.as_ref().unwrap_or(input);
-    acc.preselect(input, target, false);
-    acc.diags.retain(|d| retains(input.filter, d));
+    let (mut selection, findings) = preselect_units(input, target, (false, false));
+    diags.extend(findings);
+    diags.retain(|d| retains(input.filter, d));
     // A flat failure is already known even if no artifact needed parameters during selection.
-    if flat_params_failed || !acc.param_errors.is_empty() {
-        acc.diags
-            .extend(failed_host_companion_names(input, target.capabilities()));
+    if flat_params_failed || selection.has_errors() {
+        diags.extend(failed_host_companion_names(input, target.capabilities()));
     }
-    (acc.diags, acc.param_errors.into_values().collect())
+    (diags, selection.take_errors())
 }
 
 /// Preselect the host, then compile its units in order if the root file names allow it.
@@ -794,12 +520,10 @@ fn compile_units(
 ) -> Result<(), CompileFailure> {
     // Selection is independent of plugin-root files, so their name errors keep its findings.
     acc.preselect(input, target, acc.mode != CompileMode::Lint);
-    let params_failed = !acc.param_errors.is_empty();
+    let params_failed = acc.selection.has_errors();
     let compiled = if named {
         // Skipped units would have raised their parameter errors lazily (ADR-0030 D6).
-        acc.param_errors
-            .pop_first()
-            .map_or(Ok(()), |(_, error)| Err(error))
+        acc.selection.pop_first_error().map_or(Ok(()), Err)
     } else {
         input
             .project
@@ -831,12 +555,12 @@ fn compile_unit(
 ) -> miette::Result<()> {
     // Lint and tokens preserve independent units when one unit cannot render.
     if matches!(acc.mode, CompileMode::Tokens | CompileMode::Lint)
-        && acc.param_errors.remove(&index).is_some()
+        && acc.selection.take_error(index).is_some()
     {
         return Ok(());
     }
     let host = target.capabilities();
-    let params = acc.params.remove(&index);
+    let params = acc.selection.take_params(index);
     let render = params.as_ref().map(|params| {
         let roles = RoleLookup::new(unit, host, params, input.overrides);
         UnitRender {
@@ -846,14 +570,14 @@ fn compile_unit(
     });
     let result = compile_unit_artifacts(input, (index, unit), target, acc, render.as_ref())
         .and_then(|reserves_package| {
-            if let Some(error) = acc.param_errors.remove(&index) {
+            if let Some(error) = acc.selection.take_error(index) {
                 return Err(error);
             }
             let Some(name) = unit.plugin_name() else {
                 return Ok(());
             };
             if input.filter.includes(Some(name)) {
-                if acc.package_paths.contains_key(name) || acc.inline.contains_key(name) {
+                if acc.emissions.has_package(name) {
                     acc.plan_plugin_files(unit, host, render.as_ref(), true)?;
                     acc.publish_roles(
                         (index, unit),
@@ -863,7 +587,7 @@ fn compile_unit(
                 }
             } else if reserves_package {
                 acc.plan_plugin_files(unit, host, None, false)?;
-                acc.reserve_roles(unit, host)?;
+                reserve_roles(&mut acc.emissions, unit, host)?;
             }
             Ok(())
         });
@@ -905,7 +629,7 @@ fn compile_unit_artifacts(
             acc.record_artifact(unit, artifact, &resolved, (host, &mut unit_assets))?;
         }
         if !supported || !should_render(&resolved, included, plugin.is_some()) {
-            if included && acc.param_errors.is_empty() {
+            if included && !acc.selection.has_errors() {
                 acc.prepare_companions(unit, artifact, &resolved, (sources, Validate))?;
             } else if !included && supported && resolved.writes_file() {
                 acc.reserve_artifact(unit, artifact, &resolved, sources)?;
@@ -914,11 +638,11 @@ fn compile_unit_artifacts(
         }
         // Selection, rendering and a hook package's root files all use the unit's parameters.
         let render = render.ok_or_else(|| {
-            acc.param_errors
-                .remove(&index)
+            acc.selection
+                .take_error(index)
                 .expect("unit was preselected")
         })?;
-        let Some(view) = acc.views.remove(&(index, position)) else {
+        let Some(view) = acc.selection.take_view(index, position) else {
             acc.validate_rejected_artifact_companions(unit, artifact, &resolved, sources);
             continue;
         };
@@ -937,16 +661,180 @@ fn compile_unit_artifacts(
     Ok(reserves_package)
 }
 
-fn unit_supports_host(unit: Unit<'_>, host: &str) -> bool {
-    unit.plugin.is_none() || unit.info().targets.supports(host)
-}
-
 fn should_render(resolved: &Resolved<'_>, included: bool, in_plugin: bool) -> bool {
     match resolved.placement {
         Placement::Inline => included && in_plugin,
         Placement::Package | Placement::Project => included || resolved.layout.merge,
         Placement::Drop | Placement::Pending => false,
     }
+}
+
+/// Selection per unit and the findings it raises, before any render can stop the host.
+fn preselect_units(
+    input: &CompileInput<'_>,
+    target: &dyn Target,
+    (linting, report_drops): (bool, bool),
+) -> (Selection, Vec<Diagnostic>) {
+    let host = target.capabilities();
+    let mut selection = Selection::default();
+    let mut diags = Vec::new();
+    for (index, unit) in input.project.units().into_iter().enumerate() {
+        let plugin = unit.plugin_name();
+        let included = input.filter.includes(plugin);
+        if !unit_supports_host(unit, host.id) {
+            continue;
+        }
+        let mut params = None;
+        for (position, artifact) in unit.artifacts().iter().enumerate() {
+            if !artifact.frontmatter.targets.supports(host.id) {
+                continue;
+            }
+            let resolved = resolve(artifact, host, Scope::for_unit(unit));
+            if report_drops && included && resolved.placement == Placement::Drop {
+                diags.push(drop_warning(artifact, host.id).with_plugin(plugin));
+            }
+            if !should_render(&resolved, included, plugin.is_some()) {
+                continue;
+            }
+            let params = params.get_or_insert_with(|| match &input.flat_params {
+                Some(values) => SelectionParams {
+                    values: values.clone(),
+                    unresolved: Default::default(),
+                    error: None,
+                },
+                None => params::resolve_for_selection(
+                    &unit.info().parameters,
+                    &input.selection_overrides(linting, included),
+                ),
+            });
+            let (view, findings) = admit_overrides(target, (unit, artifact), &resolved, params);
+            diags.extend(findings);
+            if let Some(view) = view {
+                selection.insert_view(index, position, view);
+            }
+        }
+        if let Some(params) = params {
+            let resolved = match params.error {
+                Some(error) => Err(error.into()),
+                None => Ok(params.values),
+            };
+            selection.insert_params(index, resolved);
+        }
+    }
+    (selection, diags)
+}
+
+fn record_token_root_names(
+    tokens: &mut TokenState,
+    diags: &mut Vec<Diagnostic>,
+    (unit, plugin, host): (Unit<'_>, &weaft_core::ir::Plugin, &'static str),
+) {
+    let root_files = &plugin.root_files.files;
+    if !root_files.errors.is_empty()
+        || unit
+            .shared_resources()
+            .any(|resource| !resource.files.errors.is_empty())
+    {
+        tokens.block_package(&plugin.name);
+    }
+    diags.extend(root_files.diagnostics(unit, &plugin.dir, Some(host)));
+}
+
+/// The field findings of a reached role, plus its required fields when core lint skipped it.
+fn reached_role_findings(
+    beneficiary: Unit<'_>,
+    role: RoleIdentity<'_>,
+    host: &HostCapabilities,
+    lint: &LintState<'_>,
+) -> Vec<Diagnostic> {
+    let (unit, artifact) = role_source(beneficiary.project, role);
+    let mut findings = weaft_core::lint::reached_role_field_findings(unit, artifact, host);
+    // Core lint already checks required fields on selected sources.
+    if lint.is_unselected(unit.plugin_name()) {
+        let mut required = Vec::new();
+        weaft_core::lint::required::check_prose(artifact, &mut required);
+        findings.extend(required.into_iter().map(|d| {
+            d.with_host(host.id)
+                .with_plugin(unit.plugin_name())
+                .with_project_source(&artifact.source_path, &unit.project.root)
+        }));
+    }
+    findings
+}
+
+fn reserve_roles(
+    emissions: &mut Emissions,
+    unit: Unit<'_>,
+    host: &'static HostCapabilities,
+) -> miette::Result<()> {
+    if !host.has_reference_roles() {
+        return Ok(());
+    }
+    let params = ParamValues::new();
+    let lookup = RoleLookup::new(unit, host, &params, &[]);
+    let mut reserved = BTreeSet::new();
+    for role in lookup.claims() {
+        let (_, artifact) = role_source(unit.project, role);
+        let resolved = resolve(artifact, host, Scope::for_unit(unit));
+        let path = output_path(&resolved, role.name);
+        // Several unreached sources can supply the same package reference file.
+        if !reserved.insert(PathBuf::from(normalize_separators(&path))) {
+            continue;
+        }
+        emissions.push_unrendered(Unrendered {
+            plugin: unit.plugin_name().map(str::to_owned),
+            path,
+            source: Some(source_entry(artifact, &unit.project.root)?),
+        });
+    }
+    Ok(())
+}
+
+fn unrepresented_role_findings(
+    emissions: &Emissions,
+    input: &CompileInput<'_>,
+    host: &HostCapabilities,
+) -> Vec<Diagnostic> {
+    let mut findings = Vec::new();
+    if !host.has_reference_roles() {
+        return findings;
+    }
+    for unit in input.project.units() {
+        if !input.filter.includes(unit.plugin_name()) || !unit_supports_host(unit, host.id) {
+            continue;
+        }
+        if unit
+            .plugin_name()
+            .is_some_and(|name| emissions.has_package_files(name))
+        {
+            continue;
+        }
+        for role in unit.agents().filter(|role| {
+            resolve(role, host, Scope::for_unit(unit)).is_reference_file()
+                && role.frontmatter.targets.supports(host.id)
+                && !emissions.role_emitted(&role.source_path)
+        }) {
+            let path = role
+                .source_path
+                .strip_prefix(&unit.project.root)
+                .expect("authored role is in the project");
+            let name = &role.frontmatter.name;
+            findings.push(
+                Diagnostic::warning(
+                    &rules::WLC001,
+                    format!(
+                        "subagent `{name}` from `{}` has no eligible beneficiary on `{}`",
+                        filesystem_member_path(path),
+                        host.id
+                    ),
+                )
+                .with_host(host.id)
+                .with_artifact(ArtifactKind::Subagent, name)
+                .with_plugin(unit.plugin_name()),
+            );
+        }
+    }
+    findings
 }
 
 fn validate_zip_layout_name(
@@ -1002,42 +890,6 @@ fn package_file_candidates<'a>(
 }
 
 impl TargetAcc<'_> {
-    fn record_token_root_names(
-        &mut self,
-        unit: Unit<'_>,
-        plugin: &weaft_core::ir::Plugin,
-        host: &'static str,
-    ) {
-        let root_files = &plugin.root_files.files;
-        if !root_files.errors.is_empty()
-            || unit
-                .shared_resources()
-                .any(|resource| !resource.files.errors.is_empty())
-        {
-            self.token_gates.block_package(&plugin.name);
-        }
-        self.diags
-            .extend(root_files.diagnostics(unit, &plugin.dir, Some(host)));
-    }
-
-    fn retain_emitted_package_paths(&mut self) {
-        let emitted_paths: BTreeSet<_> = self
-            .files
-            .iter()
-            .map(|emission| emission.file.relative_path.as_path())
-            .chain(
-                self.companions
-                    .iter()
-                    .filter(|companion| companion.bytes.is_some())
-                    .map(|companion| companion.path.as_path()),
-            )
-            .collect();
-        self.package_paths.retain(|_, paths| {
-            paths.retain(|path| emitted_paths.contains(path.as_path()));
-            !paths.is_empty()
-        });
-    }
-
     fn publish_roles(
         &mut self,
         (index, unit): (usize, Unit<'_>),
@@ -1054,7 +906,7 @@ impl TargetAcc<'_> {
             if !resolved.is_reference_file() || !artifact.frontmatter.targets.supports(host.id) {
                 continue;
             }
-            let Some(view) = self.views.remove(&(index, position)) else {
+            let Some(view) = self.selection.take_view(index, position) else {
                 continue;
             };
             if render
@@ -1071,7 +923,8 @@ impl TargetAcc<'_> {
                 CompanionPlan::Select(_)
             ) {
                 own_outputs.insert(artifact.source_path.as_path());
-                self.emitted_roles.insert(artifact.source_path.clone());
+                self.emissions
+                    .mark_role_emitted(artifact.source_path.clone());
             }
         }
         for role in render.roles().reached() {
@@ -1089,8 +942,13 @@ impl TargetAcc<'_> {
             validate_zip_layout_name(self.mode == CompileMode::Zip, artifact, &resolved)?;
             let framed = target.frame_artifact(&resolved, Default::default(), &role.body);
             let file = target.emit_artifact(&resolved, role.identity.name, framed);
-            self.push_emitted(&resolved, file, source_entry(artifact, &unit.project.root)?);
-            self.emitted_roles.insert(artifact.source_path.clone());
+            self.emissions.push_emitted(
+                &resolved,
+                file,
+                source_entry(artifact, &unit.project.root)?,
+            );
+            self.emissions
+                .mark_role_emitted(artifact.source_path.clone());
         }
         Ok(())
     }
@@ -1101,124 +959,29 @@ impl TargetAcc<'_> {
         host: &HostCapabilities,
         lookup: &RoleLookup<'_>,
     ) {
-        for finding in dependency_role_findings(lookup) {
-            if !self
-                .dependency_role_diags
-                .iter()
-                .any(|known| same_role_finding(known, &finding))
-            {
-                self.dependency_role_diags.push(finding);
-            }
-        }
+        self.role_findings
+            .record_new(dependency_role_findings(lookup));
         let Some(name) = beneficiary.plugin_name() else {
             return;
         };
-        if self.mode == CompileMode::Tokens
-            && lookup
-                .attempted()
-                .iter()
-                .any(|role| role.owner != Some(name))
-        {
-            self.token_relevance.insert(name.to_owned());
-        }
-        if self.mode == CompileMode::Lint {
-            for role in lookup
+        let reached = || {
+            lookup
                 .attempted()
                 .into_iter()
                 .filter(|role| role.owner != Some(name))
-            {
-                if self
-                    .checked_role_fields
-                    .insert((name.to_owned(), role.source_path.to_owned()))
-                {
-                    let (unit, artifact) = role_source(beneficiary.project, role);
-                    let mut findings =
-                        weaft_core::lint::reached_role_field_findings(unit, artifact, host);
-                    // Core lint already checks required fields on selected sources.
-                    if self
-                        .lint_filter
-                        .is_some_and(|filter| !filter.includes(unit.plugin_name()))
-                    {
-                        let mut required = Vec::new();
-                        weaft_core::lint::required::check_prose(artifact, &mut required);
-                        findings.extend(required.into_iter().map(|d| {
-                            d.with_host(host.id)
-                                .with_plugin(unit.plugin_name())
-                                .with_project_source(&artifact.source_path, &unit.project.root)
-                        }));
-                    }
-                    self.dependency_role_diags
+        };
+        if let Some(tokens) = &mut self.tokens {
+            if reached().next().is_some() {
+                tokens.mark_relevant(name);
+            }
+        }
+        if let Some(lint) = &mut self.lint {
+            for role in reached() {
+                if lint.first_check(name, role.source_path) {
+                    let findings = reached_role_findings(beneficiary, role, host, lint);
+                    self.role_findings
                         .extend(findings.into_iter().map(|d| for_beneficiary(d, Some(name))));
                 }
-            }
-        }
-    }
-
-    fn reserve_roles(
-        &mut self,
-        unit: Unit<'_>,
-        host: &'static HostCapabilities,
-    ) -> miette::Result<()> {
-        if !host.has_reference_roles() {
-            return Ok(());
-        }
-        let params = ParamValues::new();
-        let lookup = RoleLookup::new(unit, host, &params, &[]);
-        let mut reserved = BTreeSet::new();
-        for role in lookup.claims() {
-            let (_, artifact) = role_source(unit.project, role);
-            let resolved = resolve(artifact, host, Scope::for_unit(unit));
-            let path = output_path(&resolved, role.name);
-            // Several unreached sources can supply the same package reference file.
-            if !reserved.insert(PathBuf::from(normalize_separators(&path))) {
-                continue;
-            }
-            self.unrendered.push(Unrendered {
-                plugin: unit.plugin_name().map(str::to_owned),
-                path,
-                source: Some(source_entry(artifact, &unit.project.root)?),
-            });
-        }
-        Ok(())
-    }
-
-    fn report_unrepresented_roles(&mut self, input: &CompileInput<'_>, host: &HostCapabilities) {
-        if !host.has_reference_roles() {
-            return;
-        }
-        for unit in input.project.units() {
-            if !input.filter.includes(unit.plugin_name()) || !unit_supports_host(unit, host.id) {
-                continue;
-            }
-            if unit
-                .plugin_name()
-                .is_some_and(|name| self.package_paths.contains_key(name))
-            {
-                continue;
-            }
-            for role in unit.agents().filter(|role| {
-                resolve(role, host, Scope::for_unit(unit)).is_reference_file()
-                    && role.frontmatter.targets.supports(host.id)
-                    && !self.emitted_roles.contains(&role.source_path)
-            }) {
-                let path = role
-                    .source_path
-                    .strip_prefix(&unit.project.root)
-                    .expect("authored role is in the project");
-                let name = &role.frontmatter.name;
-                self.diags.push(
-                    Diagnostic::warning(
-                        &rules::WLC001,
-                        format!(
-                            "subagent `{name}` from `{}` has no eligible beneficiary on `{}`",
-                            filesystem_member_path(path),
-                            host.id
-                        ),
-                    )
-                    .with_host(host.id)
-                    .with_artifact(ArtifactKind::Subagent, name)
-                    .with_plugin(unit.plugin_name()),
-                );
             }
         }
     }
@@ -1231,7 +994,7 @@ impl TargetAcc<'_> {
         (host, unit_assets): (&HostCapabilities, &mut Option<Vec<fs::Asset>>),
     ) -> miette::Result<()> {
         validate_zip_layout_name(self.mode == CompileMode::Zip, artifact, resolved)?;
-        self.entries.push(GateEntry {
+        self.emissions.push_entry(GateEntry {
             plugin: unit.plugin_name().map(str::to_owned),
             kind: artifact.kind,
             name: artifact.frontmatter.name.clone(),
@@ -1242,7 +1005,12 @@ impl TargetAcc<'_> {
                 Some(assets) => assets,
                 None => unit_assets.insert(fs::list_assets_strict(unit.source_dir())?),
             };
-            plan_skill_assets(resolved, artifact, assets, self, &unit.project.root);
+            self.emissions.push_assets(skill_asset_copies(
+                resolved,
+                artifact,
+                assets,
+                &unit.project.root,
+            ));
         }
         if let Some(diag) = placement_warning(unit, artifact, host, resolved)? {
             self.diags.push(diag);
@@ -1257,7 +1025,7 @@ impl TargetAcc<'_> {
         resolved: &Resolved<'_>,
         sources: &SourceDiscovery,
     ) -> miette::Result<()> {
-        self.unrendered.push(Unrendered {
+        self.emissions.push_unrendered(Unrendered {
             plugin: resolved.plugin.map(str::to_owned),
             path: output_path(resolved, &artifact.frontmatter.name),
             source: Some(source_entry(artifact, &unit.project.root)?),
@@ -1276,11 +1044,9 @@ impl TargetAcc<'_> {
         let diags = std::mem::take(&mut self.diags)
             .into_iter()
             .filter(|d| retains(filter, d))
-            .chain(std::mem::take(&mut self.dependency_role_diags))
+            .chain(self.role_findings.take())
             .collect();
-        let param_errors = std::mem::take(&mut self.param_errors)
-            .into_values()
-            .collect();
+        let param_errors = self.selection.take_errors();
         CompileFailure {
             diags,
             error,
@@ -1290,51 +1056,10 @@ impl TargetAcc<'_> {
 
     /// Retain selected drop and override findings before an independent failure can stop the host.
     fn preselect(&mut self, input: &CompileInput<'_>, target: &dyn Target, report_drops: bool) {
-        let host = target.capabilities();
-        for (index, unit) in input.project.units().into_iter().enumerate() {
-            let plugin = unit.plugin_name();
-            let included = input.filter.includes(plugin);
-            if !unit_supports_host(unit, host.id) {
-                continue;
-            }
-            let mut params = None;
-            for (position, artifact) in unit.artifacts().iter().enumerate() {
-                if !artifact.frontmatter.targets.supports(host.id) {
-                    continue;
-                }
-                let resolved = resolve(artifact, host, Scope::for_unit(unit));
-                if report_drops && included && resolved.placement == Placement::Drop {
-                    self.diags
-                        .push(drop_warning(artifact, host.id).with_plugin(plugin));
-                }
-                if !should_render(&resolved, included, plugin.is_some()) {
-                    continue;
-                }
-                let params = params.get_or_insert_with(|| match &input.flat_params {
-                    Some(values) => SelectionParams {
-                        values: values.clone(),
-                        unresolved: Default::default(),
-                        error: None,
-                    },
-                    None => params::resolve_for_selection(
-                        &unit.info().parameters,
-                        &input.selection_overrides(self.mode == CompileMode::Lint, included),
-                    ),
-                });
-                let (view, findings) = admit_overrides(target, (unit, artifact), &resolved, params);
-                self.diags.extend(findings);
-                if let Some(view) = view {
-                    self.views.insert((index, position), view);
-                }
-            }
-            if let Some(params) = params {
-                if let Some(error) = params.error {
-                    self.param_errors.insert(index, error.into());
-                } else {
-                    self.params.insert(index, params.values);
-                }
-            }
-        }
+        let linting = self.mode == CompileMode::Lint;
+        let (selection, findings) = preselect_units(input, target, (linting, report_drops));
+        self.selection = selection;
+        self.diags.extend(findings);
     }
 
     fn accept_artifact(
@@ -1367,9 +1092,7 @@ impl TargetAcc<'_> {
     ) -> Result<Option<String>, WeftError> {
         match render::render_scoped(artifact, &render.ctx) {
             Ok(body) => Ok(Some(body)),
-            Err(error)
-                if retain_dependency_parameter_error(&mut self.token_parameter_errors, &error) =>
-            {
+            Err(error) if retain_dependency_parameter_error(self.tokens.as_mut(), &error) => {
                 Ok(None)
             },
             Err(error @ WeftError::Render { host, .. }) => {
@@ -1433,23 +1156,23 @@ impl TargetAcc<'_> {
         }
         if resolved.placement == Placement::Inline {
             if let Some(plugin) = resolved.plugin {
-                self.inline
-                    .entry(plugin.to_owned())
-                    .or_default()
-                    .push(InlineArtifact {
+                self.emissions.push_inline(
+                    plugin,
+                    InlineArtifact {
                         kind: artifact.kind,
                         name: artifact.frontmatter.name.clone(),
                         description: artifact.frontmatter.description.clone(),
                         body,
                         fields: mapped,
-                    });
+                    },
+                );
             }
             return Ok(CompanionPlan::Select(render));
         }
 
         let framed = target.frame_artifact(resolved, mapped, &body);
         let file = target.emit_artifact(resolved, &artifact.frontmatter.name, framed);
-        self.push_emitted(
+        self.emissions.push_emitted(
             resolved,
             file,
             source_entry(artifact, render.ctx.project_root)?,
@@ -1472,8 +1195,8 @@ impl TargetAcc<'_> {
             resolved.plugin,
             &source.source_path,
         )?;
-        if self.mode == CompileMode::Tokens {
-            self.token_hook_errors.extend(
+        if let Some(tokens) = &mut self.tokens {
+            tokens.extend_hook_errors(
                 published
                     .diags
                     .into_iter()
@@ -1493,7 +1216,7 @@ impl TargetAcc<'_> {
             }
             let json = output.to_json();
             let file = target.emit_artifact(resolved, &artifact.frontmatter.name, json);
-            self.push_emitted(resolved, file, source);
+            self.emissions.push_emitted(resolved, file, source);
         }
         Ok(())
     }
@@ -1525,7 +1248,7 @@ impl TargetAcc<'_> {
                 miette::bail!("{}: missing {host} hook script {script}", plugin.name);
             }
         }
-        self.companions.push(Companion {
+        self.emissions.push_companion(Companion {
             path: package_root(&plugin.name).join(adapter),
             plugin: Some(plugin.name.clone()),
             source,
@@ -1540,21 +1263,6 @@ impl TargetAcc<'_> {
         Ok(())
     }
 
-    fn push_emitted(&mut self, resolved: &Resolved<'_>, file: EmittedFile, source: SourceEntry) {
-        if resolved.placement == Placement::Package {
-            if let Some(plugin) = resolved.plugin {
-                self.package_paths
-                    .entry(plugin.to_owned())
-                    .or_default()
-                    .push(file.relative_path.clone());
-            }
-        }
-        let key = normalize_separators(&file.relative_path);
-        self.path_meta
-            .entry(key)
-            .or_insert((resolved.cell.budget, resolved.host_id));
-        self.files.push(ArtifactEmission { file, source });
-    }
     fn render_with_companions(
         &mut self,
         (artifact, view): (&Artifact, &OverrideView),
@@ -1652,7 +1360,7 @@ impl TargetAcc<'_> {
             return;
         }
         // The host-wide scan owns discovery diagnostics after parameter failure.
-        if !self.param_errors.is_empty() {
+        if self.selection.has_errors() {
             return;
         }
         if let Err(error) = self.prepare_companions(unit, owner, resolved, (sources, Validate)) {
@@ -1692,8 +1400,8 @@ impl TargetAcc<'_> {
                     resolved,
                 ));
                 if let Some(directory) = skill_dir.filter(|_| preparation == Render) {
-                    self.incomplete_companion_roots
-                        .push(filesystem_member_path(&directory));
+                    self.emissions
+                        .mark_companion_root_incomplete(filesystem_member_path(&directory));
                 }
                 return Ok(None);
             },
@@ -1704,7 +1412,7 @@ impl TargetAcc<'_> {
         // Tokens evaluates preparation at the owning skill, even if another unit failed selection.
         if self.mode != CompileMode::Tokens
             && preparation != Reserve
-            && self.param_errors.is_empty()
+            && !self.selection.has_errors()
         {
             self.diags
                 .extend(variants.diagnostics(unit, root, Some(resolved.host_id)));
@@ -1851,9 +1559,7 @@ impl TargetAcc<'_> {
         if included {
             skipped.extend(skipped_icon);
         }
-        if self.token_relevance.contains(name)
-            || render.is_some_and(|r| r.attempted_dependency(name))
-        {
+        if self.is_token_relevant(name) || render.is_some_and(|r| r.attempted_dependency(name)) {
             self.diags.extend(incidental_errors);
         }
         if !skipped.is_empty() {
@@ -1923,7 +1629,7 @@ impl TargetAcc<'_> {
             Some(_) if self.mode != CompileMode::Tokens => Some(file.read_bytes()?),
             _ => None,
         };
-        self.companions.push(Companion {
+        self.emissions.push_companion(Companion {
             path: path.to_path_buf(),
             plugin: plugin.map(str::to_owned),
             source: SourceEntry {
@@ -2017,10 +1723,7 @@ impl TargetAcc<'_> {
         if let (CompanionPlan::Select(_), Placement::Package, Some(plugin)) =
             (plan, resolved.placement, resolved.plugin)
         {
-            self.package_paths
-                .entry(plugin.to_owned())
-                .or_default()
-                .push(path.to_path_buf());
+            self.emissions.add_package_path(plugin, path.to_path_buf());
         }
     }
 
@@ -2074,7 +1777,7 @@ impl TargetAcc<'_> {
                 None
             };
         self.record_companion_path(plan, resolved, &path);
-        self.companions.push(Companion {
+        self.emissions.push_companion(Companion {
             path,
             plugin: plugin.map(str::to_owned),
             source: SourceEntry {
@@ -2104,16 +1807,14 @@ impl TargetAcc<'_> {
                 Ok(Some(RenderedCompanion { bytes, findings }))
             },
             Ok(CompanionRender::Omitted { when }) => {
-                self.omitted.push(SourceMapOmitted {
+                self.emissions.push_omitted(SourceMapOmitted {
                     path: filesystem_member_path(path),
                     source_path: source_path.to_owned(),
                     when,
                 });
                 Ok(None)
             },
-            Err(error)
-                if retain_dependency_parameter_error(&mut self.token_parameter_errors, &error) =>
-            {
+            Err(error) if retain_dependency_parameter_error(self.tokens.as_mut(), &error) => {
                 Ok(None)
             },
             Err(error) => {
@@ -2162,44 +1863,6 @@ fn companion_warning(
         .with_plugin(plugin)
 }
 
-fn artifact_render_message(error: &WeftError) -> String {
-    let WeftError::Render { source, .. } = error else {
-        return error.to_string();
-    };
-    let expression = source
-        .range()
-        .and_then(|range| source.template_source()?.get(range))
-        .filter(|text| {
-            !text.is_empty()
-                && text
-                    .chars()
-                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.'))
-        });
-    let mut message = match expression {
-        Some(expression) => format!("{error}: {source} at `{expression}`"),
-        None => format!("{error}: {source}"),
-    };
-    if let Some(error) = nested_render_error(error) {
-        message.push_str(", ");
-        message.push_str(&artifact_render_message(error));
-    }
-    message
-}
-
-fn nested_render_error(error: &WeftError) -> Option<&WeftError> {
-    let WeftError::Render { source, .. } = error else {
-        return None;
-    };
-    let mut cause = source.source();
-    while let Some(inner) = cause {
-        if let Some(error @ WeftError::Render { .. }) = inner.downcast_ref::<WeftError>() {
-            return Some(error);
-        }
-        cause = inner.source();
-    }
-    None
-}
-
 fn role_source<'a>(project: &'a Project, role: RoleIdentity<'_>) -> (Unit<'a>, &'a Artifact) {
     let unit = project
         .units()
@@ -2211,42 +1874,6 @@ fn role_source<'a>(project: &'a Project, role: RoleIdentity<'_>) -> (Unit<'a>, &
         .find(|artifact| artifact.source_path == role.source_path)
         .expect("role comes from its owner's subagents");
     (unit, artifact)
-}
-
-fn for_beneficiary(mut diagnostic: Diagnostic, beneficiary: Option<&str>) -> Diagnostic {
-    if let Some(name) = beneficiary {
-        diagnostic.message.push_str(" for beneficiary `");
-        diagnostic.message.push_str(name);
-        diagnostic.message.push('`');
-    }
-    diagnostic
-}
-
-pub(crate) fn same_role_finding(a: &Diagnostic, b: &Diagnostic) -> bool {
-    a.rule() == b.rule() && a.host == b.host && a.location == b.location && a.message == b.message
-}
-
-pub(crate) fn dependency_role_findings(
-    lookup: &RoleLookup<'_>,
-) -> impl Iterator<Item = Diagnostic> {
-    lookup.findings().into_iter().filter_map(|finding| {
-        (finding.beneficiary != finding.diagnostic.plugin.as_deref())
-            .then(|| for_beneficiary(finding.diagnostic, finding.beneficiary))
-    })
-}
-
-fn retain_dependency_parameter_error(
-    errors: &mut BTreeMap<usize, miette::Report>,
-    error: &WeftError,
-) -> bool {
-    let Some(cause) = DependencyParameterError::from_render(error) else {
-        return false;
-    };
-    errors.entry(cause.owner).or_insert_with(|| {
-        miette::Report::from(cause.diagnostic())
-            .wrap_err(format!("[{}] {}", cause.plugin, cause.host))
-    });
-    true
 }
 
 pub(crate) fn artifact_token_render_error(
@@ -2355,28 +1982,26 @@ fn placement_warning(
     Ok(diag)
 }
 
-fn plan_skill_assets(
+fn skill_asset_copies<'a>(
     resolved: &Resolved<'_>,
     artifact: &Artifact,
-    unit_assets: &[fs::Asset],
-    acc: &mut TargetAcc,
-    project_root: &Path,
-) {
+    unit_assets: &'a [fs::Asset],
+    project_root: &'a Path,
+) -> impl Iterator<Item = AssetCopy> + 'a {
+    let plugin = resolved.plugin.map(str::to_owned);
     let skill_dir = skill_asset_dir(resolved, &artifact.frontmatter.name);
-    for asset in unit_assets {
-        acc.assets.push(AssetCopy {
-            plugin: resolved.plugin.map(str::to_owned),
-            source: asset.absolute.clone(),
-            dest: skill_dir.join(&asset.relative),
-            source_path: filesystem_member_path(
-                asset
-                    .absolute
-                    .strip_prefix(project_root)
-                    .unwrap_or(&asset.absolute),
-            ),
-            mode: file_mode(&asset.relative),
-        });
-    }
+    unit_assets.iter().map(move |asset| AssetCopy {
+        plugin: plugin.clone(),
+        source: asset.absolute.clone(),
+        dest: skill_dir.join(&asset.relative),
+        source_path: filesystem_member_path(
+            asset
+                .absolute
+                .strip_prefix(project_root)
+                .unwrap_or(&asset.absolute),
+        ),
+        mode: file_mode(&asset.relative),
+    })
 }
 
 /// The directory a skill's bundled assets land in, relative to `dist/<host>/`: the parent of its

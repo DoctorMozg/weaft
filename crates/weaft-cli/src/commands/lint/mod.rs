@@ -9,9 +9,10 @@
 mod embedded;
 
 use self::embedded::{AuthoredEvidence, TargetEvidence};
+use crate::compile::input::CompileInput;
 use crate::compile::logical_duplicates::logical_duplicates;
 use crate::compile::pipeline::{
-    COMPILE_OWNED, CompileInput, compile_lint_target, finish_target, parse_overrides,
+    COMPILE_OWNED, compile_lint_target, finish_target, parse_overrides,
 };
 use crate::compile::plugin_filter::{PluginArgs, PluginFilter};
 use crate::compile::unread_routes::unread_routes;

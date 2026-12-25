@@ -3,34 +3,13 @@
 mod collisions;
 
 use super::claims::{Claim, gate_path};
-use super::pipeline::CompileOutput;
+use super::output::{CompileOutput, RoleGates};
 use crate::output::archive::inventory::portable_path_key;
 use std::collections::{BTreeMap, BTreeSet};
 use weaft_core::diag::Diagnostic;
 use weaft_core::pipeline::resolve::Placement;
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules;
-
-/// One resolved artifact entry recorded for the collision gate (every unit, every artifact that
-/// targets the host).
-pub(crate) struct GateEntry {
-    pub plugin: Option<String>,
-    pub kind: ArtifactKind,
-    pub name: String,
-    pub placement: Placement,
-}
-
-#[derive(Default)]
-pub(crate) struct RoleGates {
-    pub(crate) host_blocked: bool,
-    pub(crate) packages: BTreeSet<String>,
-}
-
-impl RoleGates {
-    pub(crate) fn block_package(&mut self, name: &str) {
-        self.packages.insert(name.to_owned());
-    }
-}
 
 struct CollisionFindings<'a> {
     diagnostics: Vec<Diagnostic>,

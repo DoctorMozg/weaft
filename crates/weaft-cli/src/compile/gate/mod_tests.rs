@@ -1,6 +1,7 @@
-use super::{GateEntry, check};
+use super::check;
 use crate::compile::merge::TaggedSpec;
-use crate::compile::pipeline::{AssetCopy, CompileOutput, Unrendered};
+use crate::compile::output::GateEntry;
+use crate::compile::output::{AssetCopy, CompileOutput, Unrendered};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use weaft_core::pipeline::emit::EmittedSpec;
@@ -234,7 +235,7 @@ fn file_directory_and_unrendered_conflicts_are_reported() {
 
 #[test]
 fn selected_variant_collides_with_an_excluded_reservation_at_the_same_destination() {
-    use crate::compile::pipeline::Companion;
+    use crate::compile::output::Companion;
     use crate::output::archive::inventory::FileOrigin;
     use weaft_hosts::sourcemap::SourceEntry;
 

@@ -3,10 +3,10 @@
 use super::codex_manifests::inspect_codex_package_manifests;
 use super::report_build_diagnostics;
 use crate::compile::hook_outputs::HookOutputs;
+use crate::compile::input::CompileInput;
 use crate::compile::merge::Member;
-use crate::compile::pipeline::{
-    CompileInput, CompileOutput, compile_target, discard_hook_route_notices, finish_target,
-};
+use crate::compile::output::CompileOutput;
+use crate::compile::pipeline::{compile_target, discard_hook_route_notices, finish_target};
 use crate::compile::withhold::withholds_target;
 use crate::diagnostics::report_param_errors;
 use std::collections::BTreeMap;

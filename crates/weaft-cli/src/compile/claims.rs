@@ -1,6 +1,6 @@
 //! The files a compile claims in its destination, with who claimed them.
 
-use super::pipeline::CompileOutput;
+use super::output::CompileOutput;
 use crate::output::archive::inventory::ClaimProvenance;
 use crate::paths::{filesystem_member_path, normalize_separators};
 use std::path::Path;

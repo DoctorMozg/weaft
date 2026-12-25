@@ -1,8 +1,9 @@
 //! Shared compiler checks for private, pinned Antigravity staging commands.
 
 use super::hooks::{check_digest, inventory, stage_bundle};
+use crate::compile::input::CompileInput;
 use crate::compile::load as load_project;
-use crate::compile::pipeline::{CompileInput, compile_target, finish_target};
+use crate::compile::pipeline::{compile_target, finish_target};
 use crate::compile::plugin_filter::PluginFilter;
 use crate::diagnostics::report;
 use crate::paths::{file_mode, filesystem_member_path};

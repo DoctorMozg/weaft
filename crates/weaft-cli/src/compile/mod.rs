@@ -2,14 +2,18 @@
 
 mod claims;
 mod fence;
+pub(crate) mod findings;
 mod gate;
 pub(crate) mod hook_outputs;
 mod hook_publish;
+pub(crate) mod input;
 pub(crate) mod logical_duplicates;
 pub(crate) mod merge;
+pub(crate) mod output;
 mod package;
 pub(crate) mod pipeline;
 pub(crate) mod plugin_filter;
+mod state;
 pub(crate) mod unread_routes;
 pub(crate) mod withhold;
 

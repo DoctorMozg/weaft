@@ -1,7 +1,8 @@
 //! Checks every compiling command runs before its host loop.
 
+use crate::compile::input::CompileInput;
 use crate::compile::logical_duplicates::logical_duplicates;
-use crate::compile::pipeline::{CompileInput, selection_findings, unit_params};
+use crate::compile::pipeline::{selection_findings, unit_params};
 use crate::diagnostics::{report, report_param_errors};
 use std::collections::BTreeSet;
 use weaft_core::ir::Project;

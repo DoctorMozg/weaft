@@ -79,6 +79,14 @@ impl Emissions {
         self.companions.push(companion);
     }
 
+    /// Plan a companion the package ships, and register its path under the plugin that owns it.
+    pub(crate) fn push_package_companion(&mut self, companion: Companion) {
+        if let Some(plugin) = &companion.plugin {
+            self.add_package_path(plugin, companion.path.clone());
+        }
+        self.companions.push(companion);
+    }
+
     pub(crate) fn push_omitted(&mut self, omitted: SourceMapOmitted) {
         self.omitted.push(omitted);
     }
@@ -126,7 +134,8 @@ impl Emissions {
     /// Tag each file with its budget and assemble the host's output.
     pub(crate) fn into_output(
         self,
-        (is_collection, host): (bool, &'static HostCapabilities),
+        is_collection: bool,
+        host: &'static HostCapabilities,
         diags: Vec<Diagnostic>,
         dependency_role_diags: Vec<Diagnostic>,
     ) -> CompileOutput {

@@ -1,9 +1,10 @@
 //! `weaft build --zip`: one archive for one host.
 
 use super::codex_manifests::inspect_codex_package_manifests;
+use crate::compile::driver::compile_zip_target;
+use crate::compile::finish::{discard_hook_route_notices, finish_target};
 use crate::compile::input::CompileInput;
 use crate::compile::merge::MemberKind;
-use crate::compile::pipeline::{compile_zip_target, discard_hook_route_notices, finish_target};
 use crate::diagnostics::{report, report_param_errors};
 use crate::output::archive::inventory::{
     ArchiveOrigin, EntryKind, validate_inventory_with_origins,

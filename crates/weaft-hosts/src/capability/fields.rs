@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::kind::ArtifactKind;
 
 /// Where the `map` stage reads a canonical field's value on the source artifact.
-/// Skill fields live in per-target override blocks, subagent fields at top level.
+/// Each field picks its own source, so one map can mix top-level and override fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FieldSource {

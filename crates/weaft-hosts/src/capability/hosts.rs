@@ -30,7 +30,7 @@ const CLAUDE_SKILL_FIELDS: &[FieldRule] = &[
         emitted: Some("description"),
         transform: false,
     },
-    // Authored under `targets.claude-code`, emitted hyphenated.
+    // Read from the current host's own override block, emitted hyphenated.
     FieldRule {
         canonical: FieldSource::TargetOverride("allowed_tools"),
         emitted: Some("allowed-tools"),

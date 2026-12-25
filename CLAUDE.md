@@ -137,11 +137,13 @@ matrix as data.
 
 - **New host**: add a `HostCapabilities` const with all nine `kinds` cells (including each
   kind's plugin-scope cell and `HostCapabilities.package`) in its own file under
-  `crates/weaft-hosts/src/capability/hosts/`, and list it in `all()` in
+  `crates/weaft-hosts/src/capability/hosts/`. Declare and re-export that module in
+  `capability/hosts.rs`, re-export the const in `capability.rs`, and list it in `all()` in
   `capability/registry.rs`. Implement `Target` in `weaft-targets` and register it at
   the same position in `crates/weaft-targets/src/registry.rs` (`tests/registry_consistency.rs`
-  fails on order drift). A host that emits manifests or marketplace indexes also needs a
-  `ManifestRules` entry in `crates/weaft-targets/src/package/manifest_rules.rs`.
+  fails on order drift). A host that emits manifests or marketplace indexes overrides
+  `package_files` and needs a `ManifestRules` entry in
+  `crates/weaft-targets/src/package/manifest_rules.rs`.
   Update the linter's discovery table in `crates/weaft-lint/src/discovery/table.rs` and its
   selectable host list in `crates/weaft-lint/src/hosts.rs`. Cover new layouts in
   native, emitted, and embedded lint where the host supports them.

@@ -4,11 +4,14 @@ use weaft_core::diag::{Diagnostic, FieldPath, WeftError};
 use weaft_core::ir::Artifact;
 use weaft_core::overrides::OverrideView;
 use weaft_core::pipeline::map::FieldTransformSet;
+use weaft_core::plugin::Marketplace;
 use weaft_hosts::capability::{self, HostCapabilities};
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::{WLC018, WLS015};
 use yaml_serde::Value;
 
+use crate::emitted::EmittedFile;
+use crate::package::{PluginPackage, manifest_and_index};
 use crate::restrictions::{Rejection, agent_rejections};
 use crate::target::Target;
 
@@ -74,6 +77,15 @@ impl Target for Antigravity {
 
     fn field_transforms(&self) -> &'static dyn FieldTransformSet {
         &RoleFlags
+    }
+
+    fn package_files(
+        &self,
+        host: &HostCapabilities,
+        packages: &[PluginPackage<'_>],
+        marketplace: Option<&Marketplace>,
+    ) -> Result<Vec<EmittedFile>, Vec<Diagnostic>> {
+        manifest_and_index(host, packages, marketplace)
     }
 }
 

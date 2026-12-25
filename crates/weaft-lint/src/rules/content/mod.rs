@@ -12,6 +12,7 @@ use crate::file_kind::FileKind;
 use crate::finding::Finding;
 use crate::frontmatter::Frontmatter;
 use crate::hosts::rules::{WLC010, WLC011, WLS010, WLS011, WLS012, WLS014};
+use crate::hosts::{ANTIGRAVITY, CLAUDE, CURSOR, OPENCODE, PI};
 use crate::markdown::blocks::Markdown;
 use crate::rules::budget::body;
 use crate::rules::content::examples::{
@@ -21,16 +22,6 @@ use crate::rules::content::examples::{
 use crate::rules::content::fields::{FieldCheck, reported};
 use crate::spec::RuleSpec;
 use yaml_serde::{Mapping, Value};
-
-pub(crate) const CLAUDE: &str = "claude-code";
-
-pub(crate) const CURSOR: &str = "cursor";
-
-pub(crate) const OPENCODE: &str = "opencode";
-
-pub(crate) const ANTIGRAVITY: &str = "antigravity";
-
-pub(crate) const PI: &str = "pi";
 
 const FIELD_TYPE_SOURCES: &str = concat!(
     "[Claude Code](https://code.claude.com/docs/en/sub-agents), ",

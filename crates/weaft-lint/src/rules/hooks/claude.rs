@@ -4,13 +4,13 @@ use crate::file_kind::FileKind;
 use crate::finding::Finding;
 use crate::hosts::rules::WLH004;
 use crate::rules::hooks::HookFile;
+use crate::rules::hooks::fields::{string_array, string_map};
 use crate::rules::hooks::runner::Runner;
-use crate::rules::hooks::schema::{string_array, string_map};
 use crate::rules::hooks::shell::ineffective_context;
 use serde_json::{Map, Value};
 
 impl HookFile<'_> {
-    pub(crate) fn claude_handler(
+    pub(super) fn claude_handler(
         &self,
         handler: &Map<String, Value>,
         kind: &str,

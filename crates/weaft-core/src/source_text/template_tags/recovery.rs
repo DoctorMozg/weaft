@@ -1,4 +1,4 @@
-use super::blocks::{TagEnd, tag_body};
+use super::delimiters::{TagEnd, tag_body};
 use super::frames::{
     FramedRegion, LexicalFrames, RegionKind, RegionPaths, resolve_tag_ends, tag_region,
 };

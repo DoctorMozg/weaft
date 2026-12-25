@@ -156,7 +156,7 @@ pub(crate) fn variant_claim(
     Ok(Some((logical, host)))
 }
 
-fn malformed_variant(
+pub fn malformed_variant(
     host: Option<&'static str>,
     plugin: Option<&str>,
     source: &Path,

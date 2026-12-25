@@ -64,7 +64,7 @@ impl PathCheck<'_> {
                             (root, root, path)
                         },
                         Some((ReferenceRoot::Project, path))
-                            if plugin.is_none() && self.ctx.virtual_assets.is_none() =>
+                            if plugin.is_none() && !self.ctx.evidence.is_compiled() =>
                         {
                             ("", "", path)
                         },
@@ -114,13 +114,8 @@ impl PathCheck<'_> {
         {
             return AssetStatus::Unknown;
         }
-        if self.ctx.virtual_assets.is_some() {
-            return if self
-                .ctx
-                .virtual_paths
-                .iter()
-                .any(|entry| within(entry, &path))
-            {
+        if let Some(compiled) = self.ctx.evidence.compiled() {
+            return if compiled.paths.iter().any(|entry| within(entry, &path)) {
                 AssetStatus::Present
             } else {
                 AssetStatus::Missing(path)

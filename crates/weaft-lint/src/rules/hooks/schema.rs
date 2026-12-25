@@ -3,14 +3,15 @@
 use crate::file_kind::FileKind;
 use crate::finding::{Finding, Severity};
 use crate::hosts::rules::WLH001;
+use crate::hosts::{ANTIGRAVITY, CLAUDE, CURSOR};
 use crate::hosts::{HookGrouping, hook_dialect};
 use crate::paths::normalize_from;
 use crate::rules::hooks::runner::Runner;
-use crate::rules::hooks::{ANTIGRAVITY, CLAUDE, CLAUDE_EVENTS, CURSOR, CURSOR_EVENTS, HookFile};
+use crate::rules::hooks::{CLAUDE_EVENTS, CURSOR_EVENTS, HookFile};
 use serde_json::{Map, Value};
 
 impl HookFile<'_> {
-    pub(crate) fn document(&self, findings: &mut Vec<Finding>) {
+    pub(super) fn document(&self, findings: &mut Vec<Finding>) {
         if matches!(
             self.file.kind,
             FileKind::ClaudeSkill | FileKind::ClaudeSubagent
@@ -182,13 +183,7 @@ impl HookFile<'_> {
         }
     }
 
-    pub(crate) fn handler(
-        &self,
-        value: &Value,
-        event: &str,
-        subject: &str,
-        findings: &mut Vec<Finding>,
-    ) {
+    fn handler(&self, value: &Value, event: &str, subject: &str, findings: &mut Vec<Finding>) {
         let Some(handler) = value.as_object() else {
             self.schema(findings, subject, "expected a handler object");
             return;
@@ -269,60 +264,4 @@ impl HookFile<'_> {
             }
         }
     }
-
-    pub(crate) fn required_string(
-        &self,
-        handler: &Map<String, Value>,
-        key: &str,
-        subject: &str,
-        findings: &mut Vec<Finding>,
-    ) {
-        if handler
-            .get(key)
-            .and_then(Value::as_str)
-            .is_none_or(|value| value.trim().is_empty())
-        {
-            self.schema(
-                findings,
-                subject,
-                format!("expected a nonempty `{key}` string"),
-            );
-        }
-    }
-
-    pub(crate) fn field_types(
-        &self,
-        values: &Map<String, Value>,
-        subject: &str,
-        findings: &mut Vec<Finding>,
-        fields: &[FieldType],
-    ) {
-        for (key, valid, expected) in fields {
-            if values.get(*key).is_some_and(|value| !valid(value)) {
-                self.schema(
-                    findings,
-                    subject,
-                    format!("expected `{key}` to be {expected}"),
-                );
-            }
-        }
-    }
-}
-
-pub(crate) type FieldType = (&'static str, fn(&Value) -> bool, &'static str);
-
-pub(crate) fn string_map(value: &Value) -> bool {
-    value
-        .as_object()
-        .is_some_and(|values| values.values().all(Value::is_string))
-}
-
-pub(crate) fn string_array(value: &Value) -> bool {
-    value
-        .as_array()
-        .is_some_and(|values| values.iter().all(Value::is_string))
-}
-
-pub(crate) fn nonnegative_or_null(value: &Value) -> bool {
-    value.is_null() || value.is_u64()
 }

@@ -4,9 +4,10 @@ use crate::config::CodexConfig;
 use crate::context::Context;
 use crate::file_kind::CODEX_DOCS;
 use crate::finding::Finding;
+use crate::hosts::CODEX;
 use crate::rules::codex::scope::display_path;
 use crate::rules::codex::scope::valid_fallbacks;
-use crate::rules::codex::{CHAIN_HELP, CHAIN_SIZE, EMITTED_CHAIN_HELP, HOST, UNREADABLE_DOC};
+use crate::rules::codex::{CHAIN_HELP, CHAIN_SIZE, EMITTED_CHAIN_HELP, UNREADABLE_DOC};
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -32,7 +33,7 @@ impl DocumentError {
                     self.action, self.error,
                 ),
             )
-            .for_host(HOST)
+            .for_host(CODEX)
             .with_help("Assumes a trusted project. Codex 0.173.0 drops the entire project instruction chain on a looping symlink probe failure or an unreadable selected doc while budget remains. Check the link target and its permissions."),
         )
     }
@@ -198,7 +199,7 @@ impl Budget {
                     self.lost.join(", "),
                 ),
             )
-            .for_host(HOST)
+            .for_host(CODEX)
             .with_help(if emitted {
                 EMITTED_CHAIN_HELP
             } else {

@@ -1,4 +1,3 @@
-use super::{AuthoredLeaf, WHEN};
 use crate::diag::{Diagnostic, FieldPath};
 use crate::ir::{Artifact, Parameter};
 use std::collections::{BTreeMap, BTreeSet};
@@ -7,6 +6,30 @@ use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::model_aliases;
 use weaft_hosts::rules::WLC016;
 use yaml_serde::Value;
+
+/// The reserved key that holds conditional branches inside a host block.
+pub(super) const WHEN: &str = "when";
+
+/// One authored value under `targets.<host>` or `targets.<host>.when.<param>`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AuthoredLeaf {
+    /// Display form of the authored path, such as `targets.codex.when.fast.model`.
+    pub path: String,
+    pub host: String,
+    /// The selecting parameter; `None` for a direct leaf.
+    pub param: Option<String>,
+    pub key: String,
+    pub value: Value,
+    /// Whether the leaf takes part in the effective block for this selection.
+    pub active: bool,
+}
+
+impl AuthoredLeaf {
+    /// The authored position with literal field and parameter names kept as single segments.
+    pub fn field_path(&self) -> FieldPath {
+        FieldPath::override_leaf(&self.host, self.param.as_deref(), &self.key)
+    }
+}
 
 pub(super) struct Selection<'a> {
     pub(super) artifact: &'a Artifact,

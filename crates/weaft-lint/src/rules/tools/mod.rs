@@ -3,8 +3,8 @@
 pub(crate) mod grammar;
 pub(crate) mod instructions;
 
+use crate::hosts::CLAUDE;
 use crate::hosts::rules::{WLC012, WLC013, WLC014};
-use crate::rules::content::CLAUDE;
 use crate::rules::content::examples::{
     AGENT, CLAUDE_AGENTS, SKILL, VALID_AGENT, example, prompt, spec,
 };

@@ -1,4 +1,5 @@
 use super::targets::Targets;
+use crate::diag::{WeftError, known_targets_help};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -205,6 +206,20 @@ fn insert_field<T: Serialize>(
 ) {
     let yaml = yaml_serde::to_value(value).expect("subagent field serializes to YAML");
     fields.insert(key.to_string(), yaml);
+}
+
+// Defined here because `diag` sits below the artifact types.
+impl WeftError {
+    /// Like [`Self::unknown_target`], for an id declared in an artifact's own `targets.supported`.
+    #[must_use]
+    pub fn unknown_artifact_target(id: impl Into<String>, artifact: &Artifact) -> Self {
+        WeftError::UnknownArtifactTarget {
+            id: id.into(),
+            kind: artifact.kind.serde_name(),
+            name: artifact.frontmatter.name.clone(),
+            help: known_targets_help(),
+        }
+    }
 }
 
 #[cfg(test)]

@@ -2,7 +2,6 @@ use super::field_path::FieldPath;
 use miette::SourceSpan;
 use std::path::PathBuf;
 use thiserror::Error;
-use weaft_hosts::kind::ArtifactKind;
 
 /// A hard error that aborts the current operation.
 #[derive(Error, Debug, miette::Diagnostic)]
@@ -176,21 +175,10 @@ impl WeftError {
             help: known_targets_help(),
         }
     }
-
-    /// Like [`Self::unknown_target`], for an id declared in an artifact's own `targets.supported`.
-    #[must_use]
-    pub fn unknown_artifact_target(id: impl Into<String>, kind: ArtifactKind, name: &str) -> Self {
-        WeftError::UnknownArtifactTarget {
-            id: id.into(),
-            kind: kind.serde_name(),
-            name: name.to_owned(),
-            help: known_targets_help(),
-        }
-    }
 }
 
 /// Derived from the registry so the list can't drift from the matrix (ADR-0003).
-fn known_targets_help() -> String {
+pub(crate) fn known_targets_help() -> String {
     format!(
         "known targets: {}",
         weaft_hosts::capability::known_ids().join(", ")

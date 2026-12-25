@@ -6,7 +6,7 @@ use regex_syntax::ast::{ErrorKind, parse::Parser};
 use serde_json::{Map, Value};
 
 impl HookFile<'_> {
-    pub(crate) fn matcher(
+    pub(super) fn matcher(
         &self,
         group: &Map<String, Value>,
         findings: &mut Vec<Finding>,

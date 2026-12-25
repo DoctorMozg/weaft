@@ -3,10 +3,11 @@
 use crate::context::CheckedFile;
 use crate::file_kind::FileKind;
 use crate::finding::Finding;
+use crate::hosts::CLAUDE;
 use crate::hosts::rules::{WLC012, WLC013, WLC014};
 use crate::markdown::inline::inline_text;
+use crate::rules::content::Content;
 use crate::rules::content::fields::{FieldCheck, reported};
-use crate::rules::content::{CLAUDE, Content};
 use crate::rules::tools::grammar::{
     BUILTINS, DISPATCH_FILTER, broad_bash, broad_bash_message, is_builtin_or_mcp, is_mcp,
     literal_tool_list, matches_tool, similar_tool, tool_base, tool_entries,

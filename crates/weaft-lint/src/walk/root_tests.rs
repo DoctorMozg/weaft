@@ -4,7 +4,6 @@ use crate::run::{build_context, execute};
 use crate::test_tree::Tree;
 use std::fs;
 use std::io::ErrorKind;
-use std::path::PathBuf;
 
 #[test]
 fn root_detection_uses_git_files_and_stops_at_nested_git_markers() {
@@ -59,7 +58,7 @@ fn root_defaults_to_cwd_when_no_git_marker_exists() {
     let bases = [
         std::env::temp_dir(),
         #[cfg(unix)]
-        PathBuf::from("/tmp"),
+        std::path::PathBuf::from("/tmp"),
     ];
     let tree = bases
         .iter()

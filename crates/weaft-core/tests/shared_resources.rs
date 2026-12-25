@@ -262,3 +262,22 @@ fn lint_counts_shared_markdown_only_for_eligible_recipients() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn source_overlapping_a_symlinked_plugins_dir_is_found_after_canonicalising() {
+    let fixture = Fixture::new(
+        "plugins_dir: link\nshared_resources: [{from: resources/common, plugins: [alpha]}]\n",
+    );
+    fixture.write(
+        "resources/common/alpha/plugin.yaml",
+        "version: 1.0.0\ndescription: Alpha.\nauthor: {name: Fixture}\n",
+    );
+    fixture.write("resources/common/file.md", "Visible.\n");
+    std::os::unix::fs::symlink("resources/common", fixture.0.join("link")).unwrap();
+    let error = fixture.load().unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "shared_resources entry `resources/common`: overlaps reserved path `link`"
+    );
+}

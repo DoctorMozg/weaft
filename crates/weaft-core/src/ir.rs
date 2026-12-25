@@ -1070,4 +1070,41 @@ mod unit_tests {
         project.info.plugin = Some(yaml_serde::from_str("name: x\n").unwrap());
         assert_eq!(project.implicit_plugin_name(), "x");
     }
+
+    #[test]
+    fn invalid_targets_pi_is_rejected_with_a_specific_message() {
+        let cases = [
+            (
+                "unknown option",
+                "pi:\n    agents: x",
+                "targets: unknown targets.pi option String(\"agents\") at line 4 column 3",
+            ),
+            (
+                "not a map",
+                "pi: yes",
+                "targets: targets.pi expects a map with an optional subagents profile at line 4 column 3",
+            ),
+            (
+                "wrong profile",
+                "pi:\n    subagents: v1",
+                "targets: targets.pi.subagents expects `pi-subagents-0.90.0`, got String(\"v1\") at line 4 column 3",
+            ),
+        ];
+        for (case, block, message) in cases {
+            let src = format!("name: p\nversion: 0.1.0\ntargets:\n  {block}\n");
+            let err = yaml_serde::from_str::<ProjectInfo>(&src).expect_err(case);
+            assert_eq!(err.to_string(), message, "{case}");
+        }
+    }
+
+    #[test]
+    fn valid_targets_pi_lands_in_overrides() {
+        let src = "name: p\nversion: 0.1.0\ntargets:\n  pi:\n    subagents: pi-subagents-0.90.0\n";
+        let info: ProjectInfo = yaml_serde::from_str(src).unwrap();
+        let pi = info.targets.overrides.get("pi").expect("pi override");
+        assert_eq!(
+            pi.get("subagents").and_then(yaml_serde::Value::as_str),
+            Some("pi-subagents-0.90.0")
+        );
+    }
 }

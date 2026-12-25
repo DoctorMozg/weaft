@@ -460,3 +460,24 @@ fn malformed_hook_source_withholds_the_source_archive() {
         assert_eq!(fs::read(&archive).unwrap(), previous, "{malformed}");
     }
 }
+
+#[test]
+fn output_path_that_names_no_file_is_rejected_without_writing() {
+    let fixture = SourceFixture::new();
+    let scratch = fixture.project.parent().unwrap();
+    for (case, out) in [
+        ("parent reference", scratch.join("..")),
+        ("trailing dot", scratch.join("out/.")),
+        ("root", PathBuf::from("/")),
+    ] {
+        let assert = bundle(&fixture.project, &out).assert().code(1);
+        let stderr = String::from_utf8(assert.get_output().stderr.clone()).unwrap();
+        assert_eq!(
+            stderr,
+            format!("  × output path {} must name a ZIP file\n\n", out.display()),
+            "{case}"
+        );
+    }
+    assert!(!scratch.join("out").exists());
+    fixture.assert_preserved();
+}

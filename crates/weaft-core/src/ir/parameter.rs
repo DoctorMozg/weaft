@@ -24,13 +24,3 @@ pub enum Parameter {
         description: Option<String>,
     },
 }
-
-impl Parameter {
-    pub fn description(&self) -> Option<&str> {
-        match self {
-            Parameter::String { description, .. }
-            | Parameter::Bool { description, .. }
-            | Parameter::Int { description, .. } => description.as_deref(),
-        }
-    }
-}

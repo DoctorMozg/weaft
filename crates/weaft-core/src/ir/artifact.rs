@@ -144,39 +144,6 @@ where
 }
 
 impl ArtifactMeta {
-    /// Lift a [`SkillMeta`] into generic frontmatter. Skill fields live under `targets`,
-    /// so `fields` stays empty.
-    #[must_use]
-    pub fn from_skill_meta(meta: SkillMeta) -> Self {
-        ArtifactMeta {
-            name: meta.name,
-            description: meta.description,
-            targets: meta.targets,
-            kind_override: None,
-            when: None,
-            fields: BTreeMap::new(),
-        }
-    }
-
-    /// Lift an [`AgentMeta`] into generic frontmatter, packing the subagent top-level
-    /// fields into `fields` so they round-trip back through [`ArtifactMeta::to_agent_meta`].
-    #[must_use]
-    pub fn from_agent_meta(meta: AgentMeta) -> Self {
-        let mut fields = BTreeMap::new();
-        insert_field(&mut fields, "tools", &meta.tools);
-        insert_field(&mut fields, "model", &meta.model);
-        insert_field(&mut fields, "readonly", &meta.readonly);
-        insert_field(&mut fields, "is_background", &meta.is_background);
-        ArtifactMeta {
-            name: meta.name,
-            description: meta.description,
-            targets: meta.targets,
-            kind_override: None,
-            when: None,
-            fields,
-        }
-    }
-
     /// Reconstruct the [`SkillMeta`] view (structural fields only).
     #[must_use]
     pub fn to_skill_meta(&self) -> SkillMeta {
@@ -188,24 +155,13 @@ impl ArtifactMeta {
     }
 
     /// Reconstruct the [`AgentMeta`] view through serde, so `#[serde(default)]` applies exactly
-    /// and the round-trip is lossless.
+    /// as it does when the frontmatter is parsed directly.
     #[must_use]
     pub fn to_agent_meta(&self) -> AgentMeta {
         let value = yaml_serde::to_value(self).expect("ArtifactMeta serializes to a YAML mapping");
         yaml_serde::from_value(value)
             .expect("ArtifactMeta mapping deserializes back into AgentMeta")
     }
-}
-
-/// Insert a serializable subagent field into the opaque `fields` map under `key`. The value
-/// is stored even when defaulted, so the `to_agent_meta` round-trip is faithful.
-fn insert_field<T: Serialize>(
-    fields: &mut BTreeMap<String, yaml_serde::Value>,
-    key: &str,
-    value: &T,
-) {
-    let yaml = yaml_serde::to_value(value).expect("subagent field serializes to YAML");
-    fields.insert(key.to_string(), yaml);
 }
 
 // Defined here because `diag` sits below the artifact types.

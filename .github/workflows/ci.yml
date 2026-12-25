@@ -89,6 +89,8 @@ jobs:
       - run: cargo test --workspace --locked --no-fail-fast
       - if: runner.os == 'Linux'
         run: python3 crates/weaft-targets/tests/test_adapter.py
+      - if: runner.os == 'Linux'
+        run: python3 examples/verify.py target/debug/weaft target/debug/weaft-lint
 
   package:
     name: package (crates)

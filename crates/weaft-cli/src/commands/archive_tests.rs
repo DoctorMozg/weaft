@@ -68,28 +68,39 @@ fn archive_reservation_exemption_keeps_all_claimants() {
 #[test]
 fn raw_names_reject_traversal_windows_invalid_names_and_tree_conflicts() {
     for name in [r"a\b", "a:b", "NUL.txt", "trailing.", "trailing "] {
-        assert!(validate_component(OsStr::new(name)).is_err(), "{name:?}");
-    }
-    for name in ["../x", "/x"] {
-        assert!(
-            validate_inventory([(Path::new(name), EntryKind::File)]).is_err(),
-            "{name:?}"
+        let error = validate_component(OsStr::new(name)).unwrap_err();
+        assert_eq!(
+            format!("{error:#}"),
+            format!("invalid archive path component {name:?}"),
         );
     }
-    assert!(
-        validate_inventory([
-            (Path::new("a"), EntryKind::File),
-            (Path::new("a/b"), EntryKind::File),
-        ])
-        .is_err()
-    );
-    assert!(
-        validate_inventory([
-            (Path::new("a/b"), EntryKind::File),
-            (Path::new("a"), EntryKind::File),
-        ])
-        .is_err()
-    );
+    for (name, message) in [
+        (
+            "../x",
+            r#"invalid archive member "../x": invalid archive path component "..""#,
+        ),
+        (
+            "/x",
+            r#"invalid archive member "/x": invalid archive path component """#,
+        ),
+    ] {
+        let error = validate_inventory([(Path::new(name), EntryKind::File)]).unwrap_err();
+        assert_eq!(format!("{error:#}"), message);
+    }
+    for (pair, message) in [
+        (
+            ["a", "a/b"],
+            r#"archive file/directory conflict at "a" in "a/b""#,
+        ),
+        (
+            ["a/b", "a"],
+            r#"archive file/directory conflict at "a" in "a""#,
+        ),
+    ] {
+        let error =
+            validate_inventory(pair.map(|name| (Path::new(name), EntryKind::File))).unwrap_err();
+        assert_eq!(format!("{error:#}"), message);
+    }
 }
 
 #[cfg(unix)]

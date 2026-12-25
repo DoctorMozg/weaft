@@ -818,13 +818,7 @@ mod tests {
     }
 
     #[test]
-    fn gate_unit_rules() {
-        check_rule_a_cases();
-        check_rule_b_and_c_cases();
-        check_rule_d_and_unrendered_cases();
-    }
-
-    fn check_rule_a_cases() {
+    fn same_named_artifacts_clash_only_where_the_host_does_not_namespace() {
         let cursor = capability::by_id("cursor").unwrap();
         let claude = capability::by_id("claude-code").unwrap();
 
@@ -859,7 +853,8 @@ mod tests {
         assert!(check(&out).is_empty());
     }
 
-    fn check_rule_b_and_c_cases() {
+    #[test]
+    fn path_and_asset_destinations_clash_or_duplicate() {
         let cursor = capability::by_id("cursor").unwrap();
         let claude = capability::by_id("claude-code").unwrap();
 
@@ -910,7 +905,8 @@ mod tests {
         );
     }
 
-    fn check_rule_d_and_unrendered_cases() {
+    #[test]
+    fn file_directory_and_unrendered_conflicts_are_reported() {
         let cursor = capability::by_id("cursor").unwrap();
         let claude = capability::by_id("claude-code").unwrap();
 

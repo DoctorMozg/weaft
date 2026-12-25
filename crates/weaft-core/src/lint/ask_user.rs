@@ -78,9 +78,11 @@ fn uses_ask(body: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::{Agent, AgentMeta, Artifact, Meta, ProjectInfo, Skill, SkillMeta, Targets};
+    use crate::ir::{Artifact, Meta, ProjectInfo, Targets};
+    use crate::lint::field_test_support::artifact;
     use std::collections::BTreeMap;
     use std::path::PathBuf;
+    use weaft_hosts::kind::ArtifactKind;
 
     const ASK: &str = "{{ ask(\"q\") }}";
 
@@ -91,39 +93,28 @@ mod tests {
         }
     }
 
-    fn skill(name: &str, body: &str, supported: &[&str]) -> Skill {
-        Skill {
-            frontmatter: SkillMeta {
-                name: name.into(),
-                description: "d".into(),
-                targets: targets(supported),
-            },
-            body: body.into(),
-            source_path: PathBuf::from("x.md"),
-        }
+    fn skill(name: &str, body: &str, supported: &[&str]) -> Artifact {
+        artifact(
+            ArtifactKind::Skill,
+            name,
+            body,
+            targets(supported),
+            PathBuf::from("x.md"),
+        )
     }
 
-    fn agent(name: &str, body: &str, supported: &[&str]) -> Agent {
-        Agent {
-            frontmatter: AgentMeta {
-                name: name.into(),
-                description: "d".into(),
-                tools: Vec::new(),
-                model: None,
-                readonly: None,
-                is_background: None,
-                targets: targets(supported),
-            },
-            body: body.into(),
-            source_path: PathBuf::from("x.md"),
-        }
+    fn agent(name: &str, body: &str, supported: &[&str]) -> Artifact {
+        artifact(
+            ArtifactKind::Subagent,
+            name,
+            body,
+            targets(supported),
+            PathBuf::from("x.md"),
+        )
     }
 
-    fn project(skills: Vec<Skill>, agents: Vec<Agent>) -> Project {
-        // v2 IR stores one kind-tagged artifact list; lift the v1 fixtures into it.
-        let mut artifacts: Vec<Artifact> = Vec::new();
-        artifacts.extend(skills.into_iter().map(Artifact::from_skill));
-        artifacts.extend(agents.into_iter().map(Artifact::from_agent));
+    fn project(skills: Vec<Artifact>, agents: Vec<Artifact>) -> Project {
+        let artifacts: Vec<Artifact> = skills.into_iter().chain(agents).collect();
         Project {
             info: ProjectInfo {
                 name: "p".into(),

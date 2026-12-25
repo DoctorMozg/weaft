@@ -10,10 +10,6 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use weaft_hosts::kind::ArtifactKind;
 
-// v1 per-kind frontmatter types, used only by the test-only `parse_skill`/`parse_agent`.
-#[cfg(test)]
-use crate::ir::{Agent, Skill, SkillMeta};
-
 /// The project info file name.
 const MANIFEST_NAME: &str = "weaft.yaml";
 
@@ -595,42 +591,6 @@ fn resolve_manifest(path: &Path) -> Result<PathBuf, WeftError> {
     } else {
         Err(WeftError::MissingManifest(candidate))
     }
-}
-
-// `parse_skill` / `parse_agent` are the v1 per-kind parsers, retained only for the unit tests
-// that pin frontmatter parsing of the rich `SkillMeta`/`AgentMeta` shapes. The production path
-// (`load_project`) now parses the generic `ArtifactMeta` via `parse_artifact`, so these are
-// test-only.
-#[cfg(test)]
-fn parse_skill(path: &Path, src: &str) -> Result<Skill, WeftError> {
-    let (fm_src, body) = split_frontmatter(path, src)?;
-    let frontmatter: SkillMeta = parse_yaml(fm_src).map_err(|e| WeftError::Frontmatter {
-        path: path.to_path_buf(),
-        label: yaml_label(&e),
-        span: yaml_span(&e, fm_src),
-        src: src.to_string(),
-    })?;
-    Ok(Skill {
-        frontmatter,
-        body,
-        source_path: path.to_path_buf(),
-    })
-}
-
-#[cfg(test)]
-fn parse_agent(path: &Path, src: &str) -> Result<Agent, WeftError> {
-    let (fm_src, body) = split_frontmatter(path, src)?;
-    let frontmatter: AgentMeta = parse_yaml(fm_src).map_err(|e| WeftError::Frontmatter {
-        path: path.to_path_buf(),
-        label: yaml_label(&e),
-        span: yaml_span(&e, fm_src),
-        src: src.to_string(),
-    })?;
-    Ok(Agent {
-        frontmatter,
-        body,
-        source_path: path.to_path_buf(),
-    })
 }
 
 /// Split a Markdown source into its leading `---`-fenced YAML frontmatter and the
@@ -1596,20 +1556,13 @@ mod tests {
     }
 
     #[test]
-    fn parses_skill_meta() {
+    fn parses_skill_through_parse_artifact() {
         let src = "---\nname: demo\ndescription: A demo skill.\n---\nBody {{ skill.name }}\n";
-        let skill = parse_skill(Path::new("demo.md"), src).unwrap();
-        assert_eq!(skill.frontmatter.name, "demo");
-        assert_eq!(skill.body, "Body {{ skill.name }}\n");
-    }
-
-    #[test]
-    fn parses_agent_meta_with_tools() {
-        let src = "---\nname: rev\ndescription: Reviewer.\ntools: [Read, Grep]\nmodel: inherit\n---\nYou review code.\n";
-        let agent = parse_agent(Path::new("rev.md"), src).unwrap();
-        assert_eq!(agent.frontmatter.name, "rev");
-        assert_eq!(agent.frontmatter.tools, vec!["Read", "Grep"]);
-        assert_eq!(agent.frontmatter.model.as_deref(), Some("inherit"));
+        let artifact = parse_artifact(Path::new("demo.md"), src, ArtifactKind::Skill).unwrap();
+        assert_eq!(artifact.kind, ArtifactKind::Skill);
+        assert_eq!(artifact.frontmatter.name, "demo");
+        assert_eq!(artifact.frontmatter.description, "A demo skill.");
+        assert_eq!(artifact.body, "Body {{ skill.name }}\n");
     }
 
     #[test]
@@ -1630,12 +1583,15 @@ mod tests {
     fn valid_subagent_parses_through_parse_artifact() {
         // The added Subagent validation must not reject a well-formed agent: the happy path still
         // yields a Subagent artifact whose body is preserved.
-        let src = "---\nname: rev\ndescription: Reviewer.\ntools: [Read, Grep]\n---\nYou review.\n";
+        let src = "---\nname: rev\ndescription: Reviewer.\ntools: [Read, Grep]\nmodel: inherit\n---\nYou review.\n";
         let artifact =
             parse_artifact(Path::new("agents/rev.md"), src, ArtifactKind::Subagent).unwrap();
-        assert!(matches!(artifact.kind, ArtifactKind::Subagent));
+        assert_eq!(artifact.kind, ArtifactKind::Subagent);
         assert_eq!(artifact.frontmatter.name, "rev");
         assert_eq!(artifact.body, "You review.\n");
+        let agent = artifact.frontmatter.to_agent_meta();
+        assert_eq!(agent.tools, vec!["Read", "Grep"]);
+        assert_eq!(agent.model.as_deref(), Some("inherit"));
     }
 }
 
@@ -1828,8 +1784,7 @@ mod v2_folder_kind_tests {
 
     #[test]
     fn malformed_kind_override_is_a_parse_error() {
-        // A `kind:` value outside the closed ArtifactKind set must fail the load (serde closed-set
-        // rejection or the dedicated InvalidKindOverride diagnostic) — never silently default.
+        // A `kind:` value outside the closed ArtifactKind set must fail the load, never default.
         let root = fresh_project("bad-kind");
         write_file(
             &root,
@@ -1837,10 +1792,15 @@ mod v2_folder_kind_tests {
             "---\nname: broken\ndescription: bad kind value.\nkind: wizard\n---\nBody.\n",
         );
 
-        let result = load_project(&root);
-        assert!(
-            result.is_err(),
-            "a malformed `kind: wizard` override must be a parse error, not a silent default",
+        let err = load_project(&root).unwrap_err();
+        let WeftError::Frontmatter { path, label, .. } = err else {
+            panic!("expected a frontmatter error, got {err:?}");
+        };
+        assert_eq!(path, root.join("skills/broken.md"));
+        assert_eq!(
+            label,
+            "kind: unknown variant `wizard`, expected one of `instruction`, `skill`, `subagent`, \
+             `command`, `mcp_server`, `settings`, `plugin`, `hook`, `ignore` at line 3 column 7",
         );
 
         drop(fs::remove_dir_all(&root));

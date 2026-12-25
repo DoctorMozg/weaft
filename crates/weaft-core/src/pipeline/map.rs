@@ -489,6 +489,11 @@ is_background: false
             "model must be read from the targets.claude-code override block",
         );
 
+        assert_eq!(
+            value_for(&mapped, "name").and_then(Value::as_str),
+            Some("safe-deleter"),
+        );
+
         // The canonical (un-hyphenated) source key must NOT leak through unrecased.
         assert!(
             value_for(&mapped, "allowed_tools").is_none(),
@@ -660,35 +665,6 @@ is_background: false
             keys_in_order(&mapped),
             ["name", "description", "allowed-tools", "model"],
             "mapped fields must be emitted in the declared field-map order (determinism)",
-        );
-    }
-
-    #[test]
-    fn no_transforms_leaves_the_generic_mapping_unchanged() {
-        // The `NoTransforms` no-op must not perturb the generic field-map result: mapping with
-        // it produces exactly the same ordered (key, value) pairs as the field-map dictates.
-        let claude = host("claude-code");
-        let art = artifact_from(ArtifactKind::Skill, SAFE_DELETER_FM, "# body\n");
-        let resolved = resolve(&art, claude, Scope::Project);
-
-        let mapped = map(&resolved, &art, &NoTransforms);
-
-        // Full, exact shape: keys in order + their generic values, all sourced from the override blocks.
-        assert_eq!(
-            keys_in_order(&mapped),
-            ["name", "description", "allowed-tools", "model"]
-        );
-        assert_eq!(
-            value_for(&mapped, "name").and_then(Value::as_str),
-            Some("safe-deleter"),
-        );
-        assert_eq!(
-            value_for(&mapped, "allowed-tools").map(as_str_seq),
-            Some(vec!["Read", "Bash"]),
-        );
-        assert_eq!(
-            value_for(&mapped, "model").and_then(Value::as_str),
-            Some("claude-sonnet-4-5"),
         );
     }
 

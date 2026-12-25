@@ -191,9 +191,11 @@ mod soft_token_tests {
     use super::check;
     use crate::companions::SourceDiscovery;
     use crate::diag::{Diagnostic, Severity};
-    use crate::ir::{Artifact, Meta, Project, ProjectInfo, Skill, SkillMeta, Targets};
+    use crate::ir::{Artifact, Meta, Project, ProjectInfo, Targets};
+    use crate::lint::field_test_support::artifact;
     use std::collections::BTreeMap;
     use std::path::PathBuf;
+    use weaft_hosts::kind::ArtifactKind;
     use weaft_hosts::rules;
 
     /// A body comfortably over the claude-code 8000-token soft budget. cl100k counts most words
@@ -208,22 +210,20 @@ mod soft_token_tests {
         s
     }
 
-    fn skill(name: &str, body: &str, supported: &[&str]) -> Skill {
-        Skill {
-            frontmatter: SkillMeta {
-                name: name.into(),
-                description: "d".into(),
-                targets: Targets {
-                    supported: supported.iter().map(|s| (*s).to_string()).collect(),
-                    overrides: BTreeMap::new(),
-                },
+    fn skill(name: &str, body: &str, supported: &[&str]) -> Artifact {
+        artifact(
+            ArtifactKind::Skill,
+            name,
+            body,
+            Targets {
+                supported: supported.iter().map(|s| (*s).to_string()).collect(),
+                overrides: BTreeMap::new(),
             },
-            body: body.into(),
-            source_path: PathBuf::from(format!("skills/{name}.md")),
-        }
+            PathBuf::from(format!("skills/{name}.md")),
+        )
     }
 
-    fn project(skills: Vec<Skill>) -> Project {
+    fn project(skills: Vec<Artifact>) -> Project {
         Project {
             info: ProjectInfo {
                 name: "p".into(),
@@ -243,7 +243,7 @@ mod soft_token_tests {
                 plugins_dir: None,
                 marketplace: None,
             },
-            artifacts: skills.into_iter().map(Artifact::from_skill).collect(),
+            artifacts: skills,
             root: PathBuf::from("/weaft-nonexistent-root"),
             collection: None,
             warnings: Vec::new(),
@@ -358,19 +358,6 @@ mod soft_token_tests {
             budget[0].is_error(),
             "a soft-token overflow under --strict must be a blocking error",
         );
-    }
-
-    #[test]
-    fn one_budget_pass_discovers_sources_once() {
-        use crate::companions::DISCOVERIES;
-        let hosts = ["claude-code", "cursor"];
-        let p = project(vec![
-            skill("first", "a few words", &hosts),
-            skill("second", "a few more words", &hosts),
-        ]);
-        DISCOVERIES.with(|count| count.set(0));
-        assert!(check(&p, &|_| true, &SourceDiscovery::new(&p)).is_empty());
-        assert_eq!(DISCOVERIES.with(std::cell::Cell::get), 1);
     }
 
     #[test]

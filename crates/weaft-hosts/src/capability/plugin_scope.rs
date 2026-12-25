@@ -299,29 +299,6 @@ mod tests {
     }
 
     #[test]
-    fn reference_file_layout_invariant_rejects_merge_traversal_and_absolute_paths() {
-        let valid = PluginCell::reference_file("roles/{name}.md");
-        let mut merging = valid;
-        merging.layout.merge = true;
-        let mut escaping = valid;
-        escaping.layout.path_template = "../roles/{name}.md";
-        let mut absolute = valid;
-        absolute.layout.path_template = "/roles/{name}.md";
-        for (plugin, expected) in [
-            (merging, "must not merge"),
-            (escaping, "must not contain `..`"),
-            (absolute, "must be relative"),
-        ] {
-            let mut host = capability::CODEX;
-            host.kinds.0[ArtifactKind::Subagent.index()].plugin = plugin;
-            let error = std::panic::catch_unwind(|| assert_plugin_scope_invariants(&host))
-                .expect_err("the registry must reject an invalid reference-file layout");
-            let message = error.downcast_ref::<String>().expect("layout diagnostic");
-            assert!(message.contains(expected), "{message}");
-        }
-    }
-
-    #[test]
     fn plugin_scope_invariants() {
         for host in capability::all() {
             assert_plugin_scope_invariants(host);

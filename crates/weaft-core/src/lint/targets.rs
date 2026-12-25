@@ -180,9 +180,8 @@ fn check_ids(targets: &Targets, artifact: Option<&Artifact>, out: &mut Vec<Diagn
 #[cfg(test)]
 mod disposition_drop_tests {
     use super::*;
-    use crate::ir::{
-        Agent, AgentMeta, Artifact, Meta, Project, ProjectInfo, Skill, SkillMeta, Targets,
-    };
+    use crate::ir::{Artifact, Meta, Project, ProjectInfo, Targets};
+    use crate::lint::field_test_support::artifact;
     use std::collections::BTreeMap;
     use std::path::PathBuf;
     use weaft_hosts::capability;
@@ -195,32 +194,24 @@ mod disposition_drop_tests {
         }
     }
 
-    fn skill(name: &str, supported: &[&str]) -> Skill {
-        Skill {
-            frontmatter: SkillMeta {
-                name: name.into(),
-                description: "d".into(),
-                targets: targets(supported),
-            },
-            body: "body".into(),
-            source_path: PathBuf::from(format!("skills/{name}.md")),
-        }
+    fn skill(name: &str, supported: &[&str]) -> Artifact {
+        artifact(
+            ArtifactKind::Skill,
+            name,
+            "body",
+            targets(supported),
+            PathBuf::from(format!("skills/{name}.md")),
+        )
     }
 
-    fn agent(name: &str, supported: &[&str]) -> Agent {
-        Agent {
-            frontmatter: AgentMeta {
-                name: name.into(),
-                description: "d".into(),
-                tools: Vec::new(),
-                model: None,
-                readonly: None,
-                is_background: None,
-                targets: targets(supported),
-            },
-            body: "body".into(),
-            source_path: PathBuf::from(format!("agents/{name}.md")),
-        }
+    fn agent(name: &str, supported: &[&str]) -> Artifact {
+        artifact(
+            ArtifactKind::Subagent,
+            name,
+            "body",
+            targets(supported),
+            PathBuf::from(format!("agents/{name}.md")),
+        )
     }
 
     /// A project from raw kind-tagged artifacts (so a singleton can be included alongside file
@@ -272,10 +263,7 @@ mod disposition_drop_tests {
     #[test]
     fn agents_md_subagent_drop_uses_the_generic_disposition_rule() {
         // The generic drop warning must name both the artifact and `agents-md`.
-        let p = project(
-            vec![Artifact::from_agent(agent("code-reviewer", &["agents-md"]))],
-            &["agents-md"],
-        );
+        let p = project(vec![agent("code-reviewer", &["agents-md"])], &["agents-md"]);
         let diags = check(&p);
 
         let drops = drop_warnings(&diags);
@@ -305,10 +293,7 @@ mod disposition_drop_tests {
         // has no Settings cell) must produce exactly one drop warning.
         let settings =
             Artifact::from_singleton(ArtifactKind::Settings, "settings", yaml_serde::Value::Null);
-        let p = project(
-            vec![Artifact::from_skill(skill("greet", &["cursor"])), settings],
-            &["cursor"],
-        );
+        let p = project(vec![skill("greet", &["cursor"]), settings], &["cursor"]);
         let diags = check(&p);
 
         let drops = drop_warnings(&diags);
@@ -337,10 +322,7 @@ mod disposition_drop_tests {
         // must produce no drop warnings for those kinds, even on claude-code where every one of
         // those cells is Drop. Only *present* artifacts can drop. The project here is a single
         // natively-supported skill, so there must be zero drop warnings at all.
-        let p = project(
-            vec![Artifact::from_skill(skill("greet", &["claude-code"]))],
-            &["claude-code"],
-        );
+        let p = project(vec![skill("greet", &["claude-code"])], &["claude-code"]);
         let diags = check(&p);
 
         assert!(
@@ -366,10 +348,7 @@ mod disposition_drop_tests {
         let settings =
             Artifact::from_singleton(ArtifactKind::Settings, "settings", yaml_serde::Value::Null);
         let p = project(
-            vec![
-                Artifact::from_skill(skill("greet", &["agents-md"])),
-                settings,
-            ],
+            vec![skill("greet", &["agents-md"]), settings],
             &["agents-md"],
         );
         let diags = check(&p);
@@ -400,7 +379,7 @@ mod disposition_drop_tests {
         // `capability::known_ids()`, not a hardcoded literal. Pinning that every known id appears
         // in the help makes a drift between the matrix and the help string fail.
         let p = project(
-            vec![Artifact::from_skill(skill("greet", &["not-a-real-host"]))],
+            vec![skill("greet", &["not-a-real-host"])],
             &["not-a-real-host"],
         );
         let diags = check(&p);
@@ -426,26 +405,23 @@ mod disposition_drop_tests {
 #[cfg(test)]
 mod override_key_tests {
     use super::*;
-    use crate::ir::{Artifact, Meta, Project, ProjectInfo, Skill, SkillMeta, Targets};
+    use crate::ir::{Artifact, Meta, Project, ProjectInfo, Targets};
+    use crate::lint::field_test_support::artifact;
     use std::collections::BTreeMap;
     use std::path::PathBuf;
+    use weaft_hosts::kind::ArtifactKind;
 
     fn skill_with_override(name: &str, supported: &[&str], override_key: &str) -> Artifact {
-        Artifact::from_skill(Skill {
-            frontmatter: SkillMeta {
-                name: name.into(),
-                description: "d".into(),
-                targets: Targets {
-                    supported: supported.iter().map(ToString::to_string).collect(),
-                    overrides: BTreeMap::from([(
-                        override_key.to_string(),
-                        yaml_serde::Value::Null,
-                    )]),
-                },
+        artifact(
+            ArtifactKind::Skill,
+            name,
+            "body",
+            Targets {
+                supported: supported.iter().map(ToString::to_string).collect(),
+                overrides: BTreeMap::from([(override_key.to_string(), yaml_serde::Value::Null)]),
             },
-            body: "body".into(),
-            source_path: PathBuf::from(format!("skills/{name}.md")),
-        })
+            PathBuf::from(format!("skills/{name}.md")),
+        )
     }
 
     fn simple_project(artifacts: Vec<Artifact>, supported: &[&str]) -> Project {
@@ -552,9 +528,11 @@ mod override_key_tests {
 #[cfg(test)]
 mod empty_intersection_tests {
     use super::*;
-    use crate::ir::{Artifact, Meta, Project, ProjectInfo, Skill, SkillMeta, Targets};
+    use crate::ir::{Artifact, Meta, Project, ProjectInfo, Targets};
+    use crate::lint::field_test_support::artifact;
     use std::collections::BTreeMap;
     use std::path::PathBuf;
+    use weaft_hosts::kind::ArtifactKind;
 
     fn targets_list(supported: &[&str]) -> Targets {
         Targets {
@@ -564,15 +542,13 @@ mod empty_intersection_tests {
     }
 
     fn skill_artifact(name: &str, supported: &[&str]) -> Artifact {
-        Artifact::from_skill(Skill {
-            frontmatter: SkillMeta {
-                name: name.into(),
-                description: "d".into(),
-                targets: targets_list(supported),
-            },
-            body: "body".into(),
-            source_path: PathBuf::from(format!("skills/{name}.md")),
-        })
+        artifact(
+            ArtifactKind::Skill,
+            name,
+            "body",
+            targets_list(supported),
+            PathBuf::from(format!("skills/{name}.md")),
+        )
     }
 
     fn project_for(artifacts: Vec<Artifact>, project_supported: &[&str]) -> Project {

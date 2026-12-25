@@ -348,16 +348,6 @@ pub enum Parameter {
     },
 }
 
-impl Parameter {
-    pub fn description(&self) -> Option<&str> {
-        match self {
-            Parameter::String { description, .. }
-            | Parameter::Bool { description, .. }
-            | Parameter::Int { description, .. } => description.as_deref(),
-        }
-    }
-}
-
 /// A single skill: YAML frontmatter metadata + raw (pre-render) Jinja body.
 #[derive(Debug, Clone)]
 pub struct Skill {
@@ -424,29 +414,6 @@ pub struct Artifact {
 }
 
 impl Artifact {
-    /// Test-only: lift a v1 [`Skill`] fixture into the v2 generic IR. Production parse paths
-    /// build `Artifact` directly; this exists only to keep test helpers readable.
-    #[cfg(test)]
-    pub(crate) fn from_skill(skill: Skill) -> Self {
-        Artifact {
-            kind: ArtifactKind::Skill,
-            frontmatter: ArtifactMeta::from_skill_meta(skill.frontmatter),
-            body: skill.body,
-            source_path: skill.source_path,
-        }
-    }
-
-    /// Test-only: lift a v1 [`Agent`] fixture into the v2 generic IR.
-    #[cfg(test)]
-    pub(crate) fn from_agent(agent: Agent) -> Self {
-        Artifact {
-            kind: ArtifactKind::Subagent,
-            frontmatter: ArtifactMeta::from_agent_meta(agent.frontmatter),
-            body: agent.body,
-            source_path: agent.source_path,
-        }
-    }
-
     /// Synthesize a singleton config artifact (settings / mcp / plugin / ignore) from a manifest
     /// declaration. The opaque `value` is packed verbatim under [`SINGLETON_KEY`] in
     /// `frontmatter.fields` — deliberately *not* flattened into structural frontmatter, so the
@@ -531,39 +498,6 @@ where
 }
 
 impl ArtifactMeta {
-    /// Lift a v1 [`SkillMeta`] into generic frontmatter. Skill fields live under `targets`,
-    /// so `fields` stays empty.
-    #[must_use]
-    pub fn from_skill_meta(meta: SkillMeta) -> Self {
-        ArtifactMeta {
-            name: meta.name,
-            description: meta.description,
-            targets: meta.targets,
-            kind_override: None,
-            when: None,
-            fields: BTreeMap::new(),
-        }
-    }
-
-    /// Lift a v1 [`AgentMeta`] into generic frontmatter, packing the subagent top-level
-    /// fields into `fields` so they round-trip back through [`ArtifactMeta::to_agent_meta`].
-    #[must_use]
-    pub fn from_agent_meta(meta: AgentMeta) -> Self {
-        let mut fields = BTreeMap::new();
-        insert_field(&mut fields, "tools", &meta.tools);
-        insert_field(&mut fields, "model", &meta.model);
-        insert_field(&mut fields, "readonly", &meta.readonly);
-        insert_field(&mut fields, "is_background", &meta.is_background);
-        ArtifactMeta {
-            name: meta.name,
-            description: meta.description,
-            targets: meta.targets,
-            kind_override: None,
-            when: None,
-            fields,
-        }
-    }
-
     /// Reconstruct the v1 [`SkillMeta`] view (structural fields only).
     #[must_use]
     pub fn to_skill_meta(&self) -> SkillMeta {
@@ -583,17 +517,6 @@ impl ArtifactMeta {
         yaml_serde::from_value(value)
             .expect("ArtifactMeta mapping deserializes back into AgentMeta")
     }
-}
-
-/// Insert a serializable subagent field into the opaque `fields` map under `key`. The value
-/// is stored even when defaulted, so the `to_agent_meta` round-trip is faithful.
-fn insert_field<T: Serialize>(
-    fields: &mut BTreeMap<String, yaml_serde::Value>,
-    key: &str,
-    value: &T,
-) {
-    let yaml = yaml_serde::to_value(value).expect("subagent field serializes to YAML");
-    fields.insert(key.to_string(), yaml);
 }
 
 /// Generic `Artifact` IR + manifest singletons.
@@ -927,70 +850,18 @@ mod v2_singleton_ir_tests {
     }
 
     #[test]
-    fn from_singleton_sets_kind_name_and_empty_body() {
-        // The structural contract: the synthetic artifact carries the requested kind and name,
-        // and an EMPTY body — a singleton's payload lives entirely in the frontmatter, never in
-        // the Jinja body (Artifact::body doc-comment: "Empty for singleton config artifacts").
-        let artifact =
-            Artifact::from_singleton(ArtifactKind::Settings, "settings", settings_value());
-
-        assert_eq!(
-            artifact.kind,
-            ArtifactKind::Settings,
-            "from_singleton must tag the artifact with the requested kind",
-        );
-        assert_eq!(
-            artifact.frontmatter.name, "settings",
-            "from_singleton must set the artifact name to the supplied name",
-        );
-        assert!(
-            artifact.body.is_empty(),
-            "a singleton artifact carries its payload in frontmatter, so the body must be empty",
-        );
-    }
-
-    #[test]
-    fn from_singleton_packs_value_under_documented_key() {
-        // The value-retrieval contract: the opaque value is stored verbatim in
-        // `frontmatter.fields[SINGLETON_KEY]` and is byte-for-byte the value handed in — this is
-        // exactly what the JSON serializer reads back as the emitted document.
+    fn from_singleton_packs_the_value_whole_under_the_documented_key() {
+        // The payload lives only in `fields["__singleton"]` (the JSON serializer reads it back as
+        // the document), never in the body or flattened into structural frontmatter.
         let value = settings_value();
         let artifact = Artifact::from_singleton(ArtifactKind::Settings, "settings", value.clone());
 
-        let stored =
-            artifact.frontmatter.fields.get(SINGLETON_KEY).expect(
-                "from_singleton must pack the value under the documented `__singleton` key",
-            );
+        assert_eq!(artifact.kind, ArtifactKind::Settings);
+        assert_eq!(artifact.frontmatter.name, "settings");
+        assert_eq!(artifact.body, "");
         assert_eq!(
-            stored, &value,
-            "the packed singleton value must equal the value passed to from_singleton",
-        );
-    }
-
-    #[test]
-    fn from_singleton_does_not_leak_value_as_structural_fields() {
-        // The packed value must NOT be spread across structural frontmatter: a settings blob with
-        // its own `theme`/`font_size` keys must not populate name/description from those keys, and
-        // must not appear as top-level `fields` entries (only the single `__singleton` key holds
-        // the payload). This guards against a tempting-but-wrong `yaml_serde::from_value`
-        // flatten of the blob into the frontmatter.
-        let artifact =
-            Artifact::from_singleton(ArtifactKind::Settings, "settings", settings_value());
-
-        assert!(
-            !artifact.frontmatter.fields.contains_key("theme"),
-            "singleton inner keys must stay nested under `__singleton`, not flattened into fields",
-        );
-        let field_keys: Vec<&str> = artifact
-            .frontmatter
-            .fields
-            .keys()
-            .map(String::as_str)
-            .collect();
-        assert_eq!(
-            field_keys,
-            [SINGLETON_KEY],
-            "the only top-level field on a singleton artifact must be the packed `__singleton`",
+            artifact.frontmatter.fields,
+            BTreeMap::from([(SINGLETON_KEY.to_string(), value)]),
         );
     }
 }

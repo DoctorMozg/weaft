@@ -853,25 +853,14 @@ mod tests {
     }
 
     #[test]
-    fn fixture_redirects_have_unique_sources_and_live_targets_of_the_same_owner() {
-        let mut sources = BTreeSet::new();
-        for rule in fixture() {
+    fn registry_redirects_point_at_live_rules_of_the_same_owner() {
+        for rule in all() {
             if let Status::Redirect(target_code) = rule.status() {
-                assert!(sources.insert(rule.code()));
-                assert!(
-                    !fixture()
-                        .iter()
-                        .any(|other| other.is_live() && other.code() == rule.code())
-                );
-                let target = fixture()
-                    .iter()
-                    .find(|other| other.code() == target_code)
-                    .unwrap();
-                assert_eq!(target.status(), Status::Live);
-                assert_eq!(target.owner(), rule.owner());
+                let target = by_code(target_code).expect("redirect target is registered");
+                assert_eq!(target.status(), Status::Live, "{}", rule.code());
+                assert_eq!(target.owner(), rule.owner(), "{}", rule.code());
             }
         }
-        assert_eq!(sources, BTreeSet::from(["WLC101"]));
     }
 
     #[test]

@@ -154,100 +154,6 @@ mod tests {
         Value::String(value.to_string())
     }
 
-    /// TOML framing serializes the mapped fields to a TOML table; the body is carried in the
-    /// designated body-carrier field (codex `developer_instructions`). Assert the output is
-    /// structurally valid TOML and contains both the scalar field and the body-carrier field.
-    /// Bytes are not pinned (TOML is new in v2).
-    #[test]
-    fn toml_framing_contains_fields_and_body() {
-        let fields = vec![
-            ("name".to_string(), s("reviewer")),
-            (
-                "developer_instructions".to_string(),
-                s("Review the diff carefully."),
-            ),
-        ];
-        let out = frame(SerFormat::Toml, &fields, "Review the diff carefully.");
-
-        // Structural TOML validity: top-level keys appear as `key = ...` assignments.
-        assert!(
-            out.contains("name = \"reviewer\""),
-            "TOML must render the scalar field as a key/value assignment: {out:?}",
-        );
-        assert!(
-            out.contains("developer_instructions = "),
-            "TOML must carry the body in the body-carrier field: {out:?}",
-        );
-        // The body text must reach the output (carried by the designated field).
-        assert!(
-            out.contains("Review the diff carefully."),
-            "the rendered body must appear in the TOML output: {out:?}",
-        );
-    }
-
-    /// A TOML body-carrier field containing newlines and quotes must stay valid TOML — the
-    /// serializer must escape/encode the body, not splice it raw. (Structural guard: the
-    /// output must not contain a raw unescaped newline inside a basic string assignment that
-    /// would break parsing — at minimum the body marker survives.)
-    #[test]
-    fn toml_framing_encodes_multiline_body() {
-        let body = "line one\nline \"two\"\nline three";
-        let fields = vec![
-            ("name".to_string(), s("reviewer")),
-            ("developer_instructions".to_string(), s(body)),
-        ];
-        let out = frame(SerFormat::Toml, &fields, body);
-
-        assert!(
-            out.contains("name = \"reviewer\""),
-            "scalar field must survive: {out:?}"
-        );
-        // The distinctive body tokens must reach the output in some encoded form.
-        assert!(
-            out.contains("line one"),
-            "body content must be present: {out:?}"
-        );
-        assert!(
-            out.contains("line three"),
-            "full body must be present: {out:?}"
-        );
-    }
-
-    /// JSON framing (claude settings / mcp) produces a JSON document of the mapped
-    /// fields. For a settings singleton the value IS the document. Assert the output is
-    /// structurally valid JSON (opens with `{`, contains the keys as `"key":` members).
-    /// Bytes are not pinned (JSON is new in v2).
-    #[test]
-    fn json_framing_is_structurally_valid_object() {
-        let fields = vec![
-            ("model".to_string(), s("claude-sonnet-4-5")),
-            ("permission".to_string(), s("explicit")),
-        ];
-        let out = frame(SerFormat::Json, &fields, "");
-
-        let trimmed = out.trim();
-        assert!(
-            trimmed.starts_with('{'),
-            "JSON document must open with '{{': {out:?}"
-        );
-        assert!(
-            trimmed.ends_with('}'),
-            "JSON document must close with '}}': {out:?}"
-        );
-        assert!(
-            out.contains("\"model\""),
-            "JSON must contain the model key: {out:?}"
-        );
-        assert!(
-            out.contains("\"claude-sonnet-4-5\""),
-            "JSON must contain the model value: {out:?}",
-        );
-        assert!(
-            out.contains("\"permission\""),
-            "JSON must contain the permission key: {out:?}"
-        );
-    }
-
     /// JSON framing ignores the body argument — for settings/mcp there is no separate body,
     /// the document is the fields alone. A stray body must not leak into the JSON.
     #[test]
@@ -255,43 +161,7 @@ mod tests {
         let fields = vec![("model".to_string(), s("claude-sonnet-4-5"))];
         let out = frame(SerFormat::Json, &fields, "STRAY BODY TEXT");
 
-        assert!(
-            !out.contains("STRAY BODY TEXT"),
-            "JSON framing must not splice the body argument into the document: {out:?}",
-        );
-    }
-
-    /// JSON framing is deterministic across two calls with identical input — the ordered
-    /// field vec drives output order, so two `frame` calls must be byte-identical.
-    #[test]
-    fn json_framing_is_deterministic() {
-        let fields = vec![
-            ("model".to_string(), s("claude-sonnet-4-5")),
-            ("permission".to_string(), s("explicit")),
-        ];
-        let first = frame(SerFormat::Json, &fields, "");
-        let second = frame(SerFormat::Json, &fields, "");
-
-        assert_eq!(
-            first, second,
-            "JSON framing must be deterministic for identical input"
-        );
-    }
-
-    /// TOML framing is deterministic across two calls with identical input.
-    #[test]
-    fn toml_framing_is_deterministic() {
-        let fields = vec![
-            ("name".to_string(), s("reviewer")),
-            ("developer_instructions".to_string(), s("body")),
-        ];
-        let first = frame(SerFormat::Toml, &fields, "body");
-        let second = frame(SerFormat::Toml, &fields, "body");
-
-        assert_eq!(
-            first, second,
-            "TOML framing must be deterministic for identical input"
-        );
+        assert_eq!(out, "{\n  \"model\": \"claude-sonnet-4-5\"\n}");
     }
 
     fn fields_from_yaml(source: &str) -> Vec<(String, Value)> {

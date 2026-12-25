@@ -400,7 +400,7 @@ pub fn all_targets() -> Vec<&'static dyn Target> {
 /// framing of the codex subagent, and the opencode/codex layout paths).
 #[cfg(test)]
 mod new_backend_tests {
-    use super::{all_targets, target_by_id};
+    use super::{all_targets, target_by_id, target_for_host};
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
     use weaft_core::ir::{Artifact, ArtifactMeta, Targets};
@@ -449,65 +449,22 @@ mod new_backend_tests {
     }
 
     #[test]
-    fn target_by_id_resolves_opencode_backend() {
-        // `target_by_id("opencode")` must return the opencode backend and the
-        // backend must report its own id (the registry key and the backend id must agree).
-        let backend =
-            target_by_id("opencode").expect("target_by_id(\"opencode\") must resolve to a backend");
-        assert_eq!(
-            backend.id(),
-            "opencode",
-            "the opencode backend must report id == \"opencode\"",
-        );
-        // Its capability matrix must be the opencode host const (the registry key joins the two
-        // parallel slices by id — ADR-0003).
-        assert_eq!(
-            backend.capabilities().id,
-            "opencode",
-            "the opencode backend must carry the opencode capability matrix",
-        );
-    }
-
-    #[test]
-    fn target_by_id_resolves_codex_backend() {
-        // `target_by_id("codex")` must return the codex backend with id
-        // "codex" and the codex capability matrix.
-        let backend =
-            target_by_id("codex").expect("target_by_id(\"codex\") must resolve to a backend");
-        assert_eq!(
-            backend.id(),
-            "codex",
-            "the codex backend must report id == \"codex\"",
-        );
-        assert_eq!(
-            backend.capabilities().id,
-            "codex",
-            "the codex backend must carry the codex capability matrix",
-        );
-    }
-
-    #[test]
-    fn all_targets_matches_capability_all_order_including_new_backends() {
-        // ADR-0003 parallel-slice ordering: the targets slice (`all_targets`) must list backends
-        // in the SAME order as the core slice (`capability::all`); an exact id-sequence match keeps
-        // the two slices in lockstep as hosts are appended to both.
-        let target_ids: Vec<&'static str> = all_targets().iter().map(|t| t.id()).collect();
-        let capability_ids: Vec<&'static str> = capability::all().iter().map(|h| h.id).collect();
-
-        assert_eq!(
-            target_ids, capability_ids,
-            "all_targets() must list backend ids in the same order as capability::all() \
-             (ADR-0003 parallel slices); opencode and codex are missing or mis-ordered",
-        );
-        // Pin the two new ids explicitly so a regression that drops one is unambiguous.
-        assert!(
-            target_ids.contains(&"opencode"),
-            "all_targets() must include the opencode backend; got {target_ids:?}",
-        );
-        assert!(
-            target_ids.contains(&"codex"),
-            "all_targets() must include the codex backend; got {target_ids:?}",
-        );
+    fn registry_lists_a_matching_backend_for_every_host_in_capability_order() {
+        // ADR-0003 parallel slices: `all_targets` must follow `capability::all` order, and each
+        // registry key must join its backend to the capability matrix of the same id.
+        let target_ids: Vec<_> = all_targets().iter().map(|target| target.id()).collect();
+        assert_eq!(target_ids, capability::known_ids());
+        for host in capability::all() {
+            let backend = target_by_id(host.id)
+                .unwrap_or_else(|| panic!("target_by_id({:?}) must resolve", host.id));
+            assert_eq!(backend.id(), host.id);
+            assert_eq!(backend.capabilities().id, host.id);
+        }
+        let base = target_by_id("pi").expect("base Pi target");
+        assert!(!base.capabilities().supports_subagents);
+        let enabled = target_for_host(&capability::PI_SUBAGENTS).expect("Pi extension target");
+        assert_eq!(enabled.id(), base.id());
+        assert!(enabled.capabilities().supports_subagents);
     }
 
     #[test]
@@ -667,32 +624,5 @@ mod new_backend_tests {
             Path::new(".opencode/skills/safe-deleter/SKILL.md"),
             "opencode Skill must emit to `.opencode/skills/<name>/SKILL.md`",
         );
-    }
-}
-
-#[cfg(test)]
-mod workspace_backend_tests {
-    use super::{all_targets, target_by_id, target_for_host};
-    use weaft_hosts::capability;
-
-    #[test]
-    fn target_by_id_resolves_antigravity_and_base_pi() {
-        for id in ["antigravity", "pi"] {
-            let backend = target_by_id(id).unwrap_or_else(|| panic!("missing target {id}"));
-            assert_eq!(backend.id(), id);
-            assert_eq!(backend.capabilities().id, id);
-        }
-        let base = target_by_id("pi").expect("base Pi target");
-        assert!(!base.capabilities().supports_subagents);
-        let enabled = target_for_host(&capability::PI_SUBAGENTS).expect("Pi extension target");
-        assert_eq!(enabled.id(), base.id());
-        assert!(enabled.capabilities().supports_subagents);
-    }
-
-    #[test]
-    fn all_targets_has_registry_order_with_pi_appended() {
-        let target_ids: Vec<_> = all_targets().iter().map(|target| target.id()).collect();
-        assert_eq!(target_ids, capability::known_ids());
-        assert!(target_ids.ends_with(&["antigravity", "pi"]));
     }
 }

@@ -13,13 +13,9 @@
 //! no I/O (C-PIPELINE). The downstream [`crate::pipeline::map`] stage reads the host id and the
 //! resolved cell off the returned [`Resolved`], so both are carried through.
 //!
-//! Primary entry point: [`resolve`] is infallible and assumes a well-formed matrix.
-//! `resolve_checked` is a test-only variant that validates matrix invariants — it enforces the
-//! ≤1-hop fold termination invariant (C-SUPPORT-DISPOSITION) and returns a [`crate::WeftError`] if a fold
-//! target itself folds.
+//! Primary entry point: [`resolve`] is infallible and assumes a well-formed matrix; the ≤1-hop
+//! fold invariant (C-SUPPORT-DISPOSITION) is enforced statically by the capability matrix tests.
 
-#[cfg(test)]
-use crate::diag::WeftError;
 use crate::ir::{Artifact, Unit};
 use weaft_hosts::capability::{
     Disposition, HostCapabilities, KindCapabilities, Layout, PluginDisposition,
@@ -241,31 +237,6 @@ fn resolve_package<'a>(
     }
 }
 
-/// Resolve one `(artifact, host, scope)` triple, additionally enforcing the ≤1-hop fold termination
-/// invariant (C-SUPPORT-DISPOSITION): a fold target must itself be `Native`, never another
-/// fold (or a drop). The matrix tests guard this statically; this is the defensive runtime
-/// guard for a matrix-authoring slip, returning a hard [`WeftError`] rather than chasing the
-/// chain.
-#[cfg(test)]
-pub fn resolve_checked<'a>(
-    artifact: &Artifact,
-    host: &'a HostCapabilities,
-    scope: Scope<'a>,
-) -> Result<Resolved<'a>, WeftError> {
-    let source_cell = host.kinds.get(artifact.kind);
-    if let Disposition::Fold { into } = source_cell.disposition {
-        let target = host.kinds.get(into);
-        if !matches!(target.disposition, Disposition::Native) {
-            return Err(WeftError::FoldChainTooDeep {
-                host: host.id,
-                from: artifact.kind.serde_name(),
-                into: into.serde_name(),
-            });
-        }
-    }
-    Ok(resolve(artifact, host, scope))
-}
-
 #[cfg(test)]
 mod tests {
     use crate::ir::{Artifact, ArtifactMeta, Targets};
@@ -278,9 +249,7 @@ mod tests {
     use weaft_hosts::kind::ArtifactKind;
     use weaft_hosts::serfmt::SerFormat;
 
-    // The pure happy path returns `Resolved` directly; the checked path enforces the ≤1-hop fold
-    // termination invariant and returns a `WeftError` when a fold target itself folds.
-    use crate::pipeline::resolve::{Placement, Resolved, Scope, resolve, resolve_checked};
+    use crate::pipeline::resolve::{Placement, Resolved, Scope, resolve};
 
     /// A bare file-backed artifact of `kind` named `name`, no targets/fields. The `map` stage is
     /// what reads fields; `resolve` is a pure function of `(artifact.kind, host)`, so the
@@ -444,50 +413,6 @@ mod tests {
             Disposition::Native,
             "the fold target cell is Native (a real emit), per the ≤1-hop invariant",
         );
-    }
-
-    #[test]
-    fn two_hop_fold_is_a_hard_error_via_the_checked_path() {
-        // C-SUPPORT-DISPOSITION termination invariant (defensive): if a fold target itself
-        // folds (Instruction → Skill → Subagent), `resolve_checked` must return a hard
-        // `WeftError` rather than chase the chain. Construct the 2-hop matrix in-test.
-        let claude = capability::by_id("claude-code").expect("claude-code host must exist");
-        let two_hop = host_with_cells(
-            claude,
-            &[
-                fold_cell(ArtifactKind::Instruction, ArtifactKind::Skill),
-                fold_cell(ArtifactKind::Skill, ArtifactKind::Subagent),
-            ],
-        );
-        let art = artifact(ArtifactKind::Instruction, "house-rules");
-
-        let result = resolve_checked(&art, &two_hop, Scope::Project);
-
-        assert!(
-            result.is_err(),
-            "a two-hop fold (fold target that itself folds) must be a hard error, not silently \
-             chased (≤1-hop termination guard)",
-        );
-    }
-
-    #[test]
-    fn checked_resolve_agrees_with_resolve_on_well_formed_single_hop_folds() {
-        // The checked path must accept a legal ≤1-hop fold and return the same resolution as the
-        // infallible `resolve` — the guard only fires on the pathological 2-hop case above.
-        let claude = capability::by_id("claude-code").expect("claude-code host must exist");
-        let folded = host_with_cells(
-            claude,
-            &[
-                fold_cell(ArtifactKind::Instruction, ArtifactKind::Skill),
-                native_cell(ArtifactKind::Skill),
-            ],
-        );
-        let art = artifact(ArtifactKind::Instruction, "house-rules");
-
-        let checked = resolve_checked(&art, &folded, Scope::Project)
-            .expect("a well-formed single-hop fold must pass the termination guard");
-        assert_eq!(checked.effective_kind, ArtifactKind::Skill);
-        assert_eq!(checked.cell.kind, ArtifactKind::Skill);
     }
 
     #[test]

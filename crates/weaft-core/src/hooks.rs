@@ -753,9 +753,10 @@ mod tests {
         }
     }
 
-    fn assert_all_within(cases: &[(&str, String, &str)]) {
-        for (label, src, within) in cases {
+    fn assert_all_within(cases: &[(&str, String, &str, &str)]) {
+        for (label, src, within, message) in cases {
             let err = parse_err(src);
+            assert_eq!(err.message, *message, "{label}: message");
             assert_error_within(label, &err, within);
         }
     }
@@ -1004,61 +1005,97 @@ mod tests {
         }
 
         #[test]
-        fn malformed_document_shapes_are_rejected() {
+        fn malformed_document_and_group_shapes_are_rejected() {
             assert_all_within(&[
-                ("top level array", "[]".into(), ""),
-                ("missing hooks", r#"{"description": "d"}"#.into(), ""),
-                ("hooks is an array", r#"{"hooks": []}"#.into(), ""),
-                ("hooks is null", r#"{"hooks": null}"#.into(), ""),
+                (
+                    "top level array",
+                    "[]".into(),
+                    "",
+                    "the hooks.json document must be a JSON object",
+                ),
+                (
+                    "missing hooks",
+                    r#"{"description": "d"}"#.into(),
+                    "",
+                    "missing the `hooks` object",
+                ),
+                (
+                    "hooks is an array",
+                    r#"{"hooks": []}"#.into(),
+                    "",
+                    "`hooks` must be a JSON object",
+                ),
+                (
+                    "hooks is null",
+                    r#"{"hooks": null}"#.into(),
+                    "",
+                    "`hooks` must be a JSON object",
+                ),
                 (
                     "event is an object",
                     r#"{"hooks": {"Stop": {}}}"#.into(),
                     "/hooks",
+                    "event `Stop` must be an array of groups",
                 ),
                 (
                     "group is a number",
                     r#"{"hooks": {"Stop": [1]}}"#.into(),
                     "/hooks/Stop",
+                    "a hook group must be a JSON object",
                 ),
                 (
                     "group without hooks",
                     r#"{"hooks": {"Stop": [{"matcher": ""}]}}"#.into(),
                     "/hooks/Stop/0",
+                    "a hook group needs a `hooks` array",
                 ),
                 (
                     "group hooks is an object",
                     r#"{"hooks": {"Stop": [{"hooks": {}}]}}"#.into(),
                     "/hooks/Stop/0",
+                    "`hooks` must be an array of handlers",
                 ),
+            ]);
+        }
+
+        #[test]
+        fn malformed_handler_shapes_are_rejected() {
+            assert_all_within(&[
                 (
                     "handler is a string",
                     r#"{"hooks": {"Stop": [{"hooks": ["x.sh"]}]}}"#.into(),
                     "/hooks/Stop/0/hooks",
+                    "a hook handler must be a JSON object",
                 ),
                 (
                     "handler without type",
                     with_handler(r#""command": "x.sh""#),
                     H,
+                    "a hook handler needs a string `type`",
                 ),
                 (
                     "type is a number",
                     with_handler(r#""type": 1, "command": "x.sh""#),
                     H,
+                    "`type` must be a string",
                 ),
                 (
                     "command handler without command",
                     with_handler(r#""type": "command""#),
                     H,
+                    "a `command` handler needs a nonblank string `command`",
                 ),
                 (
                     "blank command",
                     with_handler(r#""type": "command", "command": "  ""#),
                     H,
+                    "a `command` handler needs a nonblank string `command`",
                 ),
                 (
                     "command is a number",
                     with_handler(r#""type": "command", "command": 5"#),
                     H,
+                    "a `command` handler needs a nonblank string `command`",
                 ),
             ]);
         }
@@ -1121,36 +1158,63 @@ mod tests {
 
         #[test]
         fn ill_typed_recognized_controls_are_rejected() {
+            const POSITIVE: &str = "`timeout` must be a positive integer";
             let handler = |extra: &str| {
                 with_handler(&format!(r#""type": "command", "command": "x.sh", {extra}"#))
             };
-            let mut cases: Vec<(&str, String, &str)> = [
-                ("if", r#""if": 1"#),
-                ("timeout zero", r#""timeout": 0"#),
-                ("timeout negative", r#""timeout": -5"#),
-                ("timeout fraction", r#""timeout": 1.5"#),
-                ("timeout string", r#""timeout": "10""#),
-                ("statusMessage", r#""statusMessage": 1"#),
-                ("async", r#""async": "yes""#),
-                ("asyncRewake", r#""asyncRewake": 1"#),
-                ("once", r#""once": "true""#),
-                ("shell", r#""shell": "zsh""#),
-                ("args string", r#""args": "a b""#),
-                ("args numbers", r#""args": [1]"#),
-                ("onFailure", r#""onFailure": "retry""#),
+            let mut cases: Vec<(&str, String, &str, &str)> = [
+                ("if", r#""if": 1"#, "`if` must be a string"),
+                ("timeout zero", r#""timeout": 0"#, POSITIVE),
+                ("timeout negative", r#""timeout": -5"#, POSITIVE),
+                ("timeout fraction", r#""timeout": 1.5"#, POSITIVE),
+                ("timeout string", r#""timeout": "10""#, POSITIVE),
+                (
+                    "statusMessage",
+                    r#""statusMessage": 1"#,
+                    "`statusMessage` must be a string",
+                ),
+                ("async", r#""async": "yes""#, "`async` must be a boolean"),
+                (
+                    "asyncRewake",
+                    r#""asyncRewake": 1"#,
+                    "`asyncRewake` must be a boolean",
+                ),
+                ("once", r#""once": "true""#, "`once` must be a boolean"),
+                (
+                    "shell",
+                    r#""shell": "zsh""#,
+                    "`shell` must be `bash` or `powershell`",
+                ),
+                (
+                    "args string",
+                    r#""args": "a b""#,
+                    "`args` must be an array of strings",
+                ),
+                (
+                    "args numbers",
+                    r#""args": [1]"#,
+                    "`args` must be an array of strings",
+                ),
+                (
+                    "onFailure",
+                    r#""onFailure": "retry""#,
+                    "`onFailure` must be `continue` or `block`",
+                ),
             ]
             .into_iter()
-            .map(|(label, extra)| (label, handler(extra), H))
+            .map(|(label, extra, message)| (label, handler(extra), H, message))
             .collect();
             cases.push((
                 "matcher",
                 r#"{"hooks": {"Stop": [{"matcher": 1, "hooks": []}]}}"#.into(),
                 "/hooks/Stop/0",
+                "`matcher` must be a string",
             ));
             cases.push((
                 "description",
                 r#"{"description": 1, "hooks": {}}"#.into(),
                 "",
+                "`description` must be a string",
             ));
             assert_all_within(&cases);
         }
@@ -1160,22 +1224,35 @@ mod tests {
         #[test]
         fn route_container_violations_are_rejected() {
             assert_all_within(&[
-                ("targets is an array", with_targets("[]"), H),
+                (
+                    "targets is an array",
+                    with_targets("[]"),
+                    H,
+                    "`targets` must be a JSON object",
+                ),
                 (
                     "unknown host id",
                     with_targets(r#"{"vscode": {"drop": true}}"#),
                     TARGETS,
+                    "`vscode` is not a registered host; known hosts: claude-code, cursor, agents-md, opencode, codex, antigravity, pi",
                 ),
                 (
                     "action is a string",
                     with_targets(r#"{"codex": "drop"}"#),
                     TARGETS,
+                    "a route must be a JSON object",
                 ),
-                ("empty action", with_targets(r#"{"codex": {}}"#), TARGETS),
+                (
+                    "empty action",
+                    with_targets(r#"{"codex": {}}"#),
+                    TARGETS,
+                    "a route needs exactly one of `event`, `drop: true`, `replace` or `adapt: true`",
+                ),
                 (
                     "excluded host still validated",
                     with_targets(r#"{"cursor": {"event": 1}}"#),
                     TARGETS,
+                    "a route needs exactly one of `event`, `drop: true`, `replace` or `adapt: true`",
                 ),
             ]);
         }
@@ -1187,31 +1264,37 @@ mod tests {
                     "two members",
                     with_targets(r#"{"codex": {"drop": true, "event": "Stop"}}"#),
                     TARGETS,
+                    "a route needs exactly one of `event`, `drop: true`, `replace` or `adapt: true`",
                 ),
                 (
                     "drop false",
                     with_targets(r#"{"codex": {"drop": false}}"#),
                     TARGETS,
+                    "a route needs exactly one of `event`, `drop: true`, `replace` or `adapt: true`",
                 ),
                 (
                     "drop string",
                     with_targets(r#"{"codex": {"drop": "true"}}"#),
                     TARGETS,
+                    "a route needs exactly one of `event`, `drop: true`, `replace` or `adapt: true`",
                 ),
                 (
                     "event number",
                     with_targets(r#"{"codex": {"event": 1}}"#),
                     TARGETS,
+                    "a route needs exactly one of `event`, `drop: true`, `replace` or `adapt: true`",
                 ),
                 (
                     "matcher beside event",
                     with_targets(r#"{"codex": {"event": "Stop", "matcher": "Bash"}}"#),
                     TARGETS,
+                    "a route needs exactly one of `event`, `drop: true`, `replace` or `adapt: true`",
                 ),
                 (
                     "unknown action",
                     with_targets(r#"{"codex": {"move": "Stop"}}"#),
                     TARGETS,
+                    "a route needs exactly one of `event`, `drop: true`, `replace` or `adapt: true`",
                 ),
             ]);
         }
@@ -1222,16 +1305,23 @@ mod tests {
             let replace =
                 |inner: &str| with_targets(&format!(r#"{{"codex": {{"replace": {inner}}}}}"#));
             assert_all_within(&[
-                ("replace is a string", replace(r#""Stop""#), codex),
+                (
+                    "replace is a string",
+                    replace(r#""Stop""#),
+                    codex,
+                    "`replace` must be a JSON object",
+                ),
                 (
                     "replace without event",
                     replace(r#"{"handler": {"type": "command", "command": "n.sh"}}"#),
                     codex,
+                    "`replace` needs a string `event` and an object `handler`",
                 ),
                 (
                     "replace without handler",
                     replace(r#"{"event": "Stop"}"#),
                     codex,
+                    "`replace` needs a string `event` and an object `handler`",
                 ),
                 (
                     "replace extra member",
@@ -1239,16 +1329,19 @@ mod tests {
                         r#"{"event": "Stop", "handler": {"type": "command", "command": "n.sh"}, "timeout": 5}"#,
                     ),
                     codex,
+                    "`replace` admits only `event`, `matcher` and `handler`, not `timeout`",
                 ),
                 (
                     "replace matcher number",
                     replace(r#"{"event": "Stop", "matcher": 1, "handler": {"command": "n.sh"}}"#),
                     codex,
+                    "`replace.matcher` must be a string",
                 ),
                 (
                     "replace handler string",
                     replace(r#"{"event": "Stop", "handler": "n.sh"}"#),
                     codex,
+                    "`replace.handler` must be a JSON object",
                 ),
                 (
                     "nested targets in replacement",
@@ -1256,6 +1349,7 @@ mod tests {
                         r#"{"event": "Stop", "handler": {"type": "command", "command": "n.sh", "targets": {"codex": {"drop": true}}}}"#,
                     ),
                     codex,
+                    "a replacement handler is native and cannot carry `targets`",
                 ),
             ]);
         }
@@ -1286,11 +1380,13 @@ mod tests {
                     "group targets",
                     r#"{"hooks": {"Stop": [{"targets": {"codex": {"drop": true}}, "hooks": [{"type": "command", "command": "x.sh"}]}]}}"#.into(),
                     "/hooks/Stop/0",
+                    "`targets` belongs on a handler, not here",
                 ),
                 (
                     "document targets",
                     r#"{"hooks": {}, "targets": {"codex": {"drop": true}}}"#.into(),
                     "",
+                    "`targets` belongs on a handler, not here",
                 ),
             ]);
         }

@@ -725,13 +725,8 @@ fn with_plugin(context: Value, plugin: Option<PluginView<'_>>) -> Value {
     }
 }
 
-/// Render a skill body. Templates see `skill`, `project`, `host`, and `params`. The `host`
-/// context is the [`HostView`] projection scoped to the `Skill` kind cell.
-#[cfg(test)]
-pub(crate) fn render_skill(skill: &Skill, ctx: &RenderCtx<'_>) -> Result<String, WeftError> {
-    render_skill_with_dispatch((skill, None), ctx, None)
-}
-
+/// Render a skill body. Templates see `skill`, `project`, `host`, and `params`; `host` is the
+/// [`HostView`] projection scoped to the `Skill` kind cell.
 fn render_skill_with_dispatch(
     (skill, owner): (&Skill, Option<&Artifact>),
     ctx: &RenderCtx<'_>,
@@ -767,13 +762,6 @@ fn skill_context(skill: &SkillMeta, ctx: &RenderCtx<'_>) -> Value {
     )
 }
 
-/// Render a subagent body. Templates see `agent`, `project`, `host`, and `params`. The `host`
-/// context is the [`HostView`] projection scoped to the `Subagent` kind cell.
-#[cfg(test)]
-pub(crate) fn render_agent(agent: &Agent, ctx: &RenderCtx<'_>) -> Result<String, WeftError> {
-    render_agent_with_dispatch(agent, ctx, None)
-}
-
 fn agent_local_containment<'a>(ctx: &RenderCtx<'a>) -> Option<&'a Path> {
     let placement = ctx
         .host
@@ -785,6 +773,8 @@ fn agent_local_containment<'a>(ctx: &RenderCtx<'a>) -> Option<&'a Path> {
         .then_some(ctx.source_dir)
 }
 
+/// Render a subagent body. Templates see `agent`, `project`, `host`, and `params`; `host` is the
+/// [`HostView`] projection scoped to the `Subagent` kind cell.
 fn render_agent_with_dispatch(
     agent: &Agent,
     ctx: &RenderCtx<'_>,
@@ -1366,20 +1356,34 @@ fn flat_ctx<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::{Agent, AgentMeta, SkillMeta, Targets};
+    use crate::ir::{ArtifactMeta, Targets};
     use std::collections::BTreeMap;
+    use std::path::PathBuf;
     use weaft_hosts::capability::{AGENTS_MD, CLAUDE_CODE, CURSOR, OPENCODE};
 
-    fn skill(body: &str) -> Skill {
-        Skill {
-            frontmatter: SkillMeta {
-                name: "demo".into(),
+    pub(super) fn fixture(
+        kind: ArtifactKind,
+        name: &str,
+        body: &str,
+        source_path: impl Into<PathBuf>,
+    ) -> Artifact {
+        Artifact {
+            kind,
+            frontmatter: ArtifactMeta {
+                name: name.into(),
                 description: "d".into(),
                 targets: Targets::default(),
+                kind_override: None,
+                when: None,
+                fields: BTreeMap::new(),
             },
             body: body.into(),
-            source_path: "demo.md".into(),
+            source_path: source_path.into(),
         }
+    }
+
+    fn skill(body: &str) -> Artifact {
+        fixture(ArtifactKind::Skill, "demo", body, "demo.md")
     }
 
     fn project() -> ProjectInfo {
@@ -1428,7 +1432,7 @@ mod tests {
     #[test]
     fn project_info_template_context_ignores_new_keys() {
         let body = "{{ project }}";
-        let plain = render_skill(
+        let plain = render(
             &skill(body),
             &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
         )
@@ -1438,7 +1442,7 @@ mod tests {
             marketplace: Some(yaml_serde::from_str("{name: m, owner: {name: o}}").unwrap()),
             ..project()
         };
-        let keyed = render_skill(
+        let keyed = render(
             &skill(body),
             &flat_ctx(&with_keys, &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
         )
@@ -1449,7 +1453,7 @@ mod tests {
     #[test]
     fn renders_skill_name_and_host() {
         let s = skill("# {{ skill.name }} on {{ host.display_name }}");
-        let out = render_skill(
+        let out = render(
             &s,
             &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
         )
@@ -1460,12 +1464,12 @@ mod tests {
     #[test]
     fn host_branch_differs_per_target() {
         let body = "{% if host.permission_model == \"explicit\" %}ASK{% else %}GATE{% endif %}";
-        let claude = render_skill(
+        let claude = render(
             &skill(body),
             &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
         )
         .unwrap();
-        let cursor = render_skill(
+        let cursor = render(
             &skill(body),
             &flat_ctx(&project(), &CURSOR, &BTreeMap::new(), Path::new(".")),
         )
@@ -1498,7 +1502,7 @@ mod tests {
             ("{% set y %}{{ true }}{% endset %}{{ y ~ '!' }}", "true!"),
             ("{{ 'True' }} {{ ['None'] }}", r#"True ["None"]"#),
         ] {
-            let rendered = render_skill(
+            let rendered = render(
                 &skill(body),
                 &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
             )
@@ -1509,37 +1513,27 @@ mod tests {
 
     #[test]
     fn undefined_capability_is_error() {
-        let s = skill("{{ host.nonexistent_field }}");
-        assert!(
-            render_skill(
-                &s,
-                &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new("."))
-            )
-            .is_err()
-        );
+        let err = render(
+            &skill("{{ host.nonexistent_field }}"),
+            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
+        )
+        .unwrap_err();
+        let WeftError::Render { source, .. } = err else {
+            panic!("expected a render error, got {err:?}");
+        };
+        assert_eq!(source.kind(), ErrorKind::UndefinedError);
+        assert_eq!(source.to_string(), "undefined value (in <string>:2)");
     }
 
-    fn agent(body: &str) -> Agent {
-        Agent {
-            frontmatter: AgentMeta {
-                name: "demo-agent".into(),
-                description: "d".into(),
-                tools: Vec::new(),
-                model: None,
-                readonly: None,
-                is_background: None,
-                targets: Targets::default(),
-            },
-            body: body.into(),
-            source_path: "demo-agent.md".into(),
-        }
+    fn agent(body: &str) -> Artifact {
+        fixture(ArtifactKind::Subagent, "demo-agent", body, "demo-agent.md")
     }
 
     const ASK_BODY: &str = "{{ ask(\"Pick one\", options=[\"a\", \"b\"]) }}";
 
     #[test]
     fn ask_macro_emits_structured_tool_for_claude_skill() {
-        let out = render_skill(
+        let out = render(
             &skill(ASK_BODY),
             &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
         )
@@ -1551,7 +1545,7 @@ mod tests {
 
     #[test]
     fn ask_macro_uses_non_blocking_phrasing_for_cursor() {
-        let out = render_skill(
+        let out = render(
             &skill(ASK_BODY),
             &flat_ctx(&project(), &CURSOR, &BTreeMap::new(), Path::new(".")),
         )
@@ -1563,7 +1557,7 @@ mod tests {
 
     #[test]
     fn ask_macro_falls_back_to_prose_for_agents_md() {
-        let out = render_skill(
+        let out = render(
             &skill(ASK_BODY),
             &flat_ctx(&project(), &AGENTS_MD, &BTreeMap::new(), Path::new(".")),
         )
@@ -1577,45 +1571,26 @@ mod tests {
     }
 
     #[test]
-    fn ask_macro_degrades_in_claude_subagent_when_flagged() {
-        // Claude's AskUserQuestion is not available to subagents, so the macro must NOT
-        // name the tool when rendered in a subagent body flagged `subagent=true`.
-        let body = "{{ ask(\"Pick one\", subagent=true) }}";
-        let out = render_agent(
-            &agent(body),
-            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
-        )
-        .unwrap();
-        assert!(
-            !out.contains("AskUserQuestion"),
-            "subagent must degrade, got: {out}"
-        );
-        assert!(out.contains("Pick one"));
-    }
-
-    #[test]
-    fn ask_macro_autodetects_subagent_context() {
-        // minijinja shares the render context with imported macros, so `agent is defined`
-        // inside the macro sees the render `agent`. An agent body therefore auto-degrades
-        // (no explicit `subagent=true` needed) where the host's question tool is unavailable
-        // to subagents — Claude here. The skill test above confirms the inverse: a skill
-        // render (no `agent` in context) names the tool.
-        let body = "{{ ask(\"Pick one\") }}";
-        let out = render_agent(
-            &agent(body),
-            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
-        )
-        .unwrap();
-        assert!(
-            !out.contains("AskUserQuestion"),
-            "agent body should auto-degrade, got: {out}"
-        );
-        assert!(out.contains("Pick one"));
+    fn ask_macro_never_names_the_question_tool_in_a_claude_subagent() {
+        // Claude's AskUserQuestion is unavailable to subagents: the macro degrades both when
+        // flagged `subagent=true` and, via the shared render context, when unflagged.
+        for (case, body) in [
+            ("flagged", "{{ ask(\"Pick one\", subagent=true) }}"),
+            ("autodetected", "{{ ask(\"Pick one\") }}"),
+        ] {
+            let out = render(
+                &agent(body),
+                &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
+            )
+            .unwrap();
+            assert!(!out.contains("AskUserQuestion"), "{case}: {out}");
+            assert!(out.contains("Pick one"), "{case}: {out}");
+        }
     }
 
     /// Render a subagent body on `host` with the shared fixtures.
     fn render_agent_on(body: &str, host: &HostCapabilities) -> Result<String, WeftError> {
-        render_agent(
+        render(
             &agent(body),
             &flat_ctx(&project(), host, &BTreeMap::new(), Path::new(".")),
         )
@@ -1668,49 +1643,11 @@ mod tests {
     }
 
     #[test]
-    fn ask_macro_importless_emits_structured_tool() {
-        let out = render_skill(
-            &skill(ASK_BODY),
-            &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
-        )
-        .unwrap();
-        assert!(out.contains("AskUserQuestion"), "got: {out}");
-        assert!(out.contains("Pick one"));
-        assert!(out.contains("options: a, b"));
-    }
-
-    #[test]
-    fn ask_macro_importless_uses_non_blocking_phrasing() {
-        let out = render_skill(
-            &skill(ASK_BODY),
-            &flat_ctx(&project(), &CURSOR, &BTreeMap::new(), Path::new(".")),
-        )
-        .unwrap();
-        assert!(!out.contains("AskUserQuestion"));
-        assert!(out.contains("ask question tool"));
-        assert!(out.contains("keep working"));
-    }
-
-    #[test]
-    fn ask_macro_importless_falls_back_to_prose() {
-        let out = render_skill(
-            &skill(ASK_BODY),
-            &flat_ctx(&project(), &AGENTS_MD, &BTreeMap::new(), Path::new(".")),
-        )
-        .unwrap();
-        assert!(!out.contains("AskUserQuestion"));
-        assert!(
-            out.contains("Ask the user explicitly before any destructive action."),
-            "got: {out}"
-        );
-    }
-
-    #[test]
     fn ask_macro_double_import_coexists() {
         // A skill body that already carries the explicit import must render correctly even though
         // the compiler also auto-prepends it. minijinja must tolerate the duplicate.
         let body = "{% from \"weaft/ask.j2\" import ask %}\n{{ ask(\"Pick one\") }}";
-        let out = render_skill(
+        let out = render(
             &skill(body),
             &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
         )
@@ -2038,21 +1975,14 @@ mod tests {
 /// public `render_skill`/`render_agent` entry points and assert rendered output.
 #[cfg(test)]
 mod v2_kind_scoped_context_tests {
+    use super::tests::fixture;
     use super::*;
-    use crate::ir::{SkillMeta, Targets};
+    use crate::ir::Targets;
     use std::collections::BTreeMap;
     use weaft_hosts::capability::{AGENTS_MD, CLAUDE_CODE, HostCapabilities};
 
-    fn skill(body: &str) -> Skill {
-        Skill {
-            frontmatter: SkillMeta {
-                name: "demo".into(),
-                description: "d".into(),
-                targets: Targets::default(),
-            },
-            body: body.into(),
-            source_path: "demo.md".into(),
-        }
+    fn skill(body: &str) -> Artifact {
+        fixture(ArtifactKind::Skill, "demo", body, "demo.md")
     }
 
     fn project() -> ProjectInfo {
@@ -2078,8 +2008,8 @@ mod v2_kind_scoped_context_tests {
 
     /// Render a skill body against a host, returning the rendered string (panics on error).
     /// Used where a successful render is expected so the assertion is on the output text.
-    fn render(body: &str, host: &HostCapabilities) -> String {
-        render_skill(
+    fn rendered(body: &str, host: &HostCapabilities) -> String {
+        render(
             &skill(body),
             &flat_ctx(&project(), host, &BTreeMap::new(), Path::new(".")),
         )
@@ -2090,7 +2020,7 @@ mod v2_kind_scoped_context_tests {
     fn host_wide_fact_still_resolves() {
         // Regression: host-wide facts remain addressable as `host.<field>` independently of the
         // kind sub-object (C-TEMPLATE-CONTEXT). The HostView must flatten the host fields.
-        let out = render("{{ host.display_name }}", &CLAUDE_CODE);
+        let out = rendered("{{ host.display_name }}", &CLAUDE_CODE);
         assert_eq!(out, "Claude Code");
     }
 
@@ -2099,7 +2029,7 @@ mod v2_kind_scoped_context_tests {
         // `host.kind.disposition` must resolve to the cell for the artifact being rendered (a
         // Skill here). Claude's Skill cell is Native, which serializes snake_case to "native"
         // (every capability enum uses `rename_all = "snake_case"`).
-        let out = render("{{ host.kind.disposition }}", &CLAUDE_CODE);
+        let out = rendered("{{ host.kind.disposition }}", &CLAUDE_CODE);
         assert_eq!(
             out, "native",
             "host.kind.disposition must be the rendered Skill cell's disposition for claude",
@@ -2110,7 +2040,7 @@ mod v2_kind_scoped_context_tests {
     fn kind_scoped_format_resolves_to_the_artifacts_cell() {
         // The other kind-scoped fact: `host.kind.format` is the cell's SerFormat. Claude's Skill
         // cell is YamlFrontmatterMarkdown → snake_case "yaml_frontmatter_markdown".
-        let out = render("{{ host.kind.format }}", &CLAUDE_CODE);
+        let out = rendered("{{ host.kind.format }}", &CLAUDE_CODE);
         assert_eq!(
             out, "yaml_frontmatter_markdown",
             "host.kind.format must be the rendered cell's serialization format",
@@ -2121,7 +2051,7 @@ mod v2_kind_scoped_context_tests {
     fn supports_query_is_true_for_a_natively_supported_kind() {
         // C-TEMPLATE-CONTEXT: a template MUST be able to query whether a host supports a kind.
         // claude-code represents subagents natively → host.supports.subagent is true.
-        let out = render(
+        let out = rendered(
             "{% if host.supports.subagent %}YES{% else %}NO{% endif %}",
             &CLAUDE_CODE,
         );
@@ -2135,7 +2065,7 @@ mod v2_kind_scoped_context_tests {
     fn supports_query_is_false_for_a_dropped_kind() {
         // agents-md has no subagent primitive (its Subagent cell is Drop) → the support query is
         // false. This is the disposition != Drop derivation made template-visible.
-        let out = render(
+        let out = rendered(
             "{% if host.supports.subagent %}YES{% else %}NO{% endif %}",
             &AGENTS_MD,
         );
@@ -2151,7 +2081,7 @@ mod v2_kind_scoped_context_tests {
         // field (`host.kind.disposition`) renders, while a typo'd sibling (`host.kind.nonexistent`)
         // is a hard error — not silent empty output. Pinning both in one test keeps the typo check
         // meaningful: it can't pass trivially because `host.kind` is wholly undefined.
-        let ok = render_skill(
+        let ok = render(
             &skill("{{ host.kind.disposition }}"),
             &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
         );
@@ -2160,7 +2090,7 @@ mod v2_kind_scoped_context_tests {
             "a real kind-scoped field (host.kind.disposition) must resolve",
         );
 
-        let typo = render_skill(
+        let typo = render(
             &skill("{{ host.kind.nonexistent }}"),
             &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), Path::new(".")),
         );
@@ -2182,12 +2112,13 @@ mod v2_kind_scoped_context_tests {
 /// - a missing include is a hard render error (ADR §5, no silent fallback);
 /// - a project with no `fragments/` dir still builds an environment (ADR §4).
 ///
-/// The render tests build an in-memory `Skill` whose `source_path` points into a temp dir holding
-/// the `phases/`/`fragments/` files, then call the public `render_skill`.
+/// The render tests build an in-memory skill `Artifact` whose `source_path` points into a temp dir holding
+/// the `phases/`/`fragments/` files, then call the public `render`.
 #[cfg(test)]
 mod skill_dir_loader_tests {
+    use super::tests::fixture;
     use super::*;
-    use crate::ir::{Skill, SkillMeta, Targets};
+    use crate::ir::Targets;
     use std::collections::BTreeMap;
     use std::fs;
     use std::path::PathBuf;
@@ -2215,17 +2146,9 @@ mod skill_dir_loader_tests {
     }
 
     /// A `Skill` named `name` with the given body and `source_path`. The `source_path` is what
-    /// `render_skill` keys on to derive the per-skill loader root (`file_name` == "SKILL.md").
-    fn skill_at(name: &str, body: &str, source_path: PathBuf) -> Skill {
-        Skill {
-            frontmatter: SkillMeta {
-                name: name.into(),
-                description: "d".into(),
-                targets: Targets::default(),
-            },
-            body: body.into(),
-            source_path,
-        }
+    /// `render` keys on to derive the per-skill loader root (`file_name` == "SKILL.md").
+    fn skill_at(name: &str, body: &str, source_path: PathBuf) -> Artifact {
+        fixture(ArtifactKind::Skill, name, body, source_path)
     }
 
     /// A fresh, empty temp project root unique to `(tag, pid)`, removed first so a crashed re-run
@@ -2289,7 +2212,7 @@ mod skill_dir_loader_tests {
             "{% include \"fragments/note.md\" %}",
             root.join("skills/greeter/SKILL.md"),
         );
-        let out = render_skill(
+        let out = render(
             &skill,
             &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), &root),
         )
@@ -2319,7 +2242,7 @@ mod skill_dir_loader_tests {
             "{% include \"phases/intro.md\" %}",
             root.join("skills/greeter/SKILL.md"),
         );
-        let out = render_skill(
+        let out = render(
             &skill,
             &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), &root),
         )
@@ -2349,7 +2272,7 @@ mod skill_dir_loader_tests {
             "{% include \"fragments/footer.md.j2\" %}",
             root.join("skills/safe.md"),
         );
-        let out = render_skill(
+        let out = render(
             &skill,
             &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), &root),
         )
@@ -2379,7 +2302,7 @@ mod skill_dir_loader_tests {
             "{% include \"phases/nonexistent.md\" %}",
             root.join("skills/greeter/SKILL.md"),
         );
-        let result = render_skill(
+        let result = render(
             &skill,
             &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), &root),
         );
@@ -2407,7 +2330,7 @@ mod skill_dir_loader_tests {
             "just plain body text",
             root.join("skills/greeter/SKILL.md"),
         );
-        let out = render_skill(
+        let out = render(
             &skill,
             &flat_ctx(&project(), &CLAUDE_CODE, &BTreeMap::new(), &root),
         )

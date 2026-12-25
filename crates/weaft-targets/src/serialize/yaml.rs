@@ -121,10 +121,7 @@ mod tests {
             "# Heading\n\nText",
         );
 
-        assert!(
-            out.contains("---\n\n# Heading"),
-            "expected exactly one blank line between closing fence and body, got: {out:?}",
-        );
+        assert_eq!(out, "---\nname: x\n---\n\n# Heading\n\nText");
     }
 
     /// An empty field set still frames as a valid (empty) frontmatter block. yaml_serde
@@ -135,14 +132,7 @@ mod tests {
         let fields: Vec<(String, Value)> = Vec::new();
         let out = frame(SerFormat::YamlFrontmatterMarkdown, &fields, "BODY");
 
-        assert!(
-            out.starts_with("---\n"),
-            "must open a frontmatter fence: {out:?}"
-        );
-        assert!(
-            out.ends_with("BODY"),
-            "must preserve the body verbatim: {out:?}"
-        );
+        assert_eq!(out, "---\n{}\n---\n\nBODY");
     }
 
     /// Cursor `.mdc` framing carries the same YAML-frontmatter + body shape as the
@@ -176,13 +166,9 @@ mod tests {
         ];
         let out = frame(SerFormat::Mdc, &fields, "BODY");
 
-        assert!(
-            out.contains("alwaysApply: true"),
-            "must emit camelCase key: {out:?}"
-        );
-        assert!(
-            !out.contains("name:"),
-            "must not inject a name key: {out:?}"
+        assert_eq!(
+            out,
+            "---\ndescription: desc\nalwaysApply: true\n---\n\nBODY"
         );
     }
 

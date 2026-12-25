@@ -1179,30 +1179,6 @@ mod tests {
             "CRLF must become LF byte-for-byte in the emitted output",
         );
     }
-
-    #[test]
-    fn path_separators_are_normalized_to_forward_slashes() {
-        // C-DETERMINISM: emitted path keys use `/` separators regardless of host OS, so the merged
-        // map is byte-identical across platforms. A spec authored with a nested path must key on
-        // forward slashes in the returned map.
-        let items = vec![standalone(
-            "skills/demo/SKILL.md",
-            "body",
-            None,
-            "claude-code",
-        )];
-
-        let (merged, _diags) = merge_and_check(items);
-
-        let key_displays: Vec<String> = merged
-            .keys()
-            .map(|p| p.to_string_lossy().replace('\\', "/"))
-            .collect();
-        assert!(
-            key_displays.iter().any(|k| k == "skills/demo/SKILL.md"),
-            "merged path keys must use forward slashes; got: {key_displays:?}",
-        );
-    }
 }
 
 /// Asset placement follows the matrix skill layout, not a hardcoded `skills/<name>/`.

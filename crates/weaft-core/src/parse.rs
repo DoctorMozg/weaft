@@ -1830,7 +1830,7 @@ mod v2_folder_kind_tests {
                 err.to_string(),
                 format!(
                     "invalid frontmatter in {}",
-                    root.join("skills/cond.md").display()
+                    root.join("skills").join("cond.md").display()
                 ),
                 "{kind}",
             );

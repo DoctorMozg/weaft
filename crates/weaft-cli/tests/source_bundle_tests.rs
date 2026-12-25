@@ -472,11 +472,10 @@ fn output_path_that_names_no_file_is_rejected_without_writing() {
     ] {
         let assert = bundle(&fixture.project, &out).assert().code(1);
         let stderr = String::from_utf8(assert.get_output().stderr.clone()).unwrap();
-        assert_eq!(
-            stderr,
-            format!("  × output path {} must name a ZIP file\n\n", out.display()),
-            "{case}"
-        );
+        // The report wraps at 80 columns, also inside the path, so compare without line breaks.
+        let compact = |text: &str| text.replace([' ', '\n', '│'], "");
+        let expected = format!("× output path {} must name a ZIP file", out.display());
+        assert_eq!(compact(&stderr), compact(&expected), "{case}");
     }
     assert!(!scratch.join("out").exists());
     fixture.assert_preserved();

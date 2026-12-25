@@ -440,7 +440,7 @@ fn marketplace_entries_with_local_sources_get_their_hooks_checked() {
         json!({"name": "m", "owner": {"name": "o"}, "plugins": [
             {"name": "mk", "source": "./plugins/mk", "hooks": {
                 "Bogus": [],
-                "PreToolUse": [{"hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/hooks/x.sh"}]}]
+                "PreToolUse": [{"hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/hooks/x.sh", "shell": "bash"}]}]
             }},
             {"name": "remote", "source": "github:a/b", "hooks": {"Bogus": []}},
             {"name": "plain", "source": "./plugins/mk"},

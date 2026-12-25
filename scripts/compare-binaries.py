@@ -335,7 +335,7 @@ def run_cases(old: Path, new: Path, external: Path | None) -> int:
     with tempfile.TemporaryDirectory(prefix="weaft-compare-") as scratch:
 
         def both(group: Group) -> tuple[Group, list[Result], list[Result]]:
-            # Both builds use the same path, so output needs no normalising.
+            # Both builds use the same path, so output needs no rewriting.
             work = Path(scratch) / group.name
             before = run_group(group, old.resolve(), work)
             return group, before, run_group(group, new.resolve(), work)

@@ -1,4 +1,4 @@
-use super::yaml::{parse_yaml, yaml_span};
+use super::yaml::{parse_yaml, yaml_label, yaml_span};
 use crate::diag::WeftError;
 use std::path::Path;
 
@@ -69,6 +69,47 @@ pub(crate) fn declares_when(src: &str) -> bool {
     leading_frontmatter(src)
         .and_then(|(header, _)| parse_yaml::<yaml_serde::Mapping>(header).ok())
         .is_some_and(|header| header.contains_key("when"))
+}
+
+pub(crate) fn companion_header<'a>(
+    path: &Path,
+    source: &'a str,
+) -> Result<(Option<String>, &'a str), WeftError> {
+    let Some((header, body)) = leading_frontmatter(source) else {
+        return Ok((None, source));
+    };
+    if header.trim().is_empty() {
+        return Ok((None, body));
+    }
+    let invalid = |label, span| WeftError::Frontmatter {
+        path: path.to_path_buf(),
+        src: header.to_owned(),
+        span,
+        label,
+    };
+    let mapping = parse_yaml::<yaml_serde::Mapping>(header)
+        .map_err(|err| invalid(yaml_label(&err), yaml_span(&err, header)))?;
+    let span = (0, header.len()).into();
+    for key in mapping.keys() {
+        if key.as_str() != Some("when") {
+            return Err(invalid(
+                format!("unknown companion frontmatter key {key:?}; expected `when`"),
+                span,
+            ));
+        }
+    }
+    let when = mapping
+        .get("when")
+        .map(|value| {
+            value.as_str().map(str::to_owned).ok_or_else(|| {
+                invalid(
+                    "`when` must be a YAML string containing an expression".to_owned(),
+                    span,
+                )
+            })
+        })
+        .transpose()?;
+    Ok((when, body))
 }
 
 #[cfg(test)]

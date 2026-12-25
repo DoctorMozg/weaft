@@ -2,12 +2,11 @@
 use crate::compile::RenderCtx;
 use crate::diag::{Diagnostic, WeftError};
 use crate::dispatch::DispatchRun;
-use crate::ir::Project;
-use crate::ir::{ModelProfiles, ModelTier};
+use crate::fs;
+use crate::ir::{ModelProfiles, ModelTier, Project, unit_hosts};
 use crate::pipeline::emit::output_path;
 use crate::pipeline::resolve::{Scope, resolve};
 use crate::read_companion::CompanionReader;
-use crate::{fs, lint};
 use minijinja::value::Kwargs;
 use minijinja::{Environment, Error, ErrorKind, State, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -64,7 +63,7 @@ impl Inventory {
     pub fn new(project: &Project, host: &HostCapabilities) -> Result<Self, WeftError> {
         let mut packages = BTreeMap::new();
         for unit in project.units() {
-            if unit.plugin.is_some() && !lint::unit_hosts(unit).iter().any(|h| h.id == host.id) {
+            if unit.plugin.is_some() && !unit_hosts(unit).iter().any(|h| h.id == host.id) {
                 continue;
             }
             let mut package = Package::default();

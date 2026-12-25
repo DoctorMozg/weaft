@@ -91,8 +91,10 @@ matrix as data.
   - `ir/`: `Project { info, artifacts, root }` holds one kind-tagged `Vec<Artifact>`.
     Per-target override blocks stay raw YAML under `targets.<id>`. The plain data types of
     plugin collections, shared resources, model profiles and template imports live here too.
-  - `parse.rs`: `load_project` reads `weaft.yaml`, walks the kind folders (flat `name.md`
-    or directory `name/SKILL.md` skills, ADR-0007) and synthesizes manifest singletons.
+  - `parse.rs`: `load_project` reads `weaft.yaml` and hands the project root to `source/`.
+  - `source/`: artifact loading. It walks the kind folders (flat `name.md` or directory
+    `name/SKILL.md` skills, ADR-0007), parses one file's text into an artifact and synthesizes
+    manifest singletons.
   - `compile.rs`: `render` uses minijinja with **`UndefinedBehavior::Strict`** (a
     `{{ host.* }}` typo is a hard error, by design). Templates see `host` as a kind-scoped
     view: host-wide fields, `host.kind` (the current cell) and `host.supports.<kind>`. A

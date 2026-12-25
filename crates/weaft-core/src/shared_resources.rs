@@ -3,7 +3,7 @@
 use crate::diag::WeftError;
 use crate::fs::{CompanionFile, has_hidden_component, relative_display};
 use crate::ir::{SharedResource, SharedResourceDecl};
-use crate::plugin::discover::ROOT_SOURCES;
+use crate::source::ROOT_SOURCES;
 use crate::variants::VariantInventory;
 use std::collections::BTreeSet;
 use std::fs::{self, Metadata};

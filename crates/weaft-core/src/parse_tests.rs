@@ -1,5 +1,6 @@
 use super::*;
 use std::path::Path;
+use weaft_hosts::kind::ArtifactKind;
 
 #[test]
 fn load_project_accepts_collections_and_flat_projects() {
@@ -106,41 +107,4 @@ fn flat_singletons_byte_identical() {
             (ArtifactKind::Ignore, "ignore".to_owned()),
         ]
     );
-}
-
-#[test]
-fn parses_skill_through_parse_artifact() {
-    let src = "---\nname: demo\ndescription: A demo skill.\n---\nBody {{ skill.name }}\n";
-    let artifact = parse_artifact(Path::new("demo.md"), src, ArtifactKind::Skill).unwrap();
-    assert_eq!(artifact.kind, ArtifactKind::Skill);
-    assert_eq!(artifact.frontmatter.name, "demo");
-    assert_eq!(artifact.frontmatter.description, "A demo skill.");
-    assert_eq!(artifact.body, "Body {{ skill.name }}\n");
-}
-
-#[test]
-fn subagent_with_mistyped_tools_is_a_frontmatter_error() {
-    // `tools` must be a sequence; a scalar is a type error. Validation moved to parse time, so
-    // this surfaces as a span-bearing frontmatter error here rather than panicking later in
-    // `ArtifactMeta::to_agent_meta` during compile.
-    let src = "---\nname: rev\ndescription: Reviewer.\ntools: Read\n---\nBody.\n";
-    let err = parse_artifact(Path::new("agents/rev.md"), src, ArtifactKind::Subagent).unwrap_err();
-    assert!(
-        matches!(err, WeftError::Frontmatter { .. }),
-        "a mistyped subagent `tools` must be a frontmatter parse error, not a panic; got: {err:?}",
-    );
-}
-
-#[test]
-fn valid_subagent_parses_through_parse_artifact() {
-    // The added Subagent validation must not reject a well-formed agent: the happy path still
-    // yields a Subagent artifact whose body is preserved.
-    let src = "---\nname: rev\ndescription: Reviewer.\ntools: [Read, Grep]\nmodel: inherit\n---\nYou review.\n";
-    let artifact = parse_artifact(Path::new("agents/rev.md"), src, ArtifactKind::Subagent).unwrap();
-    assert_eq!(artifact.kind, ArtifactKind::Subagent);
-    assert_eq!(artifact.frontmatter.name, "rev");
-    assert_eq!(artifact.body, "You review.\n");
-    let agent = artifact.frontmatter.to_agent_meta();
-    assert_eq!(agent.tools, vec!["Read", "Grep"]);
-    assert_eq!(agent.model.as_deref(), Some("inherit"));
 }

@@ -1,8 +1,7 @@
 //! Decode and apply the manifest's lint-only rule levels and artifact allowances.
 
 use crate::diag::{ArtifactRef, Diagnostic, Severity};
-use crate::ir::{Artifact, Project};
-use crate::parse::INVALID_LINT_TAG;
+use crate::ir::{Artifact, INVALID_LINT_TAG, Project};
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::{self, Alias, ConfigIssue, Level, Scope, SetResolution};
 use yaml_serde::{Mapping, Value};

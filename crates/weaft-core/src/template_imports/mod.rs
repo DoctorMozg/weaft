@@ -15,6 +15,9 @@ pub(crate) use resolve::{
 };
 pub(crate) use validate::check;
 
+/// The built-in `ask` macro module.
+pub(crate) const ASK_NAME: &str = "weaft/ask.j2";
+
 /// The built-in operations module.
 pub const OPS_MODULE: &str = "weaft/ops.j2";
 

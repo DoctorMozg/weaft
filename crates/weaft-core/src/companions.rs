@@ -1,6 +1,5 @@
 //! Discover the file inventory of a directory skill before any host-specific rendering.
 
-use crate::compile::{ASK_NAME, companion_header};
 use crate::diag::{Diagnostic, WeftError};
 use crate::fragments::checked_fragments;
 use crate::fs::{
@@ -8,8 +7,9 @@ use crate::fs::{
     project_relative, relative_display, safe_join,
 };
 use crate::ir::{Artifact, Project, ProjectInfo, Unit};
-use crate::source_text::frontmatter::{declares_when, leading_frontmatter};
+use crate::source_text::frontmatter::{companion_header, declares_when, leading_frontmatter};
 use crate::source_text::template_tags::{Blocks, literal_name, split_tag};
+use crate::template_imports::ASK_NAME;
 use crate::variants::{VariantFamily, VariantInventory, markdown, variant_claim, variant_for_host};
 use minijinja::Environment;
 use std::borrow::Cow;

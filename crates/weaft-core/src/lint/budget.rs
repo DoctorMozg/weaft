@@ -60,7 +60,10 @@ pub(super) fn check_with_host_view(
         .into_iter()
         .filter(|unit| include(unit.plugin_name()))
         .flat_map(|unit| {
-            let hosts: Vec<_> = super::unit_hosts(unit).into_iter().map(host_view).collect();
+            let hosts: Vec<_> = crate::ir::unit_hosts(unit)
+                .into_iter()
+                .map(host_view)
+                .collect();
             check_unit(unit, sources, &hosts, conditions)
                 .into_iter()
                 .map(move |d| d.with_plugin(unit.plugin_name()))

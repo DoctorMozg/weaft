@@ -132,7 +132,7 @@ matrix as data.
   or JSON.
 - **`weaft-cli`**: layered `commands` → `preflight` → `compile` → `output` → `paths`, with
   `diagnostics` and `target_selection` beside them. Nothing below `commands` imports from it;
-  `tests/layering.rs` enforces this table, the layers inside `compile/` and `compile/stage/`, and a
+  `tests/layering/` enforces this table, the layers inside `compile/` and `compile/stage/`, and a
   400-line cap on production files.
   - `commands/` holds one module per subcommand (`build`, `preview`, `lint`, `tokens`,
     `targets`, `init`, `bundle_source`). `build/` splits into `plan.rs` (what one host writes,

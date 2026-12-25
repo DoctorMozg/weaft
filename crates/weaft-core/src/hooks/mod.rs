@@ -18,5 +18,14 @@ pub use weaft_hosts::ordered_json::JsonValue;
 pub(crate) use load::load_hooks_dir;
 
 #[cfg(test)]
-#[path = "mod_tests.rs"]
-mod tests;
+mod advisory_tests;
+#[cfg(test)]
+mod artifact_packing_tests;
+#[cfg(test)]
+mod fixtures;
+#[cfg(test)]
+mod load_tests;
+#[cfg(test)]
+mod source_error_tests;
+#[cfg(test)]
+mod valid_source_tests;

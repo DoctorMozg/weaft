@@ -1,0 +1,241 @@
+request, then each host's tier, model and effort or its error
+
+nothing requested
+  claude-code: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  cursor: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  agents-md: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  opencode: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  codex: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  antigravity: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  pi: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  pi+subagents: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+
+role model, no tier
+  claude-code: no profile | in project: native model=sonnet effort=- | in plugin: native model=sonnet effort=-
+  cursor: no profile | in project: native model=sonnet effort=- | in plugin: native model=sonnet effort=-
+  agents-md: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  opencode: no profile | in project: native model=sonnet effort=- | in plugin: inherit model=- effort=-
+  codex: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  antigravity: no profile | in project: inherit model=inherit effort=- | in plugin: inherit model=inherit effort=-
+  pi: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  pi+subagents: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+
+role model inherit, no tier
+  claude-code: no profile | in project: inherit model=inherit effort=- | in plugin: inherit model=inherit effort=-
+  cursor: no profile | in project: inherit model=inherit effort=- | in plugin: inherit model=inherit effort=-
+  agents-md: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  opencode: no profile | in project: inherit model=inherit effort=- | in plugin: inherit model=- effort=-
+  codex: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  antigravity: no profile | in project: inherit model=inherit effort=- | in plugin: inherit model=inherit effort=-
+  pi: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  pi+subagents: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+
+role model fable, no tier
+  claude-code: no profile | in project: flagship model=fable effort=- | in plugin: flagship model=fable effort=-
+  cursor: no profile | in project: native model=fable effort=- | in plugin: native model=fable effort=-
+  agents-md: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  opencode: no profile | in project: native model=fable effort=- | in plugin: inherit model=- effort=-
+  codex: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  antigravity: no profile | in project: native model=pro effort=- | in plugin: native model=pro effort=-
+  pi: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  pi+subagents: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+
+role model with a provider, no tier
+  claude-code: no profile | in project: native model=vendor/role effort=- | in plugin: native model=vendor/role effort=-
+  cursor: no profile | in project: native model=vendor/role effort=- | in plugin: native model=vendor/role effort=-
+  agents-md: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  opencode: no profile | in project: native model=vendor/role effort=- | in plugin: native model=vendor/role effort=-
+  codex: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  antigravity: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  pi: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  pi+subagents: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+
+host model, no tier
+  claude-code: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  cursor: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  agents-md: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  opencode: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  codex: no profile | in project: native model=vendor/own effort=- | in plugin: native model=vendor/own effort=-
+  antigravity: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  pi: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  pi+subagents: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+
+host model without a provider, no tier
+  claude-code: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  cursor: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  agents-md: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  opencode: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  codex: no profile | in project: native model=own effort=- | in plugin: native model=own effort=-
+  antigravity: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  pi: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  pi+subagents: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+
+effort and role model, no tier
+  claude-code: native model=sonnet effort=high
+  cursor: error: model profile for subagent `reviewer` on cursor: reasoning effort `high` has no supported native representation
+  agents-md: error: model profile for subagent `reviewer` on agents-md: reasoning effort `high` has no supported native representation
+  opencode: error: model profile for subagent `reviewer` on opencode: model `sonnet` has no supported native representation
+  codex: inherit model=- effort=high
+  antigravity: error: model profile for subagent `reviewer` on antigravity: reasoning effort `high` has no supported native representation
+  pi: error: model profile for subagent `reviewer` on pi: reasoning effort `high` has no supported native representation
+  pi+subagents: error: model profile for subagent `reviewer` on pi: reasoning effort `high` has no supported native representation
+
+effort and malformed role model, no tier
+  claude-code: error: model profile for subagent `reviewer` on claude-code: model `two words` has no supported native representation
+  cursor: error: model profile for subagent `reviewer` on cursor: model `two words` has no supported native representation
+  agents-md: error: model profile for subagent `reviewer` on agents-md: reasoning effort `high` has no supported native representation
+  opencode: error: model profile for subagent `reviewer` on opencode: model `two words` has no supported native representation
+  codex: inherit model=- effort=high
+  antigravity: error: model profile for subagent `reviewer` on antigravity: reasoning effort `high` has no supported native representation
+  pi: error: model profile for subagent `reviewer` on pi: reasoning effort `high` has no supported native representation
+  pi+subagents: error: model profile for subagent `reviewer` on pi: reasoning effort `high` has no supported native representation
+
+effort and host model inherit, no tier
+  claude-code: inherit model=inherit effort=high
+  cursor: error: model profile for subagent `reviewer` on cursor: reasoning effort `high` has no supported native representation
+  agents-md: error: model profile for subagent `reviewer` on agents-md: model `inherit` has no supported native representation
+  opencode: error: model profile for subagent `reviewer` on opencode: model `inherit` has no supported native representation
+  codex: error: model profile for subagent `reviewer` on codex: model `inherit` has no supported native representation
+  antigravity: error: model profile for subagent `reviewer` on antigravity: reasoning effort `high` has no supported native representation
+  pi: error: model profile for subagent `reviewer` on pi: model `inherit` has no supported native representation
+  pi+subagents: error: model profile for subagent `reviewer` on pi: model `inherit` has no supported native representation
+
+role's legacy effort, no tier
+  claude-code: no profile | in project: inherit model=- effort=xhigh | in plugin: inherit model=- effort=xhigh
+  cursor: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  agents-md: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  opencode: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  codex: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  antigravity: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  pi: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  pi+subagents: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+
+host effort, no tier
+  claude-code: no profile | in project: inherit model=- effort=low | in plugin: inherit model=- effort=low
+  cursor: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  agents-md: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  opencode: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  codex: no profile | in project: inherit model=- effort=low | in plugin: inherit model=- effort=low
+  antigravity: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  pi: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+  pi+subagents: no profile | in project: inherit model=- effort=- | in plugin: inherit model=- effort=-
+
+tier inherit
+  claude-code: inherit model=inherit effort=-
+  cursor: inherit model=- effort=-
+  agents-md: inherit model=- effort=-
+  opencode: inherit model=- effort=-
+  codex: inherit model=- effort=-
+  antigravity: inherit model=inherit effort=-
+  pi: inherit model=- effort=-
+  pi+subagents: inherit model=- effort=-
+
+tier inherit, role model
+  claude-code: error: model profile for subagent `reviewer` on claude-code: model_tier inherit conflicts with a model pin
+  cursor: error: model profile for subagent `reviewer` on cursor: model_tier inherit conflicts with a model pin
+  agents-md: error: model profile for subagent `reviewer` on agents-md: model_tier inherit conflicts with a model pin
+  opencode: error: model profile for subagent `reviewer` on opencode: model_tier inherit conflicts with a model pin
+  codex: error: model profile for subagent `reviewer` on codex: model_tier inherit conflicts with a model pin
+  antigravity: error: model profile for subagent `reviewer` on antigravity: model_tier inherit conflicts with a model pin
+  pi: error: model profile for subagent `reviewer` on pi: model_tier inherit conflicts with a model pin
+  pi+subagents: error: model profile for subagent `reviewer` on pi: model_tier inherit conflicts with a model pin
+
+tier inherit, role model inherit
+  claude-code: inherit model=inherit effort=-
+  cursor: inherit model=- effort=-
+  agents-md: inherit model=- effort=-
+  opencode: inherit model=- effort=-
+  codex: inherit model=- effort=-
+  antigravity: inherit model=inherit effort=-
+  pi: inherit model=- effort=-
+  pi+subagents: inherit model=- effort=-
+
+tier inherit, host model
+  claude-code: error: model profile for subagent `reviewer` on claude-code: model_tier inherit conflicts with a model pin
+  cursor: error: model profile for subagent `reviewer` on cursor: model_tier inherit conflicts with a model pin
+  agents-md: error: model profile for subagent `reviewer` on agents-md: model_tier inherit conflicts with a model pin
+  opencode: error: model profile for subagent `reviewer` on opencode: model_tier inherit conflicts with a model pin
+  codex: error: model profile for subagent `reviewer` on codex: model_tier inherit conflicts with a model pin
+  antigravity: error: model profile for subagent `reviewer` on antigravity: model_tier inherit conflicts with a model pin
+  pi: error: model profile for subagent `reviewer` on pi: model_tier inherit conflicts with a model pin
+  pi+subagents: error: model profile for subagent `reviewer` on pi: model_tier inherit conflicts with a model pin
+
+tier standard from project
+  claude-code: standard model=pro effort=medium
+  cursor: error: model profile for subagent `reviewer` on cursor: reasoning effort `medium` has no supported native representation
+  agents-md: error: model profile for subagent `reviewer` on agents-md: model `pro` has no supported native representation
+  opencode: error: model profile for subagent `reviewer` on opencode: model `pro` has no supported native representation
+  codex: standard model=pro effort=medium
+  antigravity: error: model profile for subagent `reviewer` on antigravity: reasoning effort `medium` has no supported native representation
+  pi: error: model profile for subagent `reviewer` on pi: model `pro` has no supported native representation
+  pi+subagents: error: model profile for subagent `reviewer` on pi: model `pro` has no supported native representation
+
+tier advanced from project
+  claude-code: advanced model=vendor/mapped effort=medium
+  cursor: error: model profile for subagent `reviewer` on cursor: reasoning effort `medium` has no supported native representation
+  agents-md: error: model profile for subagent `reviewer` on agents-md: model `vendor/mapped` has no supported native representation
+  opencode: error: model profile for subagent `reviewer` on opencode: reasoning effort `medium` has no supported native representation
+  codex: advanced model=vendor/mapped effort=medium
+  antigravity: error: model profile for subagent `reviewer` on antigravity: model `vendor/mapped` has no supported native representation
+  pi: error: model profile for subagent `reviewer` on pi: model `vendor/mapped` has no supported native representation
+  pi+subagents: error: model profile for subagent `reviewer` on pi: model `vendor/mapped` has no supported native representation
+
+tier light without mapping
+  claude-code: error: model profile for subagent `reviewer` on claude-code: no model mapping for tier `light`
+  cursor: error: model profile for subagent `reviewer` on cursor: no model mapping for tier `light`
+  agents-md: error: model profile for subagent `reviewer` on agents-md: no model mapping for tier `light`
+  opencode: error: model profile for subagent `reviewer` on opencode: no model mapping for tier `light`
+  codex: error: model profile for subagent `reviewer` on codex: no model mapping for tier `light`
+  antigravity: error: model profile for subagent `reviewer` on antigravity: no model mapping for tier `light`
+  pi: error: model profile for subagent `reviewer` on pi: no model mapping for tier `light`
+  pi+subagents: error: model profile for subagent `reviewer` on pi: no model mapping for tier `light`
+
+tier light, role model fable
+  claude-code: error: model profile for subagent `reviewer` on claude-code: this model requires an explicit flagship tier
+  cursor: light model=fable effort=-
+  agents-md: error: model profile for subagent `reviewer` on agents-md: model `fable` has no supported native representation
+  opencode: error: model profile for subagent `reviewer` on opencode: model `fable` has no supported native representation
+  codex: light model=fable effort=-
+  antigravity: error: model profile for subagent `reviewer` on antigravity: model `fable` has no supported native representation
+  pi: error: model profile for subagent `reviewer` on pi: model `fable` has no supported native representation
+  pi+subagents: error: model profile for subagent `reviewer` on pi: model `fable` has no supported native representation
+
+tier light, project's flagship model
+  claude-code: error: model profile for subagent `reviewer` on claude-code: this model requires an explicit flagship tier
+  cursor: error: model profile for subagent `reviewer` on cursor: this model requires an explicit flagship tier
+  agents-md: error: model profile for subagent `reviewer` on agents-md: this model requires an explicit flagship tier
+  opencode: error: model profile for subagent `reviewer` on opencode: this model requires an explicit flagship tier
+  codex: error: model profile for subagent `reviewer` on codex: this model requires an explicit flagship tier
+  antigravity: error: model profile for subagent `reviewer` on antigravity: this model requires an explicit flagship tier
+  pi: error: model profile for subagent `reviewer` on pi: this model requires an explicit flagship tier
+  pi+subagents: error: model profile for subagent `reviewer` on pi: this model requires an explicit flagship tier
+
+tier flagship from project
+  claude-code: flagship model=top/model effort=-
+  cursor: flagship model=top/model effort=-
+  agents-md: error: model profile for subagent `reviewer` on agents-md: model `top/model` has no supported native representation
+  opencode: flagship model=top/model effort=-
+  codex: flagship model=top/model effort=-
+  antigravity: error: model profile for subagent `reviewer` on antigravity: model `top/model` has no supported native representation
+  pi: error: model profile for subagent `reviewer` on pi: model `top/model` has no supported native representation
+  pi+subagents: error: model profile for subagent `reviewer` on pi: model `top/model` has no supported native representation
+
+tier flagship, role model fable
+  claude-code: flagship model=fable effort=-
+  cursor: flagship model=fable effort=-
+  agents-md: error: model profile for subagent `reviewer` on agents-md: model `fable` has no supported native representation
+  opencode: error: model profile for subagent `reviewer` on opencode: model `fable` has no supported native representation
+  codex: flagship model=fable effort=-
+  antigravity: error: model profile for subagent `reviewer` on antigravity: model `fable` has no supported native representation
+  pi: error: model profile for subagent `reviewer` on pi: model `fable` has no supported native representation
+  pi+subagents: error: model profile for subagent `reviewer` on pi: model `fable` has no supported native representation
+
+tier standard, host model over role model
+  claude-code: standard model=vendor/own effort=medium
+  cursor: error: model profile for subagent `reviewer` on cursor: reasoning effort `medium` has no supported native representation
+  agents-md: error: model profile for subagent `reviewer` on agents-md: model `vendor/own` has no supported native representation
+  opencode: error: model profile for subagent `reviewer` on opencode: reasoning effort `medium` has no supported native representation
+  codex: standard model=vendor/own effort=medium
+  antigravity: error: model profile for subagent `reviewer` on antigravity: model `vendor/own` has no supported native representation
+  pi: error: model profile for subagent `reviewer` on pi: model `vendor/own` has no supported native representation
+  pi+subagents: error: model profile for subagent `reviewer` on pi: model `vendor/own` has no supported native representation

@@ -1,0 +1,21 @@
+profile, then the fields and dispatch pins each host writes
+
+flagship with model and effort
+  claude-code: model=vendor/own effort=low model_reasoning_effort=old | flagship=true model=vendor/own(model) effort=low(effort)
+  cursor: model=vendor/own effort=old model_reasoning_effort=old | flagship=true model=vendor/own(model) effort=-
+  agents-md: model=vendor/own effort=old model_reasoning_effort=old | flagship=true model=vendor/own(model) effort=-
+  opencode: model=vendor/own effort=old model_reasoning_effort=old | flagship=true model=vendor/own(model) effort=-
+  codex: model=vendor/own effort=old model_reasoning_effort=low | flagship=true model=vendor/own(model) effort=low(model_reasoning_effort)
+  antigravity: model=vendor/own effort=old model_reasoning_effort=old | flagship=true model=vendor/own(model) effort=-
+  pi: model=vendor/own effort=old model_reasoning_effort=old | flagship=true model=vendor/own(model) effort=-
+  pi+subagents: model=vendor/own effort=old model_reasoning_effort=old | flagship=true model=vendor/own(model) effort=-
+
+native without either
+  claude-code: model_reasoning_effort=old | flagship=false model=- effort=-
+  cursor: effort=old model_reasoning_effort=old | flagship=false model=- effort=-
+  agents-md: effort=old model_reasoning_effort=old | flagship=false model=- effort=-
+  opencode: effort=old model_reasoning_effort=old | flagship=false model=- effort=-
+  codex: effort=old | flagship=false model=- effort=-
+  antigravity: effort=old model_reasoning_effort=old | flagship=false model=- effort=-
+  pi: effort=old model_reasoning_effort=old | flagship=false model=- effort=-
+  pi+subagents: effort=old model_reasoning_effort=old | flagship=false model=- effort=-

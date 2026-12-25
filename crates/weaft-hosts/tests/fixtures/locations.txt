@@ -1,0 +1,22 @@
+host location scope: path
+claude-code plugin_root runtime: ${CLAUDE_PLUGIN_ROOT}
+claude-code skill_dir runtime: ${CLAUDE_SKILL_DIR}
+claude-code instructions_path project: CLAUDE.md
+claude-code instructions_path user: ~/.claude/CLAUDE.md
+claude-code rules_dir project: .claude/rules
+claude-code skills_dir project: .claude/skills
+claude-code memory_dir project: .claude/agent-memory
+cursor rules_dir project: .cursor/rules
+agents-md instructions_path project: AGENTS.md
+opencode instructions_path project: AGENTS.md
+codex plugin_root runtime: ${PLUGIN_ROOT}
+codex skill_dir runtime: <directory containing this SKILL.md>
+codex instructions_path project: AGENTS.md
+codex instructions_path user: ~/.codex/AGENTS.md
+codex skills_dir project: .agents/skills
+antigravity plugin_root runtime: ${PLUGIN_ROOT}
+antigravity skill_dir runtime: <directory containing this SKILL.md>
+antigravity instructions_path project: AGENTS.md
+antigravity instructions_path user: ~/.gemini/config/AGENTS.md
+antigravity rules_dir project: .agents/rules
+antigravity skills_dir project: .agents/skills

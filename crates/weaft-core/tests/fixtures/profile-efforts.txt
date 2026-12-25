@@ -1,0 +1,121 @@
+effort request, then each host's answer
+
+none
+  claude-code: error: model profile for subagent `reviewer` on claude-code: reasoning effort `none` has no supported native representation
+  cursor: error: model profile for subagent `reviewer` on cursor: reasoning effort `none` has no supported native representation
+  agents-md: error: model profile for subagent `reviewer` on agents-md: reasoning effort `none` has no supported native representation
+  opencode: error: model profile for subagent `reviewer` on opencode: reasoning effort `none` has no supported native representation
+  codex: error: model profile for subagent `reviewer` on codex: reasoning effort `none` has no supported native representation
+  antigravity: error: model profile for subagent `reviewer` on antigravity: reasoning effort `none` has no supported native representation
+  pi: error: model profile for subagent `reviewer` on pi: reasoning effort `none` has no supported native representation
+  pi+subagents: error: model profile for subagent `reviewer` on pi: reasoning effort `none` has no supported native representation
+
+minimal
+  claude-code: error: model profile for subagent `reviewer` on claude-code: reasoning effort `minimal` has no supported native representation
+  cursor: error: model profile for subagent `reviewer` on cursor: reasoning effort `minimal` has no supported native representation
+  agents-md: error: model profile for subagent `reviewer` on agents-md: reasoning effort `minimal` has no supported native representation
+  opencode: error: model profile for subagent `reviewer` on opencode: reasoning effort `minimal` has no supported native representation
+  codex: error: model profile for subagent `reviewer` on codex: reasoning effort `minimal` has no supported native representation
+  antigravity: error: model profile for subagent `reviewer` on antigravity: reasoning effort `minimal` has no supported native representation
+  pi: error: model profile for subagent `reviewer` on pi: reasoning effort `minimal` has no supported native representation
+  pi+subagents: error: model profile for subagent `reviewer` on pi: reasoning effort `minimal` has no supported native representation
+
+low
+  claude-code: inherit model=- effort=low
+  cursor: error: model profile for subagent `reviewer` on cursor: reasoning effort `low` has no supported native representation
+  agents-md: error: model profile for subagent `reviewer` on agents-md: reasoning effort `low` has no supported native representation
+  opencode: error: model profile for subagent `reviewer` on opencode: reasoning effort `low` has no supported native representation
+  codex: inherit model=- effort=low
+  antigravity: error: model profile for subagent `reviewer` on antigravity: reasoning effort `low` has no supported native representation
+  pi: error: model profile for subagent `reviewer` on pi: reasoning effort `low` has no supported native representation
+  pi+subagents: error: model profile for subagent `reviewer` on pi: reasoning effort `low` has no supported native representation
+
+medium
+  claude-code: inherit model=- effort=medium
+  cursor: error: model profile for subagent `reviewer` on cursor: reasoning effort `medium` has no supported native representation
+  agents-md: error: model profile for subagent `reviewer` on agents-md: reasoning effort `medium` has no supported native representation
+  opencode: error: model profile for subagent `reviewer` on opencode: reasoning effort `medium` has no supported native representation
+  codex: inherit model=- effort=medium
+  antigravity: error: model profile for subagent `reviewer` on antigravity: reasoning effort `medium` has no supported native representation
+  pi: error: model profile for subagent `reviewer` on pi: reasoning effort `medium` has no supported native representation
+  pi+subagents: error: model profile for subagent `reviewer` on pi: reasoning effort `medium` has no supported native representation
+
+high
+  claude-code: inherit model=- effort=high
+  cursor: error: model profile for subagent `reviewer` on cursor: reasoning effort `high` has no supported native representation
+  agents-md: error: model profile for subagent `reviewer` on agents-md: reasoning effort `high` has no supported native representation
+  opencode: error: model profile for subagent `reviewer` on opencode: reasoning effort `high` has no supported native representation
+  codex: inherit model=- effort=high
+  antigravity: error: model profile for subagent `reviewer` on antigravity: reasoning effort `high` has no supported native representation
+  pi: error: model profile for subagent `reviewer` on pi: reasoning effort `high` has no supported native representation
+  pi+subagents: error: model profile for subagent `reviewer` on pi: reasoning effort `high` has no supported native representation
+
+xhigh
+  claude-code: inherit model=- effort=xhigh
+  cursor: error: model profile for subagent `reviewer` on cursor: reasoning effort `xhigh` has no supported native representation
+  agents-md: error: model profile for subagent `reviewer` on agents-md: reasoning effort `xhigh` has no supported native representation
+  opencode: error: model profile for subagent `reviewer` on opencode: reasoning effort `xhigh` has no supported native representation
+  codex: inherit model=- effort=xhigh
+  antigravity: error: model profile for subagent `reviewer` on antigravity: reasoning effort `xhigh` has no supported native representation
+  pi: error: model profile for subagent `reviewer` on pi: reasoning effort `xhigh` has no supported native representation
+  pi+subagents: error: model profile for subagent `reviewer` on pi: reasoning effort `xhigh` has no supported native representation
+
+max
+  claude-code: inherit model=- effort=max
+  cursor: error: model profile for subagent `reviewer` on cursor: reasoning effort `max` has no supported native representation
+  agents-md: error: model profile for subagent `reviewer` on agents-md: reasoning effort `max` has no supported native representation
+  opencode: error: model profile for subagent `reviewer` on opencode: reasoning effort `max` has no supported native representation
+  codex: error: model profile for subagent `reviewer` on codex: reasoning effort `max` has no supported native representation
+  antigravity: error: model profile for subagent `reviewer` on antigravity: reasoning effort `max` has no supported native representation
+  pi: error: model profile for subagent `reviewer` on pi: reasoning effort `max` has no supported native representation
+  pi+subagents: error: model profile for subagent `reviewer` on pi: reasoning effort `max` has no supported native representation
+
+persistent
+  claude-code: error: model profile for subagent `reviewer` on claude-code: reasoning effort `persistent` has no supported native representation
+  cursor: error: model profile for subagent `reviewer` on cursor: reasoning effort `persistent` has no supported native representation
+  agents-md: error: model profile for subagent `reviewer` on agents-md: reasoning effort `persistent` has no supported native representation
+  opencode: error: model profile for subagent `reviewer` on opencode: reasoning effort `persistent` has no supported native representation
+  codex: error: model profile for subagent `reviewer` on codex: reasoning effort `persistent` has no supported native representation
+  antigravity: error: model profile for subagent `reviewer` on antigravity: reasoning effort `persistent` has no supported native representation
+  pi: error: model profile for subagent `reviewer` on pi: reasoning effort `persistent` has no supported native representation
+  pi+subagents: error: model profile for subagent `reviewer` on pi: reasoning effort `persistent` has no supported native representation
+
+host, role, legacy and project effort
+  claude-code: standard model=pro effort=low
+  cursor: error: model profile for subagent `reviewer` on cursor: reasoning effort `high` has no supported native representation
+  agents-md: error: model profile for subagent `reviewer` on agents-md: model `pro` has no supported native representation
+  opencode: error: model profile for subagent `reviewer` on opencode: model `pro` has no supported native representation
+  codex: standard model=pro effort=low
+  antigravity: error: model profile for subagent `reviewer` on antigravity: reasoning effort `high` has no supported native representation
+  pi: error: model profile for subagent `reviewer` on pi: model `pro` has no supported native representation
+  pi+subagents: error: model profile for subagent `reviewer` on pi: model `pro` has no supported native representation
+
+role, legacy and project effort
+  claude-code: standard model=pro effort=high
+  cursor: error: model profile for subagent `reviewer` on cursor: reasoning effort `high` has no supported native representation
+  agents-md: error: model profile for subagent `reviewer` on agents-md: model `pro` has no supported native representation
+  opencode: error: model profile for subagent `reviewer` on opencode: model `pro` has no supported native representation
+  codex: standard model=pro effort=high
+  antigravity: error: model profile for subagent `reviewer` on antigravity: reasoning effort `high` has no supported native representation
+  pi: error: model profile for subagent `reviewer` on pi: model `pro` has no supported native representation
+  pi+subagents: error: model profile for subagent `reviewer` on pi: model `pro` has no supported native representation
+
+legacy and project effort
+  claude-code: standard model=pro effort=xhigh
+  cursor: error: model profile for subagent `reviewer` on cursor: reasoning effort `medium` has no supported native representation
+  agents-md: error: model profile for subagent `reviewer` on agents-md: model `pro` has no supported native representation
+  opencode: error: model profile for subagent `reviewer` on opencode: model `pro` has no supported native representation
+  codex: standard model=pro effort=medium
+  antigravity: error: model profile for subagent `reviewer` on antigravity: reasoning effort `medium` has no supported native representation
+  pi: error: model profile for subagent `reviewer` on pi: model `pro` has no supported native representation
+  pi+subagents: error: model profile for subagent `reviewer` on pi: model `pro` has no supported native representation
+
+project effort
+  claude-code: standard model=pro effort=medium
+  cursor: error: model profile for subagent `reviewer` on cursor: reasoning effort `medium` has no supported native representation
+  agents-md: error: model profile for subagent `reviewer` on agents-md: model `pro` has no supported native representation
+  opencode: error: model profile for subagent `reviewer` on opencode: model `pro` has no supported native representation
+  codex: standard model=pro effort=medium
+  antigravity: error: model profile for subagent `reviewer` on antigravity: reasoning effort `medium` has no supported native representation
+  pi: error: model profile for subagent `reviewer` on pi: model `pro` has no supported native representation
+  pi+subagents: error: model profile for subagent `reviewer` on pi: model `pro` has no supported native representation

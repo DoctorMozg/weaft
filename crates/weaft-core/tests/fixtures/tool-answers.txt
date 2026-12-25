@@ -1,0 +1,121 @@
+operation, then each host's names in a skill and in a subagent
+
+ask_user
+  claude-code: skill tool=AskUserQuestion label=AskUserQuestion | subagent tool=- label=AskUserQuestion
+  cursor: skill tool=- label=- | subagent tool=- label=-
+  agents-md: skill tool=- label=- | subagent tool=- label=-
+  opencode: skill tool=question label=question | subagent tool=question label=question
+  codex: skill tool=- label=- | subagent tool=- label=-
+  antigravity: skill tool=- label=ask_question | subagent tool=- label=ask_question
+  pi: skill tool=- label=- | subagent tool=- label=-
+  pi+subagents: skill tool=- label=- | subagent tool=- label=-
+
+subagent
+  claude-code: skill tool=Task label=Task | subagent tool=- label=Task
+  cursor: skill tool=Agent label=Agent | subagent tool=- label=Agent
+  agents-md: skill tool=- label=- | subagent tool=- label=-
+  opencode: skill tool=Task label=Task | subagent tool=- label=Task
+  codex: skill tool=spawn_agent label=spawn_agent | subagent tool=- label=spawn_agent
+  antigravity: skill tool=invoke_subagent label=invoke_subagent | subagent tool=- label=invoke_subagent
+  pi: skill tool=- label=- | subagent tool=- label=-
+  pi+subagents: skill tool=subagent label=subagent | subagent tool=- label=subagent
+
+read_file
+  claude-code: skill tool=Read label=Read | subagent tool=Read label=Read
+  cursor: skill tool=- label=- | subagent tool=- label=-
+  agents-md: skill tool=- label=- | subagent tool=- label=-
+  opencode: skill tool=read label=read | subagent tool=read label=read
+  codex: skill tool=- label=- | subagent tool=- label=-
+  antigravity: skill tool=read_file label=read_file | subagent tool=read_file label=read_file
+  pi: skill tool=read label=read | subagent tool=read label=read
+  pi+subagents: skill tool=read label=read | subagent tool=read label=read
+
+search_text
+  claude-code: skill tool=Grep label=Grep | subagent tool=Grep label=Grep
+  cursor: skill tool=- label=- | subagent tool=- label=-
+  agents-md: skill tool=- label=- | subagent tool=- label=-
+  opencode: skill tool=grep label=grep | subagent tool=grep label=grep
+  codex: skill tool=- label=- | subagent tool=- label=-
+  antigravity: skill tool=- label=- | subagent tool=- label=-
+  pi: skill tool=- label=- | subagent tool=- label=-
+  pi+subagents: skill tool=- label=- | subagent tool=- label=-
+
+edit_file
+  claude-code: skill tool=Edit label=Edit | subagent tool=Edit label=Edit
+  cursor: skill tool=- label=- | subagent tool=- label=-
+  agents-md: skill tool=- label=- | subagent tool=- label=-
+  opencode: skill tool=edit label=edit | subagent tool=edit label=edit
+  codex: skill tool=apply_patch label=apply_patch | subagent tool=apply_patch label=apply_patch
+  antigravity: skill tool=edit_file label=edit_file | subagent tool=edit_file label=edit_file
+  pi: skill tool=edit label=edit | subagent tool=edit label=edit
+  pi+subagents: skill tool=edit label=edit | subagent tool=edit label=edit
+
+shell
+  claude-code: skill tool=Bash label=Bash | subagent tool=Bash label=Bash
+  cursor: skill tool=- label=- | subagent tool=- label=-
+  agents-md: skill tool=- label=- | subagent tool=- label=-
+  opencode: skill tool=shell label=shell | subagent tool=shell label=shell
+  codex: skill tool=- label=- | subagent tool=- label=-
+  antigravity: skill tool=run_command label=run_command | subagent tool=run_command label=run_command
+  pi: skill tool=bash label=bash | subagent tool=bash label=bash
+  pi+subagents: skill tool=bash label=bash | subagent tool=bash label=bash
+
+web_search
+  claude-code: skill tool=WebSearch label=WebSearch | subagent tool=WebSearch label=WebSearch
+  cursor: skill tool=- label=- | subagent tool=- label=-
+  agents-md: skill tool=- label=- | subagent tool=- label=-
+  opencode: skill tool=- label=- | subagent tool=- label=-
+  codex: skill tool=- label=- | subagent tool=- label=-
+  antigravity: skill tool=search_web label=search_web | subagent tool=search_web label=search_web
+  pi: skill tool=- label=- | subagent tool=- label=-
+  pi+subagents: skill tool=- label=- | subagent tool=- label=-
+
+web_fetch
+  claude-code: skill tool=WebFetch label=WebFetch | subagent tool=WebFetch label=WebFetch
+  cursor: skill tool=- label=- | subagent tool=- label=-
+  agents-md: skill tool=- label=- | subagent tool=- label=-
+  opencode: skill tool=webfetch label=webfetch | subagent tool=webfetch label=webfetch
+  codex: skill tool=- label=- | subagent tool=- label=-
+  antigravity: skill tool=- label=- | subagent tool=- label=-
+  pi: skill tool=- label=- | subagent tool=- label=-
+  pi+subagents: skill tool=- label=- | subagent tool=- label=-
+
+send_message
+  claude-code: skill tool=- label=SendMessage | subagent tool=- label=SendMessage
+  cursor: skill tool=- label=- | subagent tool=- label=-
+  agents-md: skill tool=- label=- | subagent tool=- label=-
+  opencode: skill tool=- label=- | subagent tool=- label=-
+  codex: skill tool=send_input label=send_input | subagent tool=- label=send_input
+  antigravity: skill tool=send_message label=send_message | subagent tool=- label=send_message
+  pi: skill tool=- label=- | subagent tool=- label=-
+  pi+subagents: skill tool=- label=- | subagent tool=- label=-
+
+tool_search
+  claude-code: skill tool=ToolSearch label=ToolSearch | subagent tool=ToolSearch label=ToolSearch
+  cursor: skill tool=- label=- | subagent tool=- label=-
+  agents-md: skill tool=- label=- | subagent tool=- label=-
+  opencode: skill tool=- label=- | subagent tool=- label=-
+  codex: skill tool=- label=- | subagent tool=- label=-
+  antigravity: skill tool=- label=tool_search | subagent tool=- label=tool_search
+  pi: skill tool=- label=- | subagent tool=- label=-
+  pi+subagents: skill tool=- label=- | subagent tool=- label=-
+
+task_create
+  claude-code: skill tool=- label=TaskCreate | subagent tool=- label=TaskCreate
+  cursor: skill tool=- label=- | subagent tool=- label=-
+  agents-md: skill tool=- label=- | subagent tool=- label=-
+  opencode: skill tool=- label=- | subagent tool=- label=-
+  codex: skill tool=- label=- | subagent tool=- label=-
+  antigravity: skill tool=- label=update_steps | subagent tool=- label=update_steps
+  pi: skill tool=- label=- | subagent tool=- label=-
+  pi+subagents: skill tool=- label=- | subagent tool=- label=-
+
+delegate_worktree
+  claude-code: skill tool=Agent label=Agent | subagent tool=- label=Agent
+  cursor: skill tool=- label=- | subagent tool=- label=-
+  agents-md: skill tool=- label=- | subagent tool=- label=-
+  opencode: skill tool=- label=- | subagent tool=- label=-
+  codex: skill tool=- label=- | subagent tool=- label=-
+  antigravity: skill tool=- label=- | subagent tool=- label=-
+  pi: skill tool=- label=- | subagent tool=- label=-
+  pi+subagents: skill tool=- label=- | subagent tool=- label=-

@@ -13,6 +13,7 @@ use crate::compile::load;
 use crate::compile::output::CompileFailure;
 use crate::compile::plugin_filter::{PluginArgs, PluginFilter};
 use crate::compile::preselect::parse_overrides;
+use crate::console::errln;
 use crate::diagnostics::{DiagTally, report, report_param_errors};
 use crate::preflight::{report_logical_duplicates, validate_flat_compile_params};
 use crate::target_selection::{TargetLookup, select_targets};
@@ -98,7 +99,7 @@ pub(super) fn run_with_targets(
     }
 
     let tally = report_build_diagnostics(&mut all_diags);
-    eprintln!(
+    errln!(
         "built {total_files} file(s) for {} target(s) → {}",
         targets.len(),
         args.out.display()
@@ -147,7 +148,7 @@ fn build_directory_target(
         HostOutcome::InspectionFailed(errors) => {
             *inspection_failed = true;
             for error in errors {
-                eprintln!("{error:?}");
+                errln!("{error:?}");
             }
             return Ok(0);
         },
@@ -181,7 +182,7 @@ fn report_compile_failure(
     }
     report_param_errors(&failure.param_errors);
     if withholds {
-        eprintln!("{:?}", failure.error);
+        errln!("{:?}", failure.error);
         Ok(())
     } else {
         Err(failure.error)

@@ -470,3 +470,104 @@ fn build_antigravity_with_only_unsupported_kinds_emits_zero_files() {
 
     drop(std::fs::remove_dir_all(&root));
 }
+
+#[test]
+fn init_rejects_an_unknown_target_before_writing() {
+    let parent = tmp_dir("init-unknown");
+    std::fs::create_dir_all(&parent).unwrap();
+
+    weaft()
+        .args([
+            "init",
+            "demo",
+            "--target",
+            "claude-code",
+            "--target",
+            "nope",
+            "--path",
+        ])
+        .arg(&parent)
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("unknown target: nope"));
+    assert!(!parent.join("demo").exists());
+
+    drop(std::fs::remove_dir_all(&parent));
+}
+
+/// A stream whose reader is already gone, as after `| head` exits.
+#[cfg(unix)]
+fn closed_pipe() -> std::process::Stdio {
+    let (writer, reader) = std::os::unix::net::UnixStream::pair().unwrap();
+    drop(reader);
+    std::os::fd::OwnedFd::from(writer).into()
+}
+
+#[cfg(unix)]
+#[test]
+fn commands_keep_their_exit_code_when_the_reader_is_gone() {
+    let weaft = env!("CARGO_BIN_EXE_weaft");
+    let commands: [&[&str]; 4] = [
+        &["targets"],
+        &["tokens"],
+        &["preview", "--target", "cursor"],
+        &["lint"],
+    ];
+    for args in commands {
+        let status = std::process::Command::new(weaft)
+            .args(args)
+            .arg("--manifest-path")
+            .arg(quickstart())
+            .stdout(closed_pipe())
+            .stderr(closed_pipe())
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(0), "{args:?}");
+    }
+    let status = std::process::Command::new(weaft)
+        .args(["preview", "--target", "nope", "--manifest-path"])
+        .arg(quickstart())
+        .stderr(closed_pipe())
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(1));
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_asset_leaves_the_host_folder_unwritten() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tmp_dir("unreadable-asset");
+    std::fs::create_dir_all(root.join("skills")).unwrap();
+    std::fs::create_dir_all(root.join("assets")).unwrap();
+    std::fs::write(
+        root.join("weaft.yaml"),
+        "name: w\nversion: 0.1.0\ndescription: d\ntargets: {supported: [claude-code]}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("skills/a.md"),
+        "---\nname: a\ndescription: d.\n---\nBody\n",
+    )
+    .unwrap();
+    let asset = root.join("assets/z.txt");
+    std::fs::write(&asset, "z").unwrap();
+    std::fs::set_permissions(&asset, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&asset).is_ok() {
+        // Root reads any file, so the failure cannot be provoked.
+        return;
+    }
+
+    let out = root.join("dist");
+    weaft()
+        .args(["build", "--manifest-path"])
+        .arg(&root)
+        .arg("--out")
+        .arg(&out)
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("failed to read"));
+    assert!(!out.exists());
+
+    drop(std::fs::remove_dir_all(&root));
+}

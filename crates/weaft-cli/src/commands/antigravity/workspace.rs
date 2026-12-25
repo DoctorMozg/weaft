@@ -2,6 +2,7 @@
 
 pub use super::staging::Args;
 use super::staging::{self, HOST, Members, ReadReplyTarget, SourcePin};
+use crate::console::errln;
 use miette::{bail, miette};
 use std::path::Path;
 use std::process::ExitCode;
@@ -96,7 +97,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
         "compiled workspace package",
         OUTPUT[usize::from(args.t3)],
     )?;
-    eprintln!(
+    errln!(
         "staged the qualified workspace package in {}",
         args.out.display()
     );

@@ -1,6 +1,7 @@
 //! Stage the exact Antigravity hook packages approved in ADR-0042.
 
 use crate::compile::load;
+use crate::console::errln;
 use crate::diagnostics::render_line;
 use crate::output::archive::inventory::validate_component;
 use crate::output::write_member;
@@ -61,7 +62,7 @@ pub fn run(manifest: &Path, args: &Args) -> miette::Result<ExitCode> {
         .keys()
         .filter(|path| path.ends_with("/plugin.json"))
         .count();
-    eprintln!(
+    errln!(
         "staged {count} approved Antigravity hook packages in {}",
         args.out.display()
     );

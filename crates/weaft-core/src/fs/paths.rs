@@ -1,4 +1,5 @@
 use crate::diag::WeftError;
+use std::fs::FileType;
 use std::path::{Path, PathBuf};
 
 /// Normalize an empty path to `.` before canonicalization.
@@ -63,20 +64,33 @@ pub(crate) fn check_contained_path(
     Ok(target)
 }
 
+/// Each entry directly inside `dir`, unsorted, with its own type (links are not followed). An entry
+/// that cannot be read is an error, so a source file never goes missing without a word.
+pub(crate) fn entries(dir: &Path) -> Result<Vec<(PathBuf, FileType)>, WeftError> {
+    let unreadable = |source| WeftError::Read {
+        path: dir.to_path_buf(),
+        source,
+    };
+    std::fs::read_dir(dir)
+        .map_err(unreadable)?
+        .map(|entry| {
+            let entry = entry.map_err(unreadable)?;
+            let kind = entry.file_type().map_err(unreadable)?;
+            Ok((entry.path(), kind))
+        })
+        .collect()
+}
+
 /// Every immediate subdirectory of `dir`, sorted. A missing directory yields none; an unreadable
 /// one is a [`WeftError::Read`].
 pub(crate) fn subdirectories(dir: &Path) -> Result<Vec<PathBuf>, WeftError> {
     if !dir.is_dir() {
         return Ok(Vec::new());
     }
-    let mut subdirs: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map_err(|source| WeftError::Read {
-            path: dir.to_path_buf(),
-            source,
-        })?
-        .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .map(|e| e.path())
+    let mut subdirs: Vec<PathBuf> = entries(dir)?
+        .into_iter()
+        .filter(|(_, kind)| kind.is_dir())
+        .map(|(path, _)| path)
         .collect();
     subdirs.sort();
     Ok(subdirs)

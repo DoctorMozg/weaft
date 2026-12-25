@@ -6,6 +6,7 @@ use crate::compile::finish::finish_target_with_collisions;
 use crate::compile::input::CompileInput;
 use crate::compile::merge::Member;
 use crate::compile::output::TokenInventory;
+use crate::console::errln;
 use crate::diagnostics::report;
 use crate::paths::filesystem_member_path;
 use std::collections::BTreeMap;
@@ -53,7 +54,7 @@ pub(super) fn print_reference_roles(
     merge_row_findings(&mut findings, rows.findings);
     let rejected = report(&findings).has_errors() || !inventory.errors.is_empty();
     for error in inventory.errors {
-        eprintln!("{error:?}");
+        errln!("{error:?}");
     }
     if !inventory.gates.host_blocked {
         let blocked_packages = inventory

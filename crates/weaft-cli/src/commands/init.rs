@@ -1,9 +1,11 @@
 //! `weaft init` — scaffold a new weaft project directory.
 
+use crate::console::errln;
 use crate::output::write_file;
 use miette::{IntoDiagnostic, miette};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use weaft_core::diag::WeftError;
 use weaft_hosts::capability;
 
 #[derive(clap::Args)]
@@ -22,6 +24,13 @@ pub struct Args {
 }
 
 pub fn run(args: &Args) -> miette::Result<ExitCode> {
+    if let Some(unknown) = args
+        .targets
+        .iter()
+        .find(|id| capability::by_id(id).is_none())
+    {
+        return Err(WeftError::unknown_target(unknown).into());
+    }
     let root = args.path.join(&args.name);
     if root.exists() && std::fs::read_dir(&root).is_ok_and(|mut d| d.next().is_some()) {
         return Err(miette!(
@@ -66,8 +75,8 @@ pub fn run(args: &Args) -> miette::Result<ExitCode> {
         )?;
     }
 
-    eprintln!("created weaft project at {}", root.display());
-    eprintln!("  next: weaft build --manifest-path {}", root.display());
+    errln!("created weaft project at {}", root.display());
+    errln!("  next: weaft build --manifest-path {}", root.display());
     Ok(ExitCode::SUCCESS)
 }
 

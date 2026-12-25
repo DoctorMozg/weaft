@@ -2,7 +2,7 @@
 
 use super::artifact::parse_artifact;
 use crate::diag::WeftError;
-use crate::fs::read;
+use crate::fs::{entries, read};
 use crate::ir::Artifact;
 use std::path::{Path, PathBuf};
 use weaft_hosts::kind::ArtifactKind;
@@ -29,14 +29,10 @@ pub(super) fn read_artifact(
 /// Collect every `*.md` path directly inside `dir`. Order is irrelevant here — the caller
 /// sorts the merged artifact list deterministically — but errors on an unreadable directory.
 pub(super) fn markdown_paths(dir: &Path) -> Result<Vec<PathBuf>, WeftError> {
-    Ok(std::fs::read_dir(dir)
-        .map_err(|source| WeftError::Read {
-            path: dir.to_path_buf(),
-            source,
-        })?
-        .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-        .map(|e| e.path())
+    Ok(entries(dir)?
+        .into_iter()
+        .filter(|(_, kind)| kind.is_file())
+        .map(|(path, _)| path)
         .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("md"))
         .collect())
 }

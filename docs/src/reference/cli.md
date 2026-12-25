@@ -74,11 +74,11 @@ weaft init [--target <ID>]... [--path <DIR>] [--minimal] <NAME>
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `<NAME>` | required | Project name. Also the directory name. |
-| `--target <ID>` | `claude-code`, `cursor` | Written to `targets.supported`. Repeatable. The ID is not validated here. The first `build` rejects an unknown one. |
+| `--target <ID>` | `claude-code`, `cursor` | Written to `targets.supported`. Repeatable. An unknown ID is an error. |
 | `--path <DIR>` | `.` | Parent directory. |
 | `--minimal` | off | Write only `weaft.yaml` and `skills/hello.md`. Skips `agents/reviewer.md` and `fragments/footer.md.j2`. |
 
-It writes files to disk and prints two lines to stderr. It exits `1` when the directory exists and is not empty. An existing empty directory is accepted.
+It writes files to disk and prints two lines to stderr. It exits `1` for an unknown target ID, or when the directory exists and is not empty. An existing empty directory is accepted.
 
 ```text
 $ weaft init demo

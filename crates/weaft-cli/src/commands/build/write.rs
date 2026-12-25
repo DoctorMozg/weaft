@@ -1,7 +1,7 @@
 //! Write a host's planned files under the output directory, source map last.
 
 use super::plan::HostPlan;
-use crate::compile::merge::MemberKind;
+use crate::compile::merge::{Member, MemberKind};
 use crate::output::containment;
 use crate::output::{write_file, write_member};
 use crate::paths::filesystem_member_path;
@@ -23,6 +23,11 @@ pub(super) fn write_plan(
         omitted,
         hooks,
     } = plan;
+    // Assets are read from the project here; a failure must not leave a half-written host.
+    let contents = members
+        .values()
+        .map(Member::bytes)
+        .collect::<miette::Result<Vec<_>>>()?;
     let contained = hooks.carries_hooks();
     let relative_sidecar = sidecar_path(Path::new(""), host_id);
     let sidecar = out.join(&relative_sidecar);
@@ -39,18 +44,17 @@ pub(super) fn write_plan(
     }
     let mut files = Vec::new();
     let count = members.len();
-    for (path, member) in members {
-        let bytes = member.bytes()?;
+    for ((path, member), bytes) in members.iter().zip(contents) {
         if contained {
-            containment::write(&target_dir, &path, &bytes, member.mode)?;
+            containment::write(&target_dir, path, &bytes, member.mode)?;
         } else {
-            write_member(&target_dir, &path, &bytes, member.mode)?;
+            write_member(&target_dir, path, &bytes, member.mode)?;
         }
         if sourcemap && !matches!(member.kind, MemberKind::LegacyAsset(_)) {
             files.push(SourceMapFile {
-                path: filesystem_member_path(&path),
+                path: filesystem_member_path(path),
                 fnv1a64: fnv1a64_hex(&bytes),
-                sources: member.sources,
+                sources: member.sources.clone(),
             });
         }
     }

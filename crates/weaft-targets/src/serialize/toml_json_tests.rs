@@ -141,3 +141,10 @@ fn json_drops_non_string_mapping_keys() {
 fn json_empty_fields_is_empty_object() {
     assert_eq!(frame(SerFormat::Json, &[], ""), "{}");
 }
+
+#[test]
+fn toml_drops_integers_above_i64_max() {
+    let fields = fields_from_yaml("big: 9223372036854775808\nmax: 9223372036854775807");
+    let out = frame(SerFormat::Toml, &fields, "");
+    assert_eq!(out, "max = 9223372036854775807\n");
+}

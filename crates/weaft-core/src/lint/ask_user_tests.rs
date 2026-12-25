@@ -71,7 +71,6 @@ fn detects_macro_and_primitive_usage() {
     assert!(uses_ask("{% from \"weaft/ask.j2\" import ask %}"));
     assert!(uses_ask("use {{ host.ask_user_primitive }} now"));
     assert!(!uses_ask("no ask here"));
-    assert!(uses_ask("{{ ask(\"q\") }}"));
 }
 
 #[test]
@@ -103,4 +102,38 @@ fn no_warning_for_skill_on_claude_or_subagent_on_cursor() {
 fn silent_when_artifact_does_not_ask() {
     let p = project(vec![skill("greet", "just prose", &["agents-md"])], vec![]);
     assert!(check(&p).is_empty());
+}
+
+#[test]
+fn detects_ask_calls_whatever_the_tag_spacing() {
+    for body in [
+        "{{ ask(\"q\") }}",
+        "{{ask(\"q\")}}",
+        "{{- ask(\"q\") -}}",
+        "{{+ ask (\"q\") }}",
+        "{{\n  ask(\"q\") }}",
+        "{{ name }} {{ ask(\"q\") }}",
+    ] {
+        assert!(uses_ask(body), "{body}");
+    }
+    for body in [
+        "Call ask(\"q\") first",
+        "{{ task(\"q\") }}",
+        "{{ ask_first(\"q\") }}",
+        "{{ name }} ask(\"q\")",
+        "{{ ask }}",
+    ] {
+        assert!(!uses_ask(body), "{body}");
+    }
+}
+
+#[test]
+fn silent_on_hosts_where_when_disables_the_artifact() {
+    let mut greet = skill("greet", ASK, &["agents-md"]);
+    greet.frontmatter.when = Some("false".to_owned());
+    let mut rev = agent("rev", ASK, &["claude-code", "agents-md"]);
+    rev.source_path = PathBuf::from("rev.md");
+    rev.frontmatter.when = Some("host.id == 'claude-code'".to_owned());
+    let p = project(vec![greet], vec![rev]);
+    assert_eq!(emitted_rules(&check(&p)), vec![&rules::WLC007]);
 }

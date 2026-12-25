@@ -6,6 +6,7 @@ use crate::compile::finish::finish_target;
 use crate::compile::input::CompileInput;
 use crate::compile::load;
 use crate::compile::plugin_filter::PluginFilter;
+use crate::console::errln;
 use crate::diagnostics::{report, report_param_errors};
 use crate::paths::{file_mode, filesystem_member_path};
 use miette::{IntoDiagnostic, Result, bail, miette};
@@ -88,7 +89,7 @@ pub fn run(manifest: &Path, args: &Args) -> Result<ExitCode> {
     }
     let members = join_approved_members(hooks, without_t3)?;
     stage(&args.out, &members)?;
-    eprintln!(
+    errln!(
         "staged approved Antigravity handoff and hooks in {}",
         args.out.display()
     );

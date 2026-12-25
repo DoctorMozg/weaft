@@ -5,6 +5,7 @@ use crate::compile::driver::compile_zip_target;
 use crate::compile::finish::{discard_hook_route_notices, finish_target};
 use crate::compile::input::CompileInput;
 use crate::compile::merge::MemberKind;
+use crate::console::errln;
 use crate::diagnostics::{report, report_param_errors};
 use crate::output::archive::inventory::{
     ArchiveOrigin, EntryKind, validate_inventory_with_origins,
@@ -70,6 +71,6 @@ pub(super) fn build_zip(
         .collect();
     let archive = out.join(format!("{}.zip", target.id()));
     publish_archive(&archive, &entries)?;
-    eprintln!("built {} file(s) → {}", entries.len(), archive.display());
+    errln!("built {} file(s) → {}", entries.len(), archive.display());
     Ok(ExitCode::SUCCESS)
 }

@@ -8,6 +8,7 @@ use crate::compile::merge::{Member, MemberKind};
 use crate::compile::plugin_filter::{PluginArgs, PluginFilter};
 use crate::compile::preselect::parse_overrides;
 use crate::compile::withhold::withholds_target;
+use crate::console::outln;
 use crate::diagnostics::{report, report_param_errors};
 use crate::paths::filesystem_member_path;
 use crate::preflight::{report_logical_duplicates, validate_flat_compile_params};
@@ -74,7 +75,7 @@ pub(super) fn run_with_targets(
     let tally = report(&diags);
 
     if !withhold {
-        println!(
+        outln!(
             "# preview: {} ({})\n",
             target.capabilities().display_name,
             target.id()
@@ -113,15 +114,15 @@ fn print_sections(
             Section::Emitted(member) => {
                 let bytes = member.bytes()?;
                 if matches!(member.kind, MemberKind::Companion { icon: true, .. }) {
-                    println!("# === {path} ({} bytes) ===", bytes.len());
+                    outln!("# === {path} ({} bytes) ===", bytes.len());
                 } else {
                     match std::str::from_utf8(&bytes) {
-                        Ok(text) if !text.contains('\0') => println!("# === {path} ===\n{text}\n"),
-                        _ => println!("# === {path} (binary: {} bytes) ===", bytes.len()),
+                        Ok(text) if !text.contains('\0') => outln!("# === {path} ===\n{text}\n"),
+                        _ => outln!("# === {path} (binary: {} bytes) ===", bytes.len()),
                     }
                 }
             },
-            Section::Omitted(when) => println!("# === {path} (omitted: when {when} is false) ==="),
+            Section::Omitted(when) => outln!("# === {path} (omitted: when {when} is false) ==="),
         }
     }
     Ok(())

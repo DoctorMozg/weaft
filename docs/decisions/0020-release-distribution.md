@@ -558,11 +558,26 @@ Tags: [I] irreversibility, [S] supply-chain safety, [B] release burden, [T] thre
     comparison of the ported plugins with their old renderer, and acceptance of the Claude icon path
     by Anthropic's directory.
 - D6 (b) approval to publish `v0.2.0-rc.1`: drmozg@2026-12-24T04:38:17Z.
-- Release runs: [`v0.2.0-rc.1`](https://github.com/DoctorMozg/weaft/actions/runs/51504495045)
-  published the GitHub release, then failed `verify-install` on Windows, because `install.sh`
-  needed `unzip` ([PR #66](https://github.com/DoctorMozg/weaft/pull/66) fixes it). crates.io and
-  npm hold rc.1 from the hand publish. PyPI gets its first upload from `v0.2.0-rc.2`. `v0.2.0`
-  pending.
+- Release runs:
+  - [`v0.2.0-rc.1`](https://github.com/DoctorMozg/weaft/actions/runs/51504495045) published the
+    GitHub release, then failed `verify-install` on Windows, because `install.sh` needed `unzip`
+    ([PR #66](https://github.com/DoctorMozg/weaft/pull/66) fixes it). crates.io and npm hold rc.1
+    from the hand publish.
+  - [`v0.2.0-rc.2`](https://github.com/DoctorMozg/weaft/actions/runs/51560263183) at `658e63b`
+    published the GitHub prerelease, passed `verify-install` on Linux, macOS and Windows, and
+    published all five crates on crates.io, all seven npm packages (`next`) and all nine wheels on
+    PyPI via OIDC with no stored tokens.
+  - `v0.2.0`: pending tag on the release PR merge commit.
+- Post-refactoring evidence for `v0.2.0` (2026-12-25, base `2505254`,
+  [CI run](https://github.com/DoctorMozg/weaft/actions/runs/51810420908)):
+  - All 2,032 workspace tests, formatting, Clippy, rustdoc, MSRV 1.85, `typos`, `cargo deny`,
+    `test_adapter.py`, `examples/verify.py`, `examples/zip-runtime`, npm and Python tests,
+    packaged-crate `cargo install` smoke, and the Linux ZIP matrix passed.
+  - Isolated local-path package installs passed on Claude Code 2.1.352 and Codex 0.179.0
+    (including a version bump on Codex) using the `0.2.0` candidate build.
+  - Decider approval to ship `v0.2.0` with the three open items (manual Windows ZIP checks,
+    old-renderer parity comparison for the ported Mozg plugins, and Anthropic directory acceptance
+    of the Claude icon path) deferred past `v0.2.0`: drmozg@2026-12-25T19:41:04Z.
 - **Commit**: 912f0bf (base at sign-off; implementation uncommitted in the working tree)
 - **Branch**: master
 - **PR**: none open at record time

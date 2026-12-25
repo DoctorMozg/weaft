@@ -1344,7 +1344,7 @@ dependencies = [
 
 [[package]]
 name = "weaft-cli"
-version = "0.2.0-rc.2"
+version = "0.2.0"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -1368,7 +1368,7 @@ dependencies = [
 
 [[package]]
 name = "weaft-core"
-version = "0.2.0-rc.2"
+version = "0.2.0"
 dependencies = [
  "miette",
  "minijinja",
@@ -1382,7 +1382,7 @@ dependencies = [
 
 [[package]]
 name = "weaft-hosts"
-version = "0.2.0-rc.2"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1392,7 +1392,7 @@ dependencies = [
 
 [[package]]
 name = "weaft-lint"
-version = "0.2.0-rc.2"
+version = "0.2.0"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -1409,7 +1409,7 @@ dependencies = [
 
 [[package]]
 name = "weaft-targets"
-version = "0.2.0-rc.2"
+version = "0.2.0"
 dependencies = [
  "serde_json",
  "toml",

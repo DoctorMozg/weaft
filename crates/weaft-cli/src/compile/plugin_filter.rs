@@ -20,6 +20,7 @@ impl PluginArgs {
 }
 
 /// Which plugins a command processes.
+#[derive(Clone)]
 pub(crate) enum PluginFilter {
     All,
     Only(BTreeSet<String>),

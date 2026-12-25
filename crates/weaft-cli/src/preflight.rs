@@ -2,7 +2,7 @@
 
 use crate::compile::input::CompileInput;
 use crate::compile::logical_duplicates::logical_duplicates;
-use crate::compile::pipeline::{selection_findings, unit_params};
+use crate::compile::preselect::{selection_findings, unit_params};
 use crate::diagnostics::{report, report_param_errors};
 use std::collections::BTreeSet;
 use weaft_core::ir::Project;
@@ -35,7 +35,7 @@ pub(crate) fn report_logical_duplicates(input: &CompileInput<'_>, targets: &[&dy
 
 /// Resolve a flat project's parameters against `--param` up front, before target selection, so a
 /// bad override fails first, exactly where it always has. Collections resolve per unit inside
-/// [`compile_target`](crate::compile::pipeline::compile_target).
+/// [`compile_target`](crate::compile::driver::compile_target).
 pub(crate) fn validate_flat_params(
     project: &Project,
     overrides: &[(String, String)],

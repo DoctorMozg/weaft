@@ -1,11 +1,12 @@
 //! What one host's build will write, worked out before anything touches the output directory.
 
 use super::codex_manifests::inspect_codex_package_manifests;
+use crate::compile::driver::compile_target;
+use crate::compile::finish::{discard_hook_route_notices, finish_target};
 use crate::compile::hook_outputs::HookOutputs;
 use crate::compile::input::CompileInput;
 use crate::compile::merge::Member;
 use crate::compile::output::CompileFailure;
-use crate::compile::pipeline::{compile_target, discard_hook_route_notices, finish_target};
 use crate::compile::withhold::withholds_target;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

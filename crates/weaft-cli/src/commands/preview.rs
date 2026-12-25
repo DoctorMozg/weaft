@@ -1,10 +1,12 @@
 //! `weaft preview` — render artifacts for one target and print to stdout (no files).
 
+use crate::compile::driver::compile_target;
+use crate::compile::finish::finish_target;
 use crate::compile::input::CompileInput;
 use crate::compile::load;
 use crate::compile::merge::{Member, MemberKind};
-use crate::compile::pipeline::{compile_target, finish_target, parse_overrides};
 use crate::compile::plugin_filter::{PluginArgs, PluginFilter};
+use crate::compile::preselect::parse_overrides;
 use crate::compile::withhold::withholds_target;
 use crate::diagnostics::{report, report_param_errors};
 use crate::paths::filesystem_member_path;

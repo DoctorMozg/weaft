@@ -2,10 +2,10 @@
 
 use super::rows::{TokenRowReport, artifact_label, print_line};
 use crate::compile::findings::same_role_finding;
+use crate::compile::finish::finish_target_with_collisions;
 use crate::compile::input::CompileInput;
 use crate::compile::merge::Member;
 use crate::compile::output::TokenInventory;
-use crate::compile::pipeline::finish_target_with_collisions;
 use crate::diagnostics::report;
 use crate::paths::filesystem_member_path;
 use std::collections::BTreeMap;

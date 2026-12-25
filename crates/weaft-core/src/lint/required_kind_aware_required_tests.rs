@@ -1,7 +1,4 @@
-//! Kind-aware required-field lint: `check` requires non-empty `name`/`description` on **prose**
-//! kinds (skills/subagents/…) and skips config singletons (C-OPEN-QUESTIONS). A `Settings`
-//! singleton legitimately has an empty description, so it must NOT be flagged, while an
-//! empty-description skill is still a hard error. Both are asserted on the SAME project.
+//! Prose artifacts need a name and a description; config singletons have none to give.
 
 use super::{check, rules};
 use crate::ir::{Artifact, ArtifactMeta, Meta, Project, ProjectInfo, Targets};

@@ -1,9 +1,4 @@
-//! Soft-token-only budget lint in core (warn without `--strict`, error with).
-//!
-//! Core keeps only the soft-token branch (the hard-byte branch lives in
-//! `weaft-cli/merge_and_check`) and gates each artifact on its kind-cell disposition. These tests
-//! pin the exact severity flip across `--strict` plus the over-budget artifact name, so a change
-//! that always errors, never warns, or stops checking skills fails.
+//! Soft token budgets warn, and fail with `--strict`. Hard byte caps are checked in `weaft-cli`.
 
 use super::check;
 use crate::companions::SourceDiscovery;

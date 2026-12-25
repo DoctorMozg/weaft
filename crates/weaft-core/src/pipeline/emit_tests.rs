@@ -1,6 +1,4 @@
-//! The path is resolved purely from the cell's `path_template` (`{name}` substituted — no
-//! hardcoded `format!`), `merge` is read off the layout, and `contents` is the framed body
-//! carried through unchanged. The artifact *name* is passed explicitly.
+//! Emitted paths come from the host's layout template.
 
 use super::{EmittedSpec, emit};
 use crate::pipeline::resolve::{Resolved, Scope, resolve};

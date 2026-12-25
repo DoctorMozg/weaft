@@ -1,16 +1,4 @@
-//! The opencode and codex backends + their registration.
-//!
-//! These tests pin the `opencode` and `codex` [`Target`] impls and their entries in [`target_by_id`] / [`all_targets`]. They
-//! drive the *real* pipeline through the backend a host id resolves to — `resolve` →
-//! [`map_fields`] → [`Target::frame_artifact`] → [`Target::emit_artifact`] — so each one exercises the
-//! backend's id, its `capabilities()` matrix cell, its `field_transforms()`, and the matrix-driven
-//! emit path.
-//!
-//! Both backends must be registered in the same order as [`weaft_hosts::capability::all`].
-//!
-//! Note: the two codex hard-byte cli tests in `weaft-cli/tests/cli_tests.rs` cover the
-//! `merge_and_check` byte path; these are disjoint backend-behavior tests (registration, TOML
-//! framing of the codex subagent, and the opencode/codex layout paths).
+//! The `OpenCode` and Codex backends, driven through the real pipeline.
 
 use super::{all_targets, target_by_id, target_for_host};
 use std::collections::BTreeMap;

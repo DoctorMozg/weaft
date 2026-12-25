@@ -1,5 +1,4 @@
-//! Kind-scoped capability sub-structs, the declarative field-map, and the `FieldSource`
-//! distinction.
+//! Lookups in the per-kind capability table and its field maps.
 
 use super::*;
 use crate::kind::ArtifactKind;

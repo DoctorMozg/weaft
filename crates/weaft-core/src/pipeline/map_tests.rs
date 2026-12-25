@@ -62,7 +62,7 @@ is_background: false
 ";
 
 /// Deserialize an [`ArtifactMeta`] from a frontmatter YAML block (mirrors the proven
-/// `ir.rs` `v2_artifact_ir_tests` pattern).
+/// `ir_artifact_ir_tests.rs` pattern).
 fn parse_meta(fm: &str) -> ArtifactMeta {
     yaml_serde::from_str(fm).expect("frontmatter must deserialize into ArtifactMeta")
 }

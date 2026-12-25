@@ -1,9 +1,4 @@
-//! Generic `Artifact` IR + manifest singletons.
-//!
-//! Pins the v2 IR types: the kind-tagged [`Artifact`]/`ArtifactMeta` that *retains* the
-//! per-target `Targets` override blocks, the extended [`ProjectInfo`] singletons
-//! (`settings`/`mcp_servers`/`ignore`/`plugin`), `PluginIdentity`, and the
-//! `Unit::skills()`/`agents()` kind accessors.
+//! The `Artifact` type, its per-target override blocks and the manifest singletons.
 
 use super::*;
 use crate::test_support::artifact;

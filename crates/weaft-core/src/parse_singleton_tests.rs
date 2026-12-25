@@ -1,23 +1,5 @@
-//! Manifest singleton synthesis — settings / mcp_servers / ignore / plugin.
-//!
-//! After parsing `weaft.yaml` info, [`load_project`] must synthesize singleton config artifacts
-//! and append them to `project.artifacts` — but **only when the manifest actually declares them**
-//! (absence means no synthetic artifact, so no later drop-warning flood):
-//! - one `McpServer`-kind artifact aggregating every `mcp_servers` entry under one `mcpServers`
-//!   envelope (the host `.mcp.json` shape — every server nested under its name key);
-//! - one `Settings` artifact iff `info.settings.is_some()`;
-//! - one `Plugin` artifact iff `info.plugin.is_some()`;
-//! - one `Ignore` artifact iff `!info.ignore.is_empty()`.
-//!
-//! Each synthetic artifact packs its opaque value via `Artifact::from_singleton`, which stores it
-//! in `frontmatter.fields["__singleton"]` (the JSON serializer's read site).
-//!
-//! These are integration-style: they author a real `weaft.yaml` (with at least one skill so the
-//! project is valid) in a temp dir and call the public [`load_project`], asserting observable
-//! behavior. The "absent" case pins that undeclared singletons never yield a synthetic artifact.
-//! Temp-dir scaffolding follows the project convention
-//! (`std::env::temp_dir()` + a process-id tag) used by `v2_folder_kind_tests` above, with a
-//! per-test sub-tag since this binary's tests share one PID.
+//! `weaft.yaml` sections become artifacts only when they are declared, so nothing warns about a
+//! section nobody wrote.
 
 use super::*;
 use crate::ir::Artifact;
@@ -29,7 +11,7 @@ use weaft_hosts::kind::ArtifactKind;
 /// opaque singleton value. Kept in lockstep with the IR-level test in `ir.rs`.
 const SINGLETON_KEY: &str = "__singleton";
 
-/// A fresh, empty project directory unique to `(tag, pid)`. Unlike `v2_folder_kind_tests`'
+/// A fresh, empty project directory unique to `(tag, pid)`. Unlike `folder_kind_tests`'
 /// `fresh_project`, this does NOT write a `weaft.yaml` — the singleton tests own the full
 /// manifest contents (they vary the `mcp_servers`/`settings`/… declarations). Removed first so
 /// a re-run after a crash starts clean.

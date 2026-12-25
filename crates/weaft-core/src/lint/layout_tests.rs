@@ -1,13 +1,4 @@
-//! ADR-0007: `duplicate_skill` + `missing_skill_md` on-disk layout passes.
-//!
-//! These tests build a `skills/` tree in a temp dir, wrap it in a minimal `Project` whose `root`
-//! points at it, and exercise the layout pass and aggregate strict mode. The contract (ADR §6, §7):
-//! - both `skills/dup.md` and `skills/dup/SKILL.md` present → one `duplicate_skill` diagnostic,
-//!   a warning when `!strict` and an error when `strict`;
-//! - a `skills/x/` with `.md` files but no `SKILL.md` → one `missing_skill_md` warning that stays
-//!   a warning even under `--strict`;
-//! - a well-formed `skills/x/SKILL.md` → zero layout diagnostics;
-//! - an empty `skills/` or no `skills/` at all → zero diagnostics, no panic.
+//! Skill layout findings (ADR-0007): both forms present, and a directory without `SKILL.md`.
 
 use super::*;
 use crate::diag::Severity;

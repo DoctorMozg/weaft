@@ -1,11 +1,5 @@
-//! Kind-scoped template context: host-wide facts plus `host.kind.*` cell facts plus
-//! `host.supports.<kind>` booleans.
-//!
-//! Pins the `HostView` render-context surface: host-wide `{{ host.* }}` fields stay addressable,
-//! the artifact's kind cell is exposed as `host.kind.disposition` / `host.kind.format`, and
-//! `host.supports.<kind>` is true exactly when that kind's disposition is not `Drop`.
-//! Strict-undefined applies, so `host.kind.<typo>` is a hard render error. Tests go through the
-//! public `render_skill`/`render_agent` entry points and assert rendered output.
+//! What templates see as `host`: host-wide fields, `host.kind` and `host.supports.<kind>`.
+//! Unknown fields must fail the render.
 
 use super::tests::fixture;
 use super::*;

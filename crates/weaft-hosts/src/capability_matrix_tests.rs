@@ -1,8 +1,4 @@
-//! Kind-scoped capability matrix population across the five hosts.
-//!
-//! These tests assert the *populated* `kinds: KindCapabilitiesTable` on each host const —
-//! the per-`(host, kind)` cells (disposition, layout, format, field-map with `FieldSource`,
-//! budget) that v1 hardcoded in the backends. Every host const populates all nine cells.
+//! Contracts the filled capability tables must keep.
 
 use super::*;
 use crate::budget::{BudgetSeverity, BudgetUnit};

@@ -1,9 +1,4 @@
-//! Asset placement follows the matrix skill layout, not a hardcoded `skills/<name>/`.
-//!
-//! `copy_assets` itself does filesystem I/O, but the bug it had was purely in *where* it computed
-//! the destination — so these tests pin the extracted [`super::skill_asset_dir`] path computation
-//! directly. Before the fix every host's assets went to `skills/<name>/`; codex's `SKILL.md` lives
-//! at `.agents/skills/<name>/SKILL.md`, so its assets were landing in the wrong directory.
+//! Skill assets go beside the host's `SKILL.md`, which is not `skills/<name>/` on every host.
 
 use super::super::pipeline::skill_asset_dir;
 use std::collections::BTreeMap;

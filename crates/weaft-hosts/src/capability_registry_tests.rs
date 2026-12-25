@@ -1,12 +1,4 @@
-//! Single-source host registry + the `init_default` data flag.
-//!
-//! These tests pin the registry surface: the
-//! `init_default: bool` field on every [`HostCapabilities`] const (true for the two hosts the
-//! CLI `init` scaffolds by default — claude-code + cursor — false otherwise), and the two
-//! registry-derived helpers `known_ids()` / `init_default_ids()` that replace the hardcoded id
-//! literals in `diag.rs` and `lint/targets.rs`.
-//!
-//! `known_ids` lists all registered hosts. Antigravity and Pi are outside the init defaults.
+//! Published host ids and the hosts that `weaft init` picks by default.
 
 use super::*;
 

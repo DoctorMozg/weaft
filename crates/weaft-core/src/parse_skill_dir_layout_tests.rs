@@ -1,19 +1,4 @@
-//! ADR-0007: two-mode Skill source collection (flat `skills/<name>.md` PLUS directory
-//! `skills/<name>/SKILL.md`).
-//!
-//! These tests drive `load_skill_dir(skills_dir)` — the Skill-only collector — directly against an on-disk `skills/` tree built in a temp dir. The
-//! contract (ADR §1, §6, §8, §13):
-//! - a `skills/<name>/SKILL.md` becomes one Skill-kind artifact whose `source_path` ends in
-//!   `SKILL.md`;
-//! - a flat `skills/<name>.md` still loads (regression);
-//! - when both forms resolve to the same stem the directory form wins and the flat file is
-//!   silently excluded (one artifact; the `duplicate_skill` lint surfaces the coexistence);
-//! - descent is exactly one level — `skills/<name>/phases/*.md` are never collected;
-//! - flat and directory skills with distinct stems coexist;
-//! - a `kind:` frontmatter override still reclassifies a directory skill (shared `parse_artifact`).
-//!
-//! The temp-dir scaffolding follows the existing `v2_folder_kind_tests` convention (`std::env::temp_dir()` +
-//! `process::id()` + a per-test sub-tag, since this binary's tests share one PID).
+//! Skills load from `skills/<name>.md` and `skills/<name>/SKILL.md` (ADR-0007); the directory wins.
 
 use super::*;
 use crate::ir::Artifact;

@@ -1,20 +1,5 @@
-//! Disposition-driven drop warnings, drop scope and registry-derived help.
-//!
-//! One generic disposition rule covers all nine kinds: for every artifact present in
-//! `project.artifacts`, a `(artifact, host)` pair whose capability cell resolves
-//! [`weaft_hosts::capability::Disposition::Drop`] yields a single drop warning naming both the
-//! artifact and the host (C-SUPPORT-DISPOSITION). The scope is **present artifacts only**: an
-//! undeclared config kind synthesizes no artifact, so it never floods the lint with warnings.
-//!
-//! The "known targets:" help on the [`rules::WLF002`] diagnostic is derived from
-//! [`weaft_hosts::capability::known_ids`] rather than a hardcoded literal.
-//!
-//! A declared config singleton whose cell drops (e.g. `Settings` on cursor/agents-md) yields
-//! exactly one drop warning.
-//!
-//! They build an in-memory [`Project`] from kind-tagged [`Artifact`]s (the same fixture shape the
-//! sibling `ask_user` tests use), so no on-disk scaffolding is needed. The `root` is a path with
-//! no `assets/` dir, keeping the legacy asset branch silent so each test isolates the drop rule.
+//! A declared artifact that a host cannot represent gets one drop warning; an undeclared one gets
+//! none.
 
 use super::*;
 use crate::ir::{Artifact, Meta, Project, ProjectInfo, Targets};

@@ -1,16 +1,5 @@
-//! ADR-0007: per-skill `loader_root` derivation + `fragments/` pre-registration.
-//!
-//! These tests cover the loader-root machinery:
-//! - `skill_loader_root(source_path, project_root)` — the single, per-skill detection point:
-//!   a `SKILL.md` source resolves to its own directory; anything else to `project_root` (ADR §2);
-//! - directory-skill includes resolve relative to the skill dir (`{% include "phases/..." %}`),
-//!   while `{% include "fragments/..." %}` resolves via the project-root named-template table for
-//!   BOTH forms (ADR §4);
-//! - a missing include is a hard render error (ADR §5, no silent fallback);
-//! - a project with no `fragments/` dir still builds an environment (ADR §4).
-//!
-//! The render tests build an in-memory skill `Artifact` whose `source_path` points into a temp dir holding
-//! the `phases/`/`fragments/` files, then call the public `render`.
+//! Where includes load from (ADR-0007): a directory skill's own folder, and the project root for
+//! `fragments/`.
 
 use super::tests::fixture;
 use super::*;

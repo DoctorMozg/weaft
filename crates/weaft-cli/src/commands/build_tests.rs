@@ -1,6 +1,4 @@
-//! `merge_and_check`: deterministic merge + hard-byte enforcement.
-//!
-//! Inline because the CLI is a binary-only crate.
+//! Merging emitted files is deterministic and enforces the hard byte caps.
 
 use super::{TaggedSpec, merge_and_check};
 use std::path::{Path, PathBuf};

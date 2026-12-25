@@ -1,20 +1,4 @@
-//! Folder-by-kind parsing + per-file `kind:` frontmatter override.
-//!
-//! These tests drive the whole [`load_project`] path against a real on-disk project tree built
-//! in a temp dir:
-//! - kind-folders beyond `skills/`/`agents/` (here `instructions/`) load via
-//!   [`weaft_hosts::kind::ArtifactKind::from_folder`];
-//! - a `kind:` frontmatter override reclassifies a file regardless of its folder;
-//! - the final `artifacts` vec is sorted deterministically by `(kind.index(), source_path)`;
-//! - an unknown top-level folder is ignored, not an error;
-//! - a malformed `kind:` value is a parse error (closed-set serde rejection or the new
-//!   `InvalidKindOverride` diagnostic).
-//!
-//! They are integration-style (build a project dir, call the public `load_project`) so they
-//! assert observable behavior rather than internal loader shape. The temp-dir scaffolding follows
-//! the existing project convention (`std::env::temp_dir()` + a process-id tag; see
-//! `crates/weaft-cli/tests/cli_tests.rs` / `fs.rs`), with a per-test sub-tag because several
-//! tests in this binary share one PID.
+//! A file's kind comes from its folder unless its `kind:` frontmatter overrides it.
 
 use super::*;
 use crate::ir::Artifact;

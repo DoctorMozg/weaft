@@ -1,14 +1,4 @@
-//! `Artifact::from_singleton` constructor.
-//!
-//! The manifest singleton parser synthesizes config artifacts (settings / mcp / plugin /
-//! ignore) by packing an opaque `yaml_serde::Value` into an [`Artifact`] via
-//! `Artifact::from_singleton(kind, name, value)`. The packed value is carried in
-//! `frontmatter.fields` under the documented key `"__singleton"`, where
-//! the JSON serializer reads it back as the document body.
-//!
-//! These tests pin that constructor's contract: kind, name, an empty body (the payload lives in
-//! frontmatter, not the body), and a faithfully-retrievable value under the documented storage
-//! key.
+//! `Artifact::from_singleton` keeps the manifest value where the JSON serializer reads it.
 
 use super::*;
 use weaft_hosts::kind::ArtifactKind;

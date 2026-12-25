@@ -125,6 +125,7 @@ fn mozg_equivalence_preview_lint_tokens() {
             let declared_out = weaft(declared.root(), args);
             assert!(explicit_out.status.success(), "{}", stderr(&explicit_out));
             assert!(declared_out.status.success(), "{}", stderr(&declared_out));
+            assert!(!stdout(&explicit_out).is_empty(), "{layout} {args:?}");
             assert_eq!(
                 stdout(&declared_out),
                 stdout(&explicit_out),
@@ -141,6 +142,30 @@ fn mozg_equivalence_preview_lint_tokens() {
         assert_eq!(declared_lint, expected, "{layout}");
         one_wlt007(&declared_lint);
     }
+}
+
+/// The flat Mozg project on the hosts that carry no Claude-specific tool names.
+fn assert_flat_t3_layer(declared: bool, t3: bool) {
+    let other_ask = "Ask the user to confirm: \"Approve this plan?\" (options: Yes, No).";
+    let other_t3 = "Show the plan with `send_to_user` before asking.";
+    let flat = fixture(flat_mozg, declared);
+    build(&flat, "dist", t3);
+    for host in ["codex", "antigravity"] {
+        let text = read(&flat, &format!("dist/{host}/.agents/skills/build/SKILL.md"));
+        if t3 {
+            assert_in_order(&text, other_t3, other_ask);
+        } else {
+            assert!(text.contains(other_ask), "{host}: {text}");
+            assert!(!text.contains("send_to_user"), "{text}");
+        }
+    }
+    assert!(
+        read(
+            &flat,
+            "dist/antigravity/.agents/skills/memory-note/SKILL.md"
+        )
+        .contains("Record this durable context: the decision")
+    );
 }
 
 /// The measured Mozg outputs; the explicit run pins the fixture, the declared run the feature.
@@ -163,6 +188,8 @@ fn mozg_t3_layer() {
                 assert_in_order(&claude_build, claude_t3, claude_ask);
                 assert_in_order(&codex_build, other_t3, other_ask);
             } else {
+                assert!(claude_build.contains(claude_ask), "{claude_build}");
+                assert!(codex_build.contains(other_ask), "{codex_build}");
                 for text in [&claude_build, &codex_build] {
                     assert!(!text.contains("send_to_user"), "{text}");
                 }
@@ -188,33 +215,27 @@ fn mozg_t3_layer() {
                 assert!(read(&fx, &path).contains("Scripts: `plugins/mz-orchestrate/scripts`."));
             }
 
-            let flat = fixture(flat_mozg, declared);
-            build(&flat, "dist", t3);
-            for host in ["codex", "antigravity"] {
-                let text = read(&flat, &format!("dist/{host}/.agents/skills/build/SKILL.md"));
-                if t3 {
-                    assert_in_order(&text, other_t3, other_ask);
-                } else {
-                    assert!(!text.contains("send_to_user"), "{text}");
-                }
-            }
-            assert!(
-                read(
-                    &flat,
-                    "dist/antigravity/.agents/skills/memory-note/SKILL.md"
-                )
-                .contains("Record this durable context: the decision")
-            );
+            assert_flat_t3_layer(declared, t3);
         }
     }
 }
 
+/// Checks the fixture, not weaft: the other tests here rely on workflows free of host details.
 #[test]
-fn mozg_workflows_are_clean() {
+fn mozg_fixture_workflows_name_no_host() {
     for (builder, workflows) in [(mozg as Builder, WORKFLOWS), (flat_mozg, FLAT_WORKFLOWS)] {
         let fx = fixture(builder, true);
         for rel in workflows {
             let source = read(&fx, rel);
+            let call = [
+                "approve_plan()",
+                "parallel(",
+                "remember(",
+                "Implement the unit.",
+            ]
+            .into_iter()
+            .find(|call| source.contains(call));
+            assert!(call.is_some(), "{rel} lost its operation call:\n{source}");
             for word in [
                 "import",
                 "host.id",
@@ -235,7 +256,9 @@ fn mozg_determinism() {
     let fx = fixture(mozg, true);
     build(&fx, "a", false);
     build(&fx, "b", false);
-    assert_eq!(tree(&fx.root().join("a")), tree(&fx.root().join("b")));
+    let first = tree(&fx.root().join("a"));
+    assert!(!first.is_empty(), "the build wrote no files");
+    assert_eq!(first, tree(&fx.root().join("b")));
 }
 
 #[test]

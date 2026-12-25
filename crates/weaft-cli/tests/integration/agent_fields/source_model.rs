@@ -75,7 +75,8 @@ fn non_string_models_fail_in_every_command_despite_a_native_override() {
             // The error path comes from a `PathBuf`, so Windows prints backslashes.
             let stderr = result.stderr.replace('\\', "/");
             assert!(
-                stderr.contains(AGENT) && stderr.contains("model"),
+                stderr.contains(&format!("invalid frontmatter in {AGENT}"))
+                    && stderr.contains("expected a `model` string or null"),
                 "{command} {value}: {stderr}"
             );
         }

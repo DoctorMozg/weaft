@@ -47,7 +47,7 @@ fn a_flat_build_withholds_the_failing_host_and_builds_the_later_clean_host() {
 
     reviewer(&fixture, "", INVALID, "Second body.");
     let build = run(fixture.build("dist"));
-    assert!(!build.success, "{}", build.stderr);
+    assert_eq!(build.code, Some(1), "{}", build.stderr);
     assert_reports_ghost(&build.stderr, None);
     assert_eq!(fixture.bytes(&format!("dist/{CODEX_AGENT}")), codex_before);
     assert!(
@@ -109,7 +109,7 @@ fn a_collection_build_attributes_the_plugin_and_keeps_prior_output() {
 
     reviewer(&fixture, "plugins/demo/", INVALID, "Second body.");
     let build = run(fixture.build("dist"));
-    assert!(!build.success, "{}", build.stderr);
+    assert_eq!(build.code, Some(1), "{}", build.stderr);
     assert_reports_ghost(&build.stderr, Some("demo"));
     assert_eq!(fixture.bytes(role), role_before);
     assert_eq!(fixture.bytes(dispatch), dispatch_before);
@@ -171,7 +171,7 @@ fn override_findings_survive_an_independent_render_error_in_either_order() {
         reviewer(&fixture, "", "", "Second body.");
         mixed_failures(&fixture, bad, broken);
         let build = run(fixture.build("dist"));
-        assert!(!build.success, "{}", build.stderr);
+        assert_eq!(build.code, Some(1), "{}", build.stderr);
         assert_mixed(&build.stderr, bad, broken);
         assert_eq!(fixture.bytes(&format!("dist/{CODEX_AGENT}")), codex_before);
         assert!(
@@ -189,7 +189,7 @@ fn override_findings_survive_an_independent_render_error_in_either_order() {
         let mut preview = fixture.cmd("preview");
         preview.args(["--target", "codex"]);
         let preview = run(preview);
-        assert!(!preview.success, "{}", preview.stderr);
+        assert_eq!(preview.code, Some(1), "{}", preview.stderr);
         assert_mixed(&preview.stderr, bad, broken);
         assert!(
             !preview.stdout.contains("Padded body."),
@@ -210,7 +210,7 @@ fn a_render_error_without_a_withheld_host_stays_fatal_and_keeps_its_findings() {
     let body = "{% if host.id == \"codex\" %}{{ missing_value }}{% endif %}Broken body.";
     fixture.source("agents/a-broken.md", "Broken.", "", body);
     let build = run(fixture.build("dist"));
-    assert!(!build.success, "{}", build.stderr);
+    assert_eq!(build.code, Some(1), "{}", build.stderr);
     assert_eq!(
         lines_with(&build.stderr, "WLC017").len(),
         1,
@@ -282,7 +282,7 @@ fn two_rejected_values_survive_a_render_error_between_them_in_either_order() {
 
         rejected_around_a_failure(&fixture, padded, held);
         let build = run(fixture.build("dist"));
-        assert!(!build.success, "{}", build.stderr);
+        assert_eq!(build.code, Some(1), "{}", build.stderr);
         assert_rejected_around("build", &build.stderr, padded, held);
         assert_eq!(fixture.bytes(&format!("dist/{CODEX_AGENT}")), codex_before);
 
@@ -292,12 +292,12 @@ fn two_rejected_values_survive_a_render_error_between_them_in_either_order() {
         assert_eq!(fixture.bytes("out/codex.zip"), zip_before);
 
         let preview = run(fixture.cmd("preview"));
-        assert!(!preview.success, "{}", preview.stderr);
+        assert_eq!(preview.code, Some(1), "{}", preview.stderr);
         assert_rejected_around("preview", &preview.stderr, padded, held);
         assert!(!preview.stdout.contains("body."), "{}", preview.stdout);
 
         let lint = run(fixture.cmd("lint"));
-        assert!(!lint.success, "{}", lint.stderr);
+        assert_eq!(lint.code, Some(1), "{}", lint.stderr);
         assert_rejected_around("lint", &lint.stderr, padded, held);
     }
 }
@@ -307,7 +307,7 @@ fn preview_prints_no_body_for_an_invalid_artifact() {
     let fixture = Fixture::new("preview", "targets: {supported: [codex]}\n");
     reviewer(&fixture, "", INVALID, "UNIQUE-REVIEWER-BODY");
     let preview = run(fixture.cmd("preview"));
-    assert!(!preview.success, "{}", preview.stderr);
+    assert_eq!(preview.code, Some(1), "{}", preview.stderr);
     assert_reports_ghost(&preview.stderr, None);
     assert!(
         !preview.stdout.contains("UNIQUE-REVIEWER-BODY"),
@@ -321,7 +321,7 @@ fn lint_reports_the_conditional_override_error() {
     let fixture = Fixture::new("lint", "targets: {supported: [codex]}\n");
     reviewer(&fixture, "", INVALID, "Review files.");
     let lint = run(fixture.cmd("lint"));
-    assert!(!lint.success, "{}", lint.stderr);
+    assert_eq!(lint.code, Some(1), "{}", lint.stderr);
     assert_reports_ghost(&lint.stderr, None);
 }
 
@@ -417,7 +417,7 @@ fn strict_lint_counts_a_selector_only_boolean_as_referenced() {
         command.arg("--strict");
         command
     });
-    assert!(!control.success, "{}", control.stderr);
+    assert_eq!(control.code, Some(1), "{}", control.stderr);
     let unused = lines_with(&control.stderr, "WLT002");
     assert_eq!(unused.len(), 1, "{}", control.stderr);
     assert!(

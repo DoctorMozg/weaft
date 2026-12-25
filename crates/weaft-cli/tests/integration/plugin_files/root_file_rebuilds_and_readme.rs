@@ -163,6 +163,6 @@ fn templated_readme_rejects_a_literal_sibling() {
     let project = Collection::new("codex");
     project.root_file("README.md", "Literal");
     project.root_file("README.md.j2", "Template");
-    let out = project.cmd("build", "codex").assert().failure();
+    let out = project.cmd("build", "codex").assert().code(1);
     assert!(stderr(out.get_output()).contains("choose either README.md or README.md.j2"));
 }

@@ -151,6 +151,15 @@ fn check_host_outputs(root: &Scratch, out: &str, enabled: bool) {
     }
 }
 
+fn assert_hook_without_when(json: &str) {
+    let document: serde_json::Value = serde_json::from_str(json).unwrap();
+    assert!(document.get("when").is_none(), "{document}");
+    assert_eq!(
+        document["hooks"]["SessionStart"][0]["hooks"][0]["command"],
+        "echo review-hook"
+    );
+}
+
 #[test]
 fn hook_condition_gates_the_document_and_is_stripped_from_output() {
     let root = Scratch::new();
@@ -197,20 +206,18 @@ fn hook_condition_gates_the_document_and_is_stripped_from_output() {
             assert_eq!(preview.contains("echo review-hook"), included, "{preview}");
             assert_eq!(map.contains(hook), included, "{map}");
             if included {
-                let document: serde_json::Value =
-                    serde_json::from_str(&read(&root, &emitted)).unwrap();
-                assert!(document.get("when").is_none(), "{document}");
-                assert_eq!(
-                    document["hooks"]["SessionStart"][0]["hooks"][0]["command"],
-                    "echo review-hook"
-                );
+                assert_hook_without_when(&read(&root, &emitted));
             }
         }
     }
     put(&root, hook, r#"{"when":true,"hooks":{}}"#);
     let invalid = run(&root, &["build"]);
-    assert!(!invalid.status.success());
-    assert!(String::from_utf8_lossy(&invalid.stderr).contains("/when"));
+    assert_eq!(invalid.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&invalid.stderr);
+    assert!(
+        stderr.contains("invalid hook declaration") && stderr.contains("`when` must be a string"),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -218,7 +225,16 @@ fn conditions_fail_strictly_and_short_circuit_before_render() {
     let root = Scratch::new();
     put(&root, "weaft.yaml", manifest(false));
     let skill = "skills/guarded.md";
-    for expression in ["params.missing", "'123'", "params.", "true", "null"] {
+    for (expression, reason) in [
+        (
+            "params.missing",
+            "`when:` must return a Boolean, got undefined",
+        ),
+        ("'123'", "`when:` must return a Boolean, got number"),
+        ("params.", "syntax error: unexpected end of input"),
+        ("true", "invalid frontmatter"),
+        ("null", "invalid frontmatter"),
+    ] {
         put(
             &root,
             skill,
@@ -227,9 +243,10 @@ fn conditions_fail_strictly_and_short_circuit_before_render() {
         for command in ["build", "preview", "tokens", "lint"] {
             let output = run(&root, &[command]);
             assert!(!output.status.success(), "{command} accepted {expression}");
+            let stderr = String::from_utf8_lossy(&output.stderr);
             assert!(
-                String::from_utf8_lossy(&output.stderr).contains("guarded"),
-                "{output:?}"
+                stderr.contains("guarded") && stderr.contains(reason),
+                "{command} {expression}: {stderr}"
             );
         }
     }

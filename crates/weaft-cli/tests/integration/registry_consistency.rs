@@ -80,18 +80,6 @@ fn every_backend_has_a_declared_host() {
 }
 
 #[test]
-fn both_slices_are_the_same_length() {
-    // A length mismatch is the simplest possible drift (one slice gained a host the other did not).
-    // Asserting it directly gives a crisp failure even before the per-id checks above run.
-    let core_len = capability::all().len();
-    let target_len = all_targets().len();
-    assert_eq!(
-        core_len, target_len,
-        "capability::all() has {core_len} host(s) but all_targets() has {target_len} backend(s).\n{RULE}",
-    );
-}
-
-#[test]
 fn only_package_hosts_emit_package_files() {
     use std::path::PathBuf;
     use weaft_core::ir::{Author, PluginManifest};

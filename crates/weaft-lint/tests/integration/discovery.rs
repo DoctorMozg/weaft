@@ -4,6 +4,13 @@ use crate::support::Project;
 
 use predicates::prelude::*;
 
+/// The error for a file that is not UTF-8. The directory in front is spelled per platform.
+fn unreadable_text(file: &str) -> impl Predicate<str> {
+    predicate::str::starts_with("weaft-lint: cannot read file ").and(predicate::str::ends_with(
+        format!("{file}: stream did not contain valid UTF-8\n"),
+    ))
+}
+
 #[test]
 fn empty_scan_requires_allow_empty() {
     let tree = Project::new();
@@ -12,9 +19,13 @@ fn empty_scan_requires_allow_empty() {
     tree.cmd()
         .assert()
         .code(2)
-        .stderr(predicate::str::contains("no files"));
+        .stderr(predicate::str::contains("no files found under "));
 
-    tree.cmd().arg("--allow-empty").assert().success();
+    tree.cmd()
+        .arg("--allow-empty")
+        .assert()
+        .success()
+        .stdout("0 files checked, no issues\n");
 }
 
 #[test]
@@ -331,18 +342,19 @@ fn invalid_inputs_are_reported_even_with_allow_empty() {
     let tree = Project::new();
     tree.git_dir(".");
 
-    for (args, path) in [
-        (&["--allow-empty", "missing.md"][..], "missing.md"),
+    for (args, what, path) in [
+        (&["--allow-empty", "missing.md"][..], "input", "missing.md"),
         (
             &["--allow-empty", "--root", "missing-root"][..],
+            "scan root",
             "missing-root",
         ),
     ] {
-        tree.cmd()
-            .args(args)
-            .assert()
-            .code(2)
-            .stderr(predicate::str::contains(path));
+        // The reason after the path is the system's own wording.
+        tree.cmd().args(args).assert().code(2).stderr(
+            predicate::str::starts_with(format!("weaft-lint: cannot inspect {what} "))
+                .and(predicate::str::contains(format!("{path}: "))),
+        );
     }
 }
 
@@ -356,7 +368,7 @@ fn invalid_utf8_file_is_reported_even_with_allow_empty() {
         .args(["--allow-empty", "invalid.md"])
         .assert()
         .code(2)
-        .stderr(predicate::str::contains("invalid.md"));
+        .stderr(unreadable_text("invalid.md"));
 }
 
 #[test]
@@ -369,7 +381,7 @@ fn invalid_utf8_discovered_file_is_reported_even_with_allow_empty() {
         .arg("--allow-empty")
         .assert()
         .code(2)
-        .stderr(predicate::str::contains("AGENTS.md"));
+        .stderr(unreadable_text("AGENTS.md"));
 }
 
 #[test]
@@ -426,7 +438,7 @@ fn explicit_files_under_aliases_of_the_selected_root_are_checked_once() {
         .args(["--root", "alias", "other/AGENTS.md"])
         .assert()
         .code(2)
-        .stderr(predicate::str::contains("/AGENTS.md"));
+        .stderr(unreadable_text("AGENTS.md"));
 }
 
 #[cfg(unix)]

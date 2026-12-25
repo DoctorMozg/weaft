@@ -8,40 +8,29 @@ use predicates::prelude::*;
 const INVALID_FRONTMATTER: &str =
     "---\nname: example\ndescription: Example\nbad: @\n---\n# Example\n";
 
+/// One YAML finding followed by exactly `rest`. The parser words the reason in between.
+fn yaml_report(severity: &str, rest: &str) -> impl Predicate<str> {
+    let start = format!("{severity}[WLS004 yaml-parse]: Invalid YAML frontmatter: ");
+    let rest = rest.to_owned();
+    predicate::function(move |stdout: &str| {
+        stdout
+            .strip_prefix(&start)
+            .and_then(|report| report.split_once('\n'))
+            .is_some_and(|(reason, tail)| !reason.is_empty() && tail == rest)
+    })
+}
+
 #[test]
 fn malformed_claude_subagent_exits_one_and_reports_the_file_location() {
     let tree = Project::new();
     tree.git_dir(".");
     tree.file(".claude/agents/x.md", INVALID_FRONTMATTER);
 
-    tree.cmd()
-        .assert()
-        .code(1)
-        .stdout(
-            predicate::function(|stdout: &str| {
-                stdout.lines().any(|line| {
-                    line.strip_prefix("error[WLS004 yaml-parse]: ")
-                        .is_some_and(|message| {
-                            let message = message.to_ascii_lowercase();
-                            message.contains("yaml")
-                                || message.contains("frontmatter")
-                                || message.contains("token")
-                        })
-                })
-            })
-            .from_utf8(),
-        )
-        .stdout(predicate::str::contains("  --> .claude/agents/x.md:4:6\n"))
-        .stdout(
-            predicate::function(|stdout: &str| {
-                stdout.lines().any(|line| {
-                    line.strip_prefix("  help: ")
-                        .is_some_and(|help| help.contains("skip") && help.contains("subagent"))
-                })
-            })
-            .from_utf8(),
-        )
-        .stdout(predicate::str::ends_with("1 error, 0 warnings in 1 file\n"));
+    tree.cmd().assert().code(1).stdout(yaml_report("error", concat!(
+        "  --> .claude/agents/x.md:4:6\n",
+        "  help: Hard requirement. Fix the YAML frontmatter. Claude Code skips this subagent.\n",
+        "1 error, 0 warnings in 1 file\n",
+    )));
 }
 
 #[test]
@@ -50,20 +39,15 @@ fn malformed_claude_skill_warns_and_exits_zero() {
     tree.git_dir(".");
     tree.file(".claude/skills/example/SKILL.md", INVALID_FRONTMATTER);
 
-    tree.cmd()
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("warning[WLS004 yaml-parse]: "))
-        .stdout(
-            predicate::function(|stdout: &str| {
-                stdout.lines().any(|line| {
-                    line.strip_prefix("  help: ")
-                        .is_some_and(|help| help.contains("degrad"))
-                })
-            })
-            .from_utf8(),
-        )
-        .stdout(predicate::str::ends_with("0 errors, 1 warning in 1 file\n"));
+    tree.cmd().assert().success().stdout(yaml_report(
+        "warning",
+        concat!(
+            "  --> .claude/skills/example/SKILL.md:4:6\n",
+            "  help: Recommendation. Fix the YAML frontmatter. ",
+            "Claude Code loads this file in a degraded state.\n",
+            "0 errors, 1 warning in 1 file\n",
+        ),
+    ));
 }
 
 #[test]
@@ -126,8 +110,11 @@ fn malformed_instruction_files_and_agent_skill_report_yaml_findings() {
     let mut result = tree
         .cmd()
         .assert()
-        .code(predicate::in_iter([0, 1]))
-        .stdout(predicate::str::contains("[WLS004 yaml-parse]: ").count(paths.len()));
+        .success()
+        .stdout(predicate::str::contains("warning[WLS004 yaml-parse]: ").count(paths.len()))
+        .stdout(predicate::str::ends_with(
+            "0 errors, 4 warnings in 4 files\n",
+        ));
     for path in paths {
         result = result.stdout(predicate::str::contains(format!("  --> {path}:4:6\n")).count(1));
     }
@@ -153,8 +140,9 @@ fn empty_checkout_is_a_tool_failure() {
     let tree = Project::new();
     tree.git_dir(".");
 
-    tree.cmd()
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("no files found"));
+    tree.cmd().assert().code(2).stdout("").stderr(
+        predicate::str::starts_with("weaft-lint: no files found under ").and(
+            predicate::str::ends_with("(use --allow-empty to allow an empty scan)\n"),
+        ),
+    );
 }

@@ -11,6 +11,7 @@ use std::path::Path;
 use crate::support::Scratch;
 use crate::support::zip::files::write;
 
+use crate::support::template_imports::flat_stderr;
 use crate::support::weaft;
 use crate::support::zip::read_stored_zip;
 
@@ -331,7 +332,7 @@ fn direct_marked_include_is_rejected_even_on_its_host() {
             .output()
             .unwrap();
         let log = String::from_utf8_lossy(&result.stderr);
-        assert!(!result.status.success(), "{host}: {log}");
+        assert_eq!(result.status.code(), Some(1), "{host}: {log}");
         assert!(
             log.contains("WLP019") && log.contains("body##codex.md"),
             "{host}: {log}"
@@ -354,9 +355,12 @@ fn raw_readme_conflicts_with_rendered_family() {
         .args(["--target", CODEX])
         .output()
         .unwrap();
-    let log = String::from_utf8_lossy(&result.stderr);
-    assert!(!result.status.success(), "{log}");
-    assert!(log.contains("README.md"), "{log}");
+    assert_eq!(result.status.code(), Some(1));
+    assert!(
+        flat_stderr(&result).contains("plugin `review`: choose either README.md or README.md.j2"),
+        "{}",
+        flat_stderr(&result)
+    );
     assert!(!project.emitted(CODEX, "README.md"));
 }
 
@@ -373,7 +377,7 @@ fn variant_skill_entry_point_is_still_rejected() {
         .output()
         .unwrap();
     let log = String::from_utf8_lossy(&result.stderr);
-    assert!(!result.status.success(), "{log}");
+    assert_eq!(result.status.code(), Some(1), "{log}");
     assert!(
         log.contains("WLP019") && log.contains("SKILL##codex.md"),
         "{log}"
@@ -404,7 +408,7 @@ fn project_fragment_family_shadows_local_file_on_all_hosts() {
         .output()
         .unwrap();
     let log = String::from_utf8_lossy(&claude.stderr);
-    assert!(!claude.status.success(), "{log}");
+    assert_eq!(claude.status.code(), Some(1), "{log}");
     assert!(
         log.contains("template not found") && log.contains("fragments/") && log.contains("body.j2"),
         "{log}"
@@ -459,6 +463,24 @@ fn lint_counts_parameters_used_only_by_variant_include() {
     let log = String::from_utf8_lossy(&lint.stderr);
     assert!(lint.status.success(), "{log}");
     assert!(!log.contains("WLT002"), "{log}");
+
+    // Control: when the variant does not read `t3`, the same lint reports it as unused.
+    project.plugin(
+        "skills/authored/phases/body##codex.md",
+        "CODEX BODY without parameters\n",
+    );
+    let control = project.cmd("lint").output().unwrap();
+    let log = String::from_utf8_lossy(&control.stderr);
+    assert!(
+        log.contains(
+            "warning[WLT002 unused-parameter]: parameter `t3` is declared but never referenced"
+        ),
+        "{log}"
+    );
+    project.plugin(
+        "skills/authored/phases/body##codex.md",
+        "CODEX BODY {{ params.t3 }}\n",
+    );
     let tokens = project
         .cmd("tokens")
         .args(["--target", CODEX])
@@ -493,7 +515,7 @@ fn selected_render_error_points_at_authored_sibling() {
         .output()
         .unwrap();
     let log = String::from_utf8_lossy(&codex.stderr);
-    assert!(!codex.status.success(), "{log}");
+    assert_eq!(codex.status.code(), Some(1), "{log}");
     assert!(
         log.contains("syntax error") && log.contains("guide##codex.md"),
         "{log}"
@@ -516,10 +538,13 @@ fn reached_when_header_is_rejected_by_include_but_allowed_in_import() {
         .args(["--target", CODEX])
         .output()
         .unwrap();
-    let log = String::from_utf8_lossy(&include.stderr);
-    assert!(!include.status.success(), "{log}");
+    assert_eq!(include.status.code(), Some(1));
+    let log = flat_stderr(&include);
     assert!(
-        log.contains("phases/body.md") && log.contains("declares `when:`"),
+        log.contains(
+            "template render failed for codex: review invalid operation: included template \
+             `phases/body.md` declares `when:`; use a caller-side {% if %} guard instead"
+        ),
         "{log}"
     );
 
@@ -557,7 +582,7 @@ fn unmarked_alias_cannot_open_marked_template() {
             .output()
             .unwrap();
         let log = String::from_utf8_lossy(&result.stderr);
-        assert!(!result.status.success(), "{host}: {log}");
+        assert_eq!(result.status.code(), Some(1), "{host}: {log}");
         assert!(
             log.contains("WLP019") && log.contains("body##codex.md"),
             "{host}: {log}"

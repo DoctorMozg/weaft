@@ -382,9 +382,8 @@ fn dropped_package_skill_retains_its_parent_warning_without_a_sidecar() {
         .success();
     let output = stderr(result.get_output());
     assert!(
-        output.lines().any(|line| line.starts_with("warning[")
-            && line.contains("other")
-            && line.contains("antigravity")),
+        output.lines().any(|line| line
+            == "warning[WLC001 dropped]: [other] skill `other` skipped: host `antigravity` cannot represent its kind (other)"),
         "{output}"
     );
     assert!(!output.contains("companion-skipped"), "{output}");

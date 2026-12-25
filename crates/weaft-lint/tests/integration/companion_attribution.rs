@@ -115,6 +115,14 @@ fn directly_invoked_executable_companion_has_no_emitted_hook_warning() {
     file(&tree, EXEC, SCRIPT);
     #[cfg(unix)]
     mode(&tree, EXEC, 0o755);
+    let parsed: Value = serde_json::from_str(&scan(&tree, "json", false)).unwrap();
+    assert!(
+        parsed["files_checked"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({"path": SETTINGS, "kind": "host-settings"})),
+        "{parsed}"
+    );
     assert!(findings(&tree, "WLH002", false).is_empty());
 }
 

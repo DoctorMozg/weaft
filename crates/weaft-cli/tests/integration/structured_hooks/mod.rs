@@ -156,9 +156,10 @@ fn succeeded(out: &Output, what: &str) {
 }
 
 fn failed(out: &Output, what: &str) {
-    assert!(
-        !out.status.success(),
-        "{what} unexpectedly succeeded\n{}",
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{what} did not exit with code 1\n{}",
         log(out)
     );
 }

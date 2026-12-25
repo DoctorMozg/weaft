@@ -99,18 +99,3 @@ fn code_reviewer_claude_code() {
 fn code_reviewer_cursor() {
     insta::assert_snapshot!(agent_output("cursor", "code-reviewer"));
 }
-
-/// The two demos must actually differ — guard against a regression that collapses them.
-#[test]
-fn targets_produce_different_output() {
-    assert_ne!(
-        skill_output("claude-code", "safe-deleter"),
-        skill_output("cursor", "safe-deleter"),
-        "skill output should differ across targets"
-    );
-    assert_ne!(
-        agent_output("claude-code", "code-reviewer"),
-        agent_output("cursor", "code-reviewer"),
-        "subagent output should differ across targets"
-    );
-}

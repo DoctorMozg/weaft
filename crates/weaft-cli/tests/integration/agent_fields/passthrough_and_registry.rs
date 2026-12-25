@@ -10,7 +10,7 @@ fn fr4_inline_reader_preserves_flat_opencode_skill_validation() {
         "Review.",
     );
     let lint = run(fixture.cmd("lint"));
-    assert!(!lint.success, "{}", lint.stderr);
+    assert_eq!(lint.code, Some(1), "{}", lint.stderr);
     for key in ["model", "allowed_tools"] {
         assert!(
             lint.stderr.lines().any(|line| {
@@ -45,9 +45,14 @@ mod pi_overrides {
             "targets:\n  pi:\n    when:\n      fast: {model: flash}\n",
         );
         let build = run(fixture.build("rejected"));
-        assert!(!build.success, "{}", build.stderr);
+        assert_eq!(build.code, Some(1), "{}", build.stderr);
         assert!(
-            build.stderr.contains("pi") && build.stderr.contains("reviewer"),
+            build
+                .stderr
+                .contains("pi subagent `reviewer`: cannot represent the authored")
+                && build
+                    .stderr
+                    .contains("`targets.pi.when.fast.model` subagent override"),
             "{}",
             build.stderr
         );

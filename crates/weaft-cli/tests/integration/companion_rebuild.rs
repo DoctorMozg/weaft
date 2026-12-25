@@ -4,9 +4,18 @@ use std::path::Path;
 
 use std::process::Command;
 
+/// Skips locally when a prerequisite is missing, but fails on CI where it must exist.
+#[expect(clippy::print_stderr, reason = "a skipped run names its reason")]
+fn skip_or_fail(reason: &str) {
+    assert!(
+        std::env::var_os("CI").is_none(),
+        "companion rebuild check cannot run on CI: {reason}"
+    );
+    eprintln!("skipping companion rebuild check: {reason}");
+}
+
 /// Signed rebuilds drop stale companions, and emitted lint flags the leftovers.
 #[test]
-#[expect(clippy::print_stderr, reason = "a skipped run names its reason")]
 fn companion_rebuild_script_passes_against_built_binaries() {
     let weaft = Path::new(env!("CARGO_BIN_EXE_weaft"));
     let lint = weaft.with_file_name(format!("weaft-lint{}", std::env::consts::EXE_SUFFIX));
@@ -15,14 +24,14 @@ fn companion_rebuild_script_passes_against_built_binaries() {
         .output()
         .is_ok_and(|output| output.status.success())
     {
-        eprintln!("skipping companion rebuild check: `python3 --version` cannot run");
+        skip_or_fail("`python3 --version` cannot run");
         return;
     }
     if !lint.is_file() {
-        eprintln!(
-            "skipping companion rebuild check: {} is absent; build weaft-lint first",
+        skip_or_fail(&format!(
+            "{} is absent; build weaft-lint first",
             lint.display()
-        );
+        ));
         return;
     }
     let script =

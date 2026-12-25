@@ -194,10 +194,16 @@ fn recipient_without_anchor_ships_nothing() {
         &["--target", "claude-code", "--out", "out"],
         0,
     );
+    let output = files(&project, "out/claude-code");
     assert!(
-        !files(&project, "out/claude-code")
-            .keys()
-            .any(|path| path.starts_with("plugins/bare/"))
+        output.contains_key("plugins/alpha/shared/a.md"),
+        "{:?}",
+        output.keys()
+    );
+    assert!(
+        !output.keys().any(|path| path.starts_with("plugins/bare/")),
+        "{:?}",
+        output.keys()
     );
 }
 
@@ -284,8 +290,13 @@ fn hook_adapter_scripts_stay_plugin_local() {
     };
     let plain = arm(false).run("build", &["--target", "codex", "--out", "out"]);
     let shared = arm(true).run("build", &["--target", "codex", "--out", "out"]);
-    assert_ne!(plain.status.code(), Some(0), "{}", stderr(&plain));
-    assert!(!hook_lines(&plain).is_empty(), "{}", stderr(&plain));
+    assert_eq!(plain.status.code(), Some(1), "{}", stderr(&plain));
+    assert_eq!(
+        hook_lines(&plain),
+        ["alpha: missing codex hook script scripts/start.sh"],
+        "{}",
+        stderr(&plain)
+    );
     assert_eq!(
         shared.status.code(),
         plain.status.code(),

@@ -348,7 +348,9 @@ fn map_fields_reads_the_selected_view() {
             .collect()
     };
     assert!(mapped(&[("fast", "true")]).contains(&("model".to_owned(), json!("gpt-6.2-sol"))));
-    assert!(mapped(&[]).iter().all(|(key, _)| key != "model"));
+    let base = mapped(&[]);
+    assert!(base.iter().any(|(key, _)| key == "description"), "{base:?}");
+    assert!(base.iter().all(|(key, _)| key != "model"), "{base:?}");
 }
 
 #[test]

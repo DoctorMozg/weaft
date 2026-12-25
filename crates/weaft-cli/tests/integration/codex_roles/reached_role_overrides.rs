@@ -1,5 +1,8 @@
 use super::*;
 
+use weaft_hosts::capability::CODEX;
+use weaft_hosts::tokens;
+
 const UPDATED_BENEFICIARY_PROMPT: &str = "Updated beneficiary prompt.";
 
 fn invalidate_reached_override(project: &Path) {
@@ -71,11 +74,8 @@ fn tokens_counts_one_rendered_source_body_for_multiple_role_copies() {
     let body = read_role("alpha");
     assert_eq!(read_role("delta"), body);
 
-    let count = tokens::count(&body, CODEX.tokenizer);
-    assert_eq!(
-        reviewer,
-        [format!("  [beta] reviewer (subagent): {count} (no budget)")]
-    );
+    assert_eq!(tokens::count(&body, CODEX.tokenizer), 219);
+    assert_eq!(reviewer, ["  [beta] reviewer (subagent): 219 (no budget)"]);
 
     let lint = run(&project, &["lint"]);
     let diagnostics = stderr(&lint);
@@ -141,25 +141,21 @@ fn filtered_tokens_counts_each_shipped_role_body() {
         .filter(|line| line.contains(" (subagent):"))
         .collect();
     rows.sort_unstable();
-    let mut expected: Vec<_> = [
-        ("alpha", "local"),
-        ("beta", "companion"),
-        ("beta", "procedure"),
-        ("beta", "reviewer"),
-        ("gamma", "leaf"),
+    let expected = [
+        ("alpha", "local", 285),
+        ("beta", "companion", 5),
+        ("beta", "procedure", 4),
+        ("beta", "reviewer", 219),
+        ("gamma", "leaf", 3),
     ]
-    .into_iter()
-    .map(|(owner, name)| {
-        let body = fs::read_to_string(
-            out.path()
-                .join(format!("codex/plugins/alpha/roles/{name}.md")),
-        )
-        .unwrap();
-        let count = tokens::count(&body, CODEX.tokenizer);
+    .map(|(owner, name, count)| {
+        let shipped = out
+            .path()
+            .join(format!("codex/plugins/alpha/roles/{name}.md"));
+        let body = fs::read_to_string(shipped).unwrap();
+        assert_eq!(tokens::count(&body, CODEX.tokenizer), count, "{name}");
         format!("  [{owner}] {name} (subagent): {count} (no budget)")
-    })
-    .collect();
-    expected.sort_unstable();
+    });
     assert_eq!(rows, expected);
 }
 
@@ -169,6 +165,7 @@ fn unfiltered_tokens_omits_orphan_role() {
     assert!(output.status.success(), "{}", stderr(&output));
     let report = String::from_utf8(output.stdout).unwrap();
     assert!(!report.contains("lone (subagent):"), "{report}");
+    assert!(report.starts_with("OpenAI Codex (codex):\n"), "{report}");
 }
 
 #[test]

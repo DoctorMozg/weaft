@@ -118,7 +118,10 @@ fn declared_module_sees_ask_and_dispatch() {
             text.contains("Use the `AskUserQuestion` tool to ask the user: \"hi\"."),
             "declared={declared}\n{text}"
         );
-        assert!(text.contains("true"), "declared={declared}\n{text}");
+        assert!(
+            text.contains("tool to ask the user: \"hi\".\ntrue"),
+            "declared={declared}\n{text}"
+        );
         outputs.push(text);
     }
     assert_eq!(outputs[0], outputs[1]);
@@ -374,10 +377,15 @@ fn legacy_render_is_byte_identical() {
     fx.write("weaft.yaml", &format!("{manifest}\ntemplate_imports: []\n"));
     let out = weaft(fx.root(), &["build", "--out", "dist2"]);
     assert!(out.status.success(), "{}", stderr(&out));
-    assert_eq!(
-        tree(&fx.root().join("dist2")),
-        tree(&fx.root().join("dist"))
+    let baseline = tree(&fx.root().join("dist"));
+    assert!(
+        baseline
+            .iter()
+            .any(|(path, _)| path.ends_with("triage-ticket/SKILL.md")),
+        "the example built no triage skill: {:?}",
+        baseline.iter().map(|(path, _)| path).collect::<Vec<_>>()
     );
+    assert_eq!(tree(&fx.root().join("dist2")), baseline);
 }
 
 const LEGACY_SKILL: &str = "Skill for {{ host.id }}, tone {{ params.tone }}.
@@ -571,7 +579,7 @@ fn bad_declaration_fails_every_command() {
         &["bundle-source", root, "--out", zip][..],
     ] {
         let out = weaft(fx.root(), args);
-        assert!(!out.status.success(), "{args:?} must fail");
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {}", stderr(&out));
         assert!(
             flat_stderr(&out).contains("template_imports[0]: private name `_x`"),
             "{args:?}\n{}",

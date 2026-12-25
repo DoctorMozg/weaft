@@ -76,7 +76,7 @@ fn collection_artifacts_reject_plugin_variants_and_aliases() {
                     let output = project.cmd(subcommand, host).output().unwrap();
                     let log = stderr(&output);
                     let stdout = String::from_utf8_lossy(&output.stdout);
-                    if output.status.success()
+                    if output.status.code() != Some(1)
                         || !log.contains("WLP019")
                         || !log.contains("separate include path")
                         || !log.contains("show##codex.sh")
@@ -115,7 +115,7 @@ fn aliased_fragment_directory_does_not_register_raw_variants() {
         let log = stderr(&output);
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(
-            !output.status.success()
+            output.status.code() == Some(1)
                 && log.contains("WLP019")
                 && log.contains("separate include path")
                 && log.contains("show##codex.sh")
@@ -239,7 +239,10 @@ fn standalone_markdown_cannot_render_alias_to_raw_variant() {
             let output = project.cmd("preview", host).output().unwrap();
             let log = stderr(&output);
             let stdout = String::from_utf8_lossy(&output.stdout);
-            if output.status.success() || !log.contains("WLP019") || stdout.contains("Codex-only") {
+            if output.status.code() != Some(1)
+                || !log.contains("WLP019")
+                || stdout.contains("Codex-only")
+            {
                 unexpected.push(format!("{prefix:?} {host}: {log}\n{stdout}"));
             }
         }
@@ -263,7 +266,7 @@ fn template_alias_cannot_load_variant_from_symlinked_class_directory() {
     let log = stderr(&output);
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        !output.status.success() && log.contains("WLP019") && !stdout.contains("Codex-only"),
+        output.status.code() == Some(1) && log.contains("WLP019") && !stdout.contains("Codex-only"),
         "{log}\n{stdout}"
     );
 }
@@ -328,6 +331,7 @@ fn plugin_root_singletons_skip_hidden_targets() {
     let output = project.cmd("build", "claude-code").output().unwrap();
     assert!(output.status.success(), "{}", stderr(&output));
     let installed = project.0.join("out/claude-code/plugins/review");
+    assert!(installed.join("skills/review/SKILL.md").is_file());
     assert!(!installed.join("README.md").exists());
     assert!(!installed.join(".claude-plugin/icon.png").exists());
 }

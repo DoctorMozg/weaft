@@ -128,8 +128,10 @@ fn shared_sourcemap_names_declared_sources() {
                 .collect::<Vec<_>>(),
             "t3={t3}"
         );
+        let mut declared = 0;
         for (physical, shared) in physical_map.files.iter().zip(&shared_map.files) {
             if let Some((_, rel)) = shared.path.split_once("/shared/") {
+                declared += 1;
                 let authored = if rel == "bin/tool.sh" {
                     "bin/tool##codex.sh"
                 } else {
@@ -146,6 +148,7 @@ fn shared_sourcemap_names_declared_sources() {
                 assert_eq!(shared, physical);
             }
         }
+        assert_eq!(declared, if t3 == "true" { 24 } else { 21 }, "t3={t3}");
         let guarded = "plugins/alpha/shared/host-t3.md";
         if t3 == "false" {
             let omitted = shared_map

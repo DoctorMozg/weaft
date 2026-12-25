@@ -4,8 +4,6 @@
 
 use crate::support::Project;
 
-use predicates::prelude::*;
-
 use serde_json::Value;
 
 const CONFIG: &str = "weaft-lint.toml";
@@ -107,14 +105,14 @@ fn unknown_profiles_fail_even_alongside_valid_profiles() {
             .args(args)
             .assert()
             .code(2)
-            .stderr(predicate::str::contains("profile").and(predicate::str::contains("nope")));
+            .stderr("weaft-lint: --profile: unknown profile `nope`\n");
     }
     for profiles in [r#"["nope"]"#, r#"["portable", "nope"]"#] {
         tree.file(CONFIG, format!("version = 1\nprofiles = {profiles}\n"));
         tree.cmd()
             .assert()
             .code(2)
-            .stderr(predicate::str::contains("profile").and(predicate::str::contains("nope")));
+            .stderr("weaft-lint: weaft-lint.toml: unknown profile `nope`\n");
     }
 }
 
@@ -263,18 +261,25 @@ fn required_keys_are_checked_with_and_without_frontmatter() {
         tree.file(CLAUDE_SKILL, contents);
         let scan = lint(&tree, PORTABLE, 1);
         let items = scan["findings"].as_array().unwrap();
-        assert!(!items.is_empty());
-        assert!(items.iter().all(|item| {
-            item["path"] == CLAUDE_SKILL && item["rule"] == "WLA002" && item["severity"] == "error"
-        }));
-        for key in missing {
-            assert!(
-                items
-                    .iter()
-                    .any(|item| { item["message"].as_str().unwrap().contains(key) }),
-                "{scan}"
-            );
-        }
+        assert!(
+            items.iter().all(|item| {
+                item["path"] == CLAUDE_SKILL
+                    && item["rule"] == "WLA002"
+                    && item["severity"] == "error"
+            }),
+            "{scan}"
+        );
+        let mut messages: Vec<_> = items
+            .iter()
+            .map(|item| item["message"].as_str().unwrap())
+            .collect();
+        messages.sort_unstable();
+        let mut expected: Vec<_> = missing
+            .iter()
+            .map(|key| format!("Portable skills require a `{key}` frontmatter key."))
+            .collect();
+        expected.sort_unstable();
+        assert_eq!(messages, expected, "{scan}");
     }
 }
 

@@ -33,7 +33,13 @@ fn conditional_restrictions_are_checked_with_empty_or_foreign_views() {
                 "{findings:?}"
             );
         }
-        assert!(target.validate_artifact(agent, &overrides).is_err());
+        let error = target
+            .validate_artifact(agent, &overrides)
+            .expect_err("closed keys must be rejected");
+        assert!(
+            error.to_string().contains("targets.antigravity.when.fast"),
+            "{error}"
+        );
     }
 }
 
@@ -72,7 +78,7 @@ fn the_antigravity_guard_ignores_configuration_of_its_own_rule() {
         );
         fixture.agent("reviewer", "targets:\n  antigravity: {tools: [Read]}\n");
         let lint = run(fixture.cmd("lint"));
-        assert!(!lint.success, "{tag}: {}", lint.stderr);
+        assert_eq!(lint.code, Some(1), "{tag}: {}", lint.stderr);
         assert_guard_error(&lint.stderr, "targets.antigravity.tools");
     }
 }
@@ -87,7 +93,7 @@ fn inactive_camel_cased_inherit_keys_are_rejected_at_their_exact_path() {
             "targets:\n  antigravity:\n    when:\n      fast: {inheritMcp: false, inheritCustomizations: false}\n",
         );
     let lint = run(fixture.cmd("lint"));
-    assert!(!lint.success, "{}", lint.stderr);
+    assert_eq!(lint.code, Some(1), "{}", lint.stderr);
     for key in ["inheritMcp", "inheritCustomizations"] {
         assert_guard_error(
             &lint.stderr,
@@ -107,7 +113,7 @@ fn a_guard_error_suppresses_only_the_advisory_for_its_own_leaf() {
             "is_background: true\ntargets:\n  antigravity: {tools: [Read], max_turns: 3, t3_tools: [Read]}\n  codex: {tools: [Read]}\n",
         );
     let lint = run(fixture.cmd("lint"));
-    assert!(!lint.success, "{}", lint.stderr);
+    assert_eq!(lint.code, Some(1), "{}", lint.stderr);
     // Every non-admitted key is its own WLC018 error, which replaces that leaf's advisory.
     for leaf in ["tools", "max_turns", "t3_tools"] {
         assert_guard_error(&lint.stderr, &format!("targets.antigravity.{leaf}"));
@@ -137,7 +143,7 @@ fn a_guard_error_leaves_the_same_leaf_of_another_artifact_its_advisory() {
     let skill = "skills/reviewer/SKILL.md";
     fixture.source(skill, "Reviews.", fields, "Review.");
     let lint = run(fixture.cmd("lint"));
-    assert!(!lint.success, "{}", lint.stderr);
+    assert_eq!(lint.code, Some(1), "{}", lint.stderr);
     let path = "targets.antigravity.max_turns";
     let agent = naming_for(
         &lint.stderr,
@@ -170,7 +176,7 @@ fn a_nested_leaf_error_leaves_a_literal_dotted_key_its_own_error() {
             "targets:\n  antigravity:\n    \"when.fast.tools\": [Read]\n    when:\n      fast: {tools: [Read]}\n",
         );
     let lint = run(fixture.cmd("lint"));
-    assert!(!lint.success, "{}", lint.stderr);
+    assert_eq!(lint.code, Some(1), "{}", lint.stderr);
     assert_guard_error(&lint.stderr, "targets.antigravity.when.fast.tools");
     assert_guard_error(&lint.stderr, "targets.antigravity.\"when.fast.tools\"");
 }
@@ -212,7 +218,7 @@ fn a_guard_error_identifies_a_non_utf8_source() {
     fixture.agent("reviewer", "targets:\n  antigravity: {tools: [Read]}\n");
     let display = non_utf8_source(&fixture, AGENT);
     let lint = run(fixture.cmd("lint"));
-    assert!(!lint.success, "{}", lint.stderr);
+    assert_eq!(lint.code, Some(1), "{}", lint.stderr);
     assert_one_finding(
         &lint.stderr,
         "error[WLC018 ",
@@ -231,7 +237,7 @@ fn pi_keeps_its_configurable_guard_error_for_an_inactive_override() {
         "targets:\n  pi:\n    when:\n      fast: {model: flash}\n",
     );
     let lint = run(fixture.cmd("lint"));
-    assert!(!lint.success, "{}", lint.stderr);
+    assert_eq!(lint.code, Some(1), "{}", lint.stderr);
     assert_one_finding(
         &lint.stderr,
         "error[WLC003 ",
@@ -254,7 +260,7 @@ fn pi_guard_error_at_its_default_level_replaces_the_advisory_for_its_leaf() {
         "targets:\n  pi:\n    when:\n      fast: {t3_tools: [Read]}\n",
     );
     let lint = run(fixture.cmd("lint"));
-    assert!(!lint.success, "{}", lint.stderr);
+    assert_eq!(lint.code, Some(1), "{}", lint.stderr);
     assert_one_finding(
         &lint.stderr,
         "error[WLC003 ",

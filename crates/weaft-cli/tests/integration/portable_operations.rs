@@ -4,6 +4,8 @@ use assert_cmd::Command;
 
 use predicates::prelude::*;
 
+use crate::support::template_imports::flat_stderr;
+
 use std::fs;
 
 use tempfile::{TempDir, tempdir};
@@ -39,6 +41,18 @@ fn weaft(root: &TempDir, command: &str) -> Command {
         .arg(root.path())
         .current_dir(root.path());
     cli
+}
+
+/// Runs `weaft <args>` expecting exit 1 and returns the whitespace-flattened diagnostics.
+fn render_error(root: &TempDir, args: &[&str]) -> String {
+    let output = weaft(root, args[0])
+        .args(&args[1..])
+        .assert()
+        .code(1)
+        .get_output()
+        .clone();
+    // miette may wrap inside a path such as `weaft/ops.j2`.
+    flat_stderr(&output).replace("/ ", "/")
 }
 
 #[test]
@@ -125,11 +139,13 @@ fn required_role_fails_on_all_rendering_commands() {
     );
 
     for command in ["build", "preview", "lint", "tokens"] {
-        weaft(&root, command)
-            .assert()
-            .failure()
-            .stderr(predicate::str::contains("missing-reviewer"))
-            .stderr(predicate::str::contains("portable-ops"));
+        let log = render_error(&root, &[command]);
+        assert!(
+            log.contains(
+                "invalid operation: claude-code: missing-reviewer: required subagent unavailable"
+            ),
+            "{command}: {log}"
+        );
     }
 }
 
@@ -142,11 +158,13 @@ fn inline_fallback_cannot_satisfy_independent_review() {
     );
     reviewer(&root);
 
-    weaft(&root, "preview")
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("independent"))
-        .stderr(predicate::str::contains("agents-md"));
+    let log = render_error(&root, &["preview"]);
+    assert!(
+        log.contains(
+            "invalid operation: agents-md: independent delegation unavailable for reviewer"
+        ),
+        "{log}"
+    );
 }
 
 #[test]
@@ -159,14 +177,15 @@ fn required_worktree_explains_the_missing_launch_contract() {
     reviewer(&root);
 
     for host in ["codex", "antigravity"] {
-        weaft(&root, "build")
-            .args(["--target", host])
-            .assert()
-            .failure()
-            .stderr(predicate::str::contains(host))
-            .stderr(predicate::str::contains("reviewer: worktree isolation"))
-            .stderr(predicate::str::contains("verified launcher"))
-            .stderr(predicate::str::is_match("No shared\\s+(?:│\\s+)?or inline fallback").unwrap());
+        let log = render_error(&root, &["build", "--target", host]);
+        assert!(
+            log.contains(&format!(
+                "template render failed for {host}: portable-ops invalid operation: {host}: \
+                 reviewer: worktree isolation requires a verified launcher for this host. \
+                 No shared or inline fallback is available."
+            )),
+            "{host}: {log}"
+        );
     }
     assert!(!root.path().join("dist").exists());
 }
@@ -200,13 +219,13 @@ fn worktree_delegation_cannot_fall_back_to_inline_work() {
 {{ delegate("missing-reviewer", "Check the revision", isolation="worktree", fallback="inline") }}"#,
     );
 
-    weaft(&root, "preview")
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains(
-            "missing-reviewer: required subagent",
-        ))
-        .stderr(predicate::str::contains("unavailable"));
+    let log = render_error(&root, &["preview"]);
+    assert!(
+        log.contains(
+            "invalid operation: claude-code: missing-reviewer: required subagent unavailable"
+        ),
+        "{log}"
+    );
 }
 
 #[test]
@@ -225,12 +244,15 @@ description: Review a change.
     )
     .unwrap();
 
-    weaft(&root, "preview")
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains(
-            "other-reviewer: worktree isolation",
-        ));
+    let log = render_error(&root, &["preview"]);
+    assert!(
+        log.contains(
+            "template render failed for claude-code: reviewer invalid operation: claude-code: \
+             other-reviewer: worktree isolation requires a verified launcher for this host. \
+             No shared or inline fallback is available."
+        ),
+        "{log}"
+    );
 }
 
 #[test]
@@ -241,11 +263,14 @@ fn unknown_operation_is_a_render_error() {
 {{ supports("not-an-operation") }}"#,
     );
 
-    weaft(&root, "preview")
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("not-an-operation"))
-        .stderr(predicate::str::contains("portable-ops"));
+    let log = render_error(&root, &["preview"]);
+    assert!(
+        log.contains(
+            "template render failed for claude-code: portable-ops invalid operation: \
+             unknown operation \"not-an-operation\" for claude-code"
+        ),
+        "{log}"
+    );
 }
 
 #[test]
@@ -279,11 +304,14 @@ fn skill_path_rejects_traversal_and_absolute_paths() {
             ),
         );
 
-        weaft(&root, "preview")
-            .assert()
-            .failure()
-            .stderr(predicate::str::contains(path))
-            .stderr(predicate::str::contains("portable-ops"));
+        let log = render_error(&root, &["preview"]);
+        assert!(
+            log.contains(&format!(
+                "template render failed for claude-code: portable-ops invalid operation: \
+                 invalid skill reference \"{path}\""
+            )),
+            "{path}: {log}"
+        );
     }
 }
 
@@ -294,10 +322,23 @@ fn repeated_invocation_is_a_cycle_but_path_queries_are_not() {
         r#"{% from "weaft/ops.j2" import invoke_skill %}
 {{ invoke_skill("portable-ops") }}"#,
     );
-    weaft(&root, "build")
+    let log = render_error(&root, &["build"]);
+    assert!(
+        log.contains("invalid operation: cyclic operation reference: /skill/portable-ops -> /skill/portable-ops"),
+        "{log}"
+    );
+
+    let path_query = project(
+        "claude-code",
+        r#"{% from "weaft/ops.j2" import skill_path %}
+Self path: {{ skill_path("portable-ops") }}."#,
+    );
+    weaft(&path_query, "preview")
         .assert()
-        .failure()
-        .stderr(predicate::str::contains("cyclic operation"));
+        .success()
+        .stdout(predicate::str::contains(
+            "Self path: skills/portable-ops/SKILL.md.",
+        ));
 }
 
 #[test]
@@ -418,10 +459,14 @@ fn tokens_rejects_a_required_asset_missing_from_a_companion() {
 {{ asset_path("missing.json") }}"#,
     )
     .unwrap();
-    weaft(&root, "tokens")
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("missing.json"));
+    let log = render_error(&root, &["tokens"]);
+    assert!(
+        log.contains(
+            "template render failed for codex: portable-ops/phases/step.md invalid operation: \
+             codex: unavailable asset \"missing.json\""
+        ),
+        "{log}"
+    );
 }
 
 #[test]
@@ -534,15 +579,30 @@ fn installed_paths_and_explicit_tiers_render_from_project_ops() {
 #[test]
 fn unsupported_runtime_forms_and_invalid_tier_selections_fail_closed() {
     for (invocation, error) in [
-        (r#"model(tier="advanced")"#, "no model mapping"),
-        (r#"model("reviewer", tier="advanced")"#, "role or tier"),
+        (
+            r#"model(tier="advanced")"#,
+            r#"cursor: no model mapping for tier "advanced""#,
+        ),
+        (
+            r#"model("reviewer", tier="advanced")"#,
+            "cursor: model requires either a role or tier",
+        ),
         (
             r#"tool("invented", fallback="not a tool")"#,
-            "unknown operation",
+            r#"unknown operation "invented" for cursor"#,
         ),
-        (r#"tool("send_message")"#, "unavailable tool"),
-        (r#"plugin_root(scope="unverified")"#, "unknown"),
-        (r#"launch_mode("unverified")"#, "unknown launch mode"),
+        (
+            r#"tool("send_message")"#,
+            r#"cursor: unavailable tool "send_message""#,
+        ),
+        (
+            r#"plugin_root(scope="unverified")"#,
+            "cursor: unknown unverified location for plugin_root",
+        ),
+        (
+            r#"launch_mode("unverified")"#,
+            "cursor: unknown launch mode unverified",
+        ),
     ] {
         let root = project(
             "cursor",
@@ -550,9 +610,10 @@ fn unsupported_runtime_forms_and_invalid_tier_selections_fail_closed() {
                 "{{% from \"weaft/ops.j2\" import model, tool, plugin_root, launch_mode %}}\n{{{{ {invocation} }}}}"
             ),
         );
-        weaft(&root, "preview")
-            .assert()
-            .failure()
-            .stderr(predicate::str::contains(error));
+        let log = render_error(&root, &["preview"]);
+        assert!(
+            log.contains(&format!("invalid operation: {error}")),
+            "{invocation}: {log}"
+        );
     }
 }

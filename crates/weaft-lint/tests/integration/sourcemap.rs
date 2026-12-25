@@ -258,7 +258,9 @@ fn sourcemap_requires_emitted_mode() {
         .args(["--sourcemap", CODEX_MAP_PATH])
         .assert()
         .code(2)
-        .stderr(predicate::str::contains("--emitted"));
+        .stderr(predicate::str::starts_with(
+            "error: the following required arguments were not provided:\n  --emitted <HOST> <DIR>\n",
+        ));
 }
 
 #[test]

@@ -24,7 +24,13 @@ fn archive_directory_alias_reports_both_authored_members() {
         .code(1);
     let output = stderr(result.get_output()).replace('\\', "/");
     assert!(
-        output.contains(companion) && output.contains(asset),
+        output.contains(&format!(
+            "companion archive collision between `{asset}` and `{companion}`"
+        )),
+        "{output}"
+    );
+    assert!(
+        output.contains("archive path aliases \"Guides\" and \"guides\" collide"),
         "{output}"
     );
     assert_eq!(project.read("out/claude-code.zip"), before);

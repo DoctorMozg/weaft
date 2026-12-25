@@ -153,15 +153,14 @@ fn tokens_uses_only_hard_hook_outcomes_for_hook_only_own_or_reached_roles() {
         let scratch = token_probe();
         let project = scratch.path();
         fs::remove_file(project.join(ENTRY)).unwrap();
-        let (row, prompt) = if own {
+        let (row, count) = if own {
             simple_role(project, "alpha", "local");
-            (LOCAL_ROW, "local prompt.\n")
+            (LOCAL_ROW, 3)
         } else {
             simple_role(project, "beta", "reviewer");
             write_token_fixture(project, PROCEDURE, ROLE_CALL);
-            (REVIEWER_ROW, "reviewer prompt.\n")
+            (REVIEWER_ROW, 4)
         };
-        let count = tokens::count(prompt, CODEX.tokenizer);
         let expected = format!("  {row}: {count} (no budget)");
         for (body, counts, routed) in [
             (HOOK_VALID, true, false),

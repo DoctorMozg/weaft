@@ -50,12 +50,12 @@ fn later_advisories_survive_an_earlier_rejected_antigravity_agent() {
             command.args(PARAMS);
             command
         });
-        assert!(!build.success, "{tag}: {}", build.stderr);
+        assert_eq!(build.code, Some(1), "{tag}: {}", build.stderr);
         assert_rejected("build", &build.stderr, rule);
         assert_unmapped(&build.stderr, "targets.antigravity.when.fast.model");
 
         let lint = run(fixture.cmd("lint"));
-        assert!(!lint.success, "{tag}: {}", lint.stderr);
+        assert_eq!(lint.code, Some(1), "{tag}: {}", lint.stderr);
         assert_rejected("lint", &lint.stderr, rule);
         assert_unmapped(&lint.stderr, "targets.antigravity.when.deep.model");
         assert!(
@@ -219,7 +219,7 @@ fn lint_reports_the_attributed_core_model_finding_once() {
         "Review.",
     );
     let lint = run(fixture.cmd("lint"));
-    assert!(!lint.success, "{}", lint.stderr);
+    assert_eq!(lint.code, Some(1), "{}", lint.stderr);
     model_warning(&lint.stderr);
     assert_eq!(
         lines_with(&lint.stderr, "template render failed for codex: reviewer").len(),

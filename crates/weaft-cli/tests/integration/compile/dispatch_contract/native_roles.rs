@@ -77,6 +77,10 @@ fn assert_rejected_package_role(fixture: &CollectionFixture, requested: &str, re
     let params = defaults(&project);
     let lookup = RoleLookup::new(unit, &host, &params, &[]);
     let ctx = lookup.ctx();
+    assert!(
+        !lookup.claims().is_empty(),
+        "{requested}: no eligible roles to check"
+    );
     for role in lookup.claims() {
         assert!(
             !matches!(
@@ -197,9 +201,9 @@ fn project_codex_lookup_rejects_missing_native_role_with_caller_context() {
         assert!(message.contains(detail), "{message}");
     }
     assert!(
-        ["missing", "unknown", "not found"]
-            .iter()
-            .any(|reason| message.contains(reason)),
+        message.contains(
+            "unknown role \"unregistered-review-role\" in this unit or its declared local dependencies"
+        ),
         "{message}"
     );
 }

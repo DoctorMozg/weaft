@@ -60,7 +60,7 @@ fn assert_excluded_alias_makes_no_claim(alias: &str, target: &str) {
     let unfiltered = run(&["build", "--target", "codex", "--out", "all"]);
     let log = stderr(&unfiltered);
     assert!(
-        !unfiltered.status.success() && log.contains("WLP019") && log.contains(alias),
+        unfiltered.status.code() == Some(1) && log.contains("WLP019") && log.contains(alias),
         "{alias}: {log}"
     );
 }
@@ -88,7 +88,7 @@ fn source_bundle_rejects_malformed_families_before_replacing_zip() {
         let log = stderr(&result);
         let preserved = std::fs::read(&zip).unwrap() == original;
         assert!(
-            !result.status.success()
+            result.status.code() == Some(1)
                 && log.contains(&format!("plugins/review/{path}"))
                 && preserved,
             "{path}: status {}, ZIP preserved: {preserved}\n{log}",
@@ -118,7 +118,10 @@ fn nested_directory_alias_cannot_load_admitted_variant() {
 
     let output = project.cmd("build", "codex").output().unwrap();
     let log = stderr(&output);
-    assert!(!output.status.success() && log.contains("WLP019"), "{log}");
+    assert!(
+        output.status.code() == Some(1) && log.contains("WLP019"),
+        "{log}"
+    );
     assert!(
         !project
             .0
@@ -207,7 +210,7 @@ fn excluded_malformed_alias_does_not_claim_a_selected_fragment() {
     let unfiltered = run(&["build", "--target", "codex", "--out", "all"]);
     let log = stderr(&unfiltered);
     assert!(
-        !unfiltered.status.success()
+        unfiltered.status.code() == Some(1)
             && log.contains("WLP019")
             && log.contains("scripts/unused##typo.sh"),
         "{log}"
@@ -254,7 +257,7 @@ fn root_family_error_survives_a_root_markdown_render_error() {
         let log = stderr(&output);
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(
-            !output.status.success()
+            output.status.code() == Some(1)
                 && log.contains("WLP019")
                 && log.contains("plugins/review/scripts/run##typo.sh")
                 && !stdout.contains("# ==="),

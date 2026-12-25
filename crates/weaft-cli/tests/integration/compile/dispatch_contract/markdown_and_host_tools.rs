@@ -208,9 +208,9 @@ fn native_dispatch_keeps_host_tools_and_unsupported_dispatch_keeps_drop_diagnost
     let lookup = RoleLookup::new(unit, &AGENTS_MD, &params, &[]);
     let ctx = lookup.ctx();
     let rendered = render::render_scoped(skill, &ctx).unwrap();
-    assert!(
-        rendered.to_lowercase().contains("unavailable"),
-        "{rendered}"
+    assert_eq!(
+        rendered.trim_end_matches('\n'),
+        "Subagent dispatch is unavailable on agents-md."
     );
     assert!(
         weaft_core::lint::run(&project, false, &|_| true)

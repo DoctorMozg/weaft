@@ -7,13 +7,13 @@
 
 use std::fs;
 use std::path::PathBuf;
-use weaft_core::compile::{self, RenderCtx};
 use weaft_core::ir::Artifact;
 use weaft_core::params::{self, ParamValues};
 use weaft_core::parse;
 use weaft_core::pipeline::map::map_fields;
 use weaft_core::pipeline::overrides::select;
 use weaft_core::pipeline::resolve::{Scope, resolve};
+use weaft_core::render::{self, RenderCtx};
 use weaft_hosts::capability::{AGENTS_MD, HostCapabilities};
 use weaft_hosts::kind::ArtifactKind;
 use weaft_targets::target_by_id;
@@ -82,7 +82,7 @@ fn render_project_artifact(
 ) -> String {
     let params = defaults(project);
     let ctx = RenderCtx::for_unit(project.units()[0], host, &params);
-    compile::render(artifact, &ctx).unwrap()
+    render::render(artifact, &ctx).unwrap()
 }
 
 /// Render + emit a skill for a target and return the primary file's text.
@@ -326,7 +326,7 @@ fn template_context_flat_project() {
             source_path: project.root.join("ctx.md"),
         };
         let ctx = RenderCtx::for_unit(project.units()[0], host, &params);
-        compile::render(&artifact, &ctx).unwrap()
+        render::render(&artifact, &ctx).unwrap()
     };
     for host in weaft_hosts::capability::all() {
         for kind in [
@@ -366,7 +366,7 @@ fn antigravity_subagent_field_map_reads_main_agent_from_the_top_level() {
         source_path: project.root.join("ctx.md"),
     };
     let ctx = RenderCtx::for_unit(project.units()[0], host, &params);
-    let rendered = compile::render(&artifact, &ctx).unwrap();
+    let rendered = render::render(&artifact, &ctx).unwrap();
     assert_eq!(rendered.trim(), r#"{"top_level": "main_agent"};"#);
 }
 
@@ -390,7 +390,7 @@ fn direct_codex_dispatch_reports_authored_file_caller_and_host() {
     artifact.frontmatter.name = "entry-caller".into();
     let params = defaults(&project);
     let ctx = RenderCtx::for_unit(project.units()[0], &CODEX, &params);
-    let error = compile::render(&artifact, &ctx).expect_err("Codex dispatch needs role lookup");
+    let error = render::render(&artifact, &ctx).expect_err("Codex dispatch needs role lookup");
     let message = describe_dispatch_error(&error).replace('\\', "/");
     for detail in [
         "codex",
@@ -410,9 +410,9 @@ mod dispatch_contract {
     use super::*;
     use std::path::Path;
     use weaft_core::companions;
-    use weaft_core::compile::CompanionRender;
-    use weaft_core::dispatch::RoleLookup;
     use weaft_core::ir::{Project, Unit};
+    use weaft_core::render::CompanionRender;
+    use weaft_core::render::RoleLookup;
     use weaft_hosts::capability::{self, CODEX, PluginCell};
     use weaft_hosts::rules::{WLC001, WLC017};
 
@@ -495,10 +495,10 @@ mod dispatch_contract {
         );
         let unit = project.units()[0];
         let params = defaults(&project);
-        let ctx = RenderCtx::for_unit(unit, &CODEX, &params);
         let lookup = RoleLookup::new(unit, &CODEX, &params, &[]);
+        let ctx = lookup.ctx();
         let skill = find_artifact(&project, ArtifactKind::Skill, "newlines");
-        let rendered = compile::render_scoped(skill, &ctx, &lookup).unwrap();
+        let rendered = render::render_scoped(skill, &ctx).unwrap();
         assert_codex_dispatch(&rendered, LaunchRoute::Native("reviewer"), None, None);
     }
 
@@ -521,11 +521,11 @@ mod dispatch_contract {
         );
         let unit = project.units()[0];
         let params = defaults(&project);
-        let ctx = RenderCtx::for_unit(unit, &CODEX, &params);
         let lookup = RoleLookup::new(unit, &CODEX, &params, &[]);
+        let ctx = lookup.ctx();
         let skill = find_artifact(&project, ArtifactKind::Skill, "newlines");
 
-        let rendered = compile::render_scoped(skill, &ctx, &lookup).unwrap();
+        let rendered = render::render_scoped(skill, &ctx).unwrap();
 
         assert_codex_dispatch(
             &rendered,
@@ -561,17 +561,17 @@ mod dispatch_contract {
         let project = parse::load_project(root).unwrap();
         let unit = project.units()[0];
         let params = defaults(&project);
-        let ctx = RenderCtx::for_unit(unit, &CODEX, &params);
         let lookup = RoleLookup::new(unit, &CODEX, &params, &[]);
+        let ctx = lookup.ctx();
         let mut caller =
             find_artifact(&project, ArtifactKind::Skill, "project-lookup-caller").clone();
 
-        let rendered = compile::render_scoped(&caller, &ctx, &lookup).unwrap();
+        let rendered = render::render_scoped(&caller, &ctx).unwrap();
         assert_codex_dispatch(&rendered, LaunchRoute::Native("reviewer"), None, None);
 
         caller.body = "{{ dispatch('unregistered-review-role') }}\n".into();
 
-        let error = compile::render_scoped(&caller, &ctx, &lookup)
+        let error = render::render_scoped(&caller, &ctx)
             .expect_err("the native role must be declared on the project");
         let message = describe_dispatch_error(&error).replace('\\', "/");
         for detail in [
@@ -757,8 +757,8 @@ mod dispatch_contract {
         let flags = [params::parse_override("caller_mode=caller-selected").unwrap()];
         let params = params::resolve(&unit.info().parameters, &flags).unwrap();
         let host = package_codex();
-        let ctx = RenderCtx::for_unit(unit, &host, &params);
         let lookup = RoleLookup::new(unit, &host, &params, &flags);
+        let ctx = lookup.ctx();
 
         let claims = lookup.claims();
         assert!(claims.iter().any(|role| role.name == "unused"));
@@ -774,7 +774,7 @@ mod dispatch_contract {
         assert!(lookup.reached().is_empty(), "claiming paths must stay lazy");
         assert!(lookup.findings().is_empty());
 
-        let rendered = compile::render_scoped(entry(unit), &ctx, &lookup).unwrap();
+        let rendered = render::render_scoped(entry(unit), &ctx).unwrap();
         let stages: Vec<_> = rendered.split("Next entry dispatch.").collect();
         let [first, sibling, second] = stages.as_slice() else {
             panic!("expected three distinct entry dispatches: {rendered}");
@@ -826,9 +826,9 @@ mod dispatch_contract {
             fixture.skill(&format!("{{{{ dispatch('{requested}') }}}}\n"));
             let project = fixture.load();
             let unit = alpha(&project);
-            let ctx = RenderCtx::for_unit(unit, host, params);
             let lookup = RoleLookup::new(unit, host, params, flags);
-            let error = compile::render_scoped(entry(unit), &ctx, &lookup)
+            let ctx = lookup.ctx();
+            let error = render::render_scoped(entry(unit), &ctx)
                 .expect_err("Alpha cannot directly dispatch a dependency declared only by Beta");
             let message = describe_dispatch_error(&error).replace('\\', "/");
             for detail in ["codex", requested, "plugins/alpha/skills/entry/SKILL.md"] {
@@ -863,9 +863,9 @@ mod dispatch_contract {
             let unit = alpha(&project);
             let params = defaults(&project);
             let host = package_codex();
-            let ctx = RenderCtx::for_unit(unit, &host, &params);
             let lookup = RoleLookup::new(unit, &host, &params, &[]);
-            compile::render_scoped(entry(unit), &ctx, &lookup).unwrap();
+            let ctx = lookup.ctx();
+            render::render_scoped(entry(unit), &ctx).unwrap();
             let reached = lookup.reached();
             assert_eq!(reached.len(), 1);
             assert_eq!(reached[0].identity.owner, Some(owner));
@@ -935,8 +935,8 @@ mod dispatch_contract {
         let unit = alpha(&project);
         let host = package_codex();
         let params = defaults(&project);
-        let ctx = RenderCtx::for_unit(unit, &host, &params);
         let lookup = RoleLookup::new(unit, &host, &params, &[]);
+        let ctx = lookup.ctx();
         for role in lookup.claims() {
             assert!(
                 !matches!(
@@ -949,7 +949,7 @@ mod dispatch_contract {
         }
         let mut caller = entry(unit).clone();
         caller.frontmatter.name = "lookup-caller".into();
-        let error = compile::render_scoped(&caller, &ctx, &lookup)
+        let error = render::render_scoped(&caller, &ctx)
             .expect_err("unresolved role must fail the dispatch site");
         let message = describe_dispatch_error(&error).replace('\\', "/");
         for detail in ["codex", "skills/entry/SKILL.md", "lookup-caller", requested] {
@@ -971,9 +971,9 @@ mod dispatch_contract {
         let unit = alpha(&project);
         let host = package_codex();
         let params = defaults(&project);
-        let ctx = RenderCtx::for_unit(unit, &host, &params);
         let lookup = RoleLookup::new(unit, &host, &params, &[]);
-        let error = compile::render_scoped(entry(unit), &ctx, &lookup).unwrap_err();
+        let ctx = lookup.ctx();
+        let error = render::render_scoped(entry(unit), &ctx).unwrap_err();
         let message = describe_dispatch_error(&error).replace('\\', "/");
         for detail in ["codex", "cycle", "first", "second", "beta/agents/second.md"] {
             assert!(message.contains(detail), "{message}");
@@ -1066,12 +1066,7 @@ mod dispatch_contract {
             assert!(lookup.reached().is_empty());
             assert!(lookup.findings().is_empty());
 
-            let rendered = compile::render_scoped(
-                entry(beneficiary),
-                &RenderCtx::for_unit(beneficiary, &host, &caller_params),
-                &lookup,
-            )
-            .unwrap();
+            let rendered = render::render_scoped(entry(beneficiary), &lookup.ctx()).unwrap();
             let reached = lookup.reached();
             let [copy] = reached.as_slice() else {
                 panic!("expected only the reached Beta role");
@@ -1080,7 +1075,7 @@ mod dispatch_contract {
             let source_params = params::resolve(&beta.info().parameters, flags).unwrap();
             let source_ctx = RenderCtx::for_unit(beta, &host, &source_params);
             let view = select(role, host.id, &beta.info().parameters, &source_params).unwrap();
-            assert_eq!(copy.body, compile::render(role, &source_ctx).unwrap());
+            assert_eq!(copy.body, render::render(role, &source_ctx).unwrap());
             assert_eq!(copy.body, format!("Source selection: {deep}.\n"));
             for (key, pin, value) in [
                 ("model", &copy.pins.model, model),
@@ -1132,15 +1127,15 @@ mod dispatch_contract {
         let host = package_codex();
         let flags = [params::parse_override("deep=alpha-selected").unwrap()];
         let params = params::resolve(&unit.info().parameters, &flags).unwrap();
-        let ctx = RenderCtx::for_unit(unit, &host, &params);
         let lookup = RoleLookup::new(unit, &host, &params, &flags);
+        let ctx = lookup.ctx();
         let claims = lookup.claims();
         assert!(claims.iter().any(|role| role.name == "reviewer"));
         assert!(lookup.reached().is_empty());
         assert!(lookup.findings().is_empty());
 
         for _ in 0..2 {
-            let error = compile::render_scoped(entry(unit), &ctx, &lookup).unwrap_err();
+            let error = render::render_scoped(entry(unit), &ctx).unwrap_err();
             let message = describe_dispatch_error(&error);
             for detail in [
                 "parameters for beta:reviewer",
@@ -1182,10 +1177,10 @@ mod dispatch_contract {
                 params::parse_override(second).unwrap(),
             ];
             let params = params::resolve(&unit.info().parameters, &flags).unwrap();
-            let ctx = RenderCtx::for_unit(unit, &host, &params);
             let lookup = RoleLookup::new(unit, &host, &params, &flags);
+            let ctx = lookup.ctx();
 
-            let error = compile::render_scoped(entry(unit), &ctx, &lookup).unwrap_err();
+            let error = render::render_scoped(entry(unit), &ctx).unwrap_err();
             let message = describe_dispatch_error(&error);
             for detail in [
                 "parameters for beta:reviewer",
@@ -1228,10 +1223,10 @@ mod dispatch_contract {
         let host = package_codex();
         let params = defaults(&project);
         let lookup = RoleLookup::new(unit, &host, &params, &[]);
-        let ctx = RenderCtx::for_unit(unit, &host, &params);
+        let ctx = lookup.ctx();
         assert!(lookup.findings().is_empty());
         for _ in 0..2 {
-            let error = compile::render_scoped(entry(unit), &ctx, &lookup).unwrap_err();
+            let error = render::render_scoped(entry(unit), &ctx).unwrap_err();
             let error = describe_dispatch_error(&error);
             assert!(error.contains(reason), "{error}");
             assert!(
@@ -1249,9 +1244,9 @@ mod dispatch_contract {
         let unit = alpha(&project);
         let host = package_codex();
         let params = defaults(&project);
-        let ctx = RenderCtx::for_unit(unit, &host, &params);
         let lookup = RoleLookup::new(unit, &host, &params, &[]);
-        let rendered = compile::render_scoped(entry(unit), &ctx, &lookup).unwrap();
+        let ctx = lookup.ctx();
+        let rendered = render::render_scoped(entry(unit), &ctx).unwrap();
         let reached = lookup.reached();
         let launches: Vec<_> = rendered.split("Split here.").collect();
         let expected = [
@@ -1313,10 +1308,10 @@ mod dispatch_contract {
         let unit = alpha(&project);
         let host = package_codex();
         let params = defaults(&project);
-        let ctx = RenderCtx::for_unit(unit, &host, &params);
         let lookup = RoleLookup::new(unit, &host, &params, &[]);
+        let ctx = lookup.ctx();
 
-        let rendered = compile::render_scoped(entry(unit), &ctx, &lookup).unwrap();
+        let rendered = render::render_scoped(entry(unit), &ctx).unwrap();
         let (first, second) = rendered.split_once("Second dispatch.").unwrap();
         for instructions in [first, second] {
             assert_codex_dispatch(
@@ -1418,16 +1413,16 @@ mod dispatch_contract {
             let project = fixture.load();
             let unit = alpha(&project);
             let params = params::resolve(&unit.info().parameters, &[]).unwrap();
-            let ctx = RenderCtx::for_unit(unit, &host, &params);
             let lookup = RoleLookup::new(unit, &host, &params, &[]);
+            let ctx = lookup.ctx();
             let owner = entry(unit);
             let companions = companions::discover(owner, unit).unwrap();
             let (_, companion) = companions.variants.select(host.id).next().unwrap();
             let plugin_files = &unit.plugin.unwrap().root_files.files;
             let (_, plugin_file) = plugin_files.select(host.id).next().unwrap();
             for result in [
-                compile::render_companion_scoped(owner, companion.unwrap(), &ctx, &lookup),
-                compile::render_plugin_markdown_scoped(plugin_file.unwrap(), &ctx, &lookup),
+                render::render_companion_scoped(owner, companion.unwrap(), &ctx),
+                render::render_plugin_markdown_scoped(plugin_file.unwrap(), &ctx),
             ] {
                 if omitted {
                     assert!(
@@ -1454,7 +1449,8 @@ mod dispatch_contract {
         let unit = alpha(&project);
         let host = package_codex();
         let params = defaults(&project);
-        let ctx = RenderCtx::for_unit(unit, &host, &params);
+        let plugin_lookup = RoleLookup::new(unit, &host, &params, &[]);
+        let ctx = plugin_lookup.ctx();
         let plugin_files = &unit.plugin.unwrap().root_files.files;
         let get_plugin_markdown = |name| {
             plugin_files
@@ -1463,14 +1459,9 @@ mod dispatch_contract {
                 .and_then(|(_, file)| file)
                 .unwrap()
         };
-        let plugin_lookup = RoleLookup::new(unit, &host, &params, &[]);
         let rendered = markdown(
-            compile::render_plugin_markdown_scoped(
-                get_plugin_markdown("shared/procedure.md"),
-                &ctx,
-                &plugin_lookup,
-            )
-            .unwrap(),
+            render::render_plugin_markdown_scoped(get_plugin_markdown("shared/procedure.md"), &ctx)
+                .unwrap(),
         );
         let launch = rendered
             .strip_prefix(
@@ -1489,12 +1480,8 @@ mod dispatch_contract {
         assert_eq!(plugin_lookup.reached()[0].identity.name, "reviewer");
 
         let rendered = markdown(
-            compile::render_plugin_markdown_scoped(
-                get_plugin_markdown("shared/no-import.md"),
-                &ctx,
-                &plugin_lookup,
-            )
-            .unwrap(),
+            render::render_plugin_markdown_scoped(get_plugin_markdown("shared/no-import.md"), &ctx)
+                .unwrap(),
         );
         assert!(
             rendered.contains("Ask the user: \"No implicit plugin import?\""),
@@ -1506,6 +1493,7 @@ mod dispatch_contract {
     fn assert_scoped_companion_dispatch(unit: Unit<'_>, ctx: &RenderCtx<'_>) {
         let owner = entry(unit);
         let companion_lookup = RoleLookup::new(unit, ctx.host, ctx.params, &[]);
+        let ctx = companion_lookup.ctx();
 
         let discovery = companions::discover(owner, unit).unwrap();
         let (_, companion) = discovery
@@ -1513,10 +1501,8 @@ mod dispatch_contract {
             .select(ctx.host.id)
             .find(|(path, _)| *path == Path::new("references/step.md"))
             .unwrap();
-        let rendered = markdown(
-            compile::render_companion_scoped(owner, companion.unwrap(), ctx, &companion_lookup)
-                .unwrap(),
-        );
+        let rendered =
+            markdown(render::render_companion_scoped(owner, companion.unwrap(), &ctx).unwrap());
         let launch = rendered
             .strip_prefix(
                 "entry\nCompanion loader root.\n\n\
@@ -1557,15 +1543,15 @@ mod dispatch_contract {
                 "Use `invoke_subagent` to delegate the task to the `reviewer` subagent.",
             ),
         ] {
-            let ctx = RenderCtx::for_unit(unit, host, &params);
             let lookup = RoleLookup::new(unit, host, &params, &[]);
-            let rendered = compile::render_scoped(skill, &ctx, &lookup).unwrap();
+            let ctx = lookup.ctx();
+            let rendered = render::render_scoped(skill, &ctx).unwrap();
             assert_eq!(rendered.trim_end_matches('\n'), expected);
         }
 
-        let ctx = RenderCtx::for_unit(unit, &AGENTS_MD, &params);
         let lookup = RoleLookup::new(unit, &AGENTS_MD, &params, &[]);
-        let rendered = compile::render_scoped(skill, &ctx, &lookup).unwrap();
+        let ctx = lookup.ctx();
+        let rendered = render::render_scoped(skill, &ctx).unwrap();
         assert!(
             rendered.to_lowercase().contains("unavailable"),
             "{rendered}"

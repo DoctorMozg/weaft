@@ -1,45 +1,61 @@
 //! `read_companion(path)` (ADR-0047): refer to a companion where the skill's companions ship, and
 //! copy its rendered text everywhere else.
 
+use super::condition::condition_holds;
+use super::context::{CopiedCompanions, RenderCtx};
+use super::environment::{ASK_IMPORT, DISPATCH_IMPORT, render_body};
+use super::error::{check_name, invalid};
+use super::loader::check_standalone_markdown;
 use crate::companions::{
     CompanionCandidate, CompanionDiscovery, CompanionFinding, SourceDiscovery,
 };
-use crate::compile::{CompanionTemplate, RenderCtx, check_standalone_markdown, condition_holds};
 use crate::diag::WeftError;
 use crate::ir::Artifact;
-use crate::operations::{check_name, invalid};
 use crate::pipeline::resolve::resolve;
 use crate::source_text::frontmatter::companion_header;
-use minijinja::{Error, ErrorKind, State, Value};
-use std::collections::BTreeMap;
+use crate::template_imports;
+use minijinja::{Environment, Error, ErrorKind, State, Value};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use weaft_hosts::capability::HostCapabilities;
 
-/// The owning `SKILL.md` and the skill-relative path of a copied companion.
-type CopyKey = (PathBuf, String);
+/// The bindings and context a companion body renders with, whether it ships or is copied.
+#[derive(Clone)]
+pub(crate) struct CompanionTemplate {
+    bindings: String,
+    context: Value,
+}
 
-/// Companions copied into skill bodies during a render, with the finding each one raised.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct CopiedCompanions(Arc<Mutex<BTreeMap<CopyKey, Option<CompanionFinding>>>>);
-
-impl CopiedCompanions {
-    fn record(&self, owner: &Path, path: &str, finding: Option<CompanionFinding>) {
-        let key = (owner.to_path_buf(), path.to_owned());
-        self.0
-            .lock()
-            .expect("copied companions poisoned")
-            .insert(key, finding);
+impl CompanionTemplate {
+    pub(super) fn new(imports: &str, ctx: &RenderCtx<'_>, context: Value) -> Self {
+        let prelude = template_imports::prelude(&ctx.project.template_imports);
+        // Separate the trimming imports from the authored leading whitespace.
+        let bindings = format!("{imports}{prelude}{{# #}}");
+        Self { bindings, context }
     }
 
-    pub(crate) fn take(&self, owner: &Path) -> Vec<Option<CompanionFinding>> {
-        let mut copied = self.0.lock().expect("copied companions poisoned");
-        let all = std::mem::take(&mut *copied);
-        let (own, rest): (BTreeMap<_, _>, _) =
-            all.into_iter().partition(|((skill, _), _)| skill == owner);
-        *copied = rest;
-        own.into_values().collect()
+    pub(super) fn skill(ctx: &RenderCtx<'_>, context: Value) -> Self {
+        Self::new(&format!("{ASK_IMPORT}{DISPATCH_IMPORT}"), ctx, context)
+    }
+
+    /// Render `body` and flag text that came out blank.
+    pub(crate) fn render(
+        &self,
+        env: &Environment<'_>,
+        (host, label): (&'static str, &str),
+        body: &str,
+    ) -> Result<(String, Option<CompanionFinding>), WeftError> {
+        let template = format!("{}{body}", self.bindings);
+        let rendered = render_body(env, (host, label), &template, self.context.clone())?;
+        let blank = !body.trim().is_empty() && rendered.trim().is_empty();
+        let finding = blank.then(|| CompanionFinding::EmptyRender {
+            host,
+            message: format!(
+                "{host}: {label} rendered as whitespace; use `when:` for an intentional omission"
+            ),
+        });
+        Ok((rendered, finding))
     }
 }
 

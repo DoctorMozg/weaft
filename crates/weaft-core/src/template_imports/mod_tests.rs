@@ -105,8 +105,10 @@ fn exported_names(source: &str) -> BTreeSet<String> {
 
 #[test]
 fn ops_public_matches_module_source() {
-    let mut exported = exported_names(include_str!("../templates/ops.j2"));
-    exported.extend(exported_names(include_str!("../templates/workflow.j2")));
+    let mut exported = exported_names(include_str!("../render/templates/ops.j2"));
+    exported.extend(exported_names(include_str!(
+        "../render/templates/workflow.j2"
+    )));
     let declared: BTreeSet<String> = OPS_PUBLIC
         .iter()
         .chain(OPS_PRIVATE)

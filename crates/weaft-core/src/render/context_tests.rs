@@ -1,11 +1,14 @@
 //! Per-unit render context: `{{ plugin.* }}` only inside plugin units, `{{ project.* }}` is the
 //! whole project, flat sources load from the plugin directory and fragments from the project root.
 
-use super::*;
-use crate::ir::Unit;
+use crate::diag::WeftError;
+use crate::ir::{Artifact, Unit};
+use crate::params::ParamValues;
+use crate::render::{RenderCtx, render};
 use crate::test_support::{Tree, collection_project, prose};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use weaft_hosts::capability::CLAUDE_CODE;
+use weaft_hosts::kind::ArtifactKind;
 
 fn render_in(unit: Unit<'_>, artifact: &Artifact) -> Result<String, WeftError> {
     let params = ParamValues::new();

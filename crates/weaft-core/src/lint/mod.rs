@@ -14,13 +14,13 @@ mod unknown_field;
 pub mod unused;
 
 use crate::companions::SourceDiscovery;
-use crate::compile::lint_artifact_enabled_for;
 use crate::diag::{Diagnostic, FieldPath, Severity, project_relative};
 use crate::ir::{Artifact, Project, Targets, Unit};
 use crate::params;
 use crate::pipeline::map::mapped_value_findings;
 use crate::pipeline::overrides;
 use crate::pipeline::resolve::{Placement, Resolved, Scope, resolve};
+use crate::render::lint_artifact_enabled_for;
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 use weaft_hosts::capability::{self, FieldRule, FieldSource, HostCapabilities};

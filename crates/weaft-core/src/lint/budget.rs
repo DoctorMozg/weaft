@@ -12,12 +12,11 @@
 //! Budgets are weaft heuristics, not host-documented limits (see `capability.rs`).
 
 use crate::companions::SourceDiscovery;
-use crate::compile::{self, RenderCtx};
 use crate::diag::Diagnostic;
-use crate::dispatch::RoleLookup;
 use crate::ir::{Artifact, Project, Unit};
 use crate::params;
 use crate::pipeline::resolve::{Scope, resolve};
+use crate::render::{self, RoleLookup};
 use weaft_hosts::budget::{Budget, BudgetUnit};
 use weaft_hosts::capability::HostCapabilities;
 use weaft_hosts::rules;
@@ -112,11 +111,7 @@ fn check_unit(
             let Some(budget) = soft_token_budget(cell.cell.budget) else {
                 continue;
             };
-            match compile::render_scoped(
-                artifact,
-                &RenderCtx::with_sources(unit, host, &resolved, sources),
-                lookup,
-            ) {
+            match render::render_scoped(artifact, &lookup.ctx_with_sources(sources)) {
                 Ok(body) => out.extend(check_one(artifact, host.id, &budget, &body)),
                 Err(e) => out.push(render_error(artifact, host.id, &e)),
             }

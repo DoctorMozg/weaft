@@ -1,7 +1,7 @@
 //! The [`Target`] trait: one backend per host.
 
 use crate::emitted::EmittedFile;
-use crate::package::{PluginPackage, manifest_and_index};
+use crate::package::PluginPackage;
 use crate::serialize;
 use weaft_core::diag::{Diagnostic, WeftError};
 use weaft_core::ir::Artifact;
@@ -81,16 +81,14 @@ pub trait Target {
     }
 
     /// Emit host-specific plugin package manifests and marketplace index files (ADR-0013).
-    /// Use the selected host view that resolved the package contents.
-    ///
-    /// The default emits nothing for a host without a `package` capability or built-in rules.
+    /// Use the selected host view that resolved the package contents. The default emits nothing.
     fn package_files(
         &self,
-        host: &HostCapabilities,
-        packages: &[PluginPackage<'_>],
-        marketplace: Option<&Marketplace>,
+        _host: &HostCapabilities,
+        _packages: &[PluginPackage<'_>],
+        _marketplace: Option<&Marketplace>,
     ) -> Result<Vec<EmittedFile>, Vec<Diagnostic>> {
-        manifest_and_index(host, packages, marketplace)
+        Ok(Vec::new())
     }
 }
 

@@ -11,7 +11,11 @@ const MAX_FILE_LINES: usize = 400;
 type Layers = &'static [(&'static str, &'static [&'static str])];
 
 /// Crates join this table once their modules are layered (SGO-218).
-const CRATES: &[(&str, Layers)] = &[("weaft-hosts", HOSTS), ("weaft-targets", TARGETS)];
+const CRATES: &[(&str, Layers)] = &[
+    ("weaft-hosts", HOSTS),
+    ("weaft-targets", TARGETS),
+    ("weaft-lint", LINT),
+];
 
 const HOSTS: Layers = &[
     ("kind", &[]),
@@ -63,6 +67,104 @@ const TARGETS: Layers = &[
             "target",
         ],
     ),
+];
+
+const LINT: Layers = &[
+    ("file_kind", &[]),
+    ("paths", &[]),
+    ("frontmatter", &[]),
+    ("cli", &[]),
+    ("hosts", &["file_kind"]),
+    ("finding", &["hosts"]),
+    ("sourcemap", &["finding", "hosts"]),
+    ("spec", &["finding", "hosts"]),
+    ("error", &["finding"]),
+    ("config", &["error", "finding", "hosts"]),
+    ("discovery", &["file_kind", "hosts", "paths"]),
+    (
+        "context",
+        &[
+            "config",
+            "discovery",
+            "error",
+            "file_kind",
+            "finding",
+            "frontmatter",
+            "hosts",
+        ],
+    ),
+    (
+        "walk",
+        &["context", "discovery", "error", "file_kind", "paths"],
+    ),
+    (
+        "emitted",
+        &["context", "discovery", "error", "hosts", "paths", "walk"],
+    ),
+    (
+        "inventory",
+        &[
+            "config",
+            "context",
+            "discovery",
+            "emitted",
+            "error",
+            "file_kind",
+            "hosts",
+            "walk",
+        ],
+    ),
+    ("markdown", &[]),
+    (
+        "rules",
+        &[
+            "config",
+            "context",
+            "discovery",
+            "file_kind",
+            "finding",
+            "frontmatter",
+            "hosts",
+            "markdown",
+            "paths",
+            "spec",
+            "walk",
+        ],
+    ),
+    ("reference", &["hosts", "rules", "spec"]),
+    (
+        "run",
+        &[
+            "cli",
+            "config",
+            "context",
+            "error",
+            "file_kind",
+            "finding",
+            "frontmatter",
+            "hosts",
+            "inventory",
+            "paths",
+            "rules",
+            "sourcemap",
+            "walk",
+        ],
+    ),
+    (
+        "embedded",
+        &[
+            "config",
+            "context",
+            "discovery",
+            "finding",
+            "frontmatter",
+            "hosts",
+            "paths",
+            "rules",
+        ],
+    ),
+    ("output", &["cli", "finding", "run", "sourcemap"]),
+    ("cli_runner", &["cli", "error", "finding", "output", "run"]),
 ];
 
 struct SourceFile {
@@ -199,7 +301,7 @@ fn modules_only_name_lower_layers() -> io::Result<()> {
     let mut found = Vec::new();
     for (crate_name, layers) in CRATES {
         for file in production_files(crate_name)? {
-            if file.module == ["lib"] {
+            if matches!(file.module.as_slice(), [name] if name == "lib" || name == "main") {
                 continue;
             }
             for violation in violations(&file.module, &file.text, layers) {

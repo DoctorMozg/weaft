@@ -8,10 +8,15 @@ mod context;
 mod discovery;
 mod embedded;
 mod emitted;
+mod error;
+mod file_kind;
 mod finding;
 mod frontmatter;
 mod hosts;
+mod inventory;
+mod markdown;
 mod output;
+mod paths;
 #[cfg(test)]
 mod reference;
 mod rules;
@@ -33,8 +38,8 @@ mod test_tree;
 #[doc(hidden)]
 pub use cli_runner::main as cli_main;
 
+pub use context::AssetEvidence;
 pub use embedded::{
-    AssetEvidence, CompiledFile, CompilerInput, check_authored, check_authored_companions,
-    lint_compiled,
+    CompiledFile, CompilerInput, check_authored, check_authored_companions, lint_compiled,
 };
 pub use finding::{Finding, Severity};

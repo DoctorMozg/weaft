@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use super::{KeyRow, KeyStatus, WLC009, check_key};
 use crate::context::CheckedFile;
-use crate::discovery::FileKind;
+use crate::file_kind::FileKind;
 use crate::finding::Severity;
 use crate::frontmatter::parse;
 

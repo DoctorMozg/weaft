@@ -5,17 +5,24 @@
 
 mod budget;
 mod codex;
-mod extended_content;
-mod extended_hooks;
-mod extended_plugins;
-pub(crate) use extended_content::{authored, authored_companions};
+mod content;
+mod guidelines;
+mod hooks;
 mod host_keys;
+mod markdown_files;
+mod plain_files;
+mod plugins;
 mod portable;
 mod prompt;
+mod references;
 mod schema;
 mod shadowing;
 pub mod tables;
+mod tools;
 mod yaml_parse;
+
+pub(crate) use guidelines::authored_companions;
+pub(crate) use markdown_files::authored;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -43,9 +50,12 @@ pub fn catalogue() -> Vec<&'static RuleSpec> {
         budget::SPECS,
         portable::SPECS,
         prompt::SPECS,
-        extended_content::SPECS,
-        extended_hooks::SPECS,
-        extended_plugins::SPECS,
+        content::SPECS,
+        tools::SPECS,
+        references::SPECS,
+        guidelines::SPECS,
+        hooks::SPECS,
+        plugins::SPECS,
     ]
     .into_iter()
     .flatten()
@@ -84,7 +94,7 @@ fn common(ctx: &Context) -> Vec<Finding> {
 
 fn extended(ctx: &Context, findings: &mut Vec<Finding>) {
     let first_extended = findings.len();
-    extended_content::check(ctx, findings);
+    markdown_files::check(ctx, findings);
     let specific: BTreeSet<_> = findings[first_extended..]
         .iter()
         .filter(|finding| finding.rule() == &WLS010)
@@ -95,6 +105,6 @@ fn extended(ctx: &Context, findings: &mut Vec<Finding>) {
             ![&WLS004, &WLA007].contains(&finding.rule()) || !specific.contains(&finding.path)
         });
     }
-    extended_hooks::check(ctx, findings);
-    extended_plugins::check(ctx, findings);
+    hooks::check(ctx, findings);
+    plugins::check(ctx, findings);
 }

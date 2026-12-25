@@ -141,7 +141,7 @@ matrix as data.
   the same position in `crates/weaft-targets/src/registry.rs` (`tests/registry_consistency.rs`
   fails on order drift). A host that emits manifests or marketplace indexes also needs a
   `ManifestRules` entry in `crates/weaft-targets/src/package/manifest_rules.rs`.
-  Update the linter's discovery table in `crates/weaft-lint/src/discovery.rs` and its
+  Update the linter's discovery table in `crates/weaft-lint/src/discovery/table.rs` and its
   selectable host list in `crates/weaft-lint/src/hosts.rs`. Cover new layouts in
   native, emitted, and embedded lint where the host supports them.
   `PackageSpec.icon_path` optionally places the icon at a path with `{ext}` filled

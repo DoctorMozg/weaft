@@ -4,7 +4,7 @@ use weaft_hosts::budget::BudgetUnit;
 use weaft_hosts::capability;
 use weaft_hosts::tokens::Tokenizer;
 
-use crate::discovery::FileKind;
+use crate::file_kind::FileKind;
 
 pub use weaft_hosts::capability::Disposition;
 pub(crate) use weaft_hosts::hooks::{HookDialect, HookGrouping};

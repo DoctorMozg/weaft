@@ -1,7 +1,7 @@
 //! Detect malformed YAML in discovered host files.
 
 use crate::context::{CheckedFile, Context};
-use crate::discovery::FileKind;
+use crate::file_kind::FileKind;
 use crate::finding::{Finding, Severity};
 use crate::hosts::rules::WLS004;
 use crate::spec::{Basis, Example, RuleSpec};

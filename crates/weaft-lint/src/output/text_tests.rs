@@ -1,5 +1,5 @@
 use super::render;
-use crate::discovery::FileKind;
+use crate::file_kind::FileKind;
 use crate::finding::{Finding, Severity};
 use crate::hosts::rules::WLS004;
 use crate::run::Outcome;

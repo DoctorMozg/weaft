@@ -2,27 +2,27 @@
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::config::Config;
-use crate::discovery::{Discovery, Entry, FileKind};
-use crate::embedded::AssetEvidence;
-use crate::emitted;
+use crate::discovery::{Discovery, Entry, entry_reads_path};
+use crate::error::ToolError;
+use crate::file_kind::FileKind;
 use crate::finding::Finding;
 use crate::frontmatter::Frontmatter;
-use crate::run::ToolError;
+use crate::hosts::resolve_host;
 
-pub(crate) const CODEX_DOCS: [(&str, FileKind); 2] = [
-    ("AGENTS.override.md", FileKind::AgentsOverride),
-    ("AGENTS.md", FileKind::AgentsMd),
-];
+/// Evidence available for a planned asset. Its presence is distinct from readable text.
+pub struct AssetEvidence {
+    pub contents: Option<String>,
+    pub executable: Option<bool>,
+}
 
-/// Match installed names without changing other hosts' discovery classifications.
-pub(crate) fn codex_doc_kind(path: &Path) -> Option<FileKind> {
-    let name = path.file_name()?;
-    CODEX_DOCS
-        .iter()
-        .find_map(|(candidate, kind)| (name == *candidate).then_some(*kind))
+/// Directories eligible for Codex chains and unsupported files to report.
+#[derive(Default)]
+pub struct EmittedScope {
+    pub directories: Vec<PathBuf>,
+    pub skipped: Vec<(String, &'static str)>,
 }
 
 /// Keep genuinely unreadable regular files in Codex scope without supplying placeholder text.
@@ -77,7 +77,7 @@ pub struct Context {
     /// I/O failures that need the Codex chain's candidate and budget decisions.
     pub unreadable_candidates: UnreadableCandidates,
     /// Extra inventory for scans using the compiler's output layout.
-    pub emitted: Option<emitted::Scope>,
+    pub emitted: Option<EmittedScope>,
     /// Configuration resolved from the invocation root.
     pub config: Config,
     /// Warnings emitted while resolving configuration.
@@ -94,12 +94,18 @@ impl Context {
     }
 }
 
-pub(crate) fn entry_reads_path(host: &str, entry: &Entry, rel: &str) -> bool {
-    entry_reads(host, entry)
-        && !(host == "pi" && entry.kind == FileKind::AntigravityAgent && rel.ends_with(".chain.md"))
+impl Discovery {
+    pub(crate) fn native_alternate_kind(&self, host: &str, file: &CheckedFile) -> Option<FileKind> {
+        self.additional_target_layouts(&file.rel, file.kind)
+            .find_map(|(reader, kind)| (reader == host).then_some(kind))
+    }
 }
 
-/// A primary and an additional documented reader both need independent read errors.
-pub(crate) fn entry_reads(host: &str, entry: &Entry) -> bool {
-    entry.primary == Some(host) || entry.readers.iter().any(|reader| reader.host == host)
+/// Infer selectable hosts from primary layouts only.
+pub fn infer_hosts(files: &[CheckedFile]) -> BTreeSet<&'static str> {
+    files
+        .iter()
+        .filter_map(|file| file.entry?.primary)
+        .filter_map(resolve_host)
+        .collect()
 }

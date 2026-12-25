@@ -1,6 +1,7 @@
 //! Boundaries for the default MiniJinja block syntax. The engine still parses expressions.
 
 mod blocks;
+mod delimiters;
 mod frames;
 mod recovery;
 

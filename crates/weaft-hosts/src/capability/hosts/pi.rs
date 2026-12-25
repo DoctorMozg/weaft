@@ -4,7 +4,7 @@ use super::{HOST_DESCRIPTION, HOST_NAME, PORTABLE_SKILL_FIELDS};
 use crate::capability::cells::{drop_cell, project_yaml};
 use crate::capability::{
     AgentLayout, AskUserSupport, FieldRule, FieldSource, FrontmatterDialect, HostCapabilities,
-    KindCapabilitiesTable, PermissionModel, SkillLayout,
+    KindCapabilitiesTable, Locations, NativeTools, OperationProfile, PermissionModel, SkillLayout,
 };
 use crate::kind::ArtifactKind;
 use crate::tokens::Tokenizer;
@@ -61,6 +61,34 @@ const fn pi_kinds(subagents: bool) -> KindCapabilitiesTable {
     ])
 }
 
+const PI_OPERATIONS: OperationProfile = OperationProfile {
+    tools: NativeTools {
+        read_file: Some("read"),
+        search_text: None,
+        edit_file: Some("edit"),
+        shell: Some("bash"),
+        web_search: None,
+        web_fetch: None,
+        send_message: None,
+        tool_search: None,
+        task_create: None,
+        delegate_worktree: None,
+        spawn_agent: None,
+    },
+    tool_labels: &[],
+    locations: Locations {
+        plugin_root_runtime: None,
+        skill_dir_runtime: None,
+        instructions_path_project: None,
+        instructions_path_user: None,
+        rules_dir_project: None,
+        skills_dir_project: None,
+        memory_dir_project: None,
+    },
+    adapted_agent_calls: &[],
+    unverified_events: &[],
+};
+
 pub const PI: HostCapabilities = HostCapabilities {
     id: "pi",
     display_name: "Pi",
@@ -88,6 +116,8 @@ pub const PI: HostCapabilities = HostCapabilities {
     kinds: pi_kinds(false),
     package: None,
     hook_dialect: None,
+    operations: PI_OPERATIONS,
+    models: None,
 };
 
 /// Manifest value for the pinned unscoped nicobailon/pi-subagents extension.
@@ -100,5 +130,7 @@ pub const PI_SUBAGENTS: HostCapabilities = HostCapabilities {
     agent_layout: AgentLayout::PiAgents,
     agent_supports_tools: true,
     kinds: pi_kinds(true),
+    operations: PI_OPERATIONS,
+    models: None,
     ..PI
 };

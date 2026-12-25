@@ -732,6 +732,31 @@ fn modules_only_name_lower_layers() -> io::Result<()> {
     Ok(())
 }
 
+/// These files hold rules over host facts; the facts live in `capability/hosts/` (ADR-0048).
+#[test]
+fn operation_and_model_rules_name_no_host() {
+    const RULES: &[&str] = &[
+        "weaft-hosts/src/operations.rs",
+        "weaft-core/src/profiles.rs",
+        "weaft-core/src/render/operations/register.rs",
+    ];
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    for file in RULES {
+        let text = fs::read_to_string(crates.join(file)).unwrap();
+        for host in weaft_hosts::capability::all() {
+            let constant = host.id.replace('-', "_").to_uppercase();
+            assert!(
+                !text.contains(&format!("\"{}\"", host.id))
+                    && !code_only(&text)
+                        .split(|c| !is_ident(c))
+                        .any(|word| word == constant),
+                "{file} names {}",
+                host.id
+            );
+        }
+    }
+}
+
 #[test]
 fn nested_modules_only_name_lower_layers() -> io::Result<()> {
     let mut found = Vec::new();

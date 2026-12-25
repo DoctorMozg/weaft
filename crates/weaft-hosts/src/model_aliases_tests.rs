@@ -1,4 +1,5 @@
 use super::*;
+use crate::capability::{EffortValues, ModelNames, all};
 use serde_json::Value as Json;
 use std::collections::BTreeSet;
 use std::fs;
@@ -241,4 +242,36 @@ fn the_pinned_port_inventory_uses_only_admitted_efforts() {
         total += count.as_u64().unwrap();
     }
     assert_eq!(total, 107, "{counts:?}");
+}
+
+/// A lookup without a table accepts every value, so `DatedTable` rules need one.
+#[test]
+fn every_host_that_points_at_a_dated_table_has_one() {
+    let mut checked = Vec::new();
+    for host in all() {
+        let Some(rules) = host.models else { continue };
+        if rules.names == ModelNames::DatedTable {
+            checked.push((host.id, "model"));
+        }
+        if let Some(effort) = rules
+            .effort
+            .filter(|e| e.values == EffortValues::DatedTable)
+        {
+            checked.push((host.id, effort.field));
+        }
+    }
+    assert_eq!(
+        checked,
+        [
+            ("codex", "model_reasoning_effort"),
+            ("antigravity", "model")
+        ]
+    );
+    for (host, field) in checked {
+        assert!(!subagent_tables(host, field).is_empty(), "{host} {field}");
+        assert!(
+            has_policy(host, ArtifactKind::Subagent, field),
+            "{host} {field}"
+        );
+    }
 }

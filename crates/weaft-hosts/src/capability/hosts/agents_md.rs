@@ -3,7 +3,7 @@
 use crate::capability::cells::{drop_cell, merged_markdown_cell};
 use crate::capability::{
     AgentLayout, AskUserSupport, FrontmatterDialect, HostCapabilities, KindCapabilitiesTable,
-    PermissionModel, SkillLayout,
+    Locations, NativeTools, OperationProfile, PermissionModel, SkillLayout,
 };
 use crate::kind::ArtifactKind;
 use crate::tokens::Tokenizer;
@@ -24,6 +24,34 @@ const fn agents_md_kinds() -> KindCapabilitiesTable {
         drop_cell(ArtifactKind::Ignore),
     ])
 }
+
+const AGENTS_MD_OPERATIONS: OperationProfile = OperationProfile {
+    tools: NativeTools {
+        read_file: None,
+        search_text: None,
+        edit_file: None,
+        shell: None,
+        web_search: None,
+        web_fetch: None,
+        send_message: None,
+        tool_search: None,
+        task_create: None,
+        delegate_worktree: None,
+        spawn_agent: None,
+    },
+    tool_labels: &[],
+    locations: Locations {
+        plugin_root_runtime: None,
+        skill_dir_runtime: None,
+        instructions_path_project: Some("AGENTS.md"),
+        instructions_path_user: None,
+        rules_dir_project: None,
+        skills_dir_project: None,
+        memory_dir_project: None,
+    },
+    adapted_agent_calls: &[],
+    unverified_events: &[],
+};
 
 pub const AGENTS_MD: HostCapabilities = HostCapabilities {
     id: "agents-md",
@@ -52,4 +80,6 @@ pub const AGENTS_MD: HostCapabilities = HostCapabilities {
     kinds: agents_md_kinds(),
     package: None,
     hook_dialect: None,
+    operations: AGENTS_MD_OPERATIONS,
+    models: None,
 };

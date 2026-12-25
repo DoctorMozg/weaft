@@ -67,7 +67,7 @@ fn locations_match_the_recorded_table() {
     for (label, host) in hosts() {
         for name in OPERATIONS {
             for scope in ["runtime", "project", "user", "relative", "plugin"] {
-                if let Some(path) = location(host.id, name, scope) {
+                if let Some(path) = location(host, name, scope) {
                     writeln!(table, "{label} {name} {scope}: {path}").unwrap();
                 }
             }

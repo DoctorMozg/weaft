@@ -5,7 +5,8 @@ use crate::budget::{Budget, BudgetSeverity, BudgetUnit};
 use crate::capability::cells::{drop_cell, project_yaml};
 use crate::capability::{
     AgentLayout, AskUserSupport, FieldRule, FieldSource, FrontmatterDialect, HostCapabilities,
-    KindCapabilities, KindCapabilitiesTable, PermissionModel, SkillLayout,
+    KindCapabilities, KindCapabilitiesTable, Locations, ModelNames, ModelRules, NativeTools,
+    OperationProfile, PermissionModel, SkillLayout,
 };
 use crate::hooks::ANTIGRAVITY_HOOKS;
 use crate::kind::ArtifactKind;
@@ -78,6 +79,56 @@ const fn antigravity_kinds() -> KindCapabilitiesTable {
     ])
 }
 
+const ANTIGRAVITY_OPERATIONS: OperationProfile = OperationProfile {
+    tools: NativeTools {
+        read_file: Some("read_file"),
+        search_text: None,
+        edit_file: Some("edit_file"),
+        shell: Some("run_command"),
+        web_search: Some("search_web"),
+        web_fetch: None,
+        send_message: Some("send_message"),
+        tool_search: None,
+        task_create: Some("update_steps"),
+        delegate_worktree: None,
+        spawn_agent: None,
+    },
+    tool_labels: &[("ask_user", "ask_question"), ("tool_search", "tool_search")],
+    locations: Locations {
+        plugin_root_runtime: Some("${PLUGIN_ROOT}"),
+        skill_dir_runtime: Some("<directory containing this SKILL.md>"),
+        instructions_path_project: Some("AGENTS.md"),
+        instructions_path_user: Some("~/.gemini/config/AGENTS.md"),
+        rules_dir_project: Some(".agents/rules"),
+        skills_dir_project: Some(".agents/skills"),
+        memory_dir_project: None,
+    },
+    adapted_agent_calls: &[
+        "parallel",
+        "background",
+        "wait",
+        "send_message",
+        "cancel_agent",
+        "resume_agent",
+    ],
+    unverified_events: &[
+        "session_start",
+        "before_tool",
+        "after_tool",
+        "after_file_change",
+        "after_question",
+        "turn_end",
+    ],
+};
+
+const ANTIGRAVITY_MODELS: ModelRules = ModelRules {
+    names: ModelNames::DatedTable,
+    reads_role_model: false,
+    writes_inherit: true,
+    flagship: None,
+    effort: None,
+};
+
 pub const ANTIGRAVITY: HostCapabilities = HostCapabilities {
     id: "antigravity",
     display_name: "Antigravity",
@@ -105,4 +156,6 @@ pub const ANTIGRAVITY: HostCapabilities = HostCapabilities {
     kinds: antigravity_kinds(),
     package: None,
     hook_dialect: Some(&ANTIGRAVITY_HOOKS),
+    operations: ANTIGRAVITY_OPERATIONS,
+    models: Some(ANTIGRAVITY_MODELS),
 };

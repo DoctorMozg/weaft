@@ -131,17 +131,16 @@ pub fn support(host: &HostCapabilities, name: &str, in_agent: bool) -> Option<Su
         {
             Unsupported
         },
-        "parallel" | "background" | "wait" | "send_message" | "cancel_agent"
-            if !in_agent && matches!(host.id, "codex" | "antigravity") =>
+        "parallel" | "background" | "wait" | "send_message" | "resume_agent" | "cancel_agent"
+            if !in_agent && host.operations.adapted_agent_calls.contains(&name) =>
         {
             Adapted
         },
         "send_message" => Unverified,
-        "resume_agent" if !in_agent && host.id == "antigravity" => Adapted,
         "skill_path" | "skill_dir" if !in_agent => Adapted,
         "plugin_manifest" if host.package.and_then(|p| p.manifest_path).is_some() => Adapted,
         "instructions_path" | "skills_dir" | "memory_dir" | "rules_dir"
-            if location(host.id, name, "project").is_some() =>
+            if location(host, name, "project").is_some() =>
         {
             Adapted
         },
@@ -153,21 +152,15 @@ pub fn support(host: &HostCapabilities, name: &str, in_agent: bool) -> Option<Su
         "readonly" if in_agent && host.agent_supports_readonly => Native,
         "restrict_tools" if in_agent && host.agent_supports_tools => Native,
         "model" | "model_tier" | "reasoning_effort" => metadata_support(host, name, in_agent),
-        "session_start" | "before_tool" | "after_tool" | "after_file_change" | "after_question"
-        | "turn_end"
-            if matches!(host.id, "claude-code" | "codex" | "antigravity") =>
-        {
-            Unverified
-        },
-        "session_end" | "before_prompt" | "before_compact" | "after_compact" | "agent_start"
-        | "agent_stop"
-            if matches!(host.id, "claude-code" | "codex") =>
-        {
-            Unverified
-        },
         "session_start" | "session_end" | "before_prompt" | "before_tool" | "after_tool"
         | "after_file_change" | "after_question" | "before_compact" | "after_compact"
-        | "agent_start" | "agent_stop" | "turn_end" => Unsupported,
+        | "agent_start" | "agent_stop" | "turn_end" => {
+            if host.operations.unverified_events.contains(&name) {
+                Unverified
+            } else {
+                Unsupported
+            }
+        },
         "launch_mode" | "tool_label" | "notify" | "confirm" | "handoff" | "plan"
         | "task_create" | "task_start" | "task_update" | "task_get" | "task_list" | "task_stop"
         | "task_done" | "task_blocked" | "enter_plan_mode" | "approve_plan"
@@ -202,13 +195,13 @@ fn delegation_support(host: &HostCapabilities, operation: &str, in_agent: bool) 
         return Support::Unverified;
     }
     if operation == "delegate_worktree" {
-        return if host.id == "claude-code" {
+        return if host.operations.tools.delegate_worktree.is_some() {
             Support::Native
         } else {
             Support::Unverified
         };
     }
-    if host.id == "codex" {
+    if host.operations.tools.spawn_agent.is_some() {
         Support::Adapted
     } else if host.subagent_tool.is_some() {
         Support::Native
@@ -218,43 +211,18 @@ fn delegation_support(host: &HostCapabilities, operation: &str, in_agent: bool) 
 }
 
 /// Host configuration paths, distinct from the compiler's output layouts.
-pub fn location(host: &str, name: &str, scope: &str) -> Option<&'static str> {
-    match (host, name, scope) {
-        ("claude-code", "plugin_root", "runtime") => Some("${CLAUDE_PLUGIN_ROOT}"),
-        ("codex" | "antigravity", "plugin_root", "runtime") => Some("${PLUGIN_ROOT}"),
-        ("claude-code", "skill_dir", "runtime") => Some("${CLAUDE_SKILL_DIR}"),
-        ("codex" | "antigravity", "skill_dir", "runtime") => {
-            Some("<directory containing this SKILL.md>")
-        },
-        ("claude-code", "instructions_path", "project") => Some("CLAUDE.md"),
-        ("claude-code", "instructions_path", "user") => Some("~/.claude/CLAUDE.md"),
-        ("codex" | "agents-md" | "opencode" | "antigravity", "instructions_path", "project") => {
-            Some("AGENTS.md")
-        },
-        ("codex", "instructions_path", "user") => Some("~/.codex/AGENTS.md"),
-        ("antigravity", "instructions_path", "user") => Some("~/.gemini/config/AGENTS.md"),
-        ("claude-code", "rules_dir", "project") => Some(".claude/rules"),
-        ("cursor", "rules_dir", "project") => Some(".cursor/rules"),
-        ("antigravity", "rules_dir", "project") => Some(".agents/rules"),
-        ("claude-code", "skills_dir", "project") => Some(".claude/skills"),
-        ("codex" | "antigravity", "skills_dir", "project") => Some(".agents/skills"),
-        ("claude-code", "memory_dir", "project") => Some(".claude/agent-memory"),
-        _ => None,
-    }
+pub fn location(host: &HostCapabilities, name: &str, scope: &str) -> Option<&'static str> {
+    host.operations.locations.get(name, scope)
 }
 
 fn metadata_support(host: &HostCapabilities, name: &str, in_agent: bool) -> Support {
-    let model_profile = in_agent
-        && matches!(
-            host.id,
-            "claude-code" | "cursor" | "opencode" | "codex" | "antigravity"
-        );
+    let models = host.models.filter(|_| in_agent);
     match name {
-        "model" if model_profile || (!in_agent && host.supports_per_skill_model) => Support::Native,
-        "model_tier" if model_profile => Support::Adapted,
-        "reasoning_effort" if in_agent && matches!(host.id, "claude-code" | "codex") => {
+        "model" if models.is_some() || (!in_agent && host.supports_per_skill_model) => {
             Support::Native
         },
+        "model_tier" if models.is_some() => Support::Adapted,
+        "reasoning_effort" if models.is_some_and(|rules| rules.effort.is_some()) => Support::Native,
         _ => Support::Unsupported,
     }
 }
@@ -276,35 +244,8 @@ fn ask_support(host: &HostCapabilities, in_agent: bool) -> Support {
 pub fn tool_name(host: &HostCapabilities, name: &str) -> Option<&'static str> {
     match name {
         "ask_user" => host.ask_user_primitive,
-        "subagent" if host.id == "codex" => Some("spawn_agent"),
-        "subagent" => host.subagent_tool,
-        name => match (host.id, name) {
-            ("claude-code", "delegate_worktree") => Some("Agent"),
-            ("claude-code", "read_file") => Some("Read"),
-            ("claude-code", "search_text") => Some("Grep"),
-            ("claude-code", "edit_file") => Some("Edit"),
-            ("claude-code", "shell") => Some("Bash"),
-            ("claude-code", "web_search") => Some("WebSearch"),
-            ("claude-code", "web_fetch") => Some("WebFetch"),
-            ("claude-code", "send_message") => Some("SendMessage"),
-            ("claude-code", "tool_search") => Some("ToolSearch"),
-            ("claude-code", "task_create") => Some("TaskCreate"),
-            ("opencode" | "pi", "read_file") => Some("read"),
-            ("opencode", "search_text") => Some("grep"),
-            ("opencode" | "pi", "edit_file") => Some("edit"),
-            ("opencode", "shell") => Some("shell"),
-            ("pi", "shell") => Some("bash"),
-            ("opencode", "web_fetch") => Some("webfetch"),
-            ("codex", "edit_file") => Some("apply_patch"),
-            ("codex", "send_message") => Some("send_input"),
-            ("antigravity", "read_file") => Some("read_file"),
-            ("antigravity", "edit_file") => Some("edit_file"),
-            ("antigravity", "shell") => Some("run_command"),
-            ("antigravity", "web_search") => Some("search_web"),
-            ("antigravity", "send_message") => Some("send_message"),
-            ("antigravity", "task_create") => Some("update_steps"),
-            _ => None,
-        },
+        "subagent" => host.operations.tools.spawn_agent.or(host.subagent_tool),
+        name => host.operations.tools.get(name),
     }
 }
 

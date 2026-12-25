@@ -171,7 +171,7 @@ impl Site {
             }
             return Ok(path.to_string_lossy().replace('\\', "/"));
         }
-        operations::location(self.host.id, name, scope)
+        operations::location(&self.host, name, scope)
             .map(str::to_owned)
             .ok_or_else(|| {
                 invalid(format!(

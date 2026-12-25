@@ -4,9 +4,10 @@ use super::CLAUDE_SKILL_FIELDS;
 use crate::budget::{Budget, BudgetSeverity, BudgetUnit};
 use crate::capability::cells::{drop_cell, merged_markdown_cell, package_hook_cell};
 use crate::capability::{
-    AgentLayout, AskUserSupport, Disposition, FieldMap, FieldRule, FieldSource, FrontmatterDialect,
-    HostCapabilities, KindCapabilities, KindCapabilitiesTable, Layout, OmittedField, PackageSpec,
-    PermissionModel, PluginCell, SkillLayout,
+    AgentLayout, AskUserSupport, Disposition, EffortRules, EffortValues, FieldMap, FieldRule,
+    FieldSource, FrontmatterDialect, HostCapabilities, KindCapabilities, KindCapabilitiesTable,
+    Layout, Locations, ModelNames, ModelRules, NativeTools, OmittedField, OperationProfile,
+    PackageSpec, PermissionModel, PluginCell, SkillLayout,
 };
 use crate::hooks::CODEX_HOOKS;
 use crate::kind::ArtifactKind;
@@ -104,6 +105,65 @@ const fn codex_kinds() -> KindCapabilitiesTable {
     ])
 }
 
+const CODEX_OPERATIONS: OperationProfile = OperationProfile {
+    tools: NativeTools {
+        read_file: None,
+        search_text: None,
+        edit_file: Some("apply_patch"),
+        shell: None,
+        web_search: None,
+        web_fetch: None,
+        send_message: Some("send_input"),
+        tool_search: None,
+        task_create: None,
+        delegate_worktree: None,
+        spawn_agent: Some("spawn_agent"),
+    },
+    tool_labels: &[],
+    locations: Locations {
+        plugin_root_runtime: Some("${PLUGIN_ROOT}"),
+        skill_dir_runtime: Some("<directory containing this SKILL.md>"),
+        instructions_path_project: Some("AGENTS.md"),
+        instructions_path_user: Some("~/.codex/AGENTS.md"),
+        rules_dir_project: None,
+        skills_dir_project: Some(".agents/skills"),
+        memory_dir_project: None,
+    },
+    adapted_agent_calls: &[
+        "parallel",
+        "background",
+        "wait",
+        "send_message",
+        "cancel_agent",
+    ],
+    unverified_events: &[
+        "session_start",
+        "session_end",
+        "before_prompt",
+        "before_tool",
+        "after_tool",
+        "after_file_change",
+        "after_question",
+        "before_compact",
+        "after_compact",
+        "agent_start",
+        "agent_stop",
+        "turn_end",
+    ],
+};
+
+const CODEX_MODELS: ModelRules = ModelRules {
+    names: ModelNames::AnyButInherit,
+    reads_role_model: false,
+    writes_inherit: false,
+    flagship: None,
+    effort: Some(EffortRules {
+        field: "model_reasoning_effort",
+        values: EffortValues::DatedTable,
+        reads_legacy_field: false,
+    }),
+};
+
 pub const CODEX: HostCapabilities = HostCapabilities {
     id: "codex",
     display_name: "OpenAI Codex",
@@ -143,4 +203,6 @@ pub const CODEX: HostCapabilities = HostCapabilities {
         true,
     )),
     hook_dialect: Some(&CODEX_HOOKS),
+    operations: CODEX_OPERATIONS,
+    models: Some(CODEX_MODELS),
 };

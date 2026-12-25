@@ -206,3 +206,26 @@ fn portable_effort_obeys_the_codex_admission_table() {
         assert!(error.contains(effort), "{error}");
     }
 }
+
+#[test]
+fn a_copied_host_without_its_own_dated_table_rejects_every_value() {
+    let codex = HostCapabilities {
+        id: "custom",
+        ..CODEX
+    };
+    let antigravity = HostCapabilities {
+        id: "custom",
+        ..ANTIGRAVITY
+    };
+    for (host, source, detail) in [
+        (&codex, "reasoning_effort: low", "reasoning effort `low`"),
+        (
+            &antigravity,
+            "model_tier: standard\nmodel: pro",
+            "model `pro`",
+        ),
+    ] {
+        let error = resolve(&role(source), &project(""), host).unwrap_err();
+        assert!(error.contains(detail), "{error}");
+    }
+}

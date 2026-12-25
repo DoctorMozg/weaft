@@ -4,9 +4,9 @@ use crate::ir::model_profiles::string;
 use crate::ir::{Artifact, ModelSelection, ModelTier, ProjectInfo};
 use crate::pipeline::map::{MappedFields, NoTransforms, map_fields};
 use crate::pipeline::overrides::{AuthoredLeaf, OverrideView};
-use crate::pipeline::resolve::{Scope, resolve as resolve_placement};
+use crate::pipeline::resolve::{Placement, Scope, resolve as resolve_placement};
 use serde::Serialize;
-use weaft_hosts::capability::HostCapabilities;
+use weaft_hosts::capability::{EffortRules, EffortValues, HostCapabilities, ModelNames};
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::model_aliases::{self, MappedValue};
 use yaml_serde::Value;
@@ -49,7 +49,7 @@ impl Profile {
         }
 
         set(fields, "model", self.model.as_deref());
-        if let Some(key) = effort_field(host.id) {
+        if let Some(key) = effort_field(host) {
             set(fields, key, self.effort.as_deref());
         }
     }
@@ -69,7 +69,7 @@ impl Profile {
         };
         pins.flagship = self.tier == "flagship";
         pins.model = pin("model", self.model.as_deref());
-        pins.effort = effort_field(host.id).and_then(|key| pin(key, self.effort.as_deref()));
+        pins.effort = effort_field(host).and_then(|key| pin(key, self.effort.as_deref()));
     }
 }
 
@@ -120,7 +120,7 @@ pub fn resolve(
         .and_then(|hosts| hosts.get(host_id));
     let request = ProfileRequest {
         artifact,
-        host: host_id,
+        host,
         tier,
         selection,
         view,
@@ -129,7 +129,7 @@ pub fn resolve(
     let effort = resolve_effort(&request).map_err(|message| error(&message))?;
     Ok(Some(Profile {
         tier: tier
-            .map_or_else(|| native_tier(info, host_id, model), ModelTier::label)
+            .map_or_else(|| native_tier(info, host, model), ModelTier::label)
             .into(),
         model: model.map(str::to_owned),
         effort: effort.map(str::to_owned),
@@ -163,29 +163,35 @@ pub fn for_reference(
             },
         )
     };
-    let model = value("model").filter(|model| {
-        host.id != "opencode"
-            || placement.placement != crate::pipeline::resolve::Placement::Inline
-            || valid_model(host.id, model)
-    });
-    let effort = effort_field(host.id).and_then(value);
+    // An inline role is written by a code-plugin generator, which drops a malformed path.
+    let checks_path = placement.placement == Placement::Inline
+        && host
+            .models
+            .is_some_and(|rules| rules.names == ModelNames::ProviderPath);
+    let model = value("model").filter(|model| !checks_path || valid_model(host, model));
+    let effort = effort_field(host).and_then(value);
     Ok(Profile {
-        tier: native_tier(info, host.id, model).into(),
+        tier: native_tier(info, host, model).into(),
         model: model.map(str::to_owned),
         effort: effort.map(str::to_owned),
     })
 }
 
-pub(crate) fn native_tier(info: &ProjectInfo, host: &str, model: Option<&str>) -> &'static str {
+pub(crate) fn native_tier(
+    info: &ProjectInfo,
+    host: &HostCapabilities,
+    model: Option<&str>,
+) -> &'static str {
     let Some(model) = model.filter(|model| *model != "inherit") else {
         return "inherit";
     };
     let flagship = info
         .model_profiles
         .get(&ModelTier::Flagship)
-        .and_then(|hosts| hosts.get(host))
+        .and_then(|hosts| hosts.get(host.id))
         .and_then(|entry| entry.model.as_deref());
-    if flagship == Some(model) || (host == "claude-code" && model == "fable") {
+    let native_flagship = host.models.and_then(|rules| rules.flagship);
+    if flagship == Some(model) || native_flagship == Some(model) {
         "flagship"
     } else {
         "native"
@@ -194,7 +200,7 @@ pub(crate) fn native_tier(info: &ProjectInfo, host: &str, model: Option<&str>) -
 
 struct ProfileRequest<'a> {
     artifact: &'a Artifact,
-    host: &'a str,
+    host: &'a HostCapabilities,
     tier: Option<ModelTier>,
     selection: Option<&'a ModelSelection>,
     view: &'a OverrideView,
@@ -210,10 +216,10 @@ fn resolve_model<'a>(
     request: &ProfileRequest<'a>,
     info: &ProjectInfo,
 ) -> Result<Option<&'a str>, String> {
-    let host_id = request.host;
+    let host = request.host;
     let native_model = string(request.native("model"), "native model")?;
     let role_model =
-        if request.tier.is_some() || matches!(host_id, "claude-code" | "cursor" | "opencode") {
+        if request.tier.is_some() || host.models.is_some_and(|rules| rules.reads_role_model) {
             string(request.artifact.frontmatter.fields.get("model"), "model")?
         } else {
             None
@@ -229,7 +235,10 @@ fn resolve_model<'a>(
             {
                 return Err("model_tier inherit conflicts with a model pin".into());
             }
-            model = matches!(host_id, "claude-code" | "antigravity").then_some("inherit");
+            model = host
+                .models
+                .filter(|rules| rules.writes_inherit)
+                .map(|_| "inherit");
         },
         Some(tier) if model == Some("inherit") => {
             return Err(format!("model_tier {} cannot select inherit", tier.label()));
@@ -241,11 +250,11 @@ fn resolve_model<'a>(
     }
     if let Some(model) = model {
         if request.tier.is_some_and(|tier| tier != ModelTier::Flagship)
-            && native_tier(info, host_id, Some(model)) == "flagship"
+            && native_tier(info, host, Some(model)) == "flagship"
         {
             return Err("this model requires an explicit flagship tier".into());
         }
-        if !valid_model(host_id, model) {
+        if !valid_model(host, model) {
             return Err(format!(
                 "model `{model}` has no supported native representation"
             ));
@@ -262,7 +271,8 @@ fn resolve_effort<'a>(request: &ProfileRequest<'a>) -> Result<Option<&'a str>, S
         request.artifact.frontmatter.fields.get("reasoning_effort"),
         "reasoning_effort",
     )?;
-    let legacy_effort = if request.host == "claude-code" {
+    let rules = effort_rules(request.host);
+    let legacy_effort = if rules.is_some_and(|rules| rules.reads_legacy_field) {
         string(request.artifact.frontmatter.fields.get("effort"), "effort")?
     } else {
         None
@@ -281,49 +291,52 @@ fn resolve_effort<'a>(request: &ProfileRequest<'a>) -> Result<Option<&'a str>, S
     Ok(effort)
 }
 
-fn effort_field(host: &str) -> Option<&'static str> {
-    match host {
-        "claude-code" => Some("effort"),
-        "codex" => Some("model_reasoning_effort"),
-        _ => None,
-    }
+fn effort_rules(host: &HostCapabilities) -> Option<EffortRules> {
+    host.models.and_then(|rules| rules.effort)
 }
 
-fn valid_effort(host: &str, effort: &str) -> bool {
-    match host {
-        "claude-code" => matches!(effort, "low" | "medium" | "high" | "xhigh" | "max"),
-        "codex" => matches!(
-            model_aliases::lookup_override(
-                host,
-                ArtifactKind::Subagent,
-                "model_reasoning_effort",
-                Some(effort),
-            ),
-            MappedValue::Mapped(_)
-        ),
-        _ => false,
-    }
+/// The host's own field for a subagent's reasoning effort.
+pub(crate) fn effort_field(host: &HostCapabilities) -> Option<&'static str> {
+    effort_rules(host).map(|rules| rules.field)
 }
 
-fn valid_model(host: &str, model: &str) -> bool {
+fn valid_effort(host: &HostCapabilities, effort: &str) -> bool {
+    effort_rules(host).is_some_and(|rules| match rules.values {
+        EffortValues::Listed(values) => values.contains(&effort),
+        EffortValues::DatedTable => in_dated_table(host.id, rules.field, effort),
+    })
+}
+
+fn valid_model(host: &HostCapabilities, model: &str) -> bool {
     if model.is_empty() || model.chars().any(char::is_whitespace) {
         return false;
     }
-    match host {
-        "claude-code" | "cursor" => true,
-        "codex" => model != "inherit",
-        "antigravity" => matches!(
-            model_aliases::lookup_override(host, ArtifactKind::Subagent, "model", Some(model)),
+    host.models.is_some_and(|rules| match rules.names {
+        ModelNames::Any => true,
+        ModelNames::AnyButInherit => model != "inherit",
+        ModelNames::ProviderPath => is_provider_path(model),
+        ModelNames::DatedTable => in_dated_table(host.id, "model", model),
+    })
+}
+
+/// A lookup passes any value through for a host without a table, so that case is rejected here.
+fn in_dated_table(host: &str, field: &str, value: &str) -> bool {
+    let kind = ArtifactKind::Subagent;
+    model_aliases::has_policy(host, kind, field)
+        && matches!(
+            model_aliases::lookup_override(host, kind, field, Some(value)),
             MappedValue::Mapped(_)
-        ),
-        "opencode" => model.split_once('/').is_some_and(|(provider, id)| {
-            !provider.is_empty()
-                && !provider.contains('#')
-                && !id.is_empty()
-                && id.split_once('#').is_none_or(|(id, variant)| {
-                    !id.is_empty() && !variant.is_empty() && !variant.contains('#')
-                })
-        }),
-        _ => false,
-    }
+        )
+}
+
+/// `provider/model` or `provider/model#variant`.
+fn is_provider_path(model: &str) -> bool {
+    model.split_once('/').is_some_and(|(provider, id)| {
+        !provider.is_empty()
+            && !provider.contains('#')
+            && !id.is_empty()
+            && id.split_once('#').is_none_or(|(id, variant)| {
+                !id.is_empty() && !variant.is_empty() && !variant.contains('#')
+            })
+    })
 }

@@ -1,6 +1,6 @@
 //! `weaft init` — scaffold a new weaft project directory.
 
-use super::write_file;
+use crate::output::write_file;
 use miette::{IntoDiagnostic, miette};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;

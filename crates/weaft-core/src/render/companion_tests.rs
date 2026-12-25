@@ -1,7 +1,5 @@
 use crate::companions::discover;
-use crate::companions::fixtures::{
-    assert_render_error, candidate, emitted, error_chain, owner, paths, tree,
-};
+use crate::companions::fixtures::{assert_render_error, candidate, emitted, owner, paths, tree};
 use crate::diag::WeftError;
 use crate::params::{ParamValues, resolve};
 use crate::render::{CompanionRender, RenderCtx, render, render_companion};
@@ -223,6 +221,7 @@ fn invalid_registered_fragment_preserves_claude_host_and_syntax_cause() {
 #[test]
 #[cfg(unix)]
 fn escaped_fragment_root_preserves_claude_host_and_containment_cause() {
+    use crate::companions::fixtures::error_chain;
     use std::os::unix::fs::symlink;
 
     let outside = Tree::new("companion-fragment-escape-target", "");

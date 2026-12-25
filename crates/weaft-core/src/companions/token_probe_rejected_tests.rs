@@ -9,7 +9,6 @@ use std::path::Path;
 use weaft_hosts::capability::CODEX;
 
 #[test]
-#[cfg(unix)]
 fn token_companion_probe_rejects_reached_templates_in_pruned_subtrees() {
     use super::{SourceDiscovery, is_rejected_companion_include};
 
@@ -43,7 +42,6 @@ fn token_companion_probe_rejects_reached_templates_in_pruned_subtrees() {
 }
 
 #[test]
-#[cfg(unix)]
 fn token_companion_probe_preserves_a_raw_claim_under_an_unencodable_directory() {
     use super::SourceDiscovery;
     use crate::render::is_raw_variant_include;

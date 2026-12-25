@@ -11,7 +11,6 @@ use std::path::Path;
 use weaft_hosts::capability::CODEX;
 
 #[test]
-#[cfg(unix)]
 fn token_companion_probe_keeps_malformed_variants_separate_from_read_errors() {
     use super::SourceDiscovery;
     use std::os::unix::fs::symlink;
@@ -46,7 +45,6 @@ fn token_companion_probe_keeps_malformed_variants_separate_from_read_errors() {
     );
 }
 
-#[cfg(unix)]
 fn partial_alias_tree() -> Tree {
     use std::os::unix::fs::symlink;
 
@@ -79,7 +77,6 @@ fn partial_alias_tree() -> Tree {
 }
 
 #[test]
-#[cfg(unix)]
 fn token_companion_probe_admits_only_its_owners_partial_aliases() {
     use super::SourceDiscovery;
     use crate::render::is_raw_variant_include;
@@ -140,7 +137,6 @@ fn token_companion_probe_admits_only_its_owners_partial_aliases() {
 }
 
 #[test]
-#[cfg(unix)]
 fn token_companion_probe_preserves_distinct_strict_walk_and_raw_include_errors() {
     use super::SourceDiscovery;
     use crate::render::is_raw_variant_include;
@@ -194,7 +190,6 @@ fn token_companion_probe_preserves_distinct_strict_walk_and_raw_include_errors()
 }
 
 #[test]
-#[cfg(unix)]
 fn token_companion_probe_does_not_scan_unencodable_standalone_markdown() {
     use super::SourceDiscovery;
     use std::ffi::OsString;
@@ -240,7 +235,6 @@ fn token_companion_probe_does_not_scan_unencodable_standalone_markdown() {
 }
 
 #[test]
-#[cfg(unix)]
 fn token_companion_probe_prunes_aliases_to_a_rejected_nested_skill() {
     use super::SourceDiscovery;
 

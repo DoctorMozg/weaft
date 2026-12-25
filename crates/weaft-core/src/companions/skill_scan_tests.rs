@@ -3,7 +3,6 @@ use super::fixtures::{candidate, emitted, error_chain, owner, paths, tree};
 use crate::params::ParamValues;
 use crate::parse::load_project;
 use crate::render::{RenderCtx, render_companion};
-use crate::test_support::Tree;
 use std::path::Path;
 use std::process::Command;
 use weaft_hosts::capability::{CLAUDE_CODE, CODEX};
@@ -252,6 +251,7 @@ fn hidden_directory_alias_does_not_claim_a_variant_marker() {
 #[test]
 #[cfg(unix)]
 fn discovery_rejects_root_escapes_and_symlink_cycles() {
+    use crate::test_support::Tree;
     use std::os::unix::fs::symlink;
 
     let outside = Tree::new("companion-outside-root", "");

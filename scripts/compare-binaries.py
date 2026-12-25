@@ -474,7 +474,7 @@ def scratch_roots(args: list[str]) -> list[Path]:
     candidates = [Path.cwd(), *(Path(arg) for arg in args if arg.startswith("/"))]
     roots = set()
     # Resolving first keeps `..` and links from naming a directory outside the run.
-    for path in (candidate.resolve() for candidate in candidates):
+    for path in (Path(os.path.realpath(candidate)) for candidate in candidates):
         if path.is_relative_to(base) and path != base:
             roots.add(base / path.relative_to(base).parts[0])
     return sorted(roots)
@@ -537,6 +537,15 @@ class InputsUnreadable(Exception):
     """A test denied access to its inputs, so they cannot be copied."""
 
 
+def denies_reading(root: Path) -> bool:
+    """Whether `root` or anything below it refuses access; links are not followed."""
+    if not os.access(root, os.R_OK | os.X_OK if root.is_dir() else os.R_OK):
+        return True
+    return root.is_dir() and any(
+        denies_reading(entry) for entry in root.iterdir() if not entry.is_symlink()
+    )
+
+
 def with_restored(roots: list[Path], saved: Path, action: Callable[[], Result]) -> Result:
     """Run `action`, then put every root back exactly as it was."""
     for index, root in enumerate(roots):
@@ -546,7 +555,7 @@ def with_restored(roots: list[Path], saved: Path, action: Callable[[], Result]) 
                 capture_output=True,
                 check=False,
             )
-            if copied.returncode and any("unreadable" in entry for entry in tree(root).values()):
+            if copied.returncode and denies_reading(root):
                 raise InputsUnreadable(root)
             copied.check_returncode()
     result = action()

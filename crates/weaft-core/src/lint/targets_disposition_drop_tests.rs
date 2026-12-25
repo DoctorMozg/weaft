@@ -1,5 +1,5 @@
-//! A declared artifact that a host cannot represent gets one drop warning; an undeclared one gets
-//! none.
+//! A declared artifact gets one drop warning per selected host that cannot represent it; an
+//! undeclared one gets none.
 
 use super::*;
 use crate::ir::{Artifact, Meta, Project, ProjectInfo, Targets};

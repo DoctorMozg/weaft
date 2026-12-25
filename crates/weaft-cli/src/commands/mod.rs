@@ -136,62 +136,8 @@ pub(super) fn write_member(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::write_file;
-    use std::path::Path;
-
-    #[test]
-    fn write_file_rejects_parent_dir_component() {
-        // The path never touches the filesystem — the guard fires before `base.join()`.
-        let tmp = std::env::temp_dir();
-        let result = write_file(tmp.as_path(), Path::new("subdir/../../../etc/passwd"), b"x");
-        assert!(result.is_err(), "write_file must refuse a path with `..`");
-        let msg = format!("{result:?}");
-        assert!(
-            msg.contains(".."),
-            "the error message must mention the `..` component; got: {msg}",
-        );
-    }
-
-    #[test]
-    fn write_file_rejects_absolute_path() {
-        let tmp = std::env::temp_dir();
-        let result = write_file(tmp.as_path(), Path::new("/etc/passwd"), b"x");
-        assert!(result.is_err(), "write_file must refuse an absolute path");
-        let msg = format!("{result:?}");
-        assert!(
-            msg.contains("relative"),
-            "the error message must state the path must be relative; got: {msg}",
-        );
-    }
-}
+#[path = "mod_tests.rs"]
+mod tests;
 
 #[cfg(test)]
-mod render_tests {
-    use super::render_line;
-    use weaft_core::diag::Diagnostic;
-    use weaft_hosts::kind::ArtifactKind;
-    use weaft_hosts::rules::WLC001;
-
-    fn diag() -> Diagnostic {
-        Diagnostic::warning(&WLC001, "msg").with_artifact(ArtifactKind::Skill, "art")
-    }
-
-    #[test]
-    fn render_line_prefixes_plugin() {
-        let d = diag().with_plugin(Some("alpha"));
-        assert_eq!(
-            render_line(&d),
-            "warning[WLC001 dropped]: [alpha] msg (art)"
-        );
-    }
-
-    #[test]
-    fn render_line_flat_unchanged() {
-        assert_eq!(render_line(&diag()), "warning[WLC001 dropped]: msg (art)");
-        assert_eq!(
-            render_line(&diag().with_plugin(None)),
-            "warning[WLC001 dropped]: msg (art)"
-        );
-    }
-}
+mod render_tests;

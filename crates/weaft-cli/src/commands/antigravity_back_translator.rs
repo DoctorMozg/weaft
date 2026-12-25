@@ -151,4 +151,5 @@ fn render_policy(project: &Project, overrides: &[(String, String)]) -> miette::R
 }
 
 #[cfg(test)]
+#[path = "antigravity_back_translator_tests.rs"]
 mod tests;

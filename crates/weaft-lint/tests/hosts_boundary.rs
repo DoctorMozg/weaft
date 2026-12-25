@@ -7,7 +7,7 @@ use std::{fs, io};
 #[test]
 fn only_the_host_adapter_names_the_shared_host_crate() -> io::Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let adapter = root.join("hosts.rs");
+    let adapter = [root.join("hosts.rs"), root.join("hosts_tests.rs")];
     let mut pending = vec![root];
     let mut violations = Vec::new();
 
@@ -17,7 +17,7 @@ fn only_the_host_adapter_names_the_shared_host_crate() -> io::Result<()> {
             let path = entry.path();
             if entry.file_type()?.is_dir() {
                 pending.push(path);
-            } else if path != adapter
+            } else if !adapter.contains(&path)
                 && path.extension() == Some(OsStr::new("rs"))
                 && fs::read_to_string(&path)?.contains("weaft_hosts")
             {

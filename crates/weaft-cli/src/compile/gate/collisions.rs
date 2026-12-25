@@ -1,6 +1,6 @@
 //! Same-path and file-versus-directory conflicts between claims.
 
-use super::CollisionFindings;
+use super::findings::CollisionFindings;
 use crate::compile::claims::{Claim, ClaimKind};
 use crate::output::archive::inventory::reservation_exempt;
 use std::collections::{BTreeMap, BTreeSet};

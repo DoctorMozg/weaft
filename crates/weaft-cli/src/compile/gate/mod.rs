@@ -1,7 +1,9 @@
 //! Collision gate over the selected and conservatively reserved host inventory.
 
 mod collisions;
+mod findings;
 
+use self::findings::CollisionFindings;
 use super::claims::{Claim, gate_path};
 use super::output::{CompileOutput, RoleGates};
 use crate::output::archive::inventory::portable_path_key;
@@ -10,37 +12,6 @@ use weaft_core::diag::Diagnostic;
 use weaft_core::pipeline::resolve::Placement;
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules;
-
-struct CollisionFindings<'a> {
-    diagnostics: Vec<Diagnostic>,
-    token_scope: Option<(&'a BTreeSet<String>, &'a mut RoleGates)>,
-}
-
-impl CollisionFindings<'_> {
-    fn push<'a>(&mut self, diagnostic: Diagnostic, owners: impl IntoIterator<Item = &'a str>) {
-        if let Some((relevant, gates)) = &mut self.token_scope {
-            let mut owners = owners.into_iter().peekable();
-            if owners.peek().is_none() {
-                if relevant.is_empty() {
-                    return;
-                }
-                gates.host_blocked = true;
-            } else {
-                let mut affected = false;
-                for owner in owners {
-                    if relevant.contains(owner) {
-                        gates.block_package(owner);
-                        affected = true;
-                    }
-                }
-                if !affected {
-                    return;
-                }
-            }
-        }
-        self.diagnostics.push(diagnostic);
-    }
-}
 
 /// Check all package claims, or collisions involving companions in a flat build.
 pub(crate) fn check(out: &CompileOutput) -> Vec<Diagnostic> {
@@ -59,10 +30,7 @@ fn check_with_scope(
     out: &CompileOutput,
     token_scope: Option<(&BTreeSet<String>, &mut RoleGates)>,
 ) -> Vec<Diagnostic> {
-    let mut collisions = CollisionFindings {
-        diagnostics: Vec::new(),
-        token_scope,
-    };
+    let mut collisions = CollisionFindings::new(token_scope);
     if out.is_collection {
         check_unnamespaced_packages(out, out.host.id, &mut collisions);
         check_collisions(out, false, &mut collisions);
@@ -70,7 +38,7 @@ fn check_with_scope(
     if !out.companions.is_empty() {
         check_collisions(out, true, &mut collisions);
     }
-    collisions.diagnostics
+    collisions.into_diagnostics()
 }
 
 fn check_collisions(out: &CompileOutput, companions: bool, diags: &mut CollisionFindings<'_>) {

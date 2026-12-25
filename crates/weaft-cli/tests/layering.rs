@@ -11,7 +11,7 @@ const MAX_FILE_LINES: usize = 400;
 type Layers = &'static [(&'static str, &'static [&'static str])];
 
 /// Crates join this table once their modules are layered (SGO-218).
-const CRATES: &[(&str, Layers)] = &[("weaft-hosts", HOSTS)];
+const CRATES: &[(&str, Layers)] = &[("weaft-hosts", HOSTS), ("weaft-targets", TARGETS)];
 
 const HOSTS: Layers = &[
     ("kind", &[]),
@@ -29,6 +29,40 @@ const HOSTS: Layers = &[
     ),
     ("operations", &["capability", "kind"]),
     ("variants", &["capability"]),
+];
+
+const TARGETS: Layers = &[
+    ("serialize", &[]),
+    ("emitted", &[]),
+    ("restrictions", &[]),
+    ("portable_hooks", &[]),
+    ("package", &["emitted"]),
+    ("hooks", &["portable_hooks"]),
+    ("target", &["emitted", "package", "serialize"]),
+    ("opencode_plugin", &["package", "serialize"]),
+    ("agents_md", &["emitted", "target"]),
+    ("claude_code", &["target"]),
+    ("cursor", &["target"]),
+    ("codex", &["target"]),
+    ("antigravity", &["restrictions", "target"]),
+    ("pi", &["restrictions", "serialize", "target"]),
+    (
+        "opencode",
+        &["emitted", "opencode_plugin", "package", "target"],
+    ),
+    (
+        "registry",
+        &[
+            "agents_md",
+            "antigravity",
+            "claude_code",
+            "codex",
+            "cursor",
+            "opencode",
+            "pi",
+            "target",
+        ],
+    ),
 ];
 
 struct SourceFile {

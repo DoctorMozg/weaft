@@ -2,7 +2,7 @@
 //!
 //! The framing here must reproduce the v1 `yaml::frontmatter()` bytes exactly so the
 //! claude-code / cursor / agents-md snapshots stay byte-identical through the migration.
-//! The byte format is the one v1's `crate::yaml::frontmatter` produced: a zero-indent block
+//! The byte format is the one v1's frontmatter writer produced: a zero-indent block
 //! sequence (`- Read`), `yaml_serde`'s single-quoted globs, the `---`-fenced block, then a
 //! single blank line before the body.
 
@@ -42,7 +42,7 @@ impl Serializer for PlainMarkdown {
 ///
 /// A [`Mapping`] preserves insertion order, so feeding the fields in `map`-stage order makes the
 /// emitted key order equal to the field-map declaration order (C-DETERMINISM). This mirrors v1's
-/// `crate::yaml::frontmatter` exactly — the bytes the existing snapshots are pinned to.
+/// v1's frontmatter writer exactly — the bytes the existing snapshots are pinned to.
 fn frontmatter_block(fields: &[(String, Value)]) -> String {
     let mut map = Mapping::new();
     for (key, value) in fields {

@@ -1,5 +1,5 @@
 //! What templates see as `host`: host-wide fields, `host.kind` and `host.supports.<kind>`.
-//! Unknown fields must fail the render.
+//! Printing an unknown field must fail the render.
 
 use super::tests::fixture;
 use super::*;

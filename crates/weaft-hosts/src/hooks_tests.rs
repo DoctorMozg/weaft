@@ -167,6 +167,7 @@ mod dialects {
     fn antigravity_events_grouping_and_matchers() {
         let d = &ANTIGRAVITY_HOOKS;
         assert!(!d.native_source);
+        assert_eq!(d.events.len(), 6);
         assert_eq!(
             event_names(d),
             set([

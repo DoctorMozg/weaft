@@ -115,9 +115,8 @@ fn collect_roots<'a>(tree: &'a str, mut base: Vec<&'a str>, roots: &mut BTreeSet
             "super" => {
                 base.pop();
             },
-            "self" => {},
             "" if rest.starts_with('*') => base.push("*"),
-            "" => {},
+            "" | "self" => {},
             _ => base.push(name),
         }
         let Some(next) = rest.strip_prefix("::") else {

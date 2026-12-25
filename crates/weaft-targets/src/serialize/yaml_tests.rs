@@ -21,11 +21,9 @@ fn claude_skill_fields() -> Vec<(String, Value)> {
     ]
 }
 
-/// **The keystone test.** YAML framing must be byte-identical to what the v1
-/// `yaml::frontmatter()` helper produced followed by `\n<body>` — the exact string the
-/// `safe-deleter` claude-code snapshot is built from. Pinned by running the real v1
-/// helper: `frontmatter()` emits `---\n<yaml>---\n` (a zero-indent block sequence), and
-/// the v1 backend joins it to the body with a single `\n`.
+/// **The keystone test.** YAML framing must produce exactly the string the `safe-deleter`
+/// claude-code snapshot is built from: `---\n<yaml>---\n` (a zero-indent block sequence), then a
+/// single `\n` and the body.
 #[test]
 fn yaml_framing_equals_v1_frontmatter_bytes() {
     let out = frame(
@@ -34,8 +32,7 @@ fn yaml_framing_equals_v1_frontmatter_bytes() {
         "BODY",
     );
 
-    // This literal is the verbatim output of the v1 `yaml::frontmatter()` helper plus
-    // the backend's `format!("{fm}\n{body}")` join — captured from the live v1 code.
+    // Literal pinned to the snapshot bytes, not derived from the code under test.
     let expected = "---\nname: x\nallowed-tools:\n- Read\n- Bash\n---\n\nBODY";
     assert_eq!(
         out, expected,
@@ -69,8 +66,8 @@ fn yaml_framing_has_single_blank_line_before_body() {
 }
 
 /// An empty field set still frames as a valid (empty) frontmatter block. yaml_serde
-/// renders an empty mapping as `{}\n`, so the v1 helper yields `---\n{}\n---\n`; the
-/// framing must not panic and must keep the body.
+/// renders an empty mapping as `{}\n`, so the block is `---\n{}\n---\n`; the framing must not
+/// panic and must keep the body.
 #[test]
 fn yaml_framing_empty_fields_keeps_body() {
     let fields: Vec<(String, Value)> = Vec::new();
@@ -81,8 +78,8 @@ fn yaml_framing_empty_fields_keeps_body() {
 
 /// Cursor `.mdc` framing carries the same YAML-frontmatter + body shape as the
 /// `safe-deleter` cursor snapshot: `description`, a single-quoted glob sequence, and the
-/// camelCase `alwaysApply` bool. Pinned from the live v1 helper — note yaml_serde
-/// single-quotes `'**/*'` and renders `alwaysApply: false` inline.
+/// camelCase `alwaysApply` bool. yaml_serde single-quotes `'**/*'` and renders
+/// `alwaysApply: false` inline.
 #[test]
 fn mdc_framing_matches_cursor_snapshot_shape() {
     let fields = vec![

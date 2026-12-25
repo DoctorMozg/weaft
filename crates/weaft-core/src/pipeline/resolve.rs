@@ -1,20 +1,9 @@
-//! The `resolve` stage — disposition (native / fold / drop) + effective-kind remap.
+//! The `resolve` stage: disposition (native / fold / drop) and the effective-kind remap.
 //!
-//! `resolve` is the first new stage of the seven-stage pipeline (parse → **resolve** → render →
-//! map → serialize → emit → merge). For one `(artifact, host)` pair it reads the host's
-//! kind-scoped capability cell and decides what the host does with that kind:
-//!
-//! - [`Disposition::Native`] / [`Disposition::Drop`] — the effective kind is the artifact's own
-//!   kind and the resolved cell is that kind's cell.
-//! - [`Disposition::Fold`] — the kind folds into another kind's output, so the effective kind
-//!   becomes the fold target and the resolved cell is the *target* kind's cell.
-//!
-//! It is a pure function of `(artifact.kind, host)` plus the capability matrix — no templates,
-//! no I/O (C-PIPELINE). The downstream [`crate::pipeline::map`] stage reads the host id and the
-//! resolved cell off the returned [`Resolved`], so both are carried through.
-//!
-//! Primary entry point: [`resolve`] is infallible and assumes a well-formed matrix; the ≤1-hop
-//! fold invariant (C-SUPPORT-DISPOSITION) is enforced statically by the capability matrix tests.
+//! For one `(artifact, host)` pair it reads the host's kind-scoped cell. `Native` and `Drop` keep
+//! the artifact's own kind and cell; `Fold` makes the fold target's kind and cell the effective
+//! ones. Pure and infallible (C-PIPELINE): the at-most-one-hop fold invariant
+//! (C-SUPPORT-DISPOSITION) is enforced by the capability matrix tests, not here.
 
 use crate::ir::{Artifact, Unit};
 use weaft_hosts::capability::{
@@ -61,13 +50,9 @@ pub enum Placement {
     Pending,
 }
 
-/// The outcome of resolving one `(artifact, host)` pair, consumed by the render/map/emit
-/// stages.
+/// The outcome of resolving one `(artifact, host)` pair, consumed by the render/map/emit stages.
 ///
-/// The `'a` lifetime ties the borrowed [`KindCapabilities`] `cell` to the host it was resolved
-/// against. Shipped host consts are `'static`, but the resolver also accepts a temporary host
-/// (so fold logic can be exercised against a synthetic matrix), so the cell borrow is generic
-/// rather than `'static`.
+/// The `cell` borrow is generic rather than `'static` so tests can use a synthetic host.
 #[derive(Debug, Clone, Copy)]
 pub struct Resolved<'a> {
     /// The kind whose output this artifact contributes to. Equals the artifact's own kind for

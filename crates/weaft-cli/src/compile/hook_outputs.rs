@@ -1,4 +1,4 @@
-//! The stale-hook gate of a host's directory build (ADR-0027 D6 determinations 5 and 12).
+//! The stale-hook gate of a host's directory build (ADR-0027 determination 12).
 
 use crate::compile::output::CompileOutput;
 use crate::compile::plugin_filter::PluginFilter;

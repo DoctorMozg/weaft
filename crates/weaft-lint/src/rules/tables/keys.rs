@@ -146,10 +146,10 @@ key_rows! {
     ("cursor", ClaudeSubagent, Accepted, false, CURSOR_AGENTS) => ["name", "description", "model", "is_background"],
     ("cursor", ClaudeSubagent, Accepted, true, CURSOR_AGENTS) => ["readonly"],
     ("cursor", ClaudeSubagent, Ignored(Undocumented), true, CURSOR_AGENTS) => ["tools"],
-    // opencode v2.4.4 probe (U2a_Probe_Opencode_V2): all 7 keys load cleanly. `name` and
-    // `description` take effect; arbitrary `metadata` entries did not appear in `GET /api/skill`,
-    // while OpenCode V2 explicitly documents the reserved key `metadata.opencode/autoinvoke: false`
-    // to hide a skill from the model's available list (https://opencode.ai/docs/skills/#frontmatter).
+    // opencode v2.4.4 probe: all 7 keys load cleanly. `name` and `description` take effect;
+    // arbitrary `metadata` entries did not appear in `GET /api/skill`, while OpenCode V2 documents
+    // the reserved key `metadata.opencode/autoinvoke: false` to hide a skill from the model's
+    // available list (https://opencode.ai/docs/skills/#frontmatter).
     ("opencode", OpencodeSkill, Accepted, false, OPENCODE_SKILLS, OPENCODE_CHECKED_ON) => [
         "name", "description", "license", "compatibility", "metadata",
     ],

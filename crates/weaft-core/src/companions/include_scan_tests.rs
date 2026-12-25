@@ -210,7 +210,6 @@ fn dynamic_include_advisories_count_authored_sites_across_scan_modes() {
     }
 }
 
-// BEGIN SGO-175 TEMPLATE IMPORTS TESTS
 #[test]
 fn omitted_companion_skips_template_imports() {
     let tree = Tree::new(
@@ -256,4 +255,3 @@ fn omitted_companion_skips_template_imports() {
         Ok(_) => panic!("an active companion must evaluate the declared module"),
     }
 }
-// END SGO-175 TEMPLATE IMPORTS TESTS

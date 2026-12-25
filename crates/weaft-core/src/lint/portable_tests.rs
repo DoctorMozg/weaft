@@ -73,7 +73,6 @@ fn ignores_legacy_sources_unverified_replacements_and_inactive_snippets() {
     assert!(check(&project).is_empty());
 }
 
-// BEGIN SGO-175 TEMPLATE IMPORTS TESTS
 #[test]
 fn wlt007_activates_from_template_imports() {
     let mut project = project(ArtifactKind::Skill, "", &["claude-code", "opencode"]);
@@ -110,4 +109,3 @@ fn wlt007_activates_from_template_imports() {
         }
     }
 }
-// END SGO-175 TEMPLATE IMPORTS TESTS

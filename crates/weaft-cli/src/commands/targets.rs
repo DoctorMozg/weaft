@@ -1,13 +1,10 @@
 //! `weaft targets` — print the host capability matrix.
 //!
-//! Two views are printed. The first is the v1 host-wide feature table (one row per host). The
-//! second is the v2 per-kind **disposition** matrix: for every `(host, kind)` cell it
-//! shows whether the host emits a real file (`native`), folds the kind into another's output
-//! (`fold→<kind>`), or drops it (`drop`) — the data that drives resolve/emit. A cell carrying a
-//! budget is tagged with its unit (`·tok` / `·byte`) so the budget *axis* is visible per kind.
-//!
-//! The honesty footer (budgets are weaft heuristics; token counts are approximate) is preserved
-//! verbatim per C-BUDGET-HONESTY — it is a stated repo invariant, extended here to the byte axis.
+//! Three views: the host-wide feature table, the per-kind disposition matrix and the plugin-scope
+//! placement matrix; `--operations` adds the portable operation tables. A disposition cell shows
+//! `native`, `fold→<kind>` or `drop`, tagged `·tok` or `·byte` when it carries a budget. The
+//! honesty footer (budgets are heuristics, token counts approximate) must stay verbatim
+//! (C-BUDGET-HONESTY).
 
 use std::process::ExitCode;
 use weaft_hosts::budget::BudgetUnit;
@@ -70,7 +67,7 @@ fn print_operations(in_agent: bool) {
     }
 }
 
-/// The v1 host-wide feature table: one row per host with the cross-kind capability flags.
+/// The host-wide feature table: one row per host with the cross-kind capability flags.
 fn print_host_features() {
     println!(
         "{}",
@@ -113,7 +110,7 @@ fn print_host_features() {
     }
 }
 
-/// The v2 per-kind disposition matrix: rows are artifact kinds, columns are hosts, each cell is
+/// The per-kind disposition matrix: rows are artifact kinds, columns are hosts, each cell is
 /// the host's disposition for that kind (`native` / `fold→<kind>` / `drop`), budget-unit tagged.
 fn print_kind_dispositions() {
     println!("per-kind disposition (native / fold→<kind> / drop):");

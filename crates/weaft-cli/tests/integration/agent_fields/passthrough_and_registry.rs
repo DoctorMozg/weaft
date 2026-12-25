@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn fr4_inline_reader_preserves_flat_opencode_skill_validation() {
+fn inline_reader_preserves_flat_opencode_skill_validation() {
     let fixture = flat_fixture("fr4-flat-reader", "opencode");
     fixture.source(
         SKILL,

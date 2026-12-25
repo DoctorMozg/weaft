@@ -90,7 +90,6 @@ pub(crate) fn assert_render_error(
     *source
 }
 
-// BEGIN D13 TOKEN COMPANION PROBE DISCOVERY FIXTURES
 pub(crate) const NESTED_SKILL_ERROR: &str = "nested SKILL.md in skill directory";
 
 pub(crate) fn selected_probe_paths(discovery: &CompanionDiscovery) -> Vec<&Path> {

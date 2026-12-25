@@ -1,18 +1,8 @@
-//! The pure `emit` stage — compute an artifact's output spec from the matrix layout.
+//! The `emit` stage: an artifact's relative output path and merge flag from the matrix layout.
 //!
-//! `emit` is the sixth stage of the seven-stage pipeline (parse → resolve → render → map →
-//! serialize → **emit** → merge). It is a *pure* function of the resolved capability cell and
-//! the already-framed body: it substitutes `{name}` into the cell's
-//! [`weaft_hosts::capability::Layout::path_template`] to compute the relative output path, copies the
-//! `merge` flag off the layout, and carries the framed contents through unchanged.
-//!
-//! It performs **no byte check** — at this stage no file has been merged yet, so the final size
-//! is unknown. The hard-byte enforcement lives downstream in `weaft-cli`'s `merge_and_check`
-//! (the merge stage), the only place that sees the merged bytes *and* core's budget data
-//! (ADR-0005). `emit` must never hardcode a `format!`-built path; every path comes from
-//! matrix data (C-CAPABILITY-MATRIX "MUST NOT hardcode file paths").
-//!
-//! [`EmittedSpec`]: the `{ relative_path, contents, merge }` output spec computed below.
+//! It does no byte check, since no file has been merged yet and the final size is unknown. Hard
+//! byte caps are enforced in `weaft-cli`'s `merge_and_check`, which sees the merged bytes and
+//! core's budget data (ADR-0005). Every path comes from matrix data (C-CAPABILITY-MATRIX).
 
 use crate::ir::package_root;
 use crate::pipeline::resolve::{Placement, Resolved};
@@ -49,13 +39,7 @@ pub fn output_path(resolved: &Resolved<'_>, name: &str) -> PathBuf {
     }
 }
 
-/// The pure `emit` stage: compute an artifact's [`EmittedSpec`] from its resolved cell.
-///
-/// The relative path comes *only* from [`output_path`] — never a hardcoded `format!`
-/// (C-CAPABILITY-MATRIX). The `merge` flag is copied off the layout, `plugin` comes from
-/// `resolved.plugin`, and the `framed` body is carried through unchanged. This function is pure:
-/// no I/O and no byte check (no file has been merged yet, so the final size is unknown — that
-/// enforcement lives downstream in `weaft-cli`'s `merge_and_check`).
+/// Compute an artifact's [`EmittedSpec`] from its resolved cell, carrying the framed body through.
 #[must_use]
 pub fn emit(resolved: &Resolved<'_>, name: &str, framed: String) -> EmittedSpec {
     EmittedSpec {

@@ -54,23 +54,20 @@ impl Member {
     }
 }
 
-/// The merge stage — deterministic concatenation + hard-byte enforcement.
+/// The merge stage: deterministic concatenation plus hard-byte enforcement.
 ///
-/// This is the seventh pipeline stage and the only place that sees the *merged* bytes together
-/// with core's budget data, so ADR-0005's hard-byte check lives here, not in core.
-/// Each item carries its own `Option<Budget>` (copied from the resolved cell) and host id, so the
-/// stage never re-enters the capability matrix.
+/// It is the only place that sees the merged bytes together with core's budget data, so
+/// ADR-0005's hard-byte check lives here, not in core. Each item carries its own `Option<Budget>`
+/// and host id, so the stage never re-enters the capability matrix.
 ///
-/// Behavior:
-/// 1. Specs with `merge == true` sharing a path concatenate with a single `\n` (byte-identical to
-///    the v1 `merge()` join); plugin-tagged sections are grouped into per-plugin fences after the
-///    untagged ones ([`join_sections`]). `merge == false` specs are last-wins on their path and
-///    are never fenced.
-/// 2. Output is normalized for determinism (C-DETERMINISM): `\r\n` → `\n` in contents, and `\`
-///    → `/` in path keys, so the merged map is byte-identical regardless of authoring platform.
-/// 3. *After* merging, each final path's hard-byte budget (`Bytes` + `Hard`) is checked against
-///    the final size; an overflow yields a blocking error naming the host and warning of silent
-///    truncation. The over-budget file is still produced — the check reports, it does not drop.
+/// 1. Specs with `merge == true` sharing a path concatenate with a single `\n`; plugin-tagged
+///    sections follow the untagged ones in per-plugin fences ([`join_sections`]). `merge == false`
+///    specs are last-wins on their path and never fenced.
+/// 2. Contents and path keys are normalized (`\r\n` → `\n`, `\` → `/`) so the output is
+///    byte-identical across authoring platforms (C-DETERMINISM).
+/// 3. After merging, each path's hard-byte budget is checked against its final size. An overflow
+///    is a blocking error naming the host and warning of silent truncation; the file is still
+///    produced.
 pub(crate) fn merge_and_check(
     items: Vec<TaggedSpec>,
 ) -> (BTreeMap<PathBuf, Member>, Vec<Diagnostic>) {

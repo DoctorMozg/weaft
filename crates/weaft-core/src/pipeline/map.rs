@@ -1,26 +1,15 @@
-//! The `map` stage — field-map application by [`weaft_hosts::capability::FieldSource`] plus
-//! the transform-hook seam.
+//! The `map` stage: canonical artifact fields to the host-keyed, ordered fields serialize frames.
 //!
-//! `map` is the fourth pipeline stage (parse → resolve → render → **map** → serialize → emit →
-//! merge). It turns the canonical artifact fields into the host-keyed, ordered output fields the
-//! serialize stage frames, driven entirely by the resolved cell's [`weaft_hosts::capability::FieldMap`].
-//! For each [`weaft_hosts::capability::FieldRule`] it:
+//! It is pure: it reads only the resolved cell's [`weaft_hosts::capability::FieldMap`], the IR and
+//! the injected [`FieldTransformSet`], with no serializer or emission dependency, which is why it
+//! lives in core. Output order is the field-map declaration order (C-DETERMINISM).
 //!
-//! - skips the rule when `emitted` is `None` (the drop tier of ADR-0002);
-//! - reads the canonical value from the source the rule's [`weaft_hosts::capability::FieldSource`]
-//!   names — `TargetOverride` from the effective `targets.<host>` block (how skill fields are
-//!   authored), `TopLevel` from the structural `name`/`description` or the flattened `fields` map
-//!   (how subagent fields are authored). This source distinction is the keystone of this stage.
-//!   A row listed in [`weaft_hosts::capability::OVERRIDE_FIRST`] reads the effective override
-//!   first, and a row with a [`weaft_hosts::model_aliases`] policy maps or rejects its value;
-//! - when `transform` is set, defers the value to the injected [`FieldTransformSet`] hook (a
-//!   per-field decorator over the generic read, ADR-0002), otherwise uses the generic read;
-//! - emits the value under the recased `emitted` key, omitting absent (`None`) values — matching
-//!   the v1 `frontmatter()` behavior of dropping `None`.
-//!
-//! Output order equals the field-map declaration order (C-DETERMINISM). The stage is pure: it
-//! reads only matrix data + the IR + the injected transform set, with no serializer or emission
-//! dependency, which is why it lives in core.
+//! `FieldSource` decides where a value is read: `TargetOverride` from the effective
+//! `targets.<host>` block (skill fields), `TopLevel` from `name`/`description` or the flattened
+//! `fields` map (subagent fields). Rows in [`weaft_hosts::capability::OVERRIDE_FIRST`] read the
+//! override first, and a [`weaft_hosts::model_aliases`] policy maps or rejects a value. Rows with
+//! `emitted: None` are skipped (ADR-0002's drop tier), `transform` rows go through the hook, and
+//! absent values are omitted.
 
 use crate::diag::Diagnostic;
 use crate::ir::{Artifact, SINGLETON_KEY};
@@ -73,7 +62,7 @@ impl FieldTransformSet for NoTransforms {
 /// value (per its [`FieldSource`]), optionally routes it through the `transforms` hook, and emits
 /// the result under the recased key. Absent values are omitted.
 ///
-/// # Migrating Rust callers
+/// # Caller contract
 ///
 /// Resolve the artifact and host with [`crate::pipeline::resolve::resolve`] and resolve the
 /// owning unit's parameters with [`crate::params::resolve`]. Pass those parameters and the unit's
@@ -92,13 +81,8 @@ pub fn map_fields(
     view: &OverrideView,
     transforms: &dyn FieldTransformSet,
 ) -> MappedFields {
-    // Config-singleton cells (claude `settings.json` / `.mcp.json`) carry an empty field-map but
-    // the whole payload packed under `SINGLETON_KEY` (`Artifact::from_singleton`). With no rules
-    // to iterate, the generic loop below would emit nothing and the serializer would frame `{}`,
-    // silently dropping the declared content. Expand the singleton mapping's top-level pairs here
-    // so the document carries real fields. Guarded on the empty field-map so non-singleton
-    // artifacts (which always have a populated field-map) are unaffected and the `SINGLETON_KEY`
-    // sentinel never leaks as a literal field.
+    // Singleton cells (`settings.json`, `.mcp.json`) have an empty field-map and pack the whole
+    // payload under `SINGLETON_KEY`; the rule loop below would emit nothing and drop the content.
     if resolved.cell.field_map.0.is_empty() {
         return expand_singleton(artifact);
     }
@@ -298,14 +282,9 @@ fn flag_value(emit: FlagEmit) -> Value {
     }
 }
 
-/// Expand a config singleton's packed value into ordered output fields.
+/// Expand a config singleton's packed mapping into its top-level `(key, value)` pairs, in order.
 ///
-/// A singleton artifact ([`Artifact::from_singleton`]) stores its opaque document under
-/// [`SINGLETON_KEY`] in `frontmatter.fields`. When that value is a mapping, its top-level
-/// `(key, value)` pairs become the mapped fields verbatim (nested values pass through untouched —
-/// the serializer handles nesting). `yaml_serde::Mapping` preserves source/insertion order, so
-/// the output is deterministic across runs of the same input (C-DETERMINISM). A missing or
-/// non-mapping `SINGLETON_KEY` yields no fields rather than panicking.
+/// A missing or non-mapping `SINGLETON_KEY` yields no fields rather than panicking.
 fn expand_singleton(artifact: &Artifact) -> MappedFields {
     let Some(Value::Mapping(mapping)) = artifact.frontmatter.fields.get(SINGLETON_KEY) else {
         return MappedFields::new();

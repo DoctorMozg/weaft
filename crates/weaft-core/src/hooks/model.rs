@@ -59,7 +59,7 @@ impl HookHandler {
     }
 }
 
-/// One authored route for one host (D7 determination 2).
+/// One authored route for one host (ADR-0028 determination 1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RouteAction {
     Move {

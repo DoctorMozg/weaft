@@ -1,6 +1,5 @@
 use super::*;
 
-// BEGIN D13 TOKEN COMPANION PROBE FS FIXTURES
 #[test]
 fn strict_companion_walk_preserves_directory_failure_order() {
     use crate::test_support::Tree;
@@ -34,4 +33,3 @@ fn strict_companion_walk_preserves_directory_failure_order() {
         .collect();
     assert_eq!(files, [owner.join("m-usable/notes.md")]);
 }
-// END D13 TOKEN COMPANION PROBE FS FIXTURES

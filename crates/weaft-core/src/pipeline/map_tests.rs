@@ -118,7 +118,7 @@ fn claude_skill_allowed_tools_value_is_sourced_from_the_override_block() {
 
     let mapped = map(&resolved, &art, &NoTransforms);
 
-    // The emitted key is the hyphenated `allowed-tools` (v1 casing), present and non-empty.
+    // The emitted key is the hyphenated `allowed-tools`, not `allowed_tools`, and is non-empty.
     let allowed = value_for(&mapped, "allowed-tools").expect(
         "claude skill output must contain an `allowed-tools` key sourced from \
          targets.claude-code.allowed_tools — it is missing, so the value was not \
@@ -155,7 +155,7 @@ fn claude_skill_allowed_tools_value_is_sourced_from_the_override_block() {
 
 #[test]
 fn cursor_skill_omits_name_and_emits_override_sourced_keys() {
-    // Cursor's Skill field-map has NO `name` rule (the v1 .mdc snapshot omits it), emits the
+    // Cursor's Skill field-map has NO `name` rule (the `.mdc` snapshot omits it), emits the
     // camelCase `alwaysApply` from targets.cursor.always_apply, and `globs` from
     // targets.cursor.globs.
     let cursor = host("cursor");

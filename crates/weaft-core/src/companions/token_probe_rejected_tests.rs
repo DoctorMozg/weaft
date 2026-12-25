@@ -147,4 +147,3 @@ fn token_companion_probe_reports_a_malformed_rejected_directory_once() {
         "variant markers are only allowed in file names"
     );
 }
-// END D13 TOKEN COMPANION PROBE DISCOVERY FIXTURES

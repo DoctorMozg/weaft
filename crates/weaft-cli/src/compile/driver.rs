@@ -1,15 +1,9 @@
 //! The per-target compile driver shared by `build`, `preview` and `lint`.
 //!
-//! The generic pipeline driver: drive resolve → render → map → serialize → emit over every
-//! artifact of every unit for one target (ADR-0001).
-//!
-//! For each artifact the project compiles for this host:
-//! - `resolve` decides the disposition. A `Drop` raises one warning naming the artifact and the
-//!   host (the matrix-driven drop that replaces v1's hardcoded backend skips) and emits no file.
-//! - `Native`/`Fold` flow through `render` (core, with the unit's render context and parameters) →
-//!   `map_fields` (core, with the host's transform set) → `Target::frame_artifact` (targets) →
-//!   `Target::emit_artifact` (targets, path from the matrix layout). Each emitted file is tagged
-//!   with its cell's budget + host id for the byte check.
+//! It drives resolve → render → map → serialize → emit over every artifact of every unit for one
+//! target (ADR-0001). A `Drop` disposition raises one warning naming the artifact and host and
+//! emits no file; the file of a `Native` or `Fold` artifact is tagged with its cell's budget and
+//! host id for the byte check.
 //!
 //! The returned [`TaggedSpec`](super::merge::TaggedSpec)s are merged and byte-checked by
 //! `merge_and_check`. Stages read the [`HostRun`] and write only the pieces of the

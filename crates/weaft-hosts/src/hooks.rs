@@ -28,7 +28,7 @@ pub struct HookDialect {
     /// Leading plugin-root prefixes rewritten in commands (Antigravity -> `./`). Empty = none.
     pub command_root: &'static [(&'static str, &'static str)],
     pub envelope: HookEnvelope,
-    /// Action-specific eligible source -> destination pairs (D7 determination 4).
+    /// Action-specific eligible source -> destination pairs (ADR-0028 determination 4).
     pub transitions: &'static [HookTransition],
 }
 

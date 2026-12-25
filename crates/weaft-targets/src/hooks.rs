@@ -64,7 +64,7 @@ impl TranslatedHooks {
     }
 }
 
-/// One admitted route action (D7 determination 5).
+/// One admitted route action, reported per ADR-0028 determination 5.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HookRouteNotice {
     pub host: &'static str,

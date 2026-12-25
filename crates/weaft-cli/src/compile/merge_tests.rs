@@ -116,8 +116,7 @@ fn standalone_plugin_files_are_never_fenced() {
 
 #[test]
 fn two_merge_sections_join_with_a_single_newline() {
-    // Two `merge=true` specs sharing `AGENTS.md` must concatenate into one entry, joined by a
-    // single `\n` — byte-identical to the v1 `merge()` behavior (push(b'\n') between sections).
+    // Two `merge=true` specs sharing `AGENTS.md` become one entry joined by a single `\n`.
     let items = vec![
         item("AGENTS.md", "first section", None, "agents-md"),
         item("AGENTS.md", "second section", None, "agents-md"),

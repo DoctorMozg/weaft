@@ -137,7 +137,6 @@ fn printed_values_keep_lowercase_literals() {
     }
 }
 
-// BEGIN SGO-175 TEMPLATE IMPORTS TESTS
 #[test]
 fn project_view_omits_template_imports() {
     let info: ProjectInfo = yaml_serde::from_str(
@@ -151,4 +150,3 @@ fn project_view_omits_template_imports() {
     assert!(view.get_attr("template_imports").unwrap().is_undefined());
     assert_eq!(view.get_attr("name").unwrap().as_str(), Some("proj"));
 }
-// END SGO-175 TEMPLATE IMPORTS TESTS

@@ -51,22 +51,6 @@ fn code_reviewer_opencode() {
     insta::assert_snapshot!(out);
 }
 
-/// The same instruction compiled for two hosts must differ (claude `CLAUDE.md` names "Claude Code",
-/// agents-md names the generic host) — the new kind also branches on the capability matrix.
-#[test]
-fn instruction_differs_across_hosts() {
-    let claude = instruction_output("claude-code", "overview");
-    let agents = instruction_output("agents-md", "overview");
-    assert!(
-        claude.contains("You are working under **Claude Code**."),
-        "{claude}"
-    );
-    assert!(
-        agents.contains("You are working under **AGENTS.md (generic)**."),
-        "{agents}"
-    );
-}
-
 /// Pins the serialized `host` context of every registered host for each prose kind, plus the
 /// `project` context of the quickstart, before the plugin-scope matrix change (ADR-0013). A flat
 /// project must keep this context byte-for-byte in both feature modes.
@@ -109,52 +93,4 @@ fn template_context_flat_project() {
     let ctx = render(ArtifactKind::Skill, "{{ project }}", first);
     writeln!(out, "## project\n{ctx}").unwrap();
     insta::assert_snapshot!(out);
-}
-
-/// The Antigravity subagent's `mainAgent` row reads the top-level `main_agent` source field.
-#[test]
-fn antigravity_subagent_field_map_reads_main_agent_from_the_top_level() {
-    use weaft_core::ir::{ArtifactMeta, Targets};
-
-    let project = project();
-    let params = defaults(&project);
-    let host = weaft_hosts::capability::by_id("antigravity").unwrap();
-    let artifact = Artifact {
-        kind: ArtifactKind::Subagent,
-        frontmatter: ArtifactMeta {
-            name: "ctx".into(),
-            description: "context probe".into(),
-            targets: Targets::default(),
-            when: None,
-            kind_override: None,
-            fields: Default::default(),
-        },
-        body: "{% for row in host.kind.field_map %}{% if row.emitted == \"mainAgent\" %}{{ row.canonical }};{% endif %}{% endfor %}".into(),
-        source_path: project.root.join("ctx.md"),
-    };
-    let ctx = RenderCtx::for_unit(project.units()[0], host, &params);
-    let rendered = render::render(&artifact, &ctx).unwrap();
-    assert_eq!(rendered.trim(), r#"{"top_level": "main_agent"};"#);
-}
-
-#[test]
-fn direct_codex_dispatch_reports_authored_file_caller_and_host() {
-    use weaft_hosts::capability::CODEX;
-
-    let (_scratch, project) = newline_fixture("{{ dispatch('reviewer') }}\n", &[]);
-    let mut artifact = find_artifact(&project, ArtifactKind::Skill, "newlines").clone();
-    artifact.frontmatter.name = "entry-caller".into();
-    let params = defaults(&project);
-    let ctx = RenderCtx::for_unit(project.units()[0], &CODEX, &params);
-    let error = render::render(&artifact, &ctx).expect_err("Codex dispatch needs role lookup");
-    let message = describe_dispatch_error(&error).replace('\\', "/");
-    for detail in [
-        "codex",
-        "skills/newlines/SKILL.md",
-        "entry-caller",
-        "dispatch",
-    ] {
-        assert!(message.contains(detail), "{message}");
-    }
-    assert!(message.contains("missing role lookup context"), "{message}");
 }

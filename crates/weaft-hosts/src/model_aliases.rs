@@ -151,3 +151,7 @@ fn apply(policy: Option<Policy>, value: Option<&str>) -> MappedValue {
         },
     }
 }
+
+#[cfg(test)]
+#[path = "model_aliases_tests.rs"]
+mod tests;

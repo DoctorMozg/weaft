@@ -36,32 +36,6 @@ fn string_null_and_quoted_models_load() {
 }
 
 #[test]
-fn non_string_models_fail_to_load_at_the_model_value() {
-    let fixture = Fixture::new("model-types-api", HOSTS);
-    for value in ["true", "1", "1.5", "[opus]", "{tier: opus}"] {
-        fixture.agent(
-            "reviewer",
-            &format!("model: {value}\ntargets:\n  codex: {{model: gpt-6.2-sol}}\n"),
-        );
-        match weaft_core::parse::load_project(&fixture.0) {
-            Err(weaft_core::WeftError::Frontmatter {
-                path, src, span, ..
-            }) => {
-                assert!(path.ends_with(AGENT), "{value}: {}", path.display());
-                let line_start = src[..span.offset()].rfind('\n').map_or(0, |at| at + 1);
-                assert!(
-                    src[line_start..].starts_with("model:"),
-                    "{value}: span points at {:?}",
-                    &src[line_start..]
-                );
-            },
-            Err(other) => panic!("{value}: expected a frontmatter error, got {other:?}"),
-            Ok(_) => panic!("{value}: a non-string model must not load"),
-        }
-    }
-}
-
-#[test]
 fn non_string_models_fail_in_every_command_despite_a_native_override() {
     let fixture = Fixture::new("model-types-cli", HOSTS);
     for value in ["true", "1", "1.5", "[opus]", "{tier: opus}"] {

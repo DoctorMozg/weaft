@@ -197,5 +197,8 @@ pub fn drop_guarded_advisories(findings: &mut Vec<Diagnostic>) {
 mod test_support;
 
 #[cfg(test)]
+mod merged_selector_tests;
+
+#[cfg(test)]
 #[path = "mod_tests.rs"]
 mod tests;

@@ -284,3 +284,8 @@ pub(crate) fn valid_selectors_in_scope<'a>(
     }
     names
 }
+
+#[cfg(test)]
+mod conditional_validation_tests;
+#[cfg(test)]
+mod fixtures;

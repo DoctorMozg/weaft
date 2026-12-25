@@ -2,7 +2,8 @@
 
 use super::run;
 use crate::diag::Diagnostic;
-use crate::test_support::collection_project;
+use crate::test_support::{Tree, collection_project};
+use std::path::Path;
 use weaft_hosts::rules::WLP009;
 
 #[test]
@@ -163,5 +164,44 @@ mod guard_filter {
                 "other leaf"
             ]
         );
+    }
+}
+
+/// A Claude project with one finding in each budget band and one duplicate skill.
+fn strict_lint_tree(tag: &str) -> Tree {
+    let tree = Tree::new(tag, "targets:\n  supported: [claude-code]\n");
+    // Each repeated word is one cl100k_base token, well away from the band boundaries.
+    for (path, name, words) in [
+        ("over.md", "over", 9_000),
+        ("near.md", "near", 7_200),
+        ("dup.md", "dup", 1),
+        ("dup/SKILL.md", "dup", 1),
+    ] {
+        tree.file(
+            &format!("skills/{path}"),
+            &format!(
+                "---\nname: {name}\ndescription: test skill.\n---\n{}\n",
+                " word".repeat(words)
+            ),
+        );
+    }
+    tree
+}
+
+#[test]
+fn lint_corpus_uses_live_weaft_rules() {
+    use weaft_hosts::rules::Owner;
+
+    let strict = strict_lint_tree("lint-rule-corpus");
+    let quickstart = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/quickstart");
+    for root in [quickstart, strict.root().to_path_buf()] {
+        let project = crate::parse::load_project(&root).unwrap();
+        let findings = run(&project, false, &|_| true);
+        assert!(!findings.is_empty(), "expected lint findings in {root:?}");
+        for finding in findings {
+            let rule = finding.rule();
+            assert_eq!(rule.owner(), Owner::Weaft, "{rule}");
+            assert!(rule.is_live(), "{rule}");
+        }
     }
 }

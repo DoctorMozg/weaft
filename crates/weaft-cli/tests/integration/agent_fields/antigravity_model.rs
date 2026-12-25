@@ -42,44 +42,6 @@ fn canonical_aliases_map_to_antigravity_models() {
 }
 
 #[test]
-fn the_alias_table_is_case_sensitive_and_closed() {
-    for (value, expected) in [
-        (None, "absent"),
-        (Some("Opus"), "rejected:Opus"),
-        (Some(""), "rejected:"),
-        (Some("claude-opus-4-1"), "rejected:claude-opus-4-1"),
-    ] {
-        assert_eq!(
-            subagent_lookup("antigravity", "model", value),
-            expected,
-            "{value:?}"
-        );
-    }
-}
-
-#[test]
-fn the_alias_table_is_dated_and_lists_the_canonical_mappings() {
-    let found = subagent_tables("antigravity", "model");
-    assert!(!found.is_empty(), "no Antigravity subagent model table");
-    for table in &found {
-        assert_dated(table);
-    }
-    let entries: BTreeSet<(&str, &str)> = found
-        .iter()
-        .flat_map(|table| table.entries.iter().copied())
-        .collect();
-    for pair in [
-        ("opus", "pro"),
-        ("fable", "pro"),
-        ("sonnet", "inherit"),
-        ("haiku", "flash"),
-        ("inherit", "inherit"),
-    ] {
-        assert!(entries.contains(&pair), "{pair:?}: {entries:?}");
-    }
-}
-
-#[test]
 fn an_explicit_native_override_wins_over_the_alias() {
     let fixture = Fixture::new("antigravity-native", MANIFEST);
     fixture.agent(

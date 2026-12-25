@@ -176,7 +176,7 @@ matrix as data.
   module and re-export its const; re-export the const again in `capability.rs` and list it in
   `all()` in `capability/registry.rs`. Implement `Target` in a new module declared in
   `crates/weaft-targets/src/lib.rs` and register it at the same position in
-  `crates/weaft-targets/src/registry.rs` (`tests/integration/registry_consistency.rs` fails on order
+  `crates/weaft-targets/src/registry.rs` (`crates/weaft-targets/src/registry_tests.rs` fails on order
   drift). A host that emits manifests or marketplace indexes overrides `package_files` and
   needs a `ManifestRules` entry in `crates/weaft-targets/src/package/manifest_rules.rs`.
   Update the linter's discovery table in `crates/weaft-lint/src/discovery/table.rs` and its

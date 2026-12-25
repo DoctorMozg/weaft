@@ -14,9 +14,9 @@ use weaft_core::render::CompanionRender;
 
 use weaft_core::render::RoleLookup;
 
-use weaft_hosts::capability::{self, CODEX, PluginCell};
+use weaft_hosts::capability::{CODEX, PluginCell};
 
-use weaft_hosts::rules::{WLC001, WLC017};
+use weaft_hosts::rules::WLC017;
 
 struct CollectionFixture(tempfile::TempDir);
 

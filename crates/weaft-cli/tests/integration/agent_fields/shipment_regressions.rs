@@ -4,7 +4,7 @@ use super::selected_scope::{assert_fast_error, codex_commands};
 
 use super::*;
 
-use weaft_core::{Severity, lint};
+use weaft_core::lint;
 
 const HELD: &str = "targets:\n  codex:\n    model_reasoning_effort: held\n";
 
@@ -507,53 +507,6 @@ fn fx3_filtered_cli_lint_reports_each_merged_selector_error_once() {
         });
         assert_eq!(matching.count(), 1, "{name}: {}", cli.stderr);
     }
-}
-
-#[test]
-fn fx3_filtered_core_lint_checks_merged_selectors_with_the_siblings_declarations() {
-    let fixture = merged_selector_fixture("fx3-core-merged-selector", "");
-    let project = fixture.load();
-    let selected = lint::run(&project, false, &|plugin| {
-        plugin.is_none() || plugin == Some("demo")
-    });
-    let errors: Vec<_> = selected
-        .iter()
-        .filter(|finding| finding.rule() == &WLC016)
-        .collect();
-    assert_eq!(errors.len(), 2, "{selected:?}");
-    for (name, source, message) in [
-        ("guide", MERGED_GUIDE, INVALID_FAST),
-        ("conflict", MERGED_CONFLICT, DEFAULT_CONFLICT),
-    ] {
-        let error = errors
-            .iter()
-            .find(|error| error.artifact.as_ref().unwrap().name == name)
-            .unwrap_or_else(|| panic!("missing {name}: {errors:?}"));
-        assert_eq!(error.plugin.as_deref(), Some("other"), "{error:?}");
-        assert_eq!(error.host.as_deref(), Some("codex"), "{error:?}");
-        assert_eq!(error.severity, Severity::Error, "{error:?}");
-        assert_eq!(
-            error.location.as_deref(),
-            Path::new(source).components().collect::<PathBuf>().to_str(),
-            "{error:?}"
-        );
-        assert!(error.message.contains(message), "{error:?}");
-    }
-}
-
-#[test]
-fn fx3_filtered_core_lint_omits_selectors_when_plugin_excludes_merge_host() {
-    let fixture = merged_selector_fixture(
-        "fx3-selector-plugin-excludes-merge",
-        "targets: {supported: [claude-code]}\n",
-    );
-    let selected = lint::run(&fixture.load(), false, &|plugin| {
-        plugin.is_none() || plugin == Some("demo")
-    });
-    assert!(
-        selected.iter().all(|finding| finding.rule() != &WLC016),
-        "{selected:?}"
-    );
 }
 
 #[test]

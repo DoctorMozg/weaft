@@ -20,7 +20,7 @@ readonly FLOOR=0.173.0
 readonly PIN=0.177.4
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-readonly FIXTURE=$root/crates/weaft-cli/tests/fixtures/port_agent_fields/codex-effort-catalogs.json
+readonly FIXTURE=$root/crates/weaft-hosts/tests/fixtures/codex-effort-catalogs.json
 
 usage() {
     echo "usage: $0 check|write" >&2

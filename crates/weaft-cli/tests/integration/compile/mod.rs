@@ -27,7 +27,7 @@ use weaft_core::pipeline::resolve::{Scope, resolve};
 
 use weaft_core::render::{self, RenderCtx};
 
-use weaft_hosts::capability::{AGENTS_MD, HostCapabilities};
+use weaft_hosts::capability::HostCapabilities;
 
 use weaft_hosts::kind::ArtifactKind;
 

@@ -108,3 +108,38 @@ fn flat_singletons_byte_identical() {
         ]
     );
 }
+
+#[test]
+fn non_string_models_fail_to_load_at_the_model_value() {
+    let tree = crate::test_support::Tree::new(
+        "model-types-api",
+        "targets: {supported: [codex, claude-code]}\n",
+    );
+    for value in ["true", "1", "1.5", "[opus]", "{tier: opus}"] {
+        tree.file(
+            "agents/reviewer.md",
+            &format!(
+                "---\nname: reviewer\ndescription: Reviews files.\nmodel: {value}\ntargets:\n  codex: {{model: gpt-6.2-sol}}\n---\nReview files.\n"
+            ),
+        );
+        match load_project(tree.root()) {
+            Err(WeftError::Frontmatter {
+                path, src, span, ..
+            }) => {
+                assert!(
+                    path.ends_with("agents/reviewer.md"),
+                    "{value}: {}",
+                    path.display()
+                );
+                let line_start = src[..span.offset()].rfind('\n').map_or(0, |at| at + 1);
+                assert!(
+                    src[line_start..].starts_with("model:"),
+                    "{value}: span points at {:?}",
+                    &src[line_start..]
+                );
+            },
+            Err(other) => panic!("{value}: expected a frontmatter error, got {other:?}"),
+            Ok(_) => panic!("{value}: a non-string model must not load"),
+        }
+    }
+}

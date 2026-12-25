@@ -10,30 +10,6 @@ fn words<'a>(prefix: &str, text: &'a str) -> Vec<&'a str> {
         .collect()
 }
 
-fn assert_metadata_guard_paths(
-    target: &dyn weaft_targets::Target,
-    agent: &weaft_core::ir::Artifact,
-    view: &weaft_core::pipeline::overrides::OverrideView,
-    paths: &[&str],
-) {
-    let findings = target.preflight(agent, view);
-    assert_eq!(findings.len(), paths.len(), "{findings:?}");
-    for path in paths {
-        assert_eq!(
-            findings
-                .iter()
-                .filter(|finding| {
-                    finding.rule().code() == "WLC018"
-                        && finding.message.contains(&format!("`{path}`"))
-                })
-                .count(),
-            1,
-            "{findings:?}"
-        );
-    }
-    assert!(target.validate_artifact(agent, view).is_err());
-}
-
 const MALFORMED_GUARD_PATHS: [&str; 6] = [
     "targets.antigravity",
     "targets.antigravity.when",
@@ -167,64 +143,6 @@ fn targets_keeps_antigravity_agent_tools_unsupported_and_packaged_agents_dropped
         "drop",
         "{stdout}"
     );
-}
-
-#[test]
-fn fr4_guard_requires_matching_host_path_and_value_for_metadata() {
-    use weaft_core::params;
-    use weaft_core::pipeline::overrides;
-
-    let fixture = Fixture::new(
-        "metadata-view-identity",
-        &format!("{CLAUDE_AND_ANTIGRAVITY}{PARAMS}"),
-    );
-    fixture.agent(
-        "alpha",
-        "A.",
-        "targets:\n  antigravity: {model: gemini-3-flash, when: {fast: {description: Conditional.}}}\n  claude-code: {model: gemini-3-flash, when: {fast: {description: Conditional.}}}\n",
-        "Alpha.",
-    );
-    fixture.agent("beta", "B.", "", "Beta.");
-    fixture.agent(
-        "gamma",
-        "G.",
-        "targets:\n  antigravity: {model: gemini-3-flash, when: {fast: {description: Stale.}, slow: {description: Conditional.}}}\n",
-        "Gamma.",
-    );
-    let project = weaft_core::parse::load_project(&fixture.0).unwrap();
-    let agent = &project.artifacts[0];
-    let clean = &project.artifacts[1];
-    assert_eq!(agent.frontmatter.name, "alpha");
-    let target = weaft_targets::target_by_id("antigravity").unwrap();
-    for selector in ["false", "true"] {
-        let declared = &project.info.parameters;
-        let params = params::resolve(declared, &[("fast".into(), selector.into())]).unwrap();
-        let matching = overrides::select(agent, "antigravity", declared, &params).unwrap();
-        assert!(target.preflight(agent, &matching).is_empty());
-        assert!(target.validate_artifact(agent, &matching).is_ok());
-        let foreign = overrides::select(agent, "claude-code", declared, &params).unwrap();
-        assert!(target.preflight(clean, &foreign).is_empty());
-        assert!(target.validate_artifact(clean, &foreign).is_ok());
-        for view in [overrides::OverrideView::empty(), foreign] {
-            assert_metadata_guard_paths(
-                target,
-                agent,
-                &view,
-                &[
-                    "targets.antigravity.model",
-                    "targets.antigravity.when.fast.description",
-                ],
-            );
-        }
-        let stale =
-            overrides::select(&project.artifacts[2], "antigravity", declared, &params).unwrap();
-        assert_metadata_guard_paths(
-            target,
-            agent,
-            &stale,
-            &["targets.antigravity.when.fast.description"],
-        );
-    }
 }
 
 #[test]

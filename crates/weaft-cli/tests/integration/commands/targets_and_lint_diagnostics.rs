@@ -347,24 +347,6 @@ fn lint_strict_escalates_only_registered_rules() {
 }
 
 #[test]
-fn lint_corpus_uses_live_weaft_rules() {
-    use weaft_hosts::rules::Owner;
-
-    let strict_fixture = strict_lint_project_at("lint-rule-corpus");
-    for root in [quickstart(), strict_fixture.to_path_buf()] {
-        let project = weaft_core::parse::load_project(&root).unwrap();
-        let findings = weaft_core::lint::run(&project, false, &|_| true);
-        assert!(!findings.is_empty(), "expected lint findings in {root:?}");
-        for finding in findings {
-            let rule = finding.rule();
-            assert_eq!(rule.owner(), Owner::Weaft, "{rule}");
-            assert!(rule.is_live(), "{rule}");
-        }
-    }
-    drop(std::fs::remove_dir_all(strict_fixture));
-}
-
-#[test]
 fn lint_warns_on_duplicate_skill_forms() {
     // ADR §6: both `skills/dup.md` and `skills/dup/SKILL.md` present → `weaft lint` exits 0 with a
     // `duplicate_skill` warning, and `weaft lint --strict` exits non-zero (the warning escalates).

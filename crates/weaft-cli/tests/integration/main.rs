@@ -26,7 +26,6 @@ mod portable_matrix;
 mod portable_operations;
 mod portable_roles;
 mod read_companion;
-mod registry_consistency;
 mod rendered_variants;
 mod shared_resources;
 mod shared_resources_filter;

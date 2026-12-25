@@ -7,10 +7,11 @@ use crate::target::Target;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use weaft_core::ir::PluginManifest;
-use weaft_core::ir::{Artifact, ArtifactMeta, Targets};
+use weaft_core::ir::{Artifact, ArtifactMeta, Project, ProjectInfo, Targets};
 use weaft_core::pipeline::map::map_fields;
-use weaft_core::pipeline::overrides::OverrideView;
+use weaft_core::pipeline::overrides::{OverrideView, select};
 use weaft_core::pipeline::resolve::{Scope, resolve};
+use weaft_core::render::{RenderCtx, render};
 use weaft_hosts::capability::{CLAUDE_CODE, HostCapabilities};
 use weaft_hosts::kind::ArtifactKind;
 
@@ -111,7 +112,7 @@ fn reference_role_emits_package_markdown_and_keeps_project_toml() {
     let host = target.capabilities();
     let declared = &project.info.parameters;
     let params = weaft_core::params::resolve(declared, &[]).unwrap();
-    let view = weaft_core::pipeline::overrides::select(agent, host.id, declared, &params).unwrap();
+    let view = select(agent, host.id, declared, &params).unwrap();
     let role_body = "A rendered role prompt.\n";
     let emit = |scope| {
         let resolved = resolve(agent, host, scope);
@@ -230,4 +231,70 @@ fn a_backend_reusing_built_in_capabilities_emits_no_package_files_by_default() {
     let files = Acme.package_files(&CLAUDE_CODE, &[package], None).unwrap();
 
     assert_eq!(files.len(), 0);
+}
+
+/// Render, select, map, frame and emit one project artifact for a backend, as the build driver does.
+fn compile_project_artifact(
+    project: &Project,
+    target_id: &str,
+    kind: ArtifactKind,
+    name: &str,
+) -> String {
+    let artifact = project
+        .artifacts
+        .iter()
+        .find(|a| a.kind == kind && a.frontmatter.name == name)
+        .unwrap_or_else(|| panic!("{kind:?} artifact `{name}` must exist"));
+    let declared = &project.info.parameters;
+    let params = weaft_core::params::resolve(declared, &[]).unwrap();
+    let target = target_by_id(target_id).expect("target exists");
+    let host = target.capabilities();
+    let ctx = RenderCtx::for_unit(project.units()[0], host, &params);
+    let body = render(artifact, &ctx).unwrap();
+    let view = select(artifact, host.id, declared, &params).unwrap();
+    let resolved = resolve(artifact, host, Scope::Project);
+    let mapped = map_fields(&resolved, artifact, &view, target.field_transforms());
+    let framed = target.frame_artifact(&resolved, mapped, &body);
+    let file = target.emit_artifact(&resolved, &artifact.frontmatter.name, framed);
+    String::from_utf8(file.contents).unwrap()
+}
+
+#[test]
+fn agents_md_plain_markdown_emits_exactly_one_trailing_newline() {
+    let info: ProjectInfo =
+        yaml_serde::from_str("name: newline-fixture\nversion: 0.1.0\n").unwrap();
+    let project = Project {
+        info,
+        artifacts: vec![artifact(
+            ArtifactKind::Skill,
+            "newlines",
+            "Hello {{ project.name }} \n\t\n\n",
+        )],
+        root: PathBuf::from("fixture"),
+        collection: None,
+        warnings: Vec::new(),
+    };
+    let out = compile_project_artifact(&project, "agents-md", ArtifactKind::Skill, "newlines");
+    assert_eq!(out.as_bytes(), b"Hello newline-fixture\n");
+}
+
+/// The same instruction compiled for two hosts must differ (claude `CLAUDE.md` names "Claude Code",
+/// agents-md names the generic host) — the new kind also branches on the capability matrix.
+#[test]
+fn instruction_differs_across_hosts() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/quickstart");
+    let project = weaft_core::parse::load_project(&root).unwrap();
+    let compile = |target_id| {
+        compile_project_artifact(&project, target_id, ArtifactKind::Instruction, "overview")
+    };
+    let claude = compile("claude-code");
+    let agents = compile("agents-md");
+    assert!(
+        claude.contains("You are working under **Claude Code**."),
+        "{claude}"
+    );
+    assert!(
+        agents.contains("You are working under **AGENTS.md (generic)**."),
+        "{agents}"
+    );
 }

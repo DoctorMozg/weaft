@@ -43,11 +43,7 @@ use weaft_core::pipeline::overrides::{OverrideView, select};
 
 use weaft_core::pipeline::resolve::{Scope, resolve};
 
-use weaft_hosts::kind::ArtifactKind;
-
-use weaft_hosts::model_aliases::{MappedValue, ValueTable, lookup, tables};
-
-use weaft_hosts::rules::{self, WLC016, WLC017};
+use weaft_hosts::rules::{WLC016, WLC017};
 
 use weaft_targets::target_by_id;
 
@@ -257,55 +253,6 @@ fn assert_conditional_error(errors: &[Diagnostic], path: &str, host: &str, artif
     assert!(
         errors.iter().any(|error| error.message.contains(path)),
         "no error names `{path}`: {errors:?}"
-    );
-}
-
-fn outcome(value: MappedValue) -> String {
-    match value {
-        MappedValue::Absent => "absent".to_owned(),
-        MappedValue::Mapped(value) => format!("mapped:{value}"),
-        MappedValue::Rejected { value } => format!("rejected:{value}"),
-    }
-}
-
-fn subagent_lookup(host: &str, field: &str, value: Option<&str>) -> String {
-    outcome(lookup(host, ArtifactKind::Subagent, field, value))
-}
-
-/// The dated value tables for a subagent field on one host.
-fn subagent_tables(host: &str, field: &str) -> Vec<&'static ValueTable> {
-    tables()
-        .iter()
-        .filter(|table| {
-            table.host == host && table.kind == ArtifactKind::Subagent && table.field == field
-        })
-        .collect()
-}
-
-/// `YYYY-MM-DD` with a month of 01-12 and a day of 01-31.
-fn is_iso_date(text: &str) -> bool {
-    let digits = |part: &str, len: usize| {
-        part.len() == len && part.bytes().all(|byte| byte.is_ascii_digit())
-    };
-    let parts: Vec<&str> = text.split('-').collect();
-    let [year, month, day] = parts.as_slice() else {
-        return false;
-    };
-    digits(year, 4)
-        && digits(month, 2)
-        && digits(day, 2)
-        && (1..=12).contains(&month.parse::<u32>().unwrap())
-        && (1..=31).contains(&day.parse::<u32>().unwrap())
-}
-
-/// A value table names where its data came from and when it was checked.
-fn assert_dated(table: &ValueTable) {
-    let label = format!("{} {}", table.host, table.field);
-    assert!(!table.source.trim().is_empty(), "{label}: empty source");
-    assert!(
-        is_iso_date(table.checked_on),
-        "{label}: checked_on {:?} is not YYYY-MM-DD",
-        table.checked_on
     );
 }
 

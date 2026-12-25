@@ -7,7 +7,7 @@ use crate::params::ParamValues;
 use crate::render::{RenderCtx, render};
 use crate::test_support::{Tree, collection_project, prose};
 use std::path::{Path, PathBuf};
-use weaft_hosts::capability::CLAUDE_CODE;
+use weaft_hosts::capability::{ANTIGRAVITY, CLAUDE_CODE};
 use weaft_hosts::kind::ArtifactKind;
 
 fn render_in(unit: Unit<'_>, artifact: &Artifact) -> Result<String, WeftError> {
@@ -94,4 +94,21 @@ fn fragments_resolve_from_project_root_in_plugins() {
         PathBuf::from(tree.root()).join("plugins/alpha/skills/s/SKILL.md")
     );
     assert!(render_in(alpha, skill).unwrap().contains("FOOTER"));
+}
+
+/// The Antigravity subagent's `mainAgent` row reads the top-level `main_agent` source field.
+#[test]
+fn antigravity_subagent_field_map_reads_main_agent_from_the_top_level() {
+    let tree = Tree::new("antigravity-field-map", "");
+    let project = tree.load().unwrap();
+    let params = ParamValues::new();
+    let artifact = prose(
+        ArtifactKind::Subagent,
+        "ctx",
+        "",
+        "{% for row in host.kind.field_map %}{% if row.emitted == \"mainAgent\" %}{{ row.canonical }};{% endif %}{% endfor %}",
+    );
+    let ctx = RenderCtx::for_unit(project.units()[0], &ANTIGRAVITY, &params);
+    let rendered = render(&artifact, &ctx).unwrap();
+    assert_eq!(rendered.trim(), r#"{"top_level": "main_agent"};"#);
 }

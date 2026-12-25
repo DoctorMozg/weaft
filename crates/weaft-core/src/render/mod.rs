@@ -40,4 +40,17 @@ mod companion_gating_tests;
 #[cfg(test)]
 mod companion_tests;
 #[cfg(test)]
+mod dispatch_context_tests;
+#[cfg(test)]
+#[path = "dispatch_tests/fixtures.rs"]
+mod dispatch_fixtures;
+#[cfg(test)]
+mod dispatch_markdown_tests;
+#[cfg(test)]
+mod dispatch_pins_tests;
+#[cfg(test)]
+mod dispatch_roles_tests;
+#[cfg(test)]
 mod fixtures;
+#[cfg(test)]
+mod newline_tests;

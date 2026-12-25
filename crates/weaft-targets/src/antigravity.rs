@@ -158,3 +158,7 @@ impl FieldTransformSet for RoleFlags {
         value.as_str()?.parse::<bool>().ok().map(Value::Bool)
     }
 }
+
+#[cfg(test)]
+#[path = "antigravity_guard_tests.rs"]
+mod guard_tests;

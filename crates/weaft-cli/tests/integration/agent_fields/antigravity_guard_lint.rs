@@ -4,45 +4,6 @@ use super::*;
 
 const MANIFEST: &str = "targets: {supported: [antigravity, claude-code]}\nparameters:\n  fast: {type: bool, default: false}\n";
 
-#[test]
-fn conditional_restrictions_are_checked_with_empty_or_foreign_views() {
-    let fixture = flat_fixture("guard-raw-branch", "antigravity, codex");
-    fixture.agent("reviewer", "targets:\n  antigravity:\n    when:\n      fast: {tools: [Read], inheritMcp: false}\n  codex: {model: gpt-6.2-sol}\n");
-    let project = fixture.load();
-    let agent = artifact(&project, "reviewer");
-    let target = target_by_id("antigravity").unwrap();
-    let foreign = view(select_flat(&project, "reviewer", "codex", &[]));
-    let inactive = view(select_flat(&project, "reviewer", "antigravity", &[]));
-    let active = view(select_flat(
-        &project,
-        "reviewer",
-        "antigravity",
-        &[("fast", "true")],
-    ));
-    for overrides in [OverrideView::empty(), foreign, inactive, active] {
-        let findings = target.preflight(agent, &overrides);
-        assert_eq!(findings.len(), 2, "{findings:?}");
-        for key in ["tools", "inheritMcp"] {
-            assert!(
-                findings.iter().any(|finding| {
-                    finding.rule() == &rules::WLC018
-                        && finding
-                            .message
-                            .contains(&format!("targets.antigravity.when.fast.{key}"))
-                }),
-                "{findings:?}"
-            );
-        }
-        let error = target
-            .validate_artifact(agent, &overrides)
-            .expect_err("closed keys must be rejected");
-        assert!(
-            error.to_string().contains("targets.antigravity.when.fast"),
-            "{error}"
-        );
-    }
-}
-
 /// The only finding naming `path` is the mandatory WLC018 error for the reviewer agent.
 fn assert_guard_error(stderr: &str, path: &str) {
     assert_one_finding(

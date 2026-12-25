@@ -1,13 +1,10 @@
 //! Collect the files of one invocation and derive the hosts they select.
 
-use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use crate::config::Config;
-use crate::context::{
-    CheckedFile, EmittedScope, PendingFallback, UnreadableCandidates, infer_hosts,
-};
+use crate::context::{CheckedFile, EmittedScope, UnreadableCandidates, infer_hosts};
 use crate::discovery::{Discovery, entry_reads};
 use crate::emitted;
 use crate::error::ToolError;
@@ -109,13 +106,9 @@ pub(crate) fn resolve_file_failures(
             return Err(failure.error);
         }
         if codex_doc_kind(&failure.abs).is_none() {
-            unreadable.pending_fallbacks.insert(
-                failure.rel,
-                PendingFallback {
-                    error: failure.error,
-                    claimed_by_codex: Cell::new(false),
-                },
-            );
+            unreadable
+                .pending_fallbacks
+                .insert(failure.rel, failure.error);
         }
         if failure.regular {
             unreadable.paths.push(failure.abs);

@@ -70,7 +70,11 @@ fn check_file(ctx: &Context, file: &CheckedFile) -> Option<Finding> {
             ["antigravity", "cursor"]
                 .into_iter()
                 .filter(|host| ctx.hosts.contains(host))
-                .find(|host| ctx.discovery.native_alternate_kind(host, file).is_some())?,
+                .find(|host| {
+                    ctx.discovery
+                        .native_alternate_kind(host, &file.rel, file.kind)
+                        .is_some()
+                })?,
         )
     } else {
         primary

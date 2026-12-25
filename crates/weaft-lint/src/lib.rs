@@ -9,6 +9,7 @@ mod discovery;
 mod embedded;
 mod emitted;
 mod error;
+mod evidence;
 mod file_kind;
 mod finding;
 mod frontmatter;
@@ -38,8 +39,8 @@ mod test_tree;
 #[doc(hidden)]
 pub use cli_runner::main as cli_main;
 
-pub use context::AssetEvidence;
 pub use embedded::{
     CompiledFile, CompilerInput, check_authored, check_authored_companions, lint_compiled,
 };
+pub use evidence::AssetEvidence;
 pub use finding::{Finding, Severity};

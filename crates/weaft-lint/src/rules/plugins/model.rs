@@ -3,51 +3,52 @@
 use crate::context::{CheckedFile, Context};
 use crate::file_kind::FileKind;
 use crate::finding::{Finding, Severity};
+use crate::hosts::CLAUDE;
 use crate::hosts::rules::Rule;
 use crate::paths::normalize_from;
 use crate::rules::plain_files::plain_metadata;
-use crate::rules::plugins::{HOST, MANIFEST, MARKET};
+use crate::rules::plugins::{MANIFEST, MARKET};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-pub(crate) struct Manifest<'a> {
-    pub(crate) file: &'a CheckedFile,
-    pub(crate) data: Value,
+pub(super) struct Manifest<'a> {
+    pub(super) file: &'a CheckedFile,
+    pub(super) data: Value,
 }
 
-pub(crate) struct Marketplace<'a> {
-    pub(crate) file: &'a CheckedFile,
-    pub(crate) root: &'a str,
-    pub(crate) name: String,
-    pub(crate) version: Option<String>,
-    pub(crate) entries: Vec<MarketplaceEntry>,
-    pub(crate) complete: bool,
+pub(super) struct Marketplace<'a> {
+    pub(super) file: &'a CheckedFile,
+    pub(super) root: &'a str,
+    pub(super) name: String,
+    pub(super) version: Option<String>,
+    pub(super) entries: Vec<MarketplaceEntry>,
+    pub(super) complete: bool,
 }
 
-pub(crate) struct MarketplaceEntry {
-    pub(crate) name: String,
-    pub(crate) root: Option<String>,
-    pub(crate) data: Value,
+pub(super) struct MarketplaceEntry {
+    pub(super) name: String,
+    pub(super) root: Option<String>,
+    pub(super) data: Value,
 }
 
 #[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) struct Dependency<'a> {
-    pub(crate) name: &'a str,
-    pub(crate) marketplace: Option<&'a str>,
+pub(super) struct Dependency<'a> {
+    pub(super) name: &'a str,
+    pub(super) marketplace: Option<&'a str>,
 }
 
-pub(crate) struct Plugins<'a> {
-    pub(crate) ctx: &'a Context,
-    pub(crate) manifests: BTreeMap<&'a str, Manifest<'a>>,
-    pub(crate) markets: Vec<Marketplace<'a>>,
+pub(super) struct Plugins<'a> {
+    pub(super) ctx: &'a Context,
+    pub(super) manifests: BTreeMap<&'a str, Manifest<'a>>,
+    pub(super) markets: Vec<Marketplace<'a>>,
 }
 
 impl<'a> Plugins<'a> {
-    pub(crate) fn collect(ctx: &'a Context) -> Self {
+    pub(super) fn collect(ctx: &'a Context) -> Self {
         let mut manifests = BTreeMap::new();
         let mut markets = Vec::new();
-        for file in ctx.files.iter().filter(|file| ctx.host_reads(HOST, file)) {
+        for file in ctx.files.iter().filter(|file| ctx.host_reads(CLAUDE, file)) {
             match file.kind {
                 FileKind::PluginManifest => {
                     let Some(root) = layout_root(&file.rel, MANIFEST) else {
@@ -72,7 +73,7 @@ impl<'a> Plugins<'a> {
         }
     }
 
-    pub(crate) fn location(&self, root: &str) -> Option<(&Marketplace<'_>, &MarketplaceEntry)> {
+    pub(super) fn location(&self, root: &str) -> Option<(&Marketplace<'_>, &MarketplaceEntry)> {
         unique(self.markets.iter().flat_map(|market| {
             market.entries.iter().filter_map(move |entry| {
                 (entry.root.as_deref() == Some(root)).then_some((market, entry))
@@ -80,20 +81,13 @@ impl<'a> Plugins<'a> {
         }))
     }
 
-    pub(crate) fn local_availability(
+    pub(super) fn local_availability(
         &self,
         market: Option<&Marketplace<'_>>,
         name: &str,
     ) -> Option<bool> {
-        if self.ctx.virtual_assets.is_some() {
-            return self
-                .ctx
-                .compiler_plugins
-                .get(name)
-                .copied()
-                .unwrap_or_else(|| {
-                    (market.is_some() || self.ctx.compiler_marketplace.is_some()).then_some(false)
-                });
+        if let Some(compiled) = self.ctx.evidence.compiled() {
+            return compiled.plugin_availability(name, market.is_some());
         }
         let market = market?;
         let mut matches = market.entries.iter().filter(|entry| entry.name == name);
@@ -113,7 +107,7 @@ impl<'a> Plugins<'a> {
 }
 
 impl<'a> Marketplace<'a> {
-    pub(crate) fn parse(file: &'a CheckedFile) -> Option<Self> {
+    pub(super) fn parse(file: &'a CheckedFile) -> Option<Self> {
         let root = layout_root(&file.rel, MARKET)?;
         let data: Value = serde_json::from_str(&file.contents).ok()?;
         let name = data.get("name").and_then(Value::as_str)?.to_owned();
@@ -153,7 +147,7 @@ impl<'a> Marketplace<'a> {
     }
 }
 
-pub(crate) fn unique<T>(mut items: impl Iterator<Item = T>) -> Option<T> {
+pub(super) fn unique<T>(mut items: impl Iterator<Item = T>) -> Option<T> {
     let first = items.next()?;
     items.next().is_none().then_some(first)
 }
@@ -167,18 +161,18 @@ fn layout_root<'a>(path: &'a str, layout: &str) -> Option<&'a str> {
     }
 }
 
-pub(crate) fn manifest_name<'a>(manifest: &'a Manifest<'_>) -> Option<&'a str> {
+pub(super) fn manifest_name<'a>(manifest: &'a Manifest<'_>) -> Option<&'a str> {
     manifest.data.get("name").and_then(Value::as_str)
 }
 
-pub(crate) fn version(value: &Value) -> Option<&str> {
+pub(super) fn version(value: &Value) -> Option<&str> {
     value
         .get("version")
         .and_then(Value::as_str)
         .filter(|version| !version.is_empty())
 }
 
-pub(crate) fn dependency(value: &Value) -> Option<Dependency<'_>> {
+pub(super) fn dependency(value: &Value) -> Option<Dependency<'_>> {
     let (name, marketplace) = if let Some(text) = value.as_str() {
         text.split_once('@')
             .map_or((text, None), |(name, market)| (name, Some(market)))
@@ -193,13 +187,13 @@ pub(crate) fn dependency(value: &Value) -> Option<Dependency<'_>> {
         .then_some(Dependency { name, marketplace })
 }
 
-pub(crate) fn identifier(value: &str) -> bool {
+pub(super) fn identifier(value: &str) -> bool {
     !value.is_empty()
         && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
 }
 
-pub(crate) fn warning(rule: &'static Rule, path: &str, message: String) -> Finding {
-    Finding::new(rule, Severity::Warning, path, message).for_host(HOST)
+pub(super) fn warning(rule: &'static Rule, path: &str, message: String) -> Finding {
+    Finding::new(rule, Severity::Warning, path, message).for_host(CLAUDE)
 }

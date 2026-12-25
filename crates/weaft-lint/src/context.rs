@@ -1,22 +1,16 @@
 //! Files and host selections shared by lint rules.
 
-use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use crate::config::Config;
 use crate::discovery::{Discovery, Entry, entry_reads_path};
 use crate::error::ToolError;
+use crate::evidence::Evidence;
 use crate::file_kind::FileKind;
 use crate::finding::Finding;
 use crate::frontmatter::Frontmatter;
 use crate::hosts::resolve_host;
-
-/// Evidence available for a planned asset. Its presence is distinct from readable text.
-pub struct AssetEvidence {
-    pub contents: Option<String>,
-    pub executable: Option<bool>,
-}
 
 /// Directories eligible for Codex chains and unsupported files to report.
 #[derive(Default)]
@@ -29,13 +23,8 @@ pub struct EmittedScope {
 #[derive(Default)]
 pub(crate) struct UnreadableCandidates {
     pub paths: Vec<PathBuf>,
-    pub pending_fallbacks: BTreeMap<String, PendingFallback>,
-}
-
-/// An ordinary discovery error which may belong to a configured Codex fallback.
-pub(crate) struct PendingFallback {
-    pub error: ToolError,
-    pub claimed_by_codex: Cell<bool>,
+    /// Discovery errors that a configured Codex fallback may claim, by root-relative path.
+    pub pending_fallbacks: BTreeMap<String, ToolError>,
 }
 
 /// One installed file selected for checking.
@@ -67,11 +56,8 @@ pub struct Context {
     /// Selected profile IDs.
     pub profiles: BTreeSet<&'static str>,
     pub(crate) discovery: Discovery,
-    pub(crate) virtual_paths: BTreeSet<String>,
-    pub(crate) virtual_assets: Option<BTreeMap<String, AssetEvidence>>,
+    pub(crate) evidence: Evidence,
     pub(crate) skipped: Vec<(String, &'static str)>,
-    pub(crate) compiler_marketplace: Option<String>,
-    pub(crate) compiler_plugins: BTreeMap<String, Option<bool>>,
     /// Checked files in report order.
     pub files: Vec<CheckedFile>,
     /// I/O failures that need the Codex chain's candidate and budget decisions.
@@ -91,13 +77,6 @@ impl Context {
             && file
                 .entry
                 .is_some_and(|entry| entry_reads_path(host, entry, &file.rel))
-    }
-}
-
-impl Discovery {
-    pub(crate) fn native_alternate_kind(&self, host: &str, file: &CheckedFile) -> Option<FileKind> {
-        self.additional_target_layouts(&file.rel, file.kind)
-            .find_map(|(reader, kind)| (reader == host).then_some(kind))
     }
 }
 

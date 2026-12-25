@@ -185,6 +185,17 @@ impl Discovery {
         package.chain(installed)
     }
 
+    /// The kind `host` reads this file as when that differs from its primary layout.
+    pub(crate) fn native_alternate_kind(
+        &self,
+        host: &str,
+        rel: &str,
+        kind: FileKind,
+    ) -> Option<FileKind> {
+        self.additional_target_layouts(rel, kind)
+            .find_map(|(reader, kind)| (reader == host).then_some(kind))
+    }
+
     pub(crate) fn reads_native_layout(&self, host: &str, entry: &Entry, rel: &str) -> bool {
         entry_reads_path(host, entry, rel)
             || self

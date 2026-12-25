@@ -1,7 +1,7 @@
 //! Expected frontmatter value types for each host and file kind.
 
 use crate::file_kind::FileKind;
-use crate::rules::content::{ANTIGRAVITY, CLAUDE, CURSOR, OPENCODE, PI};
+use crate::hosts::{ANTIGRAVITY, CLAUDE, CURSOR, OPENCODE, PI};
 use FieldType::{
     Boolean, Integer, Mapping as Map, OpenCodePermission, PositiveInteger, String as Text, Strings,
     Tools,

@@ -2,8 +2,8 @@
 
 use crate::context::Context;
 use crate::file_kind::CODEX_DOCS;
-use crate::paths::path_prefix_matches;
 use crate::rules::codex::CONFIG;
+use crate::rules::plain_files::excluded;
 use crate::walk;
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use std::fs;
@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 /// Filesystem paths eligible for reporting, separate from inherited chain paths.
 pub(crate) struct Scope<'a> {
+    ctx: &'a Context,
     /// Whether each directory has been traversed with host-layout exemptions.
     pub(crate) directories: BTreeMap<PathBuf, bool>,
     pub(crate) files: BTreeSet<&'a Path>,
@@ -47,7 +48,11 @@ impl<'a> Scope<'a> {
                 collect_directories(ctx, &installed, &mut directories);
             }
         }
-        Self { directories, files }
+        Self {
+            ctx,
+            directories,
+            files,
+        }
     }
 
     /// Track which endpoints have a checked file even with project docs disabled.
@@ -87,6 +92,37 @@ impl<'a> Scope<'a> {
                 .map(|(name, _)| name)
                 .chain(valid_fallbacks(fallback_names))
                 .any(|name| self.files.contains(directory.join(name).as_path()))
+    }
+
+    /// The root-relative spelling of `path` when the scan reports on it.
+    pub(crate) fn visible_path(&self, path: &Path) -> Option<String> {
+        report_path(&self.ctx.root, path).filter(|rel| self.reports(self.ctx, path, rel))
+    }
+
+    /// A configured fallback can belong to Codex even when its probe is skipped.
+    pub(crate) fn claim_fallbacks(
+        &self,
+        claimed: &mut BTreeSet<String>,
+        directories: &[&Path],
+        names: &[String],
+    ) {
+        let pending = &self.ctx.unreadable_candidates.pending_fallbacks;
+        if pending.is_empty() || names.is_empty() {
+            return;
+        }
+        for directory in directories {
+            for name in valid_fallbacks(names) {
+                let path = directory.join(name);
+                if self.includes(&path) {
+                    if let Some(rel) = self
+                        .visible_path(&path)
+                        .filter(|rel| pending.contains_key(rel))
+                    {
+                        claimed.insert(rel);
+                    }
+                }
+            }
+        }
     }
 
     /// Ordinary discovery already admits explicitly named files through walk exclusions.
@@ -194,14 +230,6 @@ pub(crate) fn report_path(root: &Path, path: &Path) -> Option<String> {
     let relative = walk::relative_path(root, path).ok()?;
     relative.to_str()?;
     Some(walk::slash_path(&relative))
-}
-
-/// Exclusions suppress the path's inventory and diagnostic entries.
-pub(crate) fn excluded(ctx: &Context, rel: &str) -> bool {
-    ctx.config
-        .exclude
-        .iter()
-        .any(|prefix| path_prefix_matches(rel, prefix))
 }
 
 /// Keep fallback recognition and candidate probing on the same name rules.

@@ -5,20 +5,40 @@ use crate::context::Context;
 use crate::file_kind::FileKind;
 use crate::finding::Finding;
 use crate::frontmatter;
-use crate::hosts::ArtifactKind;
-use crate::hosts::rules::{WLG003, WLS014};
+use crate::hosts::rules::{WLA007, WLG003, WLS004, WLS010, WLS014};
+use crate::hosts::{ANTIGRAVITY, ArtifactKind, CLAUDE, CURSOR, OPENCODE, PI};
 use crate::markdown::blocks::Markdown;
 use crate::rules::content::fields::{FieldCheck, reported};
 use crate::rules::content::{
-    ANTIGRAVITY, CLAUDE, CURSOR, Content, OPENCODE, PI, check_new_host_requirements,
-    duplicate_findings, is_agent, is_skill,
+    Content, check_new_host_requirements, duplicate_findings, is_agent, is_skill,
 };
 use crate::rules::references::PathCheck;
 use crate::rules::tools::instructions::settings_bash_grants;
+use std::collections::BTreeSet;
 use std::path::Path;
 use yaml_serde::Value;
 
 pub(crate) fn check(ctx: &Context, findings: &mut Vec<Finding>) {
+    let first = findings.len();
+    check_files(ctx, findings);
+    drop_generic_beside_specific(findings, first);
+}
+
+/// A specific guidance finding replaces the generic ones raised earlier for the same path.
+fn drop_generic_beside_specific(findings: &mut Vec<Finding>, first: usize) {
+    let specific: BTreeSet<_> = findings[first..]
+        .iter()
+        .filter(|finding| finding.rule() == &WLS010)
+        .map(|finding| finding.path.clone())
+        .collect();
+    if !specific.is_empty() {
+        findings.retain(|finding| {
+            ![&WLS004, &WLA007].contains(&finding.rule()) || !specific.contains(&finding.path)
+        });
+    }
+}
+
+fn check_files(ctx: &Context, findings: &mut Vec<Finding>) {
     for file in &ctx.files {
         if file.kind.is_json() {
             if file.kind == FileKind::HostSettings && ctx.host_reads(CLAUDE, file) {
@@ -34,12 +54,12 @@ pub(crate) fn check(ctx: &Context, findings: &mut Vec<Finding>) {
         };
         view.check(findings);
     }
-    if let Some(assets) = &ctx.virtual_assets {
-        for (path, asset) in assets {
+    if let Some(compiled) = ctx.evidence.compiled() {
+        for (path, asset) in &compiled.assets {
             let Some(contents) = &asset.contents else {
                 continue;
             };
-            if !ctx.virtual_paths.contains(path)
+            if !compiled.paths.contains(path)
                 || Path::new(path).extension().is_none_or(|ext| ext != "md")
                 || ctx.discovery.classify(path).is_some()
             {
@@ -70,7 +90,7 @@ pub(crate) fn check(ctx: &Context, findings: &mut Vec<Finding>) {
 }
 
 impl Content<'_> {
-    pub(crate) fn check(&self, out: &mut Vec<Finding>) {
+    fn check(&self, out: &mut Vec<Finding>) {
         let file = self.file;
         let host = file.entry.and_then(|entry| {
             entry
@@ -171,7 +191,7 @@ impl Content<'_> {
     ) {
         if kind == FileKind::ClaudeSubagent {
             if authoring {
-                let fields: &[&str] = if self.ctx.virtual_assets.is_some() {
+                let fields: &[&str] = if self.ctx.evidence.is_compiled() {
                     &["tools", "model"]
                 } else {
                     &["tools", "model", "effort", "maxTurns"]

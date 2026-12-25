@@ -6,14 +6,13 @@ mod scope;
 
 use crate::context::Context;
 use crate::finding::{Finding, Severity};
+use crate::hosts::CODEX;
 use crate::hosts::rules::{WLB004, WLS005, WLX005};
 use crate::rules::codex::chain::Scan;
 use crate::rules::codex::scope::Scope;
 use crate::spec::{Basis, Example, RuleSpec};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-
-pub(crate) const HOST: &str = "codex";
 
 pub(crate) const CONFIG: &str = ".codex/config.toml";
 
@@ -36,7 +35,7 @@ pub(crate) const CHAIN_SIZE: RuleSpec = RuleSpec {
     basis: Basis::Hard,
     default: Severity::Error,
     trigger: "The selected repo instruction chain loses bytes to Codex's cumulative project document cap.",
-    hosts: &[HOST],
+    hosts: &[CODEX],
     source: LOADER_SOURCE,
     checked_on: "2026-12-12",
     counterparts: &["WLB003"],
@@ -58,7 +57,7 @@ pub(crate) const INVALID_CONFIG: RuleSpec = RuleSpec {
     basis: Basis::Recommendation,
     default: Severity::Warning,
     trigger: "A repo .codex/config.toml cannot be read, is invalid TOML, or has an invalid project document cap or fallback list.",
-    hosts: &[HOST],
+    hosts: &[CODEX],
     source: "https://github.com/openai/codex/pull/8359 (project config layers, ADR-0014 section 2)",
     checked_on: "2026-12-10",
     counterparts: &[],
@@ -80,7 +79,7 @@ pub(crate) const UNREADABLE_DOC: RuleSpec = RuleSpec {
     basis: Basis::Hard,
     default: Severity::Error,
     trigger: "A Codex project document probe fails (e.g. a looping symlink), or a selected document cannot be read while budget remains; Codex 0.173.0 drops the entire project instruction chain.",
-    hosts: &[HOST],
+    hosts: &[CODEX],
     source: LOADER_SOURCE,
     checked_on: "2026-12-12",
     counterparts: &[],
@@ -104,15 +103,19 @@ pub(crate) const UNREADABLE_DOC: RuleSpec = RuleSpec {
 
 pub const SPECS: &[RuleSpec] = &[CHAIN_SIZE, INVALID_CONFIG, UNREADABLE_DOC];
 
+/// What the Codex chain checked beyond the ordinary inventory.
+#[derive(Default)]
+pub(crate) struct Chain {
+    /// Documents the loader selected that discovery did not list.
+    pub files: BTreeSet<String>,
+    /// Unreadable discovery failures that a configured fallback name accounts for.
+    pub claimed: BTreeSet<String>,
+}
+
 /// Report each selected endpoint's chain and return any additional checked files.
-pub fn check(
-    ctx: &Context,
-    cwd: &Path,
-    inputs: &[PathBuf],
-    out: &mut Vec<Finding>,
-) -> BTreeSet<String> {
-    if !ctx.hosts.contains(HOST) {
-        return BTreeSet::new();
+pub fn check(ctx: &Context, cwd: &Path, inputs: &[PathBuf], out: &mut Vec<Finding>) -> Chain {
+    if !ctx.hosts.contains(CODEX) {
+        return Chain::default();
     }
     let mut scan = Scan {
         ctx,
@@ -120,10 +123,14 @@ pub fn check(
         layers: BTreeMap::new(),
         used_layers: BTreeSet::new(),
         chain_files: BTreeSet::new(),
+        claimed: BTreeSet::new(),
     };
     for (directory, has_checked_file) in scan.scope.endpoints() {
         scan.check_directory(&directory, has_checked_file, out);
     }
     scan.report_config_problems(out);
-    scan.chain_files
+    Chain {
+        files: scan.chain_files,
+        claimed: scan.claimed,
+    }
 }

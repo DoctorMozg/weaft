@@ -3,29 +3,30 @@
 use crate::file_kind::FileKind;
 use crate::finding::Finding;
 use crate::hosts::rules::{Rule, WLH002, WLH003, WLH004};
+use crate::hosts::{ANTIGRAVITY, CLAUDE, CODEX, CURSOR};
 use crate::paths::normalize_from;
+use crate::rules::hooks::HookFile;
+use crate::rules::hooks::script::posix_warnings;
 use crate::rules::hooks::shell::emits_context;
 use crate::rules::hooks::shell::{RunMode, Shell, Syntax, posix_shebang, root_tail, simple_words};
-use crate::rules::hooks::{ANTIGRAVITY, CLAUDE, CODEX, CURSOR, HookFile};
-use crate::rules::plain_files::{excluded, plain_metadata};
+use crate::rules::plain_files::{AssetRead, excluded, read_asset};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::Path;
 
-pub(crate) struct Runner<'a> {
-    pub(crate) file: &'a HookFile<'a>,
-    pub(crate) event: &'a str,
-    pub(crate) subject: &'a str,
+pub(super) struct Runner<'a> {
+    pub(super) file: &'a HookFile<'a>,
+    pub(super) event: &'a str,
+    pub(super) subject: &'a str,
 }
 
-pub(crate) struct ResolvedScript {
-    pub(crate) relative: String,
+struct ResolvedScript {
+    relative: String,
     bundled: bool,
 }
 
 impl Runner<'_> {
-    pub(crate) fn command(&self, handler: &Map<String, Value>, findings: &mut Vec<Finding>) {
+    pub(super) fn command(&self, handler: &Map<String, Value>, findings: &mut Vec<Finding>) {
         let Some(command) = handler
             .get("command")
             .and_then(Value::as_str)
@@ -65,9 +66,9 @@ impl Runner<'_> {
             Some("bash") if self.file.host == CLAUDE => Shell::Posix,
             Some("powershell") if self.file.host == CLAUDE => Shell::Pwsh,
             Some(_) if self.file.host == CLAUDE => return,
-            _ if cfg!(unix) && self.file.ctx.virtual_assets.is_none() => Shell::Posix,
+            _ if cfg!(unix) && !self.file.ctx.evidence.is_compiled() => Shell::Posix,
             // Planned package hooks run under the host's POSIX command form at a known plugin root.
-            _ if self.file.ctx.virtual_assets.is_some()
+            _ if self.file.ctx.evidence.is_compiled()
                 && self.file.plugin.is_some()
                 && self.file.file.kind == FileKind::HookConfig =>
             {
@@ -78,12 +79,7 @@ impl Runner<'_> {
         self.shell_command(command, shell, findings);
     }
 
-    pub(crate) fn warn(
-        &self,
-        rule: &'static Rule,
-        message: impl AsRef<str>,
-        findings: &mut Vec<Finding>,
-    ) {
+    fn warn(&self, rule: &'static Rule, message: impl AsRef<str>, findings: &mut Vec<Finding>) {
         findings.push(self.file.finding(rule, self.subject, message));
     }
 
@@ -130,7 +126,7 @@ impl Runner<'_> {
         }
     }
 
-    pub(crate) fn invocation(
+    fn invocation(
         &self,
         command: &str,
         args: &[&str],
@@ -188,7 +184,7 @@ impl Runner<'_> {
         }
     }
 
-    pub(crate) fn cwd(&self) -> Option<(&str, bool)> {
+    fn cwd(&self) -> Option<(&str, bool)> {
         if self.file.host == ANTIGRAVITY {
             return self.file.plugin.map(|plugin| (plugin, true));
         }
@@ -204,7 +200,7 @@ impl Runner<'_> {
         None
     }
 
-    pub(crate) fn resolve(&self, path: &str, syntax: Syntax) -> Option<ResolvedScript> {
+    fn resolve(&self, path: &str, syntax: Syntax) -> Option<ResolvedScript> {
         let plugin_names: &[&str] = match self.file.host {
             CLAUDE => &["CLAUDE_PLUGIN_ROOT"],
             // Codex documents `PLUGIN_ROOT` and keeps the Claude spelling as an alias.
@@ -213,7 +209,8 @@ impl Runner<'_> {
             _ => &["CURSOR_PLUGIN_ROOT"],
         };
         let (base, bundled, tail) = if Path::new(path).is_absolute() {
-            if self.file.ctx.virtual_assets.is_some() {
+            // A compiled plan has no checkout to anchor an absolute path.
+            if self.file.ctx.evidence.is_compiled() {
                 return None;
             }
             let base = self.file.plugin.or(self.file.project)?;
@@ -257,13 +254,7 @@ impl Runner<'_> {
         Some(ResolvedScript { relative, bundled })
     }
 
-    pub(crate) fn inspect(
-        &self,
-        target: &str,
-        syntax: Syntax,
-        mode: RunMode,
-        findings: &mut Vec<Finding>,
-    ) {
+    fn inspect(&self, target: &str, syntax: Syntax, mode: RunMode, findings: &mut Vec<Finding>) {
         let Some(script) = self.resolve(target, syntax) else {
             return;
         };
@@ -271,7 +262,7 @@ impl Runner<'_> {
         self.read_script(&script, mode, &mut visited, findings);
     }
 
-    pub(crate) fn read_script(
+    fn read_script(
         &self,
         script: &ResolvedScript,
         mode: RunMode,
@@ -282,29 +273,16 @@ impl Runner<'_> {
             return;
         }
         let ctx = self.file.ctx;
-        let (text, executable) = if let Some(assets) = &ctx.virtual_assets {
-            if let Some(asset) = assets.get(&script.relative) {
-                (asset.contents.clone(), asset.executable)
-            } else {
-                if script.bundled {
+        let (text, executable) = match read_asset(ctx, &script.relative) {
+            AssetRead::Present { text, executable } => (text, executable),
+            // A compiled plan only vouches for bundled scripts; a checkout vouches for every path.
+            AssetRead::Absent => {
+                if script.bundled || !ctx.evidence.is_compiled() {
                     self.missing(script, findings);
                 }
                 return;
-            }
-        } else {
-            let relative = Path::new(&script.relative);
-            let metadata = match plain_metadata(&ctx.root, relative) {
-                Ok(Some(metadata)) if metadata.is_file() => metadata,
-                Ok(_) => {
-                    self.missing(script, findings);
-                    return;
-                },
-                Err(_) => return,
-            };
-            let text = (metadata.len() <= 1024 * 1024)
-                .then(|| fs::read_to_string(ctx.root.join(relative)).ok())
-                .flatten();
-            (text, execute_mode(&metadata))
+            },
+            AssetRead::Unreadable => return,
         };
         if matches!(mode, RunMode::Direct) && executable == Some(false) {
             let path = &script.relative;
@@ -339,22 +317,51 @@ impl Runner<'_> {
         }
     }
 
-    pub(crate) fn missing(&self, script: &ResolvedScript, findings: &mut Vec<Finding>) {
+    fn sourced(&self, text: &str, visited: &mut BTreeSet<String>, findings: &mut Vec<Finding>) {
+        for line in text.lines().map(str::trim) {
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let Some(words) = simple_words(line) else {
+                break;
+            };
+            let [program, args @ ..] = words.as_slice() else {
+                continue;
+            };
+            match (program.text.as_str(), args) {
+                ("source" | ".", [target])
+                    if !target.literal_dollar
+                        && (target.text.starts_with('$') || target.text.contains('/')) =>
+                {
+                    if let Some(script) = self.resolve(&target.text, Syntax::Posix) {
+                        self.read_script(
+                            &script,
+                            RunMode::Interpreted(Shell::Posix),
+                            visited,
+                            findings,
+                        );
+                    }
+                    // Sourced code can change directory or shell state.
+                    break;
+                },
+                ("set" | "export" | "true", _) => {},
+                _ => break,
+            }
+        }
+    }
+
+    fn posix_text(&self, text: &str, path: Option<&str>, findings: &mut Vec<Finding>) {
+        let authoring = self.file.ctx.profiles.contains("authoring");
+        for (rule, message) in posix_warnings(text, path, self.event, authoring) {
+            self.warn(rule, message, findings);
+        }
+    }
+
+    fn missing(&self, script: &ResolvedScript, findings: &mut Vec<Finding>) {
         self.warn(
             &WLH002,
             format!("hook script `{}` is missing", script.relative),
             findings,
         );
     }
-}
-
-#[cfg(unix)]
-fn execute_mode(metadata: &fs::Metadata) -> Option<bool> {
-    use std::os::unix::fs::PermissionsExt as _;
-    Some(metadata.permissions().mode() & 0o111 != 0)
-}
-
-#[cfg(not(unix))]
-fn execute_mode(_: &fs::Metadata) -> Option<bool> {
-    None
 }

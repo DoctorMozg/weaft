@@ -2,6 +2,7 @@
 
 mod claude;
 mod cursor;
+mod fields;
 mod matcher;
 mod runner;
 mod schema;
@@ -12,18 +13,11 @@ use crate::context::{CheckedFile, Context};
 use crate::file_kind::FileKind;
 use crate::finding::{Finding, Severity};
 use crate::hosts::rules::{Rule, WLH001, WLH002, WLH003, WLH004};
+use crate::hosts::{ANTIGRAVITY, CLAUDE, CODEX, CURSOR};
 use crate::paths::normalize_from;
 use crate::rules::plain_files::plain_metadata;
 use crate::spec::{Basis, Example, RuleSpec};
 use std::path::Path;
-
-pub(crate) const CLAUDE: &str = "claude-code";
-
-pub(crate) const CURSOR: &str = "cursor";
-
-pub(crate) const CODEX: &str = "codex";
-
-pub(crate) const ANTIGRAVITY: &str = "antigravity";
 
 const HOSTS: &[&str] = &[CLAUDE, CURSOR];
 
@@ -31,7 +25,7 @@ const SCRIPT_HOSTS: &[&str] = &[CLAUDE, CURSOR, CODEX, ANTIGRAVITY];
 
 const SOURCE: &str = "https://code.claude.com/docs/en/hooks";
 
-pub(crate) const CHECKED: &str = "2026-12-13";
+const CHECKED: &str = "2026-12-13";
 
 const SCRIPT_EVIDENCE_CHECKED: &str = "2026-12-13 (Claude Code), 2026-12-18 (Antigravity)";
 
@@ -43,7 +37,7 @@ const SAFE_SCRIPT: &str = "#!/usr/bin/env bash\nset -o pipefail\nyes | head -n 1
 
 const LITERAL: &str = r#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"bash","args":["${CLAUDE_PROJECT_DIR}/.claude/hooks/check.sh"]}]}]}}"#;
 
-pub const SPECS: &[RuleSpec] = &[
+pub(super) const SPECS: &[RuleSpec] = &[
     RuleSpec {
         rule: &WLH001,
         basis: Basis::Hard,
@@ -133,7 +127,7 @@ pub const SPECS: &[RuleSpec] = &[
     },
 ];
 
-pub(crate) const CLAUDE_EVENTS: &[&str] = &[
+const CLAUDE_EVENTS: &[&str] = &[
     "CwdChanged",
     "DirectoryAdded",
     "ConfigChange",
@@ -170,7 +164,7 @@ pub(crate) const CLAUDE_EVENTS: &[&str] = &[
     "WorktreeRemove",
 ];
 
-pub(crate) const CURSOR_EVENTS: &[&str] = &[
+const CURSOR_EVENTS: &[&str] = &[
     "afterAgentResponse",
     "afterAgentThought",
     "afterFileEdit",
@@ -194,16 +188,16 @@ pub(crate) const CURSOR_EVENTS: &[&str] = &[
     "workspaceOpen",
 ];
 
-pub(crate) struct HookFile<'a> {
-    pub(crate) ctx: &'a Context,
-    pub(crate) file: &'a CheckedFile,
-    pub(crate) host: &'static str,
-    pub(crate) plugin: Option<&'a str>,
-    pub(crate) project: Option<&'a str>,
+struct HookFile<'a> {
+    ctx: &'a Context,
+    file: &'a CheckedFile,
+    host: &'static str,
+    plugin: Option<&'a str>,
+    project: Option<&'a str>,
 }
 
 impl<'a> HookFile<'a> {
-    pub(crate) fn new(ctx: &'a Context, file: &'a CheckedFile, host: &'static str) -> Self {
+    fn new(ctx: &'a Context, file: &'a CheckedFile, host: &'static str) -> Self {
         let plugin = ctx.discovery.plugin_root(host, &file.rel);
         let layouts = if host == CLAUDE {
             &[SETTINGS, ".claude/settings.local.json"][..]
@@ -232,7 +226,7 @@ impl<'a> HookFile<'a> {
                     });
             settings_root
                 .or(prompt_root)
-                .filter(|root| ctx.virtual_assets.is_some() || known_checkout(ctx, root))
+                .filter(|root| ctx.evidence.is_compiled() || known_checkout(ctx, root))
         } else {
             None
         };
@@ -245,12 +239,7 @@ impl<'a> HookFile<'a> {
         }
     }
 
-    pub(crate) fn finding(
-        &self,
-        rule: &'static Rule,
-        subject: &str,
-        message: impl AsRef<str>,
-    ) -> Finding {
+    fn finding(&self, rule: &'static Rule, subject: &str, message: impl AsRef<str>) -> Finding {
         Finding::new(
             rule,
             Severity::Warning,
@@ -260,12 +249,7 @@ impl<'a> HookFile<'a> {
         .for_host(self.host)
     }
 
-    pub(crate) fn schema(
-        &self,
-        findings: &mut Vec<Finding>,
-        subject: &str,
-        message: impl AsRef<str>,
-    ) {
+    fn schema(&self, findings: &mut Vec<Finding>, subject: &str, message: impl AsRef<str>) {
         findings.push(self.finding(&WLH001, subject, message));
     }
 }
@@ -278,7 +262,7 @@ fn known_checkout(ctx: &Context, root: &str) -> bool {
     })
 }
 
-pub(crate) fn check(ctx: &Context, findings: &mut Vec<Finding>) {
+pub(super) fn check(ctx: &Context, findings: &mut Vec<Finding>) {
     for file in &ctx.files {
         for host in SCRIPT_HOSTS
             .iter()

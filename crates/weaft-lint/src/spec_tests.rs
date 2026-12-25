@@ -1,7 +1,7 @@
 //! Check rule contracts against the actual lint pipeline.
 
 use crate::finding::{Finding, Severity};
-use crate::hosts::rules::{Category, Rule, WLP017, WLS004};
+use crate::hosts::rules::{self, Category, Owner, Rule, Status, WLP017, WLS004};
 use crate::rules::catalogue;
 use crate::run::{Options, execute};
 use crate::spec::{Basis, Example};
@@ -94,4 +94,29 @@ fn rule_specs_have_evidence_and_only_hard_rules_default_to_error() {
             spec.rule,
         );
     }
+}
+
+/// Live linter rules with no spec yet, each with the reason.
+const UNSPECIFIED: &[(&str, &str)] = &[
+    (
+        "WLC009",
+        "no key row is `Rejected` in the table today, so only a unit test reaches the rule",
+    ),
+    (
+        "WLF003",
+        "config notices come from the config loader, not a rule family, and are covered by config tests",
+    ),
+];
+
+#[test]
+fn every_live_linter_rule_has_a_spec_or_a_listed_reason() {
+    let specs = catalogue();
+    let unspecified: Vec<_> = rules::all()
+        .iter()
+        .filter(|rule| rule.owner() == Owner::WeaftLint && rule.status() == Status::Live)
+        .filter(|rule| !specs.iter().any(|spec| spec.rule == **rule))
+        .map(|rule| rule.code())
+        .collect();
+    let listed: Vec<_> = UNSPECIFIED.iter().map(|(code, _)| *code).collect();
+    assert_eq!(unspecified, listed);
 }

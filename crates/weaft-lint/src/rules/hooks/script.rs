@@ -1,109 +1,66 @@
-//! Text checks on POSIX hook scripts.
+//! Text checks on POSIX hook scripts, independent of how the script was found.
 
-use crate::finding::Finding;
-use crate::hosts::rules::{WLH003, WLH004};
-use crate::rules::hooks::runner::Runner;
-use crate::rules::hooks::shell::emits_context;
-use crate::rules::hooks::shell::{RunMode, Shell, Syntax, computed_path, simple_words};
-use std::collections::BTreeSet;
+use crate::hosts::rules::{Rule, WLH003, WLH004};
+use crate::rules::hooks::shell::{computed_path, emits_context, simple_words};
 
-impl Runner<'_> {
-    pub(crate) fn sourced(
-        &self,
-        text: &str,
-        visited: &mut BTreeSet<String>,
-        findings: &mut Vec<Finding>,
-    ) {
-        for line in text.lines().map(str::trim) {
-            if line.is_empty() || line.starts_with('#') {
-                continue;
+/// Warnings for one POSIX script or command line, as the rule and message to report.
+pub(super) fn posix_warnings(
+    text: &str,
+    path: Option<&str>,
+    event: &str,
+    authoring: bool,
+) -> Vec<(&'static Rule, String)> {
+    let mut warnings = Vec::new();
+    let mut pipefail = false;
+    let mut reads_input = false;
+    for (index, line) in text.lines().map(str::trim).enumerate() {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let location = path.map_or_else(
+            || "shell command".to_owned(),
+            |path| format!("`{path}` line {}", index + 1),
+        );
+        if let Some(words) = simple_words(line) {
+            if words.iter().any(|word| word.unquoted_root) {
+                warnings.push((&WLH003, format!("{location} expands an unquoted hook root")));
             }
-            let Some(words) = simple_words(line) else {
-                break;
-            };
-            let [program, args @ ..] = words.as_slice() else {
-                continue;
-            };
-            match (program.text.as_str(), args) {
-                ("source" | ".", [target])
-                    if !target.literal_dollar
-                        && (target.text.starts_with('$') || target.text.contains('/')) =>
-                {
-                    if let Some(script) = self.resolve(&target.text, Syntax::Posix) {
-                        self.read_script(
-                            &script,
-                            RunMode::Interpreted(Shell::Posix),
-                            visited,
-                            findings,
-                        );
-                    }
-                    // Sourced code can change directory or shell state.
-                    break;
-                },
-                ("set" | "export" | "true", _) => {},
-                _ => break,
+            if authoring && computed_path(&words) {
+                warnings.push((
+                    &WLH003,
+                    format!("{location} computes a hook script path at runtime"),
+                ));
             }
         }
-    }
-
-    pub(crate) fn posix_text(&self, text: &str, path: Option<&str>, findings: &mut Vec<Finding>) {
-        let mut pipefail = false;
-        let mut reads_input = false;
-        for (index, line) in text.lines().map(str::trim).enumerate() {
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let location = path.map_or_else(
-                || "shell command".to_owned(),
-                |path| format!("`{path}` line {}", index + 1),
-            );
-            if let Some(words) = simple_words(line) {
-                if words.iter().any(|word| word.unquoted_root) {
-                    self.warn(
-                        &WLH003,
-                        format!("{location} expands an unquoted hook root"),
-                        findings,
-                    );
-                }
-                if self.file.ctx.profiles.contains("authoring") && computed_path(&words) {
-                    self.warn(
-                        &WLH003,
-                        format!("{location} computes a hook script path at runtime"),
-                        findings,
-                    );
-                }
-            }
-            pipefail = pipefail_option(line).unwrap_or(pipefail);
-            if pipefail && truncates_pipeline(line) {
-                self.warn(&WLH004, format!("{location} truncates a pipeline under `pipefail` without handling its exit status"), findings);
-            }
-            if let Some(argument) = line.strip_prefix("eval ") {
-                if (reads_input && argument.contains('$'))
-                    || argument.contains("$(cat)")
-                    || argument.contains("$(</dev/stdin)")
-                {
-                    self.warn(
-                        &WLH004,
-                        format!("{location} evaluates hook input as shell code"),
-                        findings,
-                    );
-                }
-            }
-            reads_input |= line.starts_with("read ")
-                || line.contains("=$(cat)")
-                || line.contains("=$(</dev/stdin)");
-            if unescaped_json(line) {
-                self.warn(
+        pipefail = pipefail_option(line).unwrap_or(pipefail);
+        if pipefail && truncates_pipeline(line) {
+            warnings.push((&WLH004, format!("{location} truncates a pipeline under `pipefail` without handling its exit status")));
+        }
+        if let Some(argument) = line.strip_prefix("eval ") {
+            if (reads_input && argument.contains('$'))
+                || argument.contains("$(cat)")
+                || argument.contains("$(</dev/stdin)")
+            {
+                warnings.push((
                     &WLH004,
-                    format!("{location} interpolates a shell variable into JSON without escaping"),
-                    findings,
-                );
-            }
-            if emits_context(self.event, line) {
-                self.warn(&WLH004, format!("{location} emits `additionalContext`, which this compaction event does not inject"), findings);
+                    format!("{location} evaluates hook input as shell code"),
+                ));
             }
         }
+        reads_input |= line.starts_with("read ")
+            || line.contains("=$(cat)")
+            || line.contains("=$(</dev/stdin)");
+        if unescaped_json(line) {
+            warnings.push((
+                &WLH004,
+                format!("{location} interpolates a shell variable into JSON without escaping"),
+            ));
+        }
+        if emits_context(event, line) {
+            warnings.push((&WLH004, format!("{location} emits `additionalContext`, which this compaction event does not inject")));
+        }
     }
+    warnings
 }
 
 fn pipefail_option(line: &str) -> Option<bool> {

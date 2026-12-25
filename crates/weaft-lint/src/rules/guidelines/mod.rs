@@ -5,8 +5,8 @@ mod structure;
 pub(crate) use structure::authored_companions;
 
 use crate::finding::Finding;
+use crate::hosts::CLAUDE;
 use crate::hosts::rules::{WLG001, WLG002, WLG003, WLG004, WLG005, WLG006, WLG007};
-use crate::rules::content::CLAUDE;
 use crate::rules::content::examples::{
     AGENT, CLAUDE_SKILLS, SKILL, VALID_AUTHORING, authoring_example, prompt, spec,
 };

@@ -4,8 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use crate::config::{self, Config};
-use crate::context::{AssetEvidence, CheckedFile, Context};
+use crate::context::{CheckedFile, Context};
 use crate::discovery::Discovery;
+use crate::evidence::{AssetEvidence, CompiledEvidence, Evidence};
 use crate::finding::Finding;
 use crate::hosts::ArtifactKind;
 use crate::{frontmatter, hosts, paths, rules};
@@ -54,7 +55,7 @@ pub fn lint_compiled(input: CompilerInput<'_>) -> Vec<Finding> {
             .map(|file| (file.path.as_str(), file.contents.as_deref())),
         Some(host),
     );
-    let virtual_paths = input.files.iter().map(|file| file.path.clone()).collect();
+    let paths = input.files.iter().map(|file| file.path.clone()).collect();
     let files = input
         .files
         .into_iter()
@@ -73,11 +74,13 @@ pub fn lint_compiled(input: CompilerInput<'_>) -> Vec<Finding> {
         profiles,
         discovery,
         files,
-        virtual_paths,
-        virtual_assets: Some(input.assets),
+        evidence: Evidence::Compiled(CompiledEvidence {
+            paths,
+            assets: input.assets,
+            marketplace: input.marketplace,
+            plugins: input.plugins,
+        }),
         skipped: Vec::new(),
-        compiler_marketplace: input.marketplace,
-        compiler_plugins: input.plugins,
         unreadable_candidates: Default::default(),
         emitted: None,
         config: Config::default(),

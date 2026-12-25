@@ -1,16 +1,17 @@
 //! Symbolic links inside plugin directories.
 
 use crate::finding::{Finding, Severity};
+use crate::hosts::CLAUDE;
 use crate::hosts::rules::WLP017;
 use crate::rules::plain_files::plain_metadata;
-use crate::rules::plugins::HOST;
 use crate::rules::plugins::model::Plugins;
 use std::fs;
 use std::path::{Component, Path};
 
 impl Plugins<'_> {
-    pub(crate) fn links(&self, findings: &mut Vec<Finding>) {
-        if self.ctx.virtual_assets.is_some() {
+    pub(super) fn links(&self, findings: &mut Vec<Finding>) {
+        // Symlinks exist only in a checkout.
+        if self.ctx.evidence.is_compiled() {
             return;
         }
         for relative in self.ctx.discovery.symlinks() {
@@ -24,14 +25,14 @@ impl Plugins<'_> {
             let Ok(target) = fs::read_link(self.ctx.root.join(link)) else {
                 continue;
             };
-            for host in [HOST, "cursor", "codex"] {
+            for host in [CLAUDE, "cursor", "codex"] {
                 if !self.ctx.hosts.contains(host) {
                     continue;
                 }
                 let Some(plugin) = self.ctx.discovery.plugin_root(host, relative) else {
                     continue;
                 };
-                let marketplace = if host == HOST {
+                let marketplace = if host == CLAUDE {
                     self.location(plugin)
                         .map(|(market, _)| Path::new(market.root))
                 } else {

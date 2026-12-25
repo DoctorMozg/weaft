@@ -1,27 +1,27 @@
 //! Shell dialects and word-level parsing of hook commands.
 
 #[derive(Clone, Copy)]
-pub(crate) enum Shell {
+pub(super) enum Shell {
     Posix,
     Pwsh,
     Unknown,
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum Syntax {
+pub(super) enum Syntax {
     Literal,
     Posix,
     PowerShell,
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum RunMode {
+pub(super) enum RunMode {
     Direct,
     Interpreted(Shell),
     Other,
 }
 
-pub(crate) fn root_tail<'a>(value: &'a str, variable: &str, syntax: Syntax) -> Option<&'a str> {
+pub(super) fn root_tail<'a>(value: &'a str, variable: &str, syntax: Syntax) -> Option<&'a str> {
     let prefix = match syntax {
         Syntax::Literal => &[format!("${{{variable}}}")][..],
         Syntax::Posix => &[format!("${{{variable}}}"), format!("${variable}")][..],
@@ -32,7 +32,7 @@ pub(crate) fn root_tail<'a>(value: &'a str, variable: &str, syntax: Syntax) -> O
         .find_map(|prefix| value.strip_prefix(prefix)?.strip_prefix('/'))
 }
 
-pub(crate) fn posix_shebang(text: &str) -> bool {
+pub(super) fn posix_shebang(text: &str) -> bool {
     let Some(line) = text.lines().next().and_then(|line| line.strip_prefix("#!")) else {
         return false;
     };
@@ -46,10 +46,10 @@ pub(crate) fn posix_shebang(text: &str) -> bool {
 }
 
 #[derive(Default)]
-pub(crate) struct Word {
-    pub(crate) text: String,
-    pub(crate) unquoted_root: bool,
-    pub(crate) literal_dollar: bool,
+pub(super) struct Word {
+    pub(super) text: String,
+    pub(super) unquoted_root: bool,
+    pub(super) literal_dollar: bool,
 }
 
 fn starts_posix_expansion(value: &str, variable: &str) -> bool {
@@ -63,7 +63,7 @@ fn starts_posix_expansion(value: &str, variable: &str) -> bool {
         .is_some_and(|tail| !tail.starts_with(|ch: char| ch.is_ascii_alphanumeric() || ch == '_'))
 }
 
-pub(crate) fn simple_words(line: &str) -> Option<Vec<Word>> {
+pub(super) fn simple_words(line: &str) -> Option<Vec<Word>> {
     let mut words = Vec::new();
     let mut current = Word::default();
     let mut quote = None;
@@ -121,7 +121,7 @@ pub(crate) fn simple_words(line: &str) -> Option<Vec<Word>> {
     Some(words)
 }
 
-pub(crate) fn computed_path(words: &[Word]) -> bool {
+pub(super) fn computed_path(words: &[Word]) -> bool {
     let Some((program, args)) = words.split_first() else {
         return false;
     };
@@ -139,7 +139,7 @@ pub(crate) fn computed_path(words: &[Word]) -> bool {
     })
 }
 
-pub(crate) fn emits_context(event: &str, line: &str) -> bool {
+pub(super) fn emits_context(event: &str, line: &str) -> bool {
     [
         "echo ",
         "printf ",
@@ -152,7 +152,7 @@ pub(crate) fn emits_context(event: &str, line: &str) -> bool {
         && ineffective_context(event, line)
 }
 
-pub(crate) fn ineffective_context(event: &str, text: &str) -> bool {
+pub(super) fn ineffective_context(event: &str, text: &str) -> bool {
     matches!(event, "PreCompact" | "PostCompact" | "preCompact")
         && (text.contains("\"additionalContext\"") || text.contains("\\\"additionalContext\\\""))
 }

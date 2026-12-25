@@ -6,6 +6,7 @@ use crate::context::{CheckedFile, Context};
 use crate::file_kind::FileKind;
 use crate::finding::{Finding, Severity};
 use crate::frontmatter::Frontmatter;
+use crate::hosts::CLAUDE;
 use crate::hosts::rules::{WLS006, WLS007, WLS008, WLS009};
 use crate::spec::{Basis, Example, RuleSpec};
 
@@ -13,7 +14,6 @@ use super::tables::keys::{
     CHECKED_ON, CLAUDE_SKILLS, CLAUDE_SKIPS, MODEL_CHECKED_ON, VALUES, ValueRow,
 };
 
-const CLAUDE: &str = "claude-code";
 const NAME_CAP: usize = 256;
 const LISTING_CAP: usize = 1_536;
 const AGENT_PATH: &str = ".claude/agents/reviewer.md";
@@ -135,7 +135,7 @@ pub fn check(ctx: &Context, out: &mut Vec<Finding>) {
         }
         let Some(kind) = ctx
             .discovery
-            .native_alternate_kind(CLAUDE, file)
+            .native_alternate_kind(CLAUDE, &file.rel, file.kind)
             .or_else(|| ctx.host_reads(CLAUDE, file).then_some(file.kind))
         else {
             continue;

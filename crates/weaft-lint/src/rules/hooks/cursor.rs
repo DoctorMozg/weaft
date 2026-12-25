@@ -2,11 +2,11 @@
 
 use crate::finding::Finding;
 use crate::rules::hooks::HookFile;
-use crate::rules::hooks::schema::nonnegative_or_null;
+use crate::rules::hooks::fields::nonnegative_or_null;
 use serde_json::{Map, Value};
 
 impl HookFile<'_> {
-    pub(crate) fn cursor_handler(
+    pub(super) fn cursor_handler(
         &self,
         handler: &Map<String, Value>,
         kind: &str,

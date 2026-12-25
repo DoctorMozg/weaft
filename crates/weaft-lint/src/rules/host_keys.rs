@@ -53,7 +53,9 @@ pub fn check(ctx: &Context, out: &mut Vec<Finding>) {
         };
         for &host in &ctx.hosts {
             let alternate = match host {
-                "claude-code" | "cursor" => ctx.discovery.native_alternate_kind(host, file),
+                "claude-code" | "cursor" => ctx
+                    .discovery
+                    .native_alternate_kind(host, &file.rel, file.kind),
                 _ => None,
             };
             if let Some(kind) =

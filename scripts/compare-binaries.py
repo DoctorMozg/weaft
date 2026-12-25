@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import NamedTuple, NoReturn, TypedDict
 
 REPO = Path(__file__).resolve().parent.parent
+TEST_FILES = "WEAFT_SHADOW_TEST_FILES"
 FIXTURES = "crates/weaft-cli/tests/fixtures"
 HOSTS = ("claude-code", "cursor", "agents-md", "opencode", "codex", "antigravity", "pi")
 PROJECTS = {
@@ -401,16 +402,26 @@ def build_tests() -> tuple[list[tuple[Path, Path]], dict[str, Path]]:
 
 
 def checkout_state() -> dict[str, str]:
-    """Every file tests may read in the checkout; the CLIs must not write there."""
-    roots = [REPO / "examples", *sorted((REPO / "crates").glob("*/tests"))]
-    return {f"{root}/{path}": entry for root in roots for path, entry in tree(root).items()}
+    """Size and times of everything in the checkout; the CLIs must not write there."""
+    state = {}
+    for folder, folders, files in os.walk(REPO):
+        if Path(folder) == REPO:
+            folders[:] = [name for name in folders if name not in (".git", ".mz", "target")]
+            files = [name for name in files if name != ".git"]
+        # A folder's own time also gives away a file that was created and removed again.
+        for path in (folder, *(os.path.join(folder, name) for name in files)):
+            info = os.lstat(path)
+            state[path] = f"{info.st_mode:o} {info.st_size} {info.st_mtime_ns} {info.st_ctime_ns}"
+    return state
 
 
 def run_shadow(old: Path) -> int:
     require_binaries(old)
     tests, tools = build_tests()
-    checkout = checkout_state()
-    with tempfile.TemporaryDirectory(prefix="weaft-shadow-", dir=REPO / "target") as scratch:
+    with (
+        tempfile.TemporaryDirectory(prefix="weaft-shadow-") as scratch,
+        tempfile.TemporaryDirectory(prefix="weaft-tests-") as test_files,
+    ):
         log = Path(scratch) / "log"
         log.mkdir()
         moved: list[tuple[Path, Path]] = []
@@ -430,6 +441,7 @@ def run_shadow(old: Path) -> int:
                 path.chmod(0o755)
             for test, crate in tests:
                 env = {**os.environ, "CARGO_MANIFEST_DIR": str(crate), "INSTA_UPDATE": "no"}
+                env |= {"TMPDIR": test_files, TEST_FILES: test_files}
                 done = subprocess.run([test, "-q"], cwd=crate, env=env, capture_output=True)
                 if done.returncode:
                     broken.append((test.name, done.stdout.decode(errors="replace")))
@@ -448,14 +460,16 @@ def run_shadow(old: Path) -> int:
     )
     for reason in sorted(set(skipped)):
         print(f"  not compared: {reason} ({skipped.count(reason)})")
-    stray = differences(Result(0, b"", b"", checkout), Result(0, b"", b"", checkout_state()))
-    report("files in the checkout", stray)
-    return 1 if failures or broken or stray or not records else 0
+    if len(records) == len(skipped):
+        print("NOTHING COMPARED")
+        return 1
+    return 1 if failures or broken else 0
 
 
 def scratch_roots(args: list[str]) -> list[Path]:
     """Top-level temporary directories the call can write to."""
-    base = Path(tempfile.gettempdir()).resolve()
+    # Roots are cleared and restored, so only ever look inside the directory made for this run.
+    base = Path(os.environ[TEST_FILES]).resolve()
     candidates = [Path.cwd(), *(Path(arg) for arg in args if arg.startswith("/"))]
     roots = set()
     for path in candidates:
@@ -471,6 +485,7 @@ def intercept(old: str, new: str, log: str, args: list[str]) -> NoReturn:
     roots = scratch_roots(args)
     # Restoring replaces the directory, so every run must enter it again by path.
     here = os.getcwd()
+    checkout = checkout_state()
 
     def call(binary: str) -> Result:
         done = subprocess.run(
@@ -479,23 +494,29 @@ def intercept(old: str, new: str, log: str, args: list[str]) -> NoReturn:
         files = {f"{i}/{k}": v for i, r in enumerate(roots) for k, v in tree(r).items()}
         return Result(done.returncode, done.stdout, done.stderr, files)
 
-    with tempfile.TemporaryDirectory(prefix="weaft-restore-") as saved:
+    # Kept beside the log, where no test call can reach it.
+    with tempfile.TemporaryDirectory(prefix="restore-", dir=Path(log).parent) as saved:
         try:
             before = with_restored(roots, Path(saved), lambda: call(old))
             found = differences(before, after := call(new))
         except (OSError, subprocess.CalledProcessError) as error:
-            # A test that denies access also denies the copy. The linter never writes, so its
-            # two runs can share the original directory.
-            denied = any("unreadable" in entry for root in roots for entry in tree(root).values())
-            if not denied:
-                found = [f"harness: {error}"]
-                after = call(new)
-            elif Path(new).name == "weaft-lint":
+            found = [f"harness: {error}"]
+            after = call(new)
+        except InputsUnreadable:
+            # The linter never writes, so its two runs can share the original directory.
+            if Path(new).name == "weaft-lint":
                 before, after = call(old), call(new)
                 found = differences(before, after)
             else:
                 skipped = "the test makes its inputs unreadable"
                 after = call(new)
+    # Calls run in parallel, so a write can also show up in the calls next to it.
+    touched = checkout_state()
+    found += [
+        f"checkout: {path} was written"
+        for path in sorted(checkout.keys() | touched.keys())
+        if checkout.get(path) != touched.get(path)
+    ]
     title = " ".join([Path(new).name, *args]).encode(errors="replace").decode()
     record: Record = {"title": title, "found": found, "skipped": skipped}
     handle, _ = tempfile.mkstemp(dir=log)
@@ -510,11 +531,23 @@ def intercept(old: str, new: str, log: str, args: list[str]) -> NoReturn:
     os._exit(after.code)
 
 
+class InputsUnreadable(Exception):
+    """A test denied access to its inputs, so they cannot be copied."""
+
+
 def with_restored(roots: list[Path], saved: Path, action: Callable[[], Result]) -> Result:
     """Run `action`, then put every root back exactly as it was."""
     for index, root in enumerate(roots):
         if root.exists():
-            subprocess.run(["cp", "-a", root, saved / str(index)], check=True, capture_output=True)
+            copied = subprocess.run(
+                ["cp", "-a", root, saved / str(index)],
+                env={**os.environ, "LC_ALL": "C"},
+                capture_output=True,
+                check=False,
+            )
+            if b"Permission denied" in copied.stderr:
+                raise InputsUnreadable(root)
+            copied.check_returncode()
     result = action()
     for index, root in enumerate(roots):
         copy = saved / str(index)

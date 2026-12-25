@@ -1,12 +1,13 @@
 //! The fragment closure of `template_imports`: every declared fragment and the `fragments/`
 //! files it reaches through literal `include`, `import`, `from` and `extends` tags.
 
+use super::OPS_MODULE;
 use super::validate::{check_static, is_fragment_path, is_raw_variant};
-use super::{OPS_MODULE, TemplateImport};
-use crate::companions::{variant_claim, variant_for_host};
-use crate::compile::declares_when;
 use crate::diag::WeftError;
-use crate::parse::template_tags::{Blocks, literal_name, split_tag};
+use crate::ir::TemplateImport;
+use crate::source_text::frontmatter::declares_when;
+use crate::source_text::template_tags::{Blocks, literal_name, split_tag};
+use crate::variants::{variant_claim, variant_for_host};
 use minijinja::Environment;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;

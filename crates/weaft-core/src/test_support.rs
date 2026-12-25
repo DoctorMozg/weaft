@@ -2,8 +2,8 @@
 
 use crate::diag::WeftError;
 use crate::ir::{Artifact, Project, ProjectInfo};
+use crate::ir::{Collection, Plugin, PluginManifest};
 use crate::parse::load_project;
-use crate::plugin::{Collection, Plugin, PluginManifest};
 use std::fs;
 use std::path::{Path, PathBuf};
 

@@ -1,6 +1,6 @@
 use super::Opencode;
 use crate::{InlineArtifact, PluginPackage, Target};
-use weaft_core::plugin::PluginManifest;
+use weaft_core::ir::PluginManifest;
 use weaft_hosts::capability;
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules;

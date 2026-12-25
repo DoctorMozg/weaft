@@ -3,9 +3,9 @@ use crate::commands::plugin_filter::PluginFilter;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use weaft_core::diag::Diagnostic;
+use weaft_core::ir::{Collection, Plugin, PluginManifest};
 use weaft_core::ir::{Parameter, Project, ProjectInfo, Targets, Unit};
 use weaft_core::params::ParamValue;
-use weaft_core::plugin::{Collection, Plugin, PluginManifest};
 use weaft_hosts::rules;
 
 #[test]

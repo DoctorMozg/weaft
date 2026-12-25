@@ -88,8 +88,9 @@ matrix as data.
   - `rules.rs` is the `WL` rule registry. It defines IDs, names, and strict-mode escalation.
   - `tokens.rs` counts tokens. `serfmt.rs` defines serialization formats.
 - **`weaft-core`**: the compiler library.
-  - `ir.rs`: `Project { info, artifacts, root }` holds one kind-tagged `Vec<Artifact>`.
-    Per-target override blocks stay raw YAML under `targets.<id>`.
+  - `ir/`: `Project { info, artifacts, root }` holds one kind-tagged `Vec<Artifact>`.
+    Per-target override blocks stay raw YAML under `targets.<id>`. The plain data types of
+    plugin collections, shared resources, model profiles and template imports live here too.
   - `parse.rs`: `load_project` reads `weaft.yaml`, walks the kind folders (flat `name.md`
     or directory `name/SKILL.md` skills, ADR-0007) and synthesizes manifest singletons.
   - `compile.rs`: `render` uses minijinja with **`UndefinedBehavior::Strict`** (a
@@ -101,15 +102,17 @@ matrix as data.
     rewrites them when a template loads (ADR-0046). `read_companion.rs` refers to a skill's
     companion file where the host ships it and copies the text elsewhere (ADR-0047).
   - `pipeline/`: `resolve` (disposition per artifact × host, switched by `Scope::Project` vs
-    `Scope::Package`), `map` (canonical fields → host-keyed fields via `field_map` +
-    `FieldTransformSet`), and `emit` (path from the layout template).
+    `Scope::Package`), `overrides` (the effective `targets.<host>` view that `map` reads), `map`
+    (canonical fields → host-keyed fields via `field_map` + `FieldTransformSet`), and `emit` (path
+    from the layout template).
   - `plugin/`: collection discovery, `plugin.yaml` merge and plugin diagnostics. `Unit` borrows
     project-level or per-plugin state for lint and compilation.
   - `lint/`: passes aggregated by `run()`: `plugin`, `required`, `targets`, `layout`,
     `ask_user`, `represented`, `unknown_field`, `unused`, `budget`. Findings carry `WL` rule
     IDs through typed `&'static Rule` handles from `crates/weaft-hosts/src/rules.rs`.
     `--strict` upgrades warnings according to each rule's `escalates` column.
-  - also `params.rs`, `diag.rs`, `fs.rs`.
+  - also `params.rs`, `diag/`, `fs/`, `source_text/` (frontmatter, YAML spans, template tag lexer),
+    `variants.rs` and `fragments.rs`.
 - **`weaft-targets`**: the `Target` trait (`id`, `capabilities`, `field_transforms`,
   `emit_artifact`, `package_files`) with one backend per host. Backends receive the
   already-rendered body; most are a few lines because layout and fields are matrix data.

@@ -70,22 +70,6 @@ pub fn inline_assets(artifact: &Artifact, host_id: &str, plugin: &str) -> Diagno
     .with_plugin(Some(plugin))
 }
 
-pub fn malformed_variant(
-    host: Option<&'static str>,
-    plugin: Option<&str>,
-    source: &Path,
-    reason: &str,
-) -> Diagnostic {
-    let message = format!("malformed variant `{}`: {reason}", posix(source));
-    let diag = match host {
-        Some(host) => {
-            Diagnostic::error(&rules::WLP019, format!("`{host}`: {message}")).with_host(host)
-        },
-        None => Diagnostic::error(&rules::WLP019, message),
-    };
-    diag.with_plugin(plugin)
-}
-
 pub fn missing_variant(host: &'static str, plugin: Option<&str>, logical: &Path) -> Diagnostic {
     Diagnostic::warning(
         &rules::WLP020,
@@ -110,5 +94,5 @@ pub fn plugin_files_skipped(host: &'static str, plugin: &str, mut paths: Vec<&Pa
 }
 
 fn posix(path: &Path) -> String {
-    crate::compile::relative_display(Path::new(""), path)
+    crate::fs::relative_display(Path::new(""), path)
 }

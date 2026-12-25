@@ -1,57 +1,28 @@
 //! Resolve opt-in model profiles for a subagent's selected host.
 
-use crate::dispatch::{RolePin, RolePins};
-use crate::ir::{Artifact, ProjectInfo};
-use crate::overrides::OverrideView;
+use crate::ir::model_profiles::string;
+use crate::ir::{Artifact, ModelSelection, ModelTier, ProjectInfo};
 use crate::pipeline::map::{MappedFields, NoTransforms, map_fields};
+use crate::pipeline::overrides::{AuthoredLeaf, OverrideView};
 use crate::pipeline::resolve::{Scope, resolve as resolve_placement};
-use serde::{Deserialize, Deserializer, Serialize};
-use std::collections::BTreeMap;
+use serde::Serialize;
 use weaft_hosts::capability::HostCapabilities;
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::model_aliases::{self, MappedValue};
 use yaml_serde::Value;
 
-/// Host-specific metadata under an explicitly selected project tier.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ModelSelection {
-    #[serde(default, deserialize_with = "selection_value")]
-    pub model: Option<String>,
-    #[serde(default, deserialize_with = "selection_value")]
-    pub reasoning_effort: Option<String>,
+#[derive(Debug, Clone)]
+pub struct RolePin {
+    pub value: String,
+    pub authored: Option<AuthoredLeaf>,
 }
 
-fn selection_value<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
-    let value = Value::deserialize(deserializer)?;
-    string(Some(&value), "profile value")
-        .map(|value| value.map(str::to_owned))
-        .map_err(serde::de::Error::custom)
+#[derive(Debug, Clone)]
+pub struct RolePins {
+    pub flagship: bool,
+    pub model: Option<RolePin>,
+    pub effort: Option<RolePin>,
 }
-
-#[derive(Debug, Clone, Copy, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ModelTier {
-    Light,
-    Standard,
-    Advanced,
-    Flagship,
-    Inherit,
-}
-
-impl ModelTier {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Light => "light",
-            Self::Standard => "standard",
-            Self::Advanced => "advanced",
-            Self::Flagship => "flagship",
-            Self::Inherit => "inherit",
-        }
-    }
-}
-
-pub type ModelProfiles = BTreeMap<ModelTier, BTreeMap<String, ModelSelection>>;
 
 /// Metadata selected for compilation. Runtime availability is checked at dispatch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -308,16 +279,6 @@ fn resolve_effort<'a>(request: &ProfileRequest<'a>) -> Result<Option<&'a str>, S
     }
 
     Ok(effort)
-}
-
-fn string<'a>(value: Option<&'a Value>, name: &str) -> Result<Option<&'a str>, String> {
-    match value {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(text)) if !text.is_empty() && text.trim() == text => Ok(Some(text)),
-        Some(_) => Err(format!(
-            "{name} must be a nonempty string without surrounding whitespace"
-        )),
-    }
 }
 
 fn effort_field(host: &str) -> Option<&'static str> {

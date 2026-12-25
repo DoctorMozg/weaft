@@ -1,23 +1,16 @@
 //! Discover plugin-root support files before host placement or template rendering.
 
-use crate::companions::{VariantInventory, markdown, variant_path};
-use crate::compile::relative_display;
 use crate::diag::{Diagnostic, WeftError};
-use crate::fs::{CompanionFile, has_hidden_component, walk_companions};
+use crate::fs::{CompanionFile, has_hidden_component, relative_display, walk_companions};
+use crate::ir::{Icon, RootFiles};
+use crate::variants::markdown;
 use std::path::{Path, PathBuf};
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::WLP021;
+use weaft_hosts::variants::variant_path;
 
 const FOLDERS: [&str; 3] = ["scripts", "shared", "references"];
 const ICON_EXTENSIONS: [&str; 5] = ["png", "svg", "jpg", "jpeg", "webp"];
-
-#[derive(Debug, Clone, Default)]
-pub struct RootFiles {
-    pub files: VariantInventory<CompanionFile>,
-    pub(crate) members: Vec<CompanionFile>,
-    pub readme: Option<CompanionFile>,
-    pub icon: Option<Icon>,
-}
 
 impl RootFiles {
     fn add_readme(&mut self, file: CompanionFile, name: &str) -> Result<(), String> {
@@ -40,19 +33,6 @@ impl RootFiles {
             self.members.push(file);
         }
         Ok(())
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct Icon {
-    pub source: CompanionFile,
-    extension: String,
-}
-
-impl Icon {
-    /// Fill the package's single icon destination from the validated source extension.
-    pub fn destination(&self, template: &str) -> PathBuf {
-        template.replace("{ext}", &self.extension).into()
     }
 }
 

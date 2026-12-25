@@ -1,6 +1,6 @@
 use crate::ir::{Artifact, ArtifactMeta};
-use crate::overrides::{OverrideView, select};
 use crate::params::ParamValues;
+use crate::pipeline::overrides::{OverrideView, select};
 use crate::pipeline::resolve::{Resolved, Scope, resolve};
 use std::collections::BTreeMap;
 use std::path::PathBuf;

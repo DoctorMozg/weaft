@@ -5,11 +5,11 @@ use crate::package::PluginPackage;
 use crate::serialize;
 use weaft_core::diag::{Diagnostic, WeftError};
 use weaft_core::ir::Artifact;
-use weaft_core::overrides::OverrideView;
+use weaft_core::ir::Marketplace;
 use weaft_core::pipeline::emit::emit;
 use weaft_core::pipeline::map::{FieldTransformSet, MappedFields, NoTransforms};
+use weaft_core::pipeline::overrides::OverrideView;
 use weaft_core::pipeline::resolve::Resolved;
-use weaft_core::plugin::Marketplace;
 use weaft_hosts::capability::HostCapabilities;
 
 /// The shared no-op transform set returned by [`Target::field_transforms`]'s default. Most

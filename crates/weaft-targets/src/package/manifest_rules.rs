@@ -4,7 +4,7 @@ use super::model::PluginPackage;
 use Destination::{Entry, Index, Manifest};
 use FieldMapping as Field;
 use serde_json::{Map, Value};
-use weaft_core::plugin::{CodexInterface, PluginManifest};
+use weaft_core::ir::{CodexInterface, PluginManifest};
 
 /// How a host's marketplace index encodes a plugin's `source` field.
 #[derive(Clone, Copy)]

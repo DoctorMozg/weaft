@@ -1,4 +1,5 @@
 use super::*;
+use crate::diag::HookSourceError;
 use crate::ir::Artifact;
 use crate::test_support::Tree;
 use std::path::{Path, PathBuf};

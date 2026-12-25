@@ -161,7 +161,7 @@ A `SourceMap` literal needs `omitted: Vec::new()` when there are no omissions.
 Update exhaustive patterns with `omitted` or `..`. The JSON format remains v1
 and omits the empty field. Strict readers must accept the additive key.
 
-Resolve the artifact's effective `OverrideView` through `weaft_core::overrides::select`.
+Resolve the artifact's effective `OverrideView` through `weaft_core::pipeline::overrides::select`.
 Pass that view to `map_fields`, `Target::preflight` and
 `Target::validate_artifact`. Use `render_scoped`, `render_companion_scoped` or
 `render_plugin_markdown_scoped` with a `RoleLookup` for sources that use

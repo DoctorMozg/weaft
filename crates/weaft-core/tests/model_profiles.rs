@@ -1,7 +1,8 @@
 use std::path::PathBuf;
 use weaft_core::ir::{Artifact, ProjectInfo};
+use weaft_core::pipeline::overrides;
 use weaft_core::pipeline::resolve::Scope;
-use weaft_core::{overrides, params, profiles};
+use weaft_core::{params, profiles};
 use weaft_hosts::capability::HostCapabilities;
 use weaft_hosts::capability::{ANTIGRAVITY, CLAUDE_CODE, CODEX};
 use weaft_hosts::kind::ArtifactKind;

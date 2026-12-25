@@ -14,8 +14,8 @@
 //!
 //! [`EmittedSpec`]: the `{ relative_path, contents, merge }` output spec computed below.
 
+use crate::ir::package_root;
 use crate::pipeline::resolve::{Placement, Resolved};
-use crate::plugin::package_root;
 use std::path::PathBuf;
 
 /// The output spec for one artifact: where it lands, what it contains, and whether it merges.

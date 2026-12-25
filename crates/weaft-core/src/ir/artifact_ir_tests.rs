@@ -1,6 +1,7 @@
 //! The `Artifact` type, its per-target override blocks and the manifest singletons.
 
 use super::*;
+use crate::ir::{Project, ProjectInfo};
 use crate::test_support::artifact;
 use std::path::PathBuf;
 use weaft_hosts::kind::ArtifactKind;

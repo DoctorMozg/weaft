@@ -17,14 +17,16 @@ use crate::companions::{
 };
 use crate::diag::WeftError;
 use crate::dispatch::{DispatchRun, DispatchSite, RoleLookup};
-use crate::fs::{CompanionFile, normalize_root};
+use crate::fragments::{check_fragment_root, fragment_variants};
+use crate::fs::{CompanionFile, normalize_root, relative_display, safe_join};
 use crate::ir::{Agent, Artifact, ProjectInfo, Skill, SkillMeta, Unit};
 use crate::operations::Caller;
 use crate::params::{ParamValues, SelectionParams};
-use crate::parse::template_tags::{INCLUDE_GUARD, guard_includes};
-use crate::parse::{leading_frontmatter, parse_yaml, yaml_label, yaml_span};
 use crate::pipeline::resolve::Scope;
 use crate::read_companion::{CompanionReader, CopiedCompanions};
+use crate::source_text::frontmatter::{declares_when, leading_frontmatter};
+use crate::source_text::template_tags::{INCLUDE_GUARD, guard_includes};
+use crate::source_text::yaml::{parse_yaml, yaml_label, yaml_span};
 use crate::template_imports;
 use minijinja::value::{DynObject, Enumerator, Object, Rest, ValueKind};
 use minijinja::{
@@ -39,7 +41,6 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use walkdir::WalkDir;
 use weaft_hosts::capability::{Disposition, HostCapabilities, KindCapabilities, by_id, known_ids};
 use weaft_hosts::kind::ArtifactKind;
 
@@ -72,51 +73,6 @@ fn skill_loader_root<'a>(source_path: &'a Path, source_dir: &'a Path) -> &'a Pat
     } else {
         source_dir
     }
-}
-
-/// Match `minijinja::path_loader`'s path join rules without broadening accepted template paths.
-pub(crate) fn safe_join(base: &Path, template: &str) -> Option<PathBuf> {
-    let mut rv = base.to_path_buf();
-    for segment in template.split('/') {
-        if segment.starts_with('.') || segment.contains('\\') {
-            return None;
-        }
-        rv.push(segment);
-    }
-    Some(rv)
-}
-
-/// `path` relative to `root`, with `/` separators.
-pub(crate) fn relative_display(root: &Path, path: &Path) -> String {
-    path.strip_prefix(root)
-        .unwrap_or(path)
-        .components()
-        .map(|c| c.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
-pub(crate) fn check_fragment_root(project_root: &Path, contained: bool) -> std::io::Result<()> {
-    let fragments = project_root.join("fragments");
-    if !contained || !fragments.is_symlink() {
-        return Ok(());
-    }
-    let root = std::fs::canonicalize(normalize_root(project_root))?;
-    let target = std::fs::canonicalize(fragments).map_err(|source| {
-        std::io::Error::new(
-            source.kind(),
-            format!(
-                "`fragments` is a symlink that cannot be resolved inside the project: {source}"
-            ),
-        )
-    })?;
-    if !target.starts_with(root) {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::PermissionDenied,
-            "resolves outside the project: `fragments`",
-        ));
-    }
-    Ok(())
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -234,13 +190,17 @@ fn check_template_target(
 }
 
 fn aliases_marked_fragment(project_root: &Path, target: &Path) -> bool {
-    target.iter().any(crate::fs::has_variant_marker)
+    target.iter().any(weaft_hosts::variants::has_variant_marker)
         && project_root
             .join("fragments")
             .canonicalize()
             .ok()
             .and_then(|root| target.strip_prefix(root).ok())
-            .is_some_and(|relative| relative.iter().any(crate::fs::has_variant_marker))
+            .is_some_and(|relative| {
+                relative
+                    .iter()
+                    .any(weaft_hosts::variants::has_variant_marker)
+            })
 }
 
 fn read_contained_template(candidate: &Path) -> Result<Option<String>, Error> {
@@ -287,7 +247,7 @@ fn register_fragments(
     ctx: &RenderCtx<'_>,
 ) -> Result<BTreeMap<String, DeferredFragment>, WeftError> {
     let mut deferred = BTreeMap::new();
-    let families = crate::companions::fragment_variants(ctx.project_root)?;
+    let families = fragment_variants(ctx.project_root)?;
     if let Some(error) = families.errors.first() {
         let name = relative_display(ctx.project_root, &error.authored);
         let source = Error::new(ErrorKind::InvalidOperation, error.reason.clone())
@@ -339,33 +299,6 @@ fn register_fragments(
         }
     }
     Ok(deferred)
-}
-
-pub(crate) fn fragment_files(project_root: &Path) -> Result<Vec<(String, PathBuf)>, WeftError> {
-    let fragments_dir = project_root.join("fragments");
-    let mut files = Vec::new();
-    if !fragments_dir.is_dir() {
-        return Ok(files);
-    }
-    for entry in WalkDir::new(&fragments_dir).sort_by_file_name() {
-        let entry = entry.map_err(|source| WeftError::Read {
-            path: source
-                .path()
-                .map_or_else(|| fragments_dir.clone(), Path::to_path_buf),
-            source: source.into(),
-        })?;
-        if entry.file_type().is_file() {
-            let path = entry.into_path();
-            files.push((relative_display(project_root, &path), path));
-        }
-    }
-    Ok(files)
-}
-
-pub(crate) fn declares_when(src: &str) -> bool {
-    leading_frontmatter(src)
-        .and_then(|(header, _)| parse_yaml::<yaml_serde::Mapping>(header).ok())
-        .is_some_and(|header| header.contains_key("when"))
 }
 
 fn check_include(

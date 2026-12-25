@@ -18,4 +18,5 @@
 
 pub mod emit;
 pub mod map;
+pub mod overrides;
 pub mod resolve;

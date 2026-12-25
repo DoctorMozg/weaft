@@ -163,10 +163,10 @@ impl CompanionReader {
                 self.owner.frontmatter.name
             ))
         })?;
-        if !crate::companions::markdown(logical) {
+        if !crate::variants::markdown(logical) {
             return Err(self.fail(&format!("companion `{path}` is not a Markdown file")));
         }
-        crate::companions::variant_for_host(family, self.host.id)
+        crate::variants::variant_for_host(family, self.host.id)
             .ok_or_else(|| self.fail(&format!("companion `{path}` has no variant for this host")))
     }
 

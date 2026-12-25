@@ -291,7 +291,7 @@ fn non_utf8_marked_plugin_basename_is_malformed() {
     let scripts = project.0.0.join("plugins/review/scripts");
     let authored = scripts.join(basename);
     assert_eq!(
-        weaft_core::companions::variant_path(&authored),
+        weaft_hosts::variants::variant_path(&authored),
         Err("variant file name is not UTF-8".into())
     );
     fs::create_dir_all(scripts).unwrap();

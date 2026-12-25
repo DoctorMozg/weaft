@@ -12,7 +12,7 @@ use crate::emitted::EmittedFile;
 use crate::package::{PluginPackage, manifest_and_index};
 use crate::target::Target;
 use weaft_core::diag::Diagnostic;
-use weaft_core::plugin::Marketplace;
+use weaft_core::ir::Marketplace;
 use weaft_hosts::capability::{self, HostCapabilities};
 
 pub struct Cursor;

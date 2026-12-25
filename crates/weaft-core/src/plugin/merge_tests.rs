@@ -1,7 +1,6 @@
 use super::*;
 use crate::diag::WeftError;
-use crate::ir::{Parameter, ProjectInfo, SINGLETON_KEY};
-use crate::plugin::PluginManifest;
+use crate::ir::{Parameter, PluginManifest, ProjectInfo, SINGLETON_KEY};
 use crate::test_support::Tree;
 use weaft_hosts::kind::ArtifactKind;
 

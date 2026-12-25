@@ -1,4 +1,4 @@
-use super::blocks::{TagEnd, raw_closer};
+use super::delimiters::{TagEnd, raw_closer};
 use std::collections::BTreeMap;
 use std::ops::Range;
 

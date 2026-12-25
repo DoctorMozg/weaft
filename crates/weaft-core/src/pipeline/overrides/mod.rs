@@ -3,39 +3,17 @@
 
 mod selection;
 
-use crate::diag::{Diagnostic, FieldPath};
+pub use selection::AuthoredLeaf;
+
+use crate::diag::Diagnostic;
 use crate::ir::{Artifact, Parameter};
 use crate::params::{ParamValue, ParamValues};
 use crate::pipeline::resolve::{Placement, Resolved, Scope, resolve};
-use selection::Selection;
+use selection::{Selection, WHEN};
 use std::collections::{BTreeMap, BTreeSet};
 use weaft_hosts::capability;
 use weaft_hosts::kind::ArtifactKind;
 use yaml_serde::{Mapping, Value};
-
-/// The reserved key that holds conditional branches inside a host block.
-const WHEN: &str = "when";
-
-/// One authored value under `targets.<host>` or `targets.<host>.when.<param>`.
-#[derive(Debug, Clone, PartialEq)]
-pub struct AuthoredLeaf {
-    /// Display form of the authored path, such as `targets.codex.when.fast.model`.
-    pub path: String,
-    pub host: String,
-    /// The selecting parameter; `None` for a direct leaf.
-    pub param: Option<String>,
-    pub key: String,
-    pub value: Value,
-    /// Whether the leaf takes part in the effective block for this selection.
-    pub active: bool,
-}
-
-impl AuthoredLeaf {
-    /// The authored position with literal field and parameter names kept as single segments.
-    pub fn field_path(&self) -> FieldPath {
-        FieldPath::override_leaf(&self.host, self.param.as_deref(), &self.key)
-    }
-}
 
 /// The validated, selected override block of one artifact for one host.
 #[derive(Debug, Clone, Default)]

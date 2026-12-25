@@ -1,38 +1,37 @@
 //! Heuristic lint over the raw template source: parameters that are declared but never
 //! referenced. A warning.
+//!
+//! Layers: `references` (text accumulator) -> `markdown` (companion and plugin files) -> this file.
 
-use super::{Conditions, HostView, registered_host};
-use crate::companions::{SourceDiscovery, TemplateSelection, declared_fragments};
+mod markdown;
+mod references;
+
+use self::markdown::{add_companion_sources, add_plugin_sources};
+use self::references::{References, add_declared_fragments, add_text};
+use super::conditions::{Conditions, LintScope};
+use super::hosts::{artifact_hosts, registered_host};
+use crate::companions::SourceDiscovery;
 use crate::diag::Diagnostic;
-use crate::fragments::{check_fragment_root, fragment_files, fragment_variants};
-use crate::fs::CompanionFile;
-use crate::ir::{Artifact, Project, Unit, unit_hosts};
-use crate::lint::artifact_hosts;
+use crate::ir::{Project, Unit};
 use crate::pipeline::overrides;
-use crate::pipeline::resolve::{Placement, Scope, resolve};
-use crate::plugin::files::renders_markdown;
-use crate::source_text::frontmatter::companion_header;
-use crate::source_text::template_tags::{Blocks, literal_name, split_tag};
-use crate::template_imports::fragment_closure;
-use crate::variants::{VariantInventory, markdown, variant_for_host};
-use minijinja::Environment;
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
-use weaft_hosts::capability::HostCapabilities;
+use crate::pipeline::resolve::{Scope, resolve};
+use std::collections::BTreeSet;
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules;
-use weaft_hosts::variants::{has_variant_marker, variant_path};
 
 pub fn check(project: &Project, sources: &SourceDiscovery) -> Vec<Diagnostic> {
     let conditions = Conditions::evaluate(project, &registered_host, &|_| true);
-    check_with_conditions(project, sources, &registered_host, &conditions)
+    let lint = LintScope {
+        host_view: &registered_host,
+        conditions: &conditions,
+    };
+    check_with_scope(project, sources, lint)
 }
 
-pub(super) fn check_with_conditions(
+pub(super) fn check_with_scope(
     project: &Project,
     sources: &SourceDiscovery,
-    host_view: HostView<'_>,
-    conditions: &Conditions<'_>,
+    lint: LintScope<'_>,
 ) -> Vec<Diagnostic> {
     let mut out = Vec::new();
 
@@ -44,9 +43,9 @@ pub(super) fn check_with_conditions(
     let units = project.units();
     let mut references = References::new(project);
     for unit in &units {
-        add_artifact_sources(*unit, (host_view, conditions), &mut references);
-        add_companion_sources(*unit, sources, (host_view, conditions), &mut references);
-        add_plugin_sources(*unit, sources, (host_view, conditions), &mut references);
+        add_artifact_sources(*unit, lint, &mut references);
+        add_companion_sources(*unit, sources, lint, &mut references);
+        add_plugin_sources(*unit, sources, lint, &mut references);
     }
     add_declared_fragments(project, &mut references.bodies);
     let declared: BTreeSet<&str> = units
@@ -83,86 +82,7 @@ pub(super) fn check_with_conditions(
     out
 }
 
-struct References {
-    bodies: String,
-    fragments: Option<FragmentReferences>,
-}
-
-impl References {
-    fn new(project: &Project) -> Self {
-        Self {
-            bodies: String::new(),
-            fragments: FragmentReferences::new(project),
-        }
-    }
-
-    fn follow_fragments(&mut self, body: &str, hosts: impl IntoIterator<Item = &'static str>) {
-        if let Some(fragments) = &mut self.fragments {
-            for host in hosts {
-                fragments.follow(body, host, &mut self.bodies);
-            }
-        }
-    }
-}
-
-struct FragmentReferences {
-    inventory: VariantInventory<PathBuf>,
-    seen: BTreeSet<(&'static str, PathBuf)>,
-    expressions: Environment<'static>,
-}
-
-impl FragmentReferences {
-    fn new(project: &Project) -> Option<Self> {
-        check_fragment_root(&project.root, project.is_collection()).ok()?;
-        let inventory = fragment_variants(&project.root).ok()?;
-        if !inventory
-            .authored_members()
-            .any(|path| path.file_name().is_some_and(has_variant_marker))
-        {
-            return None;
-        }
-        Some(Self {
-            inventory,
-            seen: BTreeSet::new(),
-            expressions: Environment::new(),
-        })
-    }
-
-    fn follow(&mut self, body: &str, host: &'static str, bodies: &mut String) {
-        for block in Blocks::for_inventory(body) {
-            let (tag, argument) = split_tag(&body[block]);
-            if !matches!(tag, "include" | "import" | "from" | "extends") {
-                continue;
-            }
-            let Some(name) = literal_name(&self.expressions, tag, argument) else {
-                continue;
-            };
-            let Some(family) = self.inventory.family(Path::new(&name)) else {
-                continue;
-            };
-            let Some(path) = variant_for_host(family, host) else {
-                continue;
-            };
-            if !self.seen.insert((host, path.clone())) {
-                continue;
-            }
-            let Ok(source) = std::fs::read_to_string(path) else {
-                continue;
-            };
-            // Unvaried fragments can lead to variants without changing legacy lint findings.
-            if family.keys().any(Option::is_some) {
-                add_text(&source, bodies);
-            }
-            self.follow(&source, host, bodies);
-        }
-    }
-}
-
-fn add_artifact_sources(
-    unit: Unit<'_>,
-    (host_view, conditions): (HostView<'_>, &Conditions<'_>),
-    references: &mut References,
-) {
+fn add_artifact_sources(unit: Unit<'_>, lint: LintScope<'_>, references: &mut References) {
     let scope = Scope::for_unit(unit);
     for artifact in unit.artifacts() {
         if let Some(when) = artifact.frontmatter.when.as_deref() {
@@ -179,242 +99,13 @@ fn add_artifact_sources(
         }
         let hosts = artifact_hosts(unit, &artifact.frontmatter.targets)
             .into_iter()
-            .map(host_view)
+            .map(|host| lint.host(host))
             .filter(|host| {
-                conditions.includes(artifact, host) && resolve(artifact, host, scope).writes_file()
+                lint.includes(artifact, host) && resolve(artifact, host, scope).writes_file()
             })
             .map(|host| host.id);
         references.follow_fragments(&artifact.body, hosts);
     }
-}
-
-fn add_companion_sources(
-    unit: Unit<'_>,
-    sources: &SourceDiscovery,
-    (host_view, conditions): (HostView<'_>, &Conditions<'_>),
-    references: &mut References,
-) {
-    let scope = Scope::for_unit(unit);
-    let reads = CompanionReads::new(unit, sources);
-    for skill in unit.skills() {
-        let hosts: Vec<_> = artifact_hosts(unit, &skill.frontmatter.targets)
-            .into_iter()
-            .map(host_view)
-            .filter(|host| {
-                let resolved = resolve(skill, host, scope);
-                conditions.includes(skill, host)
-                    && (resolved.ships_companions(host) || (reads.of(skill) && resolved.renders()))
-            })
-            .collect();
-        if hosts.is_empty() {
-            continue;
-        }
-        // The compile pass reports discovery and header errors with the owning host.
-        let Ok(discovered) = sources.companions(skill, unit, false) else {
-            continue;
-        };
-        let files = hosts.iter().flat_map(|host| {
-            discovered
-                .variants
-                .select(host.id)
-                .filter_map(|(logical, candidate)| candidate.filter(|_| markdown(logical)))
-                .map(|candidate| (host.id, &candidate.file))
-        });
-        add_markdown_sources(files, sources, references);
-        add_include_only_sources(
-            &discovered.include_only_markdown,
-            &hosts,
-            sources,
-            references,
-        );
-    }
-}
-
-/// Finds the skills that call `read_companion`, whose companions can render on any host.
-struct CompanionReads<'a> {
-    unit: Unit<'a>,
-    sources: &'a SourceDiscovery,
-    fragments: Vec<(String, String)>,
-    declared: Vec<String>,
-}
-
-impl<'a> CompanionReads<'a> {
-    fn new(unit: Unit<'a>, sources: &'a SourceDiscovery) -> Self {
-        let root = &unit.project.root;
-        let fragments = check_fragment_root(root, unit.project.is_collection())
-            .ok()
-            .and_then(|()| fragment_files(root).ok())
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|(name, path)| {
-                let name = match variant_path(Path::new(&name)) {
-                    Ok(Some((logical, _))) => logical.to_string_lossy().into_owned(),
-                    _ => name,
-                };
-                Some((name, std::fs::read_to_string(path).ok()?))
-            })
-            .collect();
-        Self {
-            unit,
-            sources,
-            fragments,
-            declared: declared_fragments(unit.info()),
-        }
-    }
-
-    /// Follows fragments by name, so a computed include of a listed name counts as well.
-    fn of(&self, skill: &Artifact) -> bool {
-        let mut pending = vec![skill.body.clone()];
-        pending.push(self.declared.join("\n"));
-        if let Ok(discovered) = self.sources.companions(skill, self.unit, false) {
-            let companions = discovered.variants.authored_members().map(|c| &c.file);
-            pending.extend(
-                companions
-                    .chain(&discovered.include_only_markdown)
-                    .filter(|file| markdown(&file.authored))
-                    .filter_map(|file| std::fs::read_to_string(&file.target).ok()),
-            );
-        }
-        let mut seen = BTreeSet::new();
-        while let Some(text) = pending.pop() {
-            if text.contains("read_companion") {
-                return true;
-            }
-            for (index, (name, body)) in self.fragments.iter().enumerate() {
-                if text.contains(name.as_str()) && seen.insert(index) {
-                    pending.push(body.clone());
-                }
-            }
-        }
-        false
-    }
-}
-
-fn add_include_only_sources(
-    files: &[CompanionFile],
-    hosts: &[&HostCapabilities],
-    sources: &SourceDiscovery,
-    references: &mut References,
-) {
-    for file in files {
-        let selected: Vec<_> = hosts
-            .iter()
-            .filter(|host| sources.is_selected_markdown(&file.authored, &file.target, host.id))
-            .map(|host| host.id)
-            .collect();
-        let follow_ordinary = references.fragments.is_some()
-            && !sources.is_variant(&file.authored, &file.target)
-            && hosts.first().is_some_and(|host| {
-                sources.select_template(&file.authored, host.id) == TemplateSelection::Ordinary
-            });
-        if selected.is_empty() && !follow_ordinary {
-            continue;
-        }
-        let Ok(text) = std::fs::read_to_string(&file.target) else {
-            continue;
-        };
-        if selected.is_empty() {
-            references.follow_fragments(&text, hosts.iter().map(|host| host.id));
-        } else {
-            add_text(&text, &mut references.bodies);
-            references.follow_fragments(&text, selected);
-        }
-    }
-}
-
-fn markdown_source(sources: &SourceDiscovery, file: &CompanionFile, host: &'static str) -> bool {
-    !sources.is_variant(&file.authored, &file.target)
-        || sources.is_selected_markdown(&file.authored, &file.target, host)
-}
-
-fn add_plugin_sources(
-    unit: Unit<'_>,
-    sources: &SourceDiscovery,
-    (host_view, conditions): (HostView<'_>, &Conditions<'_>),
-    references: &mut References,
-) {
-    let Some(plugin) = unit.plugin else {
-        return;
-    };
-    let hosts = unit_hosts(unit).into_iter().map(host_view).filter(|host| {
-        host.package.is_some_and(|spec| spec.plugin_files)
-            && unit.artifacts().iter().any(|artifact| {
-                let resolved = resolve(artifact, host, Scope::for_unit(unit));
-                artifact.frontmatter.targets.supports(host.id)
-                    && conditions.includes(artifact, host)
-                    && !resolved.is_reference_file()
-                    && matches!(resolved.placement, Placement::Package | Placement::Inline)
-            })
-    });
-    let files = hosts.flat_map(|host| {
-        let local = plugin
-            .root_files
-            .files
-            .select(host.id)
-            .filter(|(logical, _)| renders_markdown(logical));
-        let shared = unit
-            .shared_resources()
-            .flat_map(|resource| resource.files.select(host.id))
-            .filter(|(logical, _)| markdown(logical));
-        local
-            .chain(shared)
-            .filter_map(move |(_, source)| source.map(|file| (host.id, file)))
-    });
-    add_markdown_sources(files, sources, references);
-}
-
-fn add_markdown_sources<'a>(
-    files: impl Iterator<Item = (&'static str, &'a CompanionFile)>,
-    sources: &SourceDiscovery,
-    references: &mut References,
-) {
-    let mut readers = BTreeMap::new();
-    for (host, file) in files {
-        if markdown_source(sources, file, host) {
-            let (_, hosts) = readers
-                .entry(&file.authored)
-                .or_insert_with(|| (file, Vec::new()));
-            hosts.push(host);
-        }
-    }
-    for (file, hosts) in readers.into_values() {
-        if let Ok(bytes) = file.read_bytes() {
-            add_markdown(&file.authored, &bytes, hosts, references);
-        }
-    }
-}
-
-/// Declared fragments render into every body, so their closure counts as referencing code.
-fn add_declared_fragments(project: &Project, bodies: &mut String) {
-    // load_project rejects closure errors.
-    let Ok(closure) = fragment_closure(&project.root, &project.info.template_imports) else {
-        return;
-    };
-    for (_, path) in closure {
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        add_text(&text, bodies);
-    }
-}
-
-fn add_markdown(path: &Path, bytes: &[u8], hosts: Vec<&'static str>, references: &mut References) {
-    let Ok(text) = std::str::from_utf8(bytes) else {
-        return;
-    };
-    let Ok((when, body)) = companion_header(path, text) else {
-        return;
-    };
-    if let Some(when) = when {
-        add_text(&when, &mut references.bodies);
-    }
-    add_text(body, &mut references.bodies);
-    references.follow_fragments(body, hosts);
-}
-
-fn add_text(text: &str, bodies: &mut String) {
-    bodies.push_str(text);
-    bodies.push('\n');
 }
 
 /// Does the source reference `params.<name>` (allowing whitespace after `params.`)?
@@ -429,10 +120,6 @@ fn references_param(src: &str, name: &str) -> bool {
             .is_none_or(|c| !c.is_alphanumeric() && c != '_')
     })
 }
-
-#[cfg(test)]
-#[path = "unused_conditional_reference_tests.rs"]
-mod conditional_reference_tests;
 
 #[cfg(test)]
 #[path = "unused_tests.rs"]

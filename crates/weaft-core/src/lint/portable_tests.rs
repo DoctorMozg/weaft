@@ -1,7 +1,7 @@
 use super::*;
 use crate::diag::Severity;
-use crate::lint::field_test_support::project;
 use crate::lint::run;
+use crate::lint::test_support::project;
 use weaft_hosts::kind::ArtifactKind;
 
 const IMPORT: &str = "{%- import 'weaft/ops.j2' as ops -%}";

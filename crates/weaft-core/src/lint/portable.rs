@@ -1,5 +1,6 @@
 //! Conservative source checks for templates that opt in to portable operations.
 
+use super::hosts::{artifact_hosts, per_unit};
 use crate::diag::Diagnostic;
 use crate::ir::{Artifact, Project, Unit};
 use crate::params;
@@ -21,7 +22,7 @@ pub(super) fn check_with_overrides(
     project: &Project,
     overrides: &[(String, String)],
 ) -> Vec<Diagnostic> {
-    super::per_unit(project, |unit| {
+    per_unit(project, |unit| {
         unit.artifacts()
             .iter()
             .flat_map(|artifact| check_artifact(unit, artifact, overrides))
@@ -174,7 +175,7 @@ fn check_artifact(
     {
         return Vec::new();
     }
-    let hosts: Vec<_> = super::artifact_hosts(unit, &artifact.frontmatter.targets)
+    let hosts: Vec<_> = artifact_hosts(unit, &artifact.frontmatter.targets)
         .into_iter()
         .filter(|host| {
             !matches!(

@@ -7,6 +7,9 @@ use std::{fs, io};
 
 const MAX_FILE_LINES: usize = 400;
 
+/// Test helpers that don't carry the `_tests.rs` suffix.
+const TEST_HELPERS: [&str; 2] = ["fixtures.rs", "test_support.rs"];
+
 /// Reported when a path stops at the crate root, since an alias of it can reach any module.
 const CRATE_ROOT: &str = "the crate root";
 
@@ -16,6 +19,7 @@ type Layers = &'static [(&'static str, &'static [&'static str])];
 /// Crates join this table once their modules are layered (SGO-218).
 const CRATES: &[(&str, Layers)] = &[
     ("weaft-hosts", HOSTS),
+    ("weaft-core", CORE),
     ("weaft-targets", TARGETS),
     ("weaft-lint", LINT),
 ];
@@ -36,6 +40,102 @@ const HOSTS: Layers = &[
     ),
     ("operations", &["capability", "kind"]),
     ("variants", &["capability"]),
+];
+
+const CORE: Layers = &[
+    ("diag", &[]),
+    ("fs", &["diag"]),
+    ("source_text", &["diag"]),
+    ("variants", &["diag", "fs"]),
+    ("fragments", &["diag", "fs", "variants"]),
+    ("ir", &["diag", "fs", "variants"]),
+    ("params", &["diag", "ir"]),
+    ("hooks", &["diag", "fs", "ir"]),
+    ("pipeline", &["diag", "ir", "params"]),
+    (
+        "template_imports",
+        &["diag", "ir", "source_text", "variants"],
+    ),
+    ("profiles", &["ir", "pipeline"]),
+    ("source", &["diag", "fs", "hooks", "ir", "source_text"]),
+    (
+        "shared_resources",
+        &["diag", "fs", "ir", "source", "variants"],
+    ),
+    (
+        "plugin",
+        &[
+            "diag",
+            "fs",
+            "hooks",
+            "ir",
+            "shared_resources",
+            "source",
+            "source_text",
+            "variants",
+        ],
+    ),
+    (
+        "companions",
+        &[
+            "diag",
+            "fragments",
+            "fs",
+            "ir",
+            "plugin",
+            "shared_resources",
+            "source_text",
+            "template_imports",
+            "variants",
+        ],
+    ),
+    (
+        "parse",
+        &[
+            "diag",
+            "fs",
+            "hooks",
+            "ir",
+            "plugin",
+            "source",
+            "source_text",
+            "template_imports",
+        ],
+    ),
+    (
+        "render",
+        &[
+            "companions",
+            "diag",
+            "fragments",
+            "fs",
+            "ir",
+            "params",
+            "pipeline",
+            "profiles",
+            "source_text",
+            "template_imports",
+            "variants",
+        ],
+    ),
+    (
+        "lint",
+        &[
+            "companions",
+            "diag",
+            "fragments",
+            "fs",
+            "ir",
+            "params",
+            "pipeline",
+            "plugin",
+            "profiles",
+            "render",
+            "source_text",
+            "template_imports",
+            "variants",
+        ],
+    ),
 ];
 
 const TARGETS: Layers = &[
@@ -184,6 +284,12 @@ struct SourceFile {
     text: String,
 }
 
+fn is_test_file(path: &Path) -> bool {
+    path.file_name()
+        .and_then(OsStr::to_str)
+        .is_some_and(|name| name.ends_with("_tests.rs") || TEST_HELPERS.contains(&name))
+}
+
 fn production_files(crate_name: &str) -> io::Result<Vec<SourceFile>> {
     let src = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
@@ -196,9 +302,7 @@ fn production_files(crate_name: &str) -> io::Result<Vec<SourceFile>> {
             let path = entry?.path();
             if path.is_dir() {
                 pending.push(path);
-            } else if path.extension() == Some(OsStr::new("rs"))
-                && !path.to_string_lossy().ends_with("_tests.rs")
-            {
+            } else if path.extension() == Some(OsStr::new("rs")) && !is_test_file(&path) {
                 let relative = path.strip_prefix(&src).expect("file lives under src");
                 files.push(SourceFile {
                     module: module_path(relative),

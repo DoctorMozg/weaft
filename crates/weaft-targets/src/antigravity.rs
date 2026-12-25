@@ -2,7 +2,7 @@
 
 use weaft_core::diag::{Diagnostic, FieldPath, WeftError};
 use weaft_core::ir::{Artifact, Marketplace};
-use weaft_core::pipeline::map::FieldTransformSet;
+use weaft_core::pipeline::map::{FieldContext, FieldTransformSet};
 use weaft_core::pipeline::overrides::OverrideView;
 use weaft_hosts::capability::{self, HostCapabilities};
 use weaft_hosts::kind::ArtifactKind;
@@ -153,14 +153,7 @@ fn type_name(value: &Value) -> &'static str {
 struct RoleFlags;
 
 impl FieldTransformSet for RoleFlags {
-    fn transform(
-        &self,
-        _host_id: &str,
-        _kind: ArtifactKind,
-        _field: &str,
-        current: Option<Value>,
-        _artifact: &Artifact,
-    ) -> Option<Value> {
+    fn transform(&self, _ctx: &FieldContext<'_>, current: Option<Value>) -> Option<Value> {
         let value = current?;
         value.as_str()?.parse::<bool>().ok().map(Value::Bool)
     }

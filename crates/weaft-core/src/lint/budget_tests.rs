@@ -4,7 +4,7 @@ use super::check;
 use crate::companions::SourceDiscovery;
 use crate::diag::{Diagnostic, Severity};
 use crate::ir::{Artifact, Meta, Project, ProjectInfo, Targets};
-use crate::lint::field_test_support::artifact;
+use crate::lint::test_support::artifact;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use weaft_hosts::kind::ArtifactKind;

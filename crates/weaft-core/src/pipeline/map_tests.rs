@@ -11,7 +11,9 @@ use yaml_serde::Value;
 // The map-stage surface under test. `MappedFields` is the ordered
 // `Vec<(String, yaml_serde::Value)>` the serialize stage consumes; `FieldTransformSet`
 // is the injected decorator seam; `NoTransforms` is its no-op impl.
-use crate::pipeline::map::{FieldTransformSet, MappedFields, NoTransforms, map_fields};
+use crate::pipeline::map::{
+    FieldContext, FieldTransformSet, MappedFields, NoTransforms, map_fields,
+};
 
 /// The artifact's selected override block for `host`, with no declared parameters.
 fn view(art: &Artifact, host: &str) -> OverrideView {
@@ -324,15 +326,8 @@ fn output_field_order_equals_the_declared_field_map_order() {
 struct OnlyDeveloperInstructions;
 
 impl FieldTransformSet for OnlyDeveloperInstructions {
-    fn transform(
-        &self,
-        _host_id: &str,
-        _kind: ArtifactKind,
-        field: &str,
-        current: Option<Value>,
-        _artifact: &Artifact,
-    ) -> Option<Value> {
-        if field == "developer_instructions" {
+    fn transform(&self, ctx: &FieldContext<'_>, current: Option<Value>) -> Option<Value> {
+        if ctx.field == "developer_instructions" {
             Some(Value::String("SYNTHESIZED BODY".to_string()))
         } else {
             // Decorator: defer to whatever the generic read produced for every other field.

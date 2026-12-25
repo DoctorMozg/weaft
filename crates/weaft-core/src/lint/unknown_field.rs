@@ -1,7 +1,7 @@
 //! Report unrecognized top-level source fields on kinds with authored field mappings. Override
-//! positions are reported by the represented-field pass, which reuses [`edit_distance`].
+//! positions are reported by the represented-field pass.
 
-use super::top_level_known;
+use super::fields::{edit_distance, top_level_known};
 use crate::diag::Diagnostic;
 use crate::ir::{Artifact, SINGLETON_KEY, Unit};
 use weaft_hosts::capability::{self, CODEX, FieldSource};
@@ -67,30 +67,6 @@ fn host_supplies_field(kind: ArtifactKind, key: &str) -> Option<String> {
             }
         })
     })
-}
-
-/// Levenshtein distance for close spellings, with one row sized to the canonical key.
-pub(super) fn edit_distance(key: &str, candidate: &str) -> Option<usize> {
-    const MAX_DISTANCE: usize = 2;
-
-    let width = candidate.chars().count();
-    if key.chars().count().abs_diff(width) > MAX_DISTANCE {
-        return None;
-    }
-
-    let mut row: Vec<_> = (0..=width).collect();
-    for (i, authored) in key.chars().enumerate() {
-        let mut diagonal = row[0];
-        row[0] = i + 1;
-        for (j, canonical) in candidate.chars().enumerate() {
-            let above = row[j + 1];
-            let cost = usize::from(authored != canonical);
-            row[j + 1] = (diagonal + cost).min(row[j] + 1).min(above + 1);
-            diagonal = above;
-        }
-    }
-
-    (row[width] <= MAX_DISTANCE).then_some(row[width])
 }
 
 #[cfg(test)]

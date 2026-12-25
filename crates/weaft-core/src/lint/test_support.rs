@@ -1,11 +1,13 @@
 //! Projects and findings for the field rules.
 
-use super::{Diagnostic, Project, run};
-use crate::ir::{Artifact, ArtifactMeta, ProjectInfo, Targets};
+use crate::diag::Diagnostic;
+use crate::ir::{Artifact, ArtifactMeta, Project, ProjectInfo, Targets};
+use crate::lint::run;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use weaft_hosts::kind::ArtifactKind;
-use weaft_hosts::rules::{WLC003, WLC004, WLC005};
+use weaft_hosts::kind::ArtifactKind::Subagent;
+use weaft_hosts::rules::{Rule, WLC003, WLC004, WLC005};
 
 /// A file-backed artifact with only the structural frontmatter set.
 pub(super) fn artifact(
@@ -63,4 +65,20 @@ pub(super) fn findings(project: &Project, strict: bool) -> Vec<Diagnostic> {
         .into_iter()
         .filter(|finding| [&WLC003, &WLC004, &WLC005].contains(&finding.rule()))
         .collect()
+}
+
+pub(super) const AGENT_HOSTS: &[&str] = &["claude-code", "cursor", "opencode", "codex"];
+
+pub(super) fn subagent_findings(fields: &str, hosts: &[&str]) -> Vec<Diagnostic> {
+    findings(&project(Subagent, fields, hosts), false)
+}
+
+pub(super) fn assert_finding(finding: &Diagnostic, rule: &Rule, terms: &[&str]) {
+    assert_eq!(finding.rule(), rule, "{finding:?}");
+    for term in terms {
+        assert!(
+            finding.message.contains(term),
+            "missing {term:?}: {finding:?}"
+        );
+    }
 }

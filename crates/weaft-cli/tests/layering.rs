@@ -591,16 +591,44 @@ fn collect_paths<'a>(tree: &'a str, mut base: Vec<&'a str>, paths: &mut BTreeSet
     paths.insert(base);
 }
 
+/// What follows `word` and any trivia, if `text` opens with that word or symbol.
+fn after<'a>(text: &'a str, word: &str) -> Option<&'a str> {
+    let rest = text.strip_prefix(word)?;
+    let cut_short = word.ends_with(is_ident) && rest.starts_with(is_ident);
+    (!cut_short).then(|| skip_trivia(rest))
+}
+
+/// Where the paths of `pub(in …)` start: they name a scope, not a dependency.
+fn visibility_scopes(text: &str) -> BTreeSet<usize> {
+    text.match_indices("pub")
+        .filter(|(at, _)| !text[..*at].ends_with(is_ident))
+        .filter_map(|(at, _)| after(after(after(&text[at..], "pub")?, "(")?, "in"))
+        .map(|path| text.len() - path.len())
+        .collect()
+}
+
+/// The modules `text` declares with a body instead of a file.
+fn inline_modules(text: &str) -> Vec<&str> {
+    text.match_indices("mod")
+        .filter(|(at, _)| !text[..*at].ends_with(is_ident))
+        .filter_map(|(at, _)| after(&text[at..], "mod"))
+        .filter_map(|declared| {
+            let name = leading_ident(declared);
+            let opens = skip_trivia(&declared[name.len()..]).starts_with('{');
+            (opens && !name.is_empty()).then_some(name)
+        })
+        .collect()
+}
+
 /// Every path from the crate root that `text`, the source of `module`, refers to.
 fn named_paths<'a>(text: &'a str, module: &'a [String]) -> BTreeSet<Vec<&'a str>> {
     let base: Vec<&str> = module.iter().map(String::as_str).collect();
+    let scopes = visibility_scopes(text);
     let mut paths = BTreeSet::new();
     for keyword in ["crate", "super", "self"] {
         for (at, _) in text.match_indices(keyword) {
             let continues_a_path = text[..at].ends_with(|c| is_ident(c) || c == ':');
-            // `pub(in crate::outer)` names a scope, not a dependency.
-            let is_visibility = text[..at].ends_with("pub(in ");
-            if !continues_a_path && !is_visibility && starts_a_path(&text[at..]) {
+            if !continues_a_path && !scopes.contains(&at) && starts_a_path(&text[at..]) {
                 collect_paths(&text[at..], base.clone(), &mut paths);
             }
         }
@@ -659,18 +687,46 @@ fn modules_only_name_lower_layers() -> io::Result<()> {
 fn nested_modules_only_name_lower_layers() -> io::Result<()> {
     let mut found = Vec::new();
     for (crate_name, parent, layers) in NESTED {
-        let mut checked = 0;
+        let mut checked = BTreeSet::new();
         for file in production_files(crate_name)? {
             let below = file.module.len() > parent.len();
             if below && file.module.iter().zip(*parent).all(|(a, b)| a == b) {
-                checked += 1;
+                checked.insert(file.module[parent.len()].clone());
                 found.extend(violations(&file.module, &file.text, parent, layers));
             }
         }
-        assert!(checked >= layers.len(), "{parent:?}: {checked} files");
+        let listed: BTreeSet<_> = layers.iter().map(|(name, _)| (*name).to_owned()).collect();
+        assert_eq!(checked, listed, "modules with files under {parent:?}");
     }
     assert!(found.is_empty(), "module layering broken: {found:#?}");
     Ok(())
+}
+
+/// The checks read a file as one module, so a module inside it would escape them.
+#[test]
+fn production_modules_live_in_their_own_files() -> io::Result<()> {
+    let mut found = Vec::new();
+    for (crate_name, _) in CRATES {
+        for file in production_files(crate_name)? {
+            for name in inline_modules(&file.text) {
+                found.push(format!("{} declares {name} inline", file.path.display()));
+            }
+        }
+    }
+    assert!(found.is_empty(), "inline modules: {found:#?}");
+    Ok(())
+}
+
+#[test]
+fn inline_modules_are_told_from_declarations() {
+    for (text, expected) in [
+        ("mod a;\npub(crate) mod b;", vec![]),
+        ("pub(super) mod a { fn f() {} }", vec!["a"]),
+        ("mod /* c */ a // d\n{\n}", vec!["a"]),
+        ("fn modulo() {} struct Amod {}", vec![]),
+    ] {
+        assert_eq!(inline_modules(text), expected, "{text}");
+    }
 }
 
 #[test]
@@ -833,6 +889,16 @@ fn a_nested_table_checks_names_below_its_parent() {
         ("aliased parent", "use super as outer;", Some(PARENT)),
         ("lower sibling", "use super::low::A;", None),
         ("visibility", "pub(in crate::outer) fn f() {}", None),
+        (
+            "visibility with trivia",
+            "pub ( in /* scope */\n crate::outer) fn f() {}",
+            None,
+        ),
+        (
+            "import behind a visibility",
+            "pub(in crate::outer) use super::high::A;",
+            Some("high"),
+        ),
         ("outside the parent", "use crate::high::A;", None),
     ] {
         let module = ["outer", "mid"].map(String::from);

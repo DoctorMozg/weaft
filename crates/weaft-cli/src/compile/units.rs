@@ -128,7 +128,7 @@ pub(super) fn compile_unit_artifacts(
     render: Option<&UnitRender<'_>>,
 ) -> miette::Result<bool> {
     let host = run.host();
-    // Take the companion snapshot before walking assets, so both see the project at one time.
+    // Discover companions before walking assets, so a file added in between can't join them.
     let sources = run.input.sources();
     let plugin = unit.plugin_name();
     let included = run.input.filter.includes(plugin);

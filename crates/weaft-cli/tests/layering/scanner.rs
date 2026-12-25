@@ -214,6 +214,7 @@ pub(crate) fn inline_modules(text: &str) -> Vec<String> {
 }
 
 /// Every path from the crate root that `text`, the source of `module`, refers to.
+/// Comments and strings count too: skipping a misread literal could hide a real import.
 fn named_paths<'a>(text: &'a str, module: &'a [String]) -> BTreeSet<Vec<&'a str>> {
     let base: Vec<&str> = module.iter().map(String::as_str).collect();
     let scopes = visibility_scopes(text);
@@ -257,7 +258,7 @@ pub(crate) fn violations(
     let Some((_, allowed)) = layers.iter().find(|(name, _)| *name == own) else {
         return vec![format!("{own}: not listed in the layer table")];
     };
-    named_children(&code_only(text), module, parent)
+    named_children(text, module, parent)
         .into_iter()
         .filter(|name| *name != own && !allowed.contains(name))
         .map(|name| format!("{} names {name}", module.join("::")))

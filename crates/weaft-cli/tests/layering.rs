@@ -44,10 +44,13 @@ const TARGETS: Layers = &[
     ("target", &["emitted", "package", "serialize"]),
     ("opencode_plugin", &["package", "serialize"]),
     ("agents_md", &["emitted", "target"]),
-    ("claude_code", &["target"]),
-    ("cursor", &["target"]),
-    ("codex", &["target"]),
-    ("antigravity", &["restrictions", "target"]),
+    ("claude_code", &["emitted", "package", "target"]),
+    ("cursor", &["emitted", "package", "target"]),
+    ("codex", &["emitted", "package", "target"]),
+    (
+        "antigravity",
+        &["emitted", "package", "restrictions", "target"],
+    ),
     ("pi", &["restrictions", "serialize", "target"]),
     (
         "opencode",
@@ -119,6 +122,38 @@ fn is_ident(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
+fn leading_ident(text: &str) -> &str {
+    &text[..text.find(|c| !is_ident(c)).unwrap_or(text.len())]
+}
+
+/// Skip the whitespace and comments Rust allows between two tokens.
+fn skip_trivia(text: &str) -> &str {
+    let mut rest = text.trim_start();
+    loop {
+        let after = if rest.starts_with("//") {
+            rest.split_once('\n')
+        } else if rest.starts_with("/*") {
+            rest.split_once("*/")
+        } else {
+            return rest;
+        };
+        rest = after.map_or("", |(_, after)| after.trim_start());
+    }
+}
+
+/// Whether `text` opens with a path or an alias that can leave the current module.
+fn starts_a_path(text: &str) -> bool {
+    let name = leading_ident(text);
+    let next = skip_trivia(&text[name.len()..]);
+    match name {
+        // `extern crate self as root` renames the crate root.
+        "crate" => next.starts_with("::") || matches!(leading_ident(next), "as" | "self"),
+        "super" => next.starts_with("::") || leading_ident(next) == "as",
+        "self" => next.starts_with("::"),
+        _ => false,
+    }
+}
+
 /// The members of a `{a, b::{c, d}}` group, given the text after its opening brace.
 fn group_members(text: &str) -> Vec<&str> {
     let mut members = Vec::new();
@@ -143,10 +178,10 @@ fn group_members(text: &str) -> Vec<&str> {
 
 /// Resolve a path or use tree against `base` and collect the crate-root names it reaches.
 fn collect_roots<'a>(tree: &'a str, mut base: Vec<&'a str>, roots: &mut BTreeSet<&'a str>) {
-    let mut rest = tree.trim_start();
+    let mut rest = skip_trivia(tree);
     loop {
-        let name = &rest[..rest.find(|c| !is_ident(c)).unwrap_or(rest.len())];
-        rest = rest[name.len()..].trim_start();
+        let name = leading_ident(rest);
+        rest = skip_trivia(&rest[name.len()..]);
         match name {
             "crate" => base.clear(),
             "super" => {
@@ -159,10 +194,10 @@ fn collect_roots<'a>(tree: &'a str, mut base: Vec<&'a str>, roots: &mut BTreeSet
         let Some(next) = rest.strip_prefix("::") else {
             break;
         };
-        rest = next.trim_start();
+        rest = skip_trivia(next);
         if let Some(group) = rest.strip_prefix('{') {
             for member in group_members(group) {
-                if member.trim().is_empty() {
+                if skip_trivia(member).is_empty() {
                     continue;
                 }
                 collect_roots(member, base.clone(), roots);
@@ -177,10 +212,10 @@ fn collect_roots<'a>(tree: &'a str, mut base: Vec<&'a str>, roots: &mut BTreeSet
 fn named_roots<'a>(text: &'a str, module: &'a [String]) -> BTreeSet<&'a str> {
     let base: Vec<&str> = module.iter().map(String::as_str).collect();
     let mut roots = BTreeSet::new();
-    for prefix in ["crate::", "super::", "self::", "crate as ", "super as "] {
-        for (at, _) in text.match_indices(prefix) {
+    for keyword in ["crate", "super", "self"] {
+        for (at, _) in text.match_indices(keyword) {
             let continues_a_path = text[..at].ends_with(|c| is_ident(c) || c == ':');
-            if !continues_a_path {
+            if !continues_a_path && starts_a_path(&text[at..]) {
                 collect_roots(&text[at..], base.clone(), &mut roots);
             }
         }
@@ -274,6 +309,8 @@ fn the_check_accepts_lower_and_own_modules() {
         ),
         ("longer word", "mid", "use my_crate::high::A;"),
         ("trailing comma", "mid", "use crate::{low::A,};"),
+        ("cast of self", "mid", "fn f(self) -> u8 { self as u8 }"),
+        ("visibility", "mid", "pub(crate) fn f() {}"),
     ] {
         assert_eq!(sample_violations(module, text), [""; 0], "{case}");
     }
@@ -308,6 +345,24 @@ fn the_check_sees_every_way_to_name_a_higher_module() {
             "mid",
             "use crate::{self as root};",
             CRATE_ROOT,
+        ),
+        (
+            "extern crate alias",
+            "mid",
+            "extern crate self as root;",
+            CRATE_ROOT,
+        ),
+        (
+            "comment before an alias",
+            "mid",
+            "use crate /* c */ as root;",
+            CRATE_ROOT,
+        ),
+        (
+            "comments inside a path",
+            "mid",
+            "use crate // c\n    :: /* c */ high::A;",
+            "high",
         ),
     ] {
         let expected = [format!("{module} names {named}")];

@@ -88,10 +88,10 @@ pub(crate) fn manifest_and_index(
     packages: &[PluginPackage<'_>],
     marketplace: Option<&Marketplace>,
 ) -> Result<Vec<EmittedFile>, Vec<Diagnostic>> {
-    // A backend outside this crate can declare a package without having rules here.
-    let (Some(spec), Some(manifest_rules)) = (host.package, manifest_rules(host.id)) else {
+    let Some(spec) = host.package else {
         return Ok(Vec::new());
     };
+    let manifest_rules = manifest_rules(host.id).expect("manifest rules for package host");
     let non_empty = manifest_rules.active_packages(packages);
     if non_empty.is_empty() {
         return Ok(Vec::new());

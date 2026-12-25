@@ -1,6 +1,6 @@
 //! The stale-hook gate of a host's directory build (ADR-0027 D6 determinations 5 and 12).
 
-use crate::compile::pipeline::CompileOutput;
+use crate::compile::output::CompileOutput;
 use crate::compile::plugin_filter::PluginFilter;
 use crate::output::containment::{exists, inspect, lstat};
 use crate::paths::filesystem_member_path;

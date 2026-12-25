@@ -1,8 +1,10 @@
 //! Package stage: build per-plugin manifests and the per-host marketplace index (ADR-0013).
 
-use super::gate::findings::RoleGates;
+use super::findings::same_role_finding;
+use super::input::CompileInput;
 use super::merge::TaggedSpec;
-use super::pipeline::{CompileInput, CompileOutput, same_role_finding};
+use super::output::CompileOutput;
+use super::output::RoleGates;
 use std::collections::BTreeSet;
 use weaft_core::diag::Diagnostic;
 use weaft_core::ir::{Collection, Marketplace, Plugin};

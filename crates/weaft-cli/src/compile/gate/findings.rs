@@ -1,19 +1,8 @@
 //! What the collision gate found, and which packages it blocks when only counting tokens.
 
+use crate::compile::output::RoleGates;
 use std::collections::BTreeSet;
 use weaft_core::diag::Diagnostic;
-
-#[derive(Default)]
-pub(crate) struct RoleGates {
-    pub(crate) host_blocked: bool,
-    pub(crate) packages: BTreeSet<String>,
-}
-
-impl RoleGates {
-    pub(crate) fn block_package(&mut self, name: &str) {
-        self.packages.insert(name.to_owned());
-    }
-}
 
 pub(super) struct CollisionFindings<'a> {
     diagnostics: Vec<Diagnostic>,

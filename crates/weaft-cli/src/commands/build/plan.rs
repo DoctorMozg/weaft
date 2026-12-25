@@ -2,10 +2,10 @@
 
 use super::codex_manifests::inspect_codex_package_manifests;
 use crate::compile::hook_outputs::HookOutputs;
+use crate::compile::input::CompileInput;
 use crate::compile::merge::Member;
-use crate::compile::pipeline::{
-    CompileFailure, CompileInput, compile_target, discard_hook_route_notices, finish_target,
-};
+use crate::compile::output::CompileFailure;
+use crate::compile::pipeline::{compile_target, discard_hook_route_notices, finish_target};
 use crate::compile::withhold::withholds_target;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

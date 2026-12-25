@@ -1,7 +1,7 @@
 //! Retained Codex package manifests that would compete with a collection's staged ones.
 
+use crate::compile::input::CompileInput;
 use crate::compile::merge::Member;
-use crate::compile::pipeline::CompileInput;
 use crate::paths::filesystem_member_path;
 use miette::{IntoDiagnostic, WrapErr};
 use std::collections::BTreeMap;

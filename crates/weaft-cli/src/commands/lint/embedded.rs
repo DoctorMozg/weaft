@@ -12,7 +12,7 @@ use weaft_hosts::sourcemap::SourceEntry;
 use weaft_lint::{AssetEvidence, CompiledFile, CompilerInput, Finding};
 
 use crate::compile::merge::{Member, MemberKind};
-use crate::compile::pipeline::CompileOutput;
+use crate::compile::output::CompileOutput;
 use crate::compile::plugin_filter::PluginFilter;
 use crate::paths::filesystem_member_path;
 

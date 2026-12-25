@@ -1,26 +1,17 @@
 //! Collision gate over the selected and conservatively reserved host inventory.
 
 mod collisions;
-pub(crate) mod findings;
+mod findings;
 
-use self::findings::{CollisionFindings, RoleGates};
+use self::findings::CollisionFindings;
 use super::claims::{Claim, gate_path};
-use super::pipeline::CompileOutput;
+use super::output::{CompileOutput, RoleGates};
 use crate::output::archive::inventory::portable_path_key;
 use std::collections::{BTreeMap, BTreeSet};
 use weaft_core::diag::Diagnostic;
 use weaft_core::pipeline::resolve::Placement;
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules;
-
-/// One resolved artifact entry recorded for the collision gate (every unit, every artifact that
-/// targets the host).
-pub(crate) struct GateEntry {
-    pub plugin: Option<String>,
-    pub kind: ArtifactKind,
-    pub name: String,
-    pub placement: Placement,
-}
 
 /// Check all package claims, or collisions involving companions in a flat build.
 pub(crate) fn check(out: &CompileOutput) -> Vec<Diagnostic> {

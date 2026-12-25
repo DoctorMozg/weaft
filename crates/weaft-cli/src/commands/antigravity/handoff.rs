@@ -1,8 +1,9 @@
 //! Package the verified handoff skill and six approved Antigravity hooks.
 
 use super::hooks::{approved_members, inventory, stage};
+use crate::compile::input::CompileInput;
 use crate::compile::load;
-use crate::compile::pipeline::{CompileInput, compile_target, finish_target};
+use crate::compile::pipeline::{compile_target, finish_target};
 use crate::compile::plugin_filter::PluginFilter;
 use crate::diagnostics::{report, report_param_errors};
 use crate::paths::{file_mode, filesystem_member_path};

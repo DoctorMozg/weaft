@@ -1373,6 +1373,7 @@ dependencies = [
  "miette",
  "minijinja",
  "serde",
+ "serde_json",
  "thiserror",
  "walkdir",
  "weaft-hosts",

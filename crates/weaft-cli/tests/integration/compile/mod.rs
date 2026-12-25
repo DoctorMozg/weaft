@@ -5,11 +5,8 @@
 //! `resolve → render → map_fields → frame_artifact → emit_artifact` as the build driver does.
 //! The `.snap` files pin the rendered output byte for byte.
 
-mod dispatch_contract;
 mod host_specific_output;
 mod template_newlines_and_goldens;
-
-use std::fs;
 
 use std::path::PathBuf;
 
@@ -108,43 +105,4 @@ fn skill_output(target_id: &str, skill_name: &str) -> String {
 /// Render + emit a subagent for a target and return the primary file's text.
 fn agent_output(target_id: &str, agent_name: &str) -> String {
     compile_artifact(target_id, ArtifactKind::Subagent, agent_name)
-}
-
-fn newline_fixture(
-    body: &str,
-    includes: &[(&str, &str)],
-) -> (tempfile::TempDir, weaft_core::ir::Project) {
-    let scratch = tempfile::tempdir().unwrap();
-    let root = scratch.path();
-    fs::write(
-        root.join("weaft.yaml"),
-        "name: newline-fixture\nversion: 0.1.0\n",
-    )
-    .unwrap();
-    let skill = root.join("skills/newlines");
-    fs::create_dir_all(&skill).unwrap();
-    fs::write(
-        skill.join("SKILL.md"),
-        format!("---\nname: newlines\ndescription: Newline fixture.\n---\n{body}"),
-    )
-    .unwrap();
-    for (path, contents) in includes {
-        let file = root.join(path);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, contents).unwrap();
-    }
-
-    let project = parse::load_project(root).unwrap();
-    (scratch, project)
-}
-
-fn describe_dispatch_error(error: &dyn std::error::Error) -> String {
-    let mut text = error.to_string();
-    let mut cause = error.source();
-    while let Some(error) = cause {
-        text.push('\n');
-        text.push_str(&error.to_string());
-        cause = error.source();
-    }
-    text
 }

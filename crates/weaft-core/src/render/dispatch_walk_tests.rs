@@ -1,4 +1,11 @@
-use super::*;
+//! A package render reaches roles in call order and keeps each role's source and beneficiary.
+
+use super::dispatch_fixtures::{
+    CollectionFixture, LaunchRoute, alpha, assert_codex_dispatch, entry, package_codex,
+};
+use super::fixtures::describe_dispatch_error;
+use crate::render::{RenderCtx, RoleLookup};
+use crate::{params, render};
 
 fn rendered_walk_fixture() -> CollectionFixture {
     let fixture = CollectionFixture::new();
@@ -70,111 +77,6 @@ fn assert_transitive_role_is_not_directly_visible(
 }
 
 #[test]
-fn project_codex_dispatch_uses_native_role_and_signed_spawn_controls() {
-    let (_scratch, project) = newline_fixture(
-        "{{ dispatch('reviewer') }}\n",
-        &[(
-            "agents/reviewer.md",
-            "---\nname: reviewer\ndescription: Test role.\n---\nReview the change.\n",
-        )],
-    );
-    let unit = project.units()[0];
-    let params = defaults(&project);
-    let lookup = RoleLookup::new(unit, &CODEX, &params, &[]);
-    let ctx = lookup.ctx();
-    let skill = find_artifact(&project, ArtifactKind::Skill, "newlines");
-    let rendered = render::render_scoped(skill, &ctx).unwrap();
-    assert_codex_dispatch(&rendered, LaunchRoute::Native("reviewer"), None, None);
-}
-
-#[test]
-fn project_codex_dispatch_preserves_both_effective_native_pins() {
-    let (_scratch, project) = newline_fixture(
-        "{{ dispatch('reviewer') }}\n",
-        &[
-            (
-                "weaft.yaml",
-                "name: native-fixture\nversion: 0.1.0\nparameters: {deep: {type: bool, default: true}}\n",
-            ),
-            (
-                "agents/reviewer.md",
-                "---\nname: reviewer\ndescription: Test role.\n\
-                     targets: {codex: {model: \"fixture`-native-\\\"model\\\\path\\u0001end\", model_reasoning_effort: low, when: {deep: {model_reasoning_effort: high}}}}\n\
-                     ---\nReview the change.\n",
-            ),
-        ],
-    );
-    let unit = project.units()[0];
-    let params = defaults(&project);
-    let lookup = RoleLookup::new(unit, &CODEX, &params, &[]);
-    let ctx = lookup.ctx();
-    let skill = find_artifact(&project, ArtifactKind::Skill, "newlines");
-
-    let rendered = render::render_scoped(skill, &ctx).unwrap();
-
-    assert_codex_dispatch(
-        &rendered,
-        LaunchRoute::Native("reviewer"),
-        Some("fixture`-native-\"model\\path\u{1}end"),
-        Some("high"),
-    );
-}
-
-#[test]
-fn project_codex_lookup_rejects_missing_native_role_with_caller_context() {
-    let scratch = tempfile::tempdir().unwrap();
-    let root = scratch.path();
-    for (path, contents) in [
-        (
-            "weaft.yaml",
-            "name: native-lookup-fixture\nversion: 0.1.0\ntargets: {supported: [codex]}\n",
-        ),
-        (
-            "agents/reviewer.md",
-            "---\nname: reviewer\ndescription: Test role.\n---\nReview the change.\n",
-        ),
-        (
-            "skills/native-lookup.md",
-            "---\nname: project-lookup-caller\ndescription: Dispatch fixture.\n---\n\
-                 {{ dispatch('reviewer') }}\n",
-        ),
-    ] {
-        let file = root.join(path);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, contents).unwrap();
-    }
-    let project = parse::load_project(root).unwrap();
-    let unit = project.units()[0];
-    let params = defaults(&project);
-    let lookup = RoleLookup::new(unit, &CODEX, &params, &[]);
-    let ctx = lookup.ctx();
-    let mut caller = find_artifact(&project, ArtifactKind::Skill, "project-lookup-caller").clone();
-
-    let rendered = render::render_scoped(&caller, &ctx).unwrap();
-    assert_codex_dispatch(&rendered, LaunchRoute::Native("reviewer"), None, None);
-
-    caller.body = "{{ dispatch('unregistered-review-role') }}\n".into();
-
-    let error = render::render_scoped(&caller, &ctx)
-        .expect_err("the native role must be declared on the project");
-    let message = describe_dispatch_error(&error).replace('\\', "/");
-    for detail in [
-        "codex",
-        "skills/native-lookup.md",
-        "project-lookup-caller",
-        "unregistered-review-role",
-    ] {
-        assert!(message.contains(detail), "{message}");
-    }
-    assert!(
-        message.contains(
-            "unknown role \"unregistered-review-role\" in this unit or its declared local dependencies"
-        ),
-        "{message}"
-    );
-}
-
-#[test]
 fn package_walks_rendered_calls_in_order_and_preserves_source_and_beneficiary() {
     let fixture = rendered_walk_fixture();
     let project = fixture.load();
@@ -187,7 +89,7 @@ fn package_walks_rendered_calls_in_order_and_preserves_source_and_beneficiary() 
 
     let claims = lookup.claims();
     assert!(claims.iter().any(|role| role.name == "unused"));
-    let gamma_source = fixture.0.path().join("plugins/gamma/agents/third.md");
+    let gamma_source = fixture.root().join("plugins/gamma/agents/third.md");
     assert!(
         claims.iter().any(|role| {
             role.owner == Some("gamma") && role.name == "third" && role.source_path == gamma_source
@@ -224,7 +126,7 @@ fn package_walks_rendered_calls_in_order_and_preserves_source_and_beneficiary() 
     assert_eq!(dependency.beneficiary, Some("alpha"));
     assert_eq!(
         dependency.identity.source_path,
-        fixture.0.path().join("plugins/beta/agents/second.md")
+        fixture.root().join("plugins/beta/agents/second.md")
     );
     let nested_launch = dependency
         .body

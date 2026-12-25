@@ -217,6 +217,11 @@ These public items moved. The old paths are gone:
 | `weaft_core::hooks::HookSourceError` | `weaft_core::diag` |
 | `weaft_core::lint::{info_hosts, unit_hosts}` | `weaft_core::ir` |
 
+`Parameter::description`, `ArtifactMeta::from_skill_meta` and `ArtifactMeta::from_agent_meta` are
+removed from `weaft-core`. Match on the `Parameter` variant to read its `description`. Build an
+`ArtifactMeta` literal instead of converting a `SkillMeta` or an `AgentMeta`; the agent's `tools`,
+`model`, `readonly` and `is_background` go in `fields`.
+
 A `FieldTransformSet::transform` implementation reads the host id, kind, field and artifact from
 `&FieldContext`. `Target::post_emit` and `WeftError::FoldChainTooDeep` are removed.
 `post_emit` could rewrite every file a host emitted, and nothing replaces it. `emit_artifact` changes

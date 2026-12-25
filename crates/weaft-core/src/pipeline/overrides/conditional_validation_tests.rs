@@ -1,4 +1,5 @@
 use super::fixtures::*;
+use serde_json::json;
 
 fn rejected(tag: &str, host: &str, overrides: &str, path: &str) {
     let fixture = flat_api_fixture(tag, overrides);
@@ -143,4 +144,37 @@ fn claude_skill_allowed_tools_accepts_string_and_list_forms() {
             );
         }
     }
+}
+
+/// Typed conditional Claude metadata, `false` included, selects in either branch state, and
+/// direct values keep their unchecked compatibility.
+#[test]
+fn typed_claude_metadata_conditions_select_and_direct_values_stay_unchecked() {
+    let fixture = flat_fixture("claude-metadata-admitted", "claude-code");
+    fixture.agent(
+            "reviewer",
+            "targets:\n  claude-code:\n    max_turns: \"8\"\n    when:\n      fast: {max_turns: 3, color: red, omit_claude_md: false, memory: project, isolation: worktree}\n      deep: {omit_claude_md: true, max_turns: -1}\n",
+        );
+    fixture.source(
+            SKILL,
+            "Reviews.",
+            "targets:\n  claude-code:\n    user_invocable: \"no\"\n    when:\n      fast: {argument_hint: \"\", disable_model_invocation: false, user_invocable: false}\n",
+            "Review.",
+        );
+    let project = fixture.load();
+    let select = |name, params| view(select_flat(&project, name, "claude-code", params));
+    let base_agent = select("reviewer", &[]);
+    let base_skill = select("review", &[]);
+    let fast = [("fast", "true")];
+    let fast_agent = select("reviewer", &fast);
+    let fast_skill = select("review", &fast);
+    assert_eq!(get(&base_agent, "max_turns"), Some(json!("8")));
+    assert_eq!(get(&base_skill, "user_invocable"), Some(json!("no")));
+    assert_eq!(get(&fast_agent, "omit_claude_md"), Some(json!(false)));
+    assert_eq!(get(&fast_agent, "max_turns"), Some(json!(3)));
+    assert_eq!(get(&fast_skill, "user_invocable"), Some(json!(false)));
+    assert_eq!(
+        get(&fast_skill, "disable_model_invocation"),
+        Some(json!(false))
+    );
 }

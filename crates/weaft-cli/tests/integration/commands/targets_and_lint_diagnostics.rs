@@ -413,3 +413,30 @@ fn lint_warns_on_directory_without_skill_md() {
 
     drop(std::fs::remove_dir_all(&root));
 }
+
+#[test]
+fn targets_plugin_scope_legend_names_reference_file_disposition() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_weaft"))
+        .arg("targets")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "weaft targets failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let legend = stdout
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("plugin-scope disposition (")
+                .and_then(|line| line.strip_suffix("):"))
+        })
+        .expect("weaft targets must print the plugin-scope disposition legend");
+    assert!(
+        legend
+            .split(" / ")
+            .any(|label| label == "fold→reference-file"),
+        "{legend}"
+    );
+}

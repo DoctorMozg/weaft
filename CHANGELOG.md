@@ -159,6 +159,7 @@ All notable changes to this project are documented here. The format is based on
 - Take a `LintRequest` in `lint::collect_with_params` and a `&FieldContext` in `FieldTransformSet::transform` ([PR #81](https://github.com/DoctorMozg/weaft/pull/81), [SGO-218](https://linear.app/sgonai/issue/SGO-218))
 - Remove `WeftError::FoldChainTooDeep`, which nothing returned ([PR #71](https://github.com/DoctorMozg/weaft/pull/71), [SGO-218](https://linear.app/sgonai/issue/SGO-218))
 - Remove `Target::post_emit` from `weaft-targets`; no backend used it ([ADR-0002](docs/decisions/0002-field-mapping-escape-hatch-tiers.md)) ([PR #74](https://github.com/DoctorMozg/weaft/pull/74), [SGO-218](https://linear.app/sgonai/issue/SGO-218))
+- Remove `Parameter::description`, `ArtifactMeta::from_skill_meta` and `ArtifactMeta::from_agent_meta`, which nothing outside tests called ([PR #90](https://github.com/DoctorMozg/weaft/pull/90), [SGO-218](https://linear.app/sgonai/issue/SGO-218))
 
 ### weaft-hosts
 

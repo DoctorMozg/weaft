@@ -27,8 +27,6 @@ use assert_cmd::Command;
 use serde_json::{Value as Json, json};
 
 use crate::support::Scratch;
-use std::collections::BTreeSet;
-
 use std::fs;
 
 use std::path::{Path, PathBuf};
@@ -37,11 +35,7 @@ use weaft_core::Diagnostic;
 
 use weaft_core::ir::{Artifact, Project, Unit};
 
-use weaft_core::pipeline::map::{NoTransforms, map_fields};
-
 use weaft_core::pipeline::overrides::{OverrideView, select};
-
-use weaft_core::pipeline::resolve::{Scope, resolve};
 
 use weaft_hosts::rules::{WLC016, WLC017};
 

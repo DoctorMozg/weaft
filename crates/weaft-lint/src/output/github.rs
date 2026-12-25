@@ -1,15 +1,23 @@
 //! GitHub Actions annotations followed by a human-readable log.
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 
 use crate::finding::Finding;
 use crate::run::Outcome;
 
-/// Keep the text log available when GitHub caps the number of annotations.
+/// Annotate each distinct problem once, and keep the text log available when GitHub caps the number
+/// of annotations.
 pub fn render(outcome: &Outcome) -> String {
     let mut output = String::new();
+    let mut written = HashSet::new();
     for finding in &outcome.findings {
-        write_annotation(&mut output, finding).expect("writing to a String is infallible");
+        let mut annotation = String::new();
+        write_annotation(&mut annotation, finding).expect("writing to a String is infallible");
+        if !written.contains(&annotation) {
+            output.push_str(&annotation);
+            written.insert(annotation);
+        }
     }
     output.push_str(&neutralize_commands(&super::text::render(outcome)));
     output

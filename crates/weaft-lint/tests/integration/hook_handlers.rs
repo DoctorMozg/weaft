@@ -469,3 +469,29 @@ fn skill_frontmatter_hooks_are_checked_with_their_events() {
     ];
     assert_eq!(scan(&tree, &[]), (0, expected));
 }
+
+#[test]
+fn every_event_of_the_claude_dialect_is_recognized() {
+    let dialect = weaft_hosts::capability::CLAUDE_CODE.hook_dialect.unwrap();
+    let hooks: serde_json::Map<_, _> = dialect
+        .events
+        .iter()
+        .map(|rule| (rule.name.to_owned(), json!([])))
+        .collect();
+    assert!(hooks.contains_key("TaskCreated"));
+    assert_claude_rows(&[("documented events", Value::Object(hooks), &[])]);
+}
+
+#[test]
+fn malformed_json_at_a_line_end_has_no_column() {
+    let tree = repo();
+    tree.file(".claude/settings.json", "{\n");
+    let (code, lines) = scan(&tree, &[]);
+    assert_eq!(code, 0);
+    assert_eq!(
+        lines,
+        [
+            "WLH001 warning claude-code .claude/settings.json:2: Malformed hook JSON: EOF while parsing an object at line 2 column 0"
+        ]
+    );
+}

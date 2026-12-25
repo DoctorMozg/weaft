@@ -1,11 +1,13 @@
 //! Human-readable text diagnostics.
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 
 use crate::finding::{Finding, Severity, Source};
 use crate::run::Outcome;
 
-/// Render findings followed by a summary of the checked inventory.
+/// Render findings followed by a summary of the checked inventory. Text does not name the host, so a
+/// finding that several hosts share is printed and counted once.
 pub fn render(outcome: &Outcome) -> String {
     let files = outcome.files_checked.len();
     let file_suffix = plural_suffix(files);
@@ -14,12 +16,21 @@ pub fn render(outcome: &Outcome) -> String {
     }
 
     let mut text = String::new();
-    let mut errors = 0;
+    let (mut errors, mut warnings) = (0, 0);
+    let mut printed = HashSet::new();
     for finding in &outcome.findings {
-        write_finding(&mut text, finding);
-        errors += usize::from(finding.severity == Severity::Error);
+        let mut entry = String::new();
+        write_finding(&mut entry, finding);
+        if printed.contains(&entry) {
+            continue;
+        }
+        text.push_str(&entry);
+        printed.insert(entry);
+        match finding.severity {
+            Severity::Error => errors += 1,
+            Severity::Warning => warnings += 1,
+        }
     }
-    let warnings = outcome.findings.len() - errors;
     writeln!(
         text,
         "{errors} error{}, {warnings} warning{} in {files} file{file_suffix}",

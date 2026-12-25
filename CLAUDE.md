@@ -136,8 +136,9 @@ matrix as data.
 ### Extending
 
 - **New host**: add a `HostCapabilities` const with all nine `kinds` cells (including each
-  kind's plugin-scope cell and `HostCapabilities.package`) and its `by_id`/`all` arms in
-  `crates/weaft-hosts/src/capability.rs`. Implement `Target` in `weaft-targets` and register it at
+  kind's plugin-scope cell and `HostCapabilities.package`) in its own file under
+  `crates/weaft-hosts/src/capability/hosts/`, and list it in `all()` in
+  `capability/registry.rs`. Implement `Target` in `weaft-targets` and register it at
   the same position in `crates/weaft-targets/src/registry.rs` (`tests/registry_consistency.rs`
   fails on order drift). A host that emits manifests or marketplace indexes also needs a
   `ManifestRules` entry in `crates/weaft-targets/src/package/manifest_rules.rs`.

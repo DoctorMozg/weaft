@@ -20,7 +20,7 @@ pub(super) enum Destination {
     Index,
 }
 
-pub(super) struct FieldMapping {
+struct FieldMapping {
     source: &'static str,
     destination: Destination,
     key: &'static str,
@@ -71,8 +71,8 @@ pub(super) struct ManifestRules {
     pub(super) author_url: bool,
     pub(super) source: SourceStyle,
     pub(super) hooks: bool,
-    pub(super) inline_only: bool,
-    pub(super) fields: &'static [FieldMapping],
+    inline_only: bool,
+    fields: &'static [FieldMapping],
 }
 
 impl ManifestRules {

@@ -126,19 +126,40 @@ fn leading_ident(text: &str) -> &str {
     &text[..text.find(|c| !is_ident(c)).unwrap_or(text.len())]
 }
 
+/// The length of the comment `text` opens with; block comments nest.
+fn comment_len(text: &str) -> Option<usize> {
+    if text.starts_with("//") {
+        return Some(text.find('\n').unwrap_or(text.len()));
+    }
+    if !text.starts_with("/*") {
+        return None;
+    }
+    let (mut depth, mut at) = (0, 0);
+    while let Some(offset) = text[at..].find(['/', '*']) {
+        at += offset;
+        if text[at..].starts_with("/*") {
+            depth += 1;
+            at += 2;
+        } else if text[at..].starts_with("*/") {
+            depth -= 1;
+            at += 2;
+            if depth == 0 {
+                return Some(at);
+            }
+        } else {
+            at += 1;
+        }
+    }
+    Some(text.len())
+}
+
 /// Skip the whitespace and comments Rust allows between two tokens.
 fn skip_trivia(text: &str) -> &str {
     let mut rest = text.trim_start();
-    loop {
-        let after = if rest.starts_with("//") {
-            rest.split_once('\n')
-        } else if rest.starts_with("/*") {
-            rest.split_once("*/")
-        } else {
-            return rest;
-        };
-        rest = after.map_or("", |(_, after)| after.trim_start());
+    while let Some(len) = comment_len(rest) {
+        rest = rest[len..].trim_start();
     }
+    rest
 }
 
 /// Whether `text` opens with a path or an alias that can leave the current module.
@@ -157,8 +178,12 @@ fn starts_a_path(text: &str) -> bool {
 /// The members of a `{a, b::{c, d}}` group, given the text after its opening brace.
 fn group_members(text: &str) -> Vec<&str> {
     let mut members = Vec::new();
-    let (mut depth, mut start) = (0, 0);
-    for (at, c) in text.char_indices() {
+    let (mut depth, mut start, mut at) = (0, 0, 0);
+    while let Some(c) = text[at..].chars().next() {
+        if let Some(len) = comment_len(&text[at..]) {
+            at += len;
+            continue;
+        }
         match c {
             '{' => depth += 1,
             '}' if depth == 0 => {
@@ -172,6 +197,7 @@ fn group_members(text: &str) -> Vec<&str> {
             },
             _ => {},
         }
+        at += c.len_utf8();
     }
     members
 }
@@ -352,21 +378,38 @@ fn the_check_sees_every_way_to_name_a_higher_module() {
             "extern crate self as root;",
             CRATE_ROOT,
         ),
+    ] {
+        let expected = [format!("{module} names {named}")];
+        assert_eq!(sample_violations(module, text), expected, "{case}");
+    }
+}
+
+#[test]
+fn comments_do_not_hide_a_higher_module() {
+    for (case, text, named) in [
         (
             "comment before an alias",
-            "mid",
             "use crate /* c */ as root;",
             CRATE_ROOT,
         ),
         (
+            "nested comment before an alias",
+            "use crate /* a /* b */ c */ as root;",
+            CRATE_ROOT,
+        ),
+        (
+            "braces in a group's comment",
+            "use crate::{low::A, /* } */ high::B};",
+            "high",
+        ),
+        (
             "comments inside a path",
-            "mid",
             "use crate // c\n    :: /* c */ high::A;",
             "high",
         ),
     ] {
-        let expected = [format!("{module} names {named}")];
-        assert_eq!(sample_violations(module, text), expected, "{case}");
+        let expected = [format!("mid names {named}")];
+        assert_eq!(sample_violations("mid", text), expected, "{case}");
     }
 }
 

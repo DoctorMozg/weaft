@@ -123,11 +123,14 @@ fn strict_applies_after_a_configured_level_downgrade() {
 #[test]
 fn invalid_selectors_fail_in_both_rules_and_ignores() {
     let tree = checkout(&[("AGENTS.md", "# Instructions\n")]);
-    for (key, reason) in [
-        ("WLC001", "belongs to `weaft`"),
-        ("WLZ", "Unknown lint selector"),
-        ("wls004", "Unknown lint selector"),
-        ("WLF003", "non-configurable"),
+    for (key, problem) in [
+        ("WLC001", "Lint rule `WLC001` belongs to `weaft`"),
+        ("WLZ", "Unknown lint selector `WLZ`"),
+        ("wls004", "Unknown lint selector `wls004`"),
+        (
+            "WLF003",
+            "Lint selector `WLF003` targets non-configurable rule `WLF003`",
+        ),
     ] {
         for config in [
             format!("version = 1\n[rules]\n{key} = \"off\"\n"),
@@ -138,7 +141,7 @@ fn invalid_selectors_fail_in_both_rules_and_ignores() {
             tree.cmd()
                 .assert()
                 .code(2)
-                .stderr(predicate::str::contains(key).and(predicate::str::contains(reason)));
+                .stderr(format!("weaft-lint: weaft-lint.toml: {problem}\n"));
         }
     }
 }
@@ -147,25 +150,39 @@ fn invalid_selectors_fail_in_both_rules_and_ignores() {
 fn invalid_config_values_exit_two_and_name_the_problem() {
     let tree = checkout(&[("AGENTS.md", "# Instructions\n")]);
     for (config, problem) in [
-        ("hosts = [\"nope\"]", "nope"),
-        ("profiles = [\"nope\"]", "nope"),
-        ("profiles = [\"PORTABLE\"]", "PORTABLE"),
-        ("unexpected_key = true", "unexpected_key"),
-        ("[rules]\nWLS004 = \"fatal\"", "fatal"),
+        (
+            "hosts = [\"nope\"]",
+            "unknown or unavailable host `nope`; supported hosts: \
+             claude-code, cursor, agents-md, opencode, codex, antigravity, pi",
+        ),
+        ("profiles = [\"nope\"]", "unknown profile `nope`"),
+        ("profiles = [\"PORTABLE\"]", "unknown profile `PORTABLE`"),
+        (
+            "[rules]\nWLS004 = \"fatal\"",
+            "rules.WLS004 expects `off`, `warn` or `error`, got `fatal`",
+        ),
     ] {
         tree.file("weaft-lint.toml", format!("version = 1\n{config}\n"));
 
         tree.cmd()
             .assert()
             .code(2)
-            .stderr(predicate::str::contains(problem));
+            .stderr(format!("weaft-lint: weaft-lint.toml: {problem}\n"));
     }
+
+    tree.file("weaft-lint.toml", "version = 1\nunexpected_key = true\n");
+    tree.cmd().assert().code(2).stderr(
+        predicate::str::starts_with(
+            "weaft-lint: weaft-lint.toml: TOML parse error at line 2, column 1\n",
+        )
+        .and(predicate::str::contains("unknown field `unexpected_key`")),
+    );
 
     tree.file("weaft-lint.toml", "version = 2\n");
     tree.cmd()
         .assert()
         .code(2)
-        .stderr(predicate::str::contains("version").and(predicate::str::contains("2")));
+        .stderr("weaft-lint: weaft-lint.toml: unsupported version 2; expected 1\n");
 }
 
 #[test]
@@ -173,10 +190,12 @@ fn malformed_toml_exits_two_and_names_the_file() {
     let tree = checkout(&[("AGENTS.md", "# Instructions\n")]);
     tree.file("weaft-lint.toml", "version = 1\nhosts = [\n");
 
-    tree.cmd()
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("weaft-lint.toml"));
+    tree.cmd().assert().code(2).stderr(
+        predicate::str::starts_with(
+            "weaft-lint: weaft-lint.toml: TOML parse error at line 2, column 10\n",
+        )
+        .and(predicate::str::contains("unclosed array, expected `]`")),
+    );
 }
 
 // Registry resolver tests cover retired IDs, redirects and conflicts with fixture rows.

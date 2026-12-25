@@ -490,12 +490,11 @@ fn claude_skill_listing_cap_counts_both_fields_in_characters() {
             let item = finding(&scan, "WLS009", CLAUDE_SKILL);
             assert_eq!(item["host"], "claude-code");
             assert_eq!(item["severity"], "warning");
-            assert!(matches!(item["line"].as_u64(), Some(3 | 4)));
+            assert_eq!(item["line"], 3);
             assert!(item.get("column").is_none());
-            assert!(
-                format!("{} {}", item["message"], item["help"])
-                    .to_ascii_lowercase()
-                    .contains("listing")
+            assert_eq!(
+                item["message"],
+                "Claude Code skill listing text is 1537 characters. The default limit is 1536."
             );
         }
     }

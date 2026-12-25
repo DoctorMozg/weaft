@@ -53,6 +53,8 @@ fn build(fx: &Fixture, host: &str) -> Result<Built, String> {
     }
     let out = weaft(fx.root(), &["build", "--target", host, "--out", "dist"]);
     if !out.status.success() {
+        // A render failure is a reported error (exit 1), never a crash.
+        assert_eq!(out.status.code(), Some(1), "{}", flat_stderr(&out));
         return Err(flat_stderr(&out));
     }
     let files = tree(&dist.join(host))
@@ -201,7 +203,7 @@ fn rejected(fx: &Fixture, reason: &str) {
         for command in [&["preview", "--target", host][..], &["lint"], &["tokens"]] {
             let out = weaft(fx.root(), command);
             let log = format!("{}{}", stdout(&out), flat_stderr(&out));
-            assert!(!out.status.success(), "{command:?} passed: {log}");
+            assert_eq!(out.status.code(), Some(1), "{command:?}: {log}");
             assert!(log.contains(reason), "{command:?}: {log}");
         }
     }
@@ -260,7 +262,14 @@ fn a_false_condition_fails_unless_the_call_shares_it() {
     let body = format!("{{% if host_is('cursor') %}}{}{{% endif %}}", call(FILE));
     let shared = project("", &body, &[(FILE, guarded)]);
     for &(host, _) in HOSTS {
-        output(&shared, host);
+        let (_, files) = output(&shared, host);
+        let text = skill_text(&files);
+        assert_eq!(
+            text.contains("Cursor steps."),
+            host == "cursor",
+            "{host}: {text}"
+        );
+        assert!(!text.contains(REFERENCE), "{host}: {text}");
     }
 }
 
@@ -349,15 +358,16 @@ fn supports_is_true_only_where_the_call_refers() {
 fn only_companions_that_were_not_copied_count_as_skipped() {
     let files = [(FILE, "Copied.\n"), ("references/other.md", "Left out.\n")];
     let (log, _) = output(&project("", &call(FILE), &files), "cursor");
-    assert!(log.contains("WLC015"), "{log}");
-    assert!(log.contains("skipped 1 companion file(s)"), "{log}");
+    let line = "warning[WLC015 companion-skipped]: skill `s`: host `cursor` skipped 1 companion file(s) (s → cursor)";
+    assert!(log.lines().any(|found| found == line), "{log}");
 }
 
 #[test]
 fn a_copied_companion_that_renders_blank_is_reported() {
     let blank = "{% if false %}x{% endif %}\n";
     let (log, _) = output(&project("", &call(FILE), &[(FILE, blank)]), "cursor");
-    assert!(log.contains("WLT003"), "{log}");
+    let line = "warning[WLT003 empty-render]: cursor: s/phases/research.md rendered as whitespace; use `when:` for an intentional omission (s → cursor)";
+    assert!(log.lines().any(|found| found == line), "{log}");
 }
 
 #[test]
@@ -367,22 +377,25 @@ fn copied_text_counts_toward_the_skills_tokens_and_a_referred_file_does_not() {
     let lint = |host: &str| {
         fx.write(
             "weaft.yaml",
-            &format!(
-                "{HEAD}targets: {{supported: [{host}]}}
-"
-            ),
+            &format!("{HEAD}targets: {{supported: [{host}]}}\n"),
         );
-        let out = weaft(fx.root(), &["lint"]);
-        format!("{}{}", stdout(&out), stderr(&out))
+        weaft(fx.root(), &["lint"])
     };
-    assert!(lint("cursor").contains("WLB001"), "{}", lint("cursor"));
+    let copied = lint("cursor");
+    assert_eq!(copied.status.code(), Some(0), "{}", stderr(&copied));
     assert!(
-        !lint("claude-code").contains("WLB"),
+        stderr(&copied).contains(
+            "warning[WLB001 token-budget]: 12500/6000 tokens (208%) — over the cursor budget (s → cursor)"
+        ),
         "{}",
-        lint("claude-code")
+        stderr(&copied)
     );
+    let referred = lint("claude-code");
+    assert_eq!(referred.status.code(), Some(0), "{}", stderr(&referred));
+    assert!(!stderr(&referred).contains("WLB"), "{}", stderr(&referred));
     let tokens = weaft(fx.root(), &["tokens"]);
     assert!(tokens.status.success(), "{}", stderr(&tokens));
+    assert!(stdout(&tokens).contains("s:"), "{}", stdout(&tokens));
 }
 
 #[test]
@@ -392,7 +405,8 @@ fn parameters_in_a_skills_companions_count_as_used_when_it_reads_companions() {
     let files = [(FILE, "{{ params.deep }}\n")];
     let unused = |fx: &Fixture| {
         let out = weaft(fx.root(), &["lint"]);
-        format!("{}{}", stdout(&out), stderr(&out)).contains("WLT002")
+        assert!(out.status.success(), "{}", stderr(&out));
+        stderr(&out).contains("warning[WLT002 unused-parameter]: parameter `deep` is declared")
     };
     assert!(unused(&project(manifest, "No call.", &files)));
     assert!(!unused(&project(manifest, &call(FILE), &files)));
@@ -456,7 +470,7 @@ fn a_bad_call_in_an_opencode_plugin_skill_is_reported() {
     for command in [&["build", "--target", "opencode"][..], &["lint"]] {
         let out = weaft(fx.root(), command);
         let log = format!("{}{}", stdout(&out), flat_stderr(&out));
-        assert!(!out.status.success(), "{command:?}: {log}");
+        assert_eq!(out.status.code(), Some(1), "{command:?}: {log}");
         assert!(
             log.contains("no companion `phases/nope.md`"),
             "{command:?}: {log}"

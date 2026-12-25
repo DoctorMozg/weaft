@@ -59,6 +59,11 @@ fn narrowed_plugin_absent_everywhere() {
     fx.cmd("build").assert().success();
     let claude_files = tree(&fx.out().join("claude-code"));
     assert!(
+        claude_files.contains_key("plugins/alpha/skills/a/SKILL.md"),
+        "alpha must still build under claude-code; got: {:?}",
+        claude_files.keys().collect::<Vec<_>>()
+    );
+    assert!(
         claude_files.iter().all(|(path, bytes)| {
             !path.contains("n.txt") && !String::from_utf8_lossy(bytes).contains("BETA-BODY.")
         }),
@@ -70,6 +75,10 @@ fn narrowed_plugin_absent_everywhere() {
         .args(["--target", "claude-code"])
         .assert()
         .success()
+        .stdout(predicate::str::contains(
+            "# preview: Claude Code (claude-code)",
+        ))
+        .stdout(predicate::str::contains("A."))
         .stdout(predicate::str::contains("BETA-BODY.").not())
         .stdout(predicate::str::contains("beta").not());
 

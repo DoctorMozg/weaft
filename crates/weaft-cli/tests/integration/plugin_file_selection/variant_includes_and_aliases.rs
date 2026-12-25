@@ -141,7 +141,7 @@ fn assert_skill_variant_include_rejected(template: &str, alias: bool, literal: b
                 let output = project.cmd(subcommand, host).output().unwrap();
                 let log = stderr(&output);
                 let stdout = String::from_utf8_lossy(&output.stdout);
-                if output.status.success()
+                if output.status.code() != Some(1)
                     || !log.contains("separate include path")
                     || !log
                         .replace(char::is_whitespace, "")
@@ -162,7 +162,7 @@ fn assert_host_excluded_variant_rejected(project: &Collection, malformed: &str) 
     for subcommand in ["build", "preview"] {
         let output = project.cmd(subcommand, "claude-code").output().unwrap();
         let log = stderr(&output);
-        if output.status.success()
+        if output.status.code() != Some(1)
             || !log.lines().any(|line| {
                 line.contains("WLP019") && line.contains(malformed) && line.contains("claude-code")
             })
@@ -211,7 +211,7 @@ fn plugin_markdown_cannot_render_an_authored_variant() {
             let output = project.cmd(subcommand, host).output().unwrap();
             let log = stderr(&output);
             assert!(
-                !output.status.success()
+                output.status.code() == Some(1)
                     && log.contains("shared/guide.md")
                     && log.contains("scripts/run##codex.sh")
                     && log.contains("separate include path"),
@@ -247,7 +247,7 @@ fn skill_allowance_does_not_hide_a_plugin_root_link_finding() {
         stderr(&output)
     );
     assert!(
-        !output.status.success()
+        output.status.code() == Some(1)
             && log.lines().any(|line| {
                 line.contains("error[WLX006")
                     && line.contains("]: [review]")
@@ -274,7 +274,7 @@ fn single_host_commands_validate_skills_without_placement_on_that_host() {
         for subcommand in ["build", "preview"] {
             let output = project.cmd(subcommand, host).output().unwrap();
             let log = stderr(&output);
-            if output.status.success()
+            if output.status.code() != Some(1)
                 || !log.lines().any(|line| {
                     line.contains("WLP019") && line.contains(malformed) && line.contains(host)
                 })
@@ -315,7 +315,7 @@ fn non_utf8_marked_plugin_basename_is_malformed() {
     let output = project.cmd("build", "claude-code").output().unwrap();
     let log = stderr(&output);
     assert!(
-        !output.status.success()
+        output.status.code() == Some(1)
             && log.lines().any(|line| {
                 line.contains("WLP019") && line.contains("##codex.sh") && line.contains("UTF-8")
             }),
@@ -447,11 +447,15 @@ fn plugin_root_walk_prunes_hidden_alias_before_visiting_children() {
     );
 
     let mut unexpected = Vec::new();
-    for (subcommand, filter) in [
-        ("preview", &[][..]),
-        ("preview", &["--plugin", "other"][..]),
-        ("tokens", &[][..]),
-        ("tokens", &["--plugin", "other"][..]),
+    for (subcommand, filter, shown) in [
+        ("preview", &[][..], "Visible guide."),
+        (
+            "preview",
+            &["--plugin", "other"][..],
+            "skills/other/SKILL.md",
+        ),
+        ("tokens", &[][..], "other:"),
+        ("tokens", &["--plugin", "other"][..], "other:"),
     ] {
         let output = project
             .cmd(subcommand, "claude-code")
@@ -459,10 +463,7 @@ fn plugin_root_walk_prunes_hidden_alias_before_visiting_children() {
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
-        if !output.status.success()
-            || stdout.contains("Hidden guide.")
-            || (subcommand == "preview" && filter.is_empty() && !stdout.contains("Visible guide."))
-        {
+        if !output.status.success() || stdout.contains("Hidden guide.") || !stdout.contains(shown) {
             unexpected.push(format!(
                 "{subcommand} {filter:?}: {}\n{stdout}",
                 stderr(&output)

@@ -51,8 +51,10 @@ fn check_trigger(result: &Value) {
     assert_eq!(matches.len(), 1, "{result}");
     let mismatch = matches[0];
     assert_eq!(mismatch["host"], "antigravity", "{result}");
-    assert!(
-        mismatch["message"].as_str().unwrap().contains("trigger"),
+    assert_eq!(mismatch["rule"], "WLS011", "{result}");
+    assert_eq!(
+        mismatch["message"],
+        "Antigravity rules need a `trigger` of `always_on`, `model_decision`, `glob`, or `manual`",
         "{result}"
     );
 }
@@ -114,8 +116,8 @@ fn pi_native_and_emitted_recognize_skills_and_opted_in_agents() {
     }
     for args in [&[][..], &["--emitted", "pi", "out"][..]] {
         let result = scan(&tree, args);
-        assert_ne!(entry(&result, PI_SKILL)["kind"], "prompt", "{result}");
-        assert_ne!(entry(&result, PI_AGENT)["kind"], "prompt", "{result}");
+        assert_eq!(entry(&result, PI_SKILL)["kind"], "pi-skill", "{result}");
+        assert_eq!(entry(&result, PI_AGENT)["kind"], "pi-agent", "{result}");
         assert_eq!(result["summary"]["errors"], 0, "{result}");
     }
 }
@@ -171,21 +173,32 @@ fn pi_lint_distinguishes_flow_lists_from_supported_tools_and_extension_lists() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|finding| finding["rule"] == "WLS011")
+        .map(|finding| {
+            (
+                finding["rule"].as_str().unwrap(),
+                finding["path"].as_str().unwrap(),
+                finding["line"].as_u64().unwrap(),
+                finding["message"].as_str().unwrap(),
+            )
+        })
         .collect();
-    assert_eq!(findings.len(), 3, "{result}");
+    let expects = |field: &str| {
+        format!(
+            "Frontmatter `{field}` expects a comma-separated string, an indented list, or an empty value"
+        )
+    };
     assert_eq!(
-        findings
-            .iter()
-            .filter(|finding| finding["path"] == PI_AGENT)
-            .count(),
-        2,
-        "{result}"
-    );
-    assert!(
-        findings
-            .iter()
-            .any(|finding| finding["path"] == ".pi/agents/indentless.md"),
+        findings,
+        [
+            (
+                "WLS011",
+                ".pi/agents/indentless.md",
+                4,
+                expects("tools").as_str()
+            ),
+            ("WLS011", PI_AGENT, 4, expects("tools").as_str()),
+            ("WLS011", PI_AGENT, 5, expects("extensions").as_str()),
+        ],
         "{result}"
     );
 }

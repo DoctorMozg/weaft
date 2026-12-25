@@ -76,9 +76,13 @@ fn authoring_is_opt_in_and_checks_literal_guideline_violations() {
     let structure = findings(&enabled, "WLG005");
     assert_eq!(structure.len(), 1, "{enabled}");
     assert_eq!(structure[0]["severity"], "warning", "{enabled}");
-    assert!(
-        structure[0]["path"] == ".claude/skills/broken/references/orphan.md"
-            || structure[0]["path"] == bad_skill,
+    assert_eq!(
+        structure[0]["path"], ".claude/skills/broken/references/orphan.md",
+        "{enabled}"
+    );
+    assert_eq!(
+        structure[0]["message"],
+        "Reference `references/orphan.md` is unreferenced by the skill and its companion files",
         "{enabled}"
     );
 
@@ -100,13 +104,9 @@ fn unreadable_new_layout_files_are_skipped_but_old_and_explicit_inputs_fail() {
     tree.file("CLAUDE.md", "Project instructions.\n");
     tree.file(new, [0xff]);
     let auto = lint(&tree, &[], 0);
-    assert!(
-        auto["skipped"].as_array().unwrap().iter().any(|entry| {
-            entry["path"] == new
-                && entry["reason"]
-                    .as_str()
-                    .is_some_and(|reason| !reason.is_empty())
-        }),
+    assert_eq!(
+        auto["skipped"],
+        json!([{"path": new, "reason": "file contents are not valid UTF-8"}]),
         "{auto}"
     );
     assert!(
@@ -117,12 +117,22 @@ fn unreadable_new_layout_files_are_skipped_but_old_and_explicit_inputs_fail() {
             .all(|entry| entry["path"] != new),
         "{auto}"
     );
+    // The directory in front of the file name is spelled per platform.
+    let assert_unreadable = |report: &Value| {
+        let message = report["error"]["message"].as_str().unwrap();
+        assert!(message.starts_with("cannot read file "), "{report}");
+        assert!(
+            message.ends_with("unreadable.md: stream did not contain valid UTF-8"),
+            "{report}"
+        );
+        assert!(report.get("findings").is_none(), "{report}");
+    };
     let explicit = lint(&tree, &[new], 2);
-    assert!(explicit["error"].is_object(), "{explicit}");
+    assert_unreadable(&explicit);
 
     tree.file(old, [0xff]);
     let legacy = lint(&tree, &[], 2);
-    assert!(legacy["error"].is_object(), "{legacy}");
+    assert_unreadable(&legacy);
 }
 
 #[test]

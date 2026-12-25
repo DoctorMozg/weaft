@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use crate::support::template_imports::{Fixture, flat_stderr, stderr, tree, weaft};
+use crate::support::template_imports::{Fixture, flat_stderr, stderr, stdout, tree, weaft};
 
 use weaft_core::template_imports::OPS_PUBLIC;
 
@@ -89,6 +89,8 @@ fn build(fx: &Fixture) -> Result<Vec<(String, String)>, String> {
         &["build", "--target", "claude-code", "--out", "dist"],
     );
     if !out.status.success() {
+        // A render failure is a reported error (exit 1), never a crash.
+        assert_eq!(out.status.code(), Some(1), "{}", flat_stderr(&out));
         return Err(flat_stderr(&out));
     }
     Ok(tree(&dist)
@@ -154,6 +156,7 @@ fn every_operation_matches_its_explicit_import_in_every_kind() {
     expected.sort_unstable();
     assert_eq!(names, expected);
 
+    let mut counts = Vec::new();
     for (site, plugin) in [
         ("skills/s/SKILL.md", false),
         ("agents/a.md", false),
@@ -186,11 +189,19 @@ fn every_operation_matches_its_explicit_import_in_every_kind() {
             assert_eq!(direct, imported, "{name} in {site}");
             rendered += usize::from(direct.is_ok());
         }
-        assert!(
-            rendered >= 30,
-            "only {rendered} operations rendered in {site}"
-        );
+        counts.push((site, rendered));
     }
+    // Operations that render at each site; the rest fail identically with and without the import.
+    assert_eq!(
+        counts,
+        [
+            ("skills/s/SKILL.md", 50),
+            ("agents/a.md", 46),
+            ("instructions/i.md", 47),
+            ("skills/s/references/r.md", 50),
+            ("plugins/p/README.md.j2", 46),
+        ]
+    );
 }
 
 #[test]
@@ -425,6 +436,7 @@ fn every_command_accepts_bare_calls() {
     let fx = Fixture::new();
     fx.write("weaft.yaml", HEAD);
     fx.write("skills/s.md", &prose("s", "{{ notify('x') }}"));
+    let tell = "Tell the user: \"x\".";
     for args in [
         &["build", "--out", "dist"][..],
         &["preview", "--target", "claude-code"],
@@ -433,5 +445,10 @@ fn every_command_accepts_bare_calls() {
     ] {
         let out = weaft(fx.root(), args);
         assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+        if args[0] == "preview" {
+            assert!(stdout(&out).contains(tell), "{}", stdout(&out));
+        }
     }
+    let built = fs::read_to_string(fx.root().join("dist/claude-code/skills/s/SKILL.md")).unwrap();
+    assert!(built.contains(tell), "{built}");
 }

@@ -71,7 +71,7 @@ fn a_conditional_skill_model_must_be_a_nonempty_string() {
                 command.args(["--param", &format!("fast={fast}")]);
                 command
             });
-            assert!(!build.success, "{model} fast={fast}: {}", build.stderr);
+            assert_eq!(build.code, Some(1), "{model} fast={fast}: {}", build.stderr);
             let findings = lines_with(&build.stderr, "WLC016");
             assert_eq!(findings.len(), 1, "{model} fast={fast}: {}", build.stderr);
             assert!(findings[0].contains(path), "{}", build.stderr);

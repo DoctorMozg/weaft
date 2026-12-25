@@ -164,15 +164,15 @@ fn two_plugin_build_is_deterministic() {
 #[test]
 fn ts_backslash_check_rejects_raw_windows_path_in_comment() {
     let ts = "// generated\\new\\reports\nexport default {};\n";
-    assert!(
-        check_ts_backslashes(ts).is_err(),
-        "raw Windows path in TS comment must be rejected"
+    assert_eq!(
+        check_ts_backslashes(ts),
+        Err("raw backslash in TS line comment at byte 12".to_owned())
     );
 
     let block = "/* generated\\new\\reports */\nexport default {};\n";
-    assert!(
-        check_ts_backslashes(block).is_err(),
-        "raw Windows path in TS block comment must be rejected"
+    assert_eq!(
+        check_ts_backslashes(block),
+        Err("raw backslash in TS block comment at byte 12".to_owned())
     );
 }
 
@@ -185,15 +185,16 @@ fn ts_backslash_check_accepts_valid_json_escapes() {
 #[test]
 fn ts_backslash_check_rejects_escaped_windows_path_in_string() {
     let ts = "const path = \"foo\\\\bar\";\n";
-    assert!(
-        check_ts_backslashes(ts).is_err(),
-        "escaped Windows path in TS string literal must be rejected"
+    assert_eq!(
+        check_ts_backslashes(ts),
+        Err("TS string literal `\"foo\\\\bar\"` decodes to contain a backslash".to_owned())
     );
 
     let invalid_escape = "const bad = \"foo\\qbar\";\n";
+    let error = check_ts_backslashes(invalid_escape).unwrap_err();
     assert!(
-        check_ts_backslashes(invalid_escape).is_err(),
-        "invalid JSON escape in TS string literal must be rejected"
+        error.starts_with("invalid JSON string literal `\"foo\\qbar\"` at byte 12: "),
+        "{error}"
     );
 }
 

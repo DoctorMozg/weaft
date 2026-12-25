@@ -33,18 +33,10 @@ fn claude_skill_over_budget_warns_and_strict_escalates() {
         .success()
         .stdout(predicate::str::contains(format!("warning{message}")))
         .stdout(predicate::str::contains(format!("  --> {path}\n")))
-        .stdout(
-            predicate::function(|stdout: &str| {
-                stdout.lines().any(|line| {
-                    line.strip_prefix("  help: ").is_some_and(|help| {
-                        help.contains("heuristic")
-                            && help.contains("cl100k_base")
-                            && help.contains("approximat")
-                    })
-                })
-            })
-            .from_utf8(),
-        );
+        .stdout(predicate::str::contains(concat!(
+            "  help: This weaft budget is heuristic. ",
+            "Token counts use cl100k_base as an approximation.\n",
+        )));
 
     tree.cmd()
         .arg("--strict")

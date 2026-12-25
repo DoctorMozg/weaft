@@ -289,15 +289,9 @@ fn read_and_intentionally_omitted_override_keys_stay_silent() {
         );
     let lint = run(fixture.cmd("lint"));
     assert!(lint.success, "{}", lint.stderr);
-    for rule in ["WLC003", "WLC005"] {
-        assert!(
-            findings(&lint.stderr, rule)
-                .iter()
-                .all(|line| !line.contains("targets.")),
-            "{rule}: {}",
-            lint.stderr
-        );
-    }
+    assert!(!lint.stderr.contains("targets."), "{}", lint.stderr);
+    assert!(!lint.stderr.contains("WLC003"), "{}", lint.stderr);
+    assert!(!lint.stderr.contains("WLC005"), "{}", lint.stderr);
 }
 
 #[test]

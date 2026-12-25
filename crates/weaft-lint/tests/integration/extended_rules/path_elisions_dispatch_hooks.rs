@@ -106,6 +106,7 @@ fn emitted_punctuated_concrete_paths_still_warn() {
         "Local artifact reference `<PLUGIN_ROOT>/../outside.md` escapes its known root",
         "Local artifact reference `<SKILL_DIR>/../outside.md` escapes its known root",
     ];
+    assert_eq!(actual.len(), expected.len(), "{scan}");
     for message in expected {
         assert!(
             actual.iter().any(|item| {
@@ -315,17 +316,27 @@ fn hooks_check_malformed_matchers_and_statically_known_commands() {
     );
 
     let scan = lint(&tree, &["--strict"], 0);
-    let missing: Vec<_> = ["WLH001", "WLH002", "WLH003", "WLH004"]
-        .into_iter()
-        .filter(|rule| {
-            !findings(&scan, rule)
-                .iter()
-                .any(|item| item["severity"] == "warning" && item["host"] == "claude-code")
+    let actual: Vec<_> = scan["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            (
+                item["rule"].as_str().unwrap(),
+                item["severity"].as_str().unwrap(),
+                item["host"].as_str().unwrap(),
+            )
         })
         .collect();
-    assert!(
-        missing.is_empty(),
-        "missing hook warnings {missing:?}\n{scan}"
+    assert_eq!(
+        actual,
+        [
+            ("WLH001", "warning", "claude-code"),
+            ("WLH002", "warning", "claude-code"),
+            ("WLH003", "warning", "claude-code"),
+            ("WLH004", "warning", "claude-code"),
+        ],
+        "{scan}"
     );
 }
 
@@ -356,6 +367,14 @@ fn hooks_preserve_exec_arguments_powershell_and_guarded_pipelines() {
         ]),
     );
     let clean = lint(&tree, &[], 0);
+    assert!(
+        clean["files_checked"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["path"] == SETTINGS),
+        "{clean}"
+    );
     for rule in ["WLH001", "WLH002", "WLH003", "WLH004"] {
         assert!(findings(&clean, rule).is_empty(), "{clean}");
     }

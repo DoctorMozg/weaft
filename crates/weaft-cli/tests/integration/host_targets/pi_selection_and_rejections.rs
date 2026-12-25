@@ -71,35 +71,31 @@ fn pi_readonly_agents_use_the_pinned_extensions_parsed_tool_form() {
 }
 
 #[test]
-fn an_explicit_empty_tool_list_cannot_be_reinterpreted_as_host_defaults() {
-    for (tag, settings, host, agent) in [
-        (
-            "antigravity-empty",
-            ANTIGRAVITY,
-            "antigravity",
-            ANTIGRAVITY_AGENT,
-        ),
-        ("pi-empty", PI_EXT, "pi", PI_AGENT),
-    ] {
-        let fixture = Fixture::new(tag, settings);
-        fixture.prompt(REVIEWER, "reviewer", "tools: []\n", "Review files.");
-        let output = fixture.build("dist").output().unwrap();
-        if output.status.success() {
-            let definition = fixture.read("dist", agent);
-            for key in ["tools", "extensions", "subagentOnlyExtensions"] {
-                assert!(
-                    matches!(field(&definition, key), Some("\"\"" | "''")),
-                    "missing explicit empty {key}: {definition}"
-                );
-            }
-        } else {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            assert!(
-                stderr.contains(host) && stderr.contains("reviewer"),
-                "{stderr}"
-            );
-            assert!(!fixture.built_path("dist", agent).exists());
-        }
+fn antigravity_rejects_an_explicit_empty_tool_list() {
+    let fixture = Fixture::new("antigravity-empty", ANTIGRAVITY);
+    fixture.prompt(REVIEWER, "reviewer", "tools: []\n", "Review files.");
+    let output = fixture.build("dist").output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_error(
+        &stderr,
+        "WLC018",
+        &["authored `tools` empty list", "reviewer", "antigravity"],
+    );
+    assert!(!fixture.built_path("dist", ANTIGRAVITY_AGENT).exists());
+}
+
+#[test]
+fn pi_keeps_an_explicit_empty_tool_list_empty() {
+    let fixture = Fixture::new("pi-empty", PI_EXT);
+    fixture.prompt(REVIEWER, "reviewer", "tools: []\n", "Review files.");
+    fixture.build("dist").assert().success();
+    let definition = fixture.read("dist", PI_AGENT);
+    for key in ["tools", "extensions", "subagentOnlyExtensions"] {
+        assert!(
+            matches!(field(&definition, key), Some("\"\"" | "''")),
+            "missing explicit empty {key}: {definition}"
+        );
     }
 }
 
@@ -205,8 +201,9 @@ fn targets_exposes_the_base_pi_host_and_its_project_opt_in() {
         .arg("targets")
         .assert()
         .success()
-        .stdout(predicate::str::contains("antigravity"))
-        .stdout(predicate::str::contains("pi-subagents-0.90.0"));
+        .stdout(predicate::str::contains(
+            "Pi shows its base profile. Set targets.pi.subagents: pi-subagents-0.90.0 in weaft.yaml to enable Pi subagents.\n",
+        ));
 }
 
 #[test]

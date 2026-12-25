@@ -510,8 +510,10 @@ fn unknown_emitted_hosts_report_tool_errors() {
 
     let host = "not-a-host";
     let result = scan(&tree, host, 2);
-    let message = result["error"]["message"].as_str().unwrap();
-    assert!(message.contains(host), "{message}");
+    assert_eq!(
+        result["error"]["message"], "unknown or unavailable emitted host \"not-a-host\"",
+        "{result}"
+    );
 }
 
 #[test]

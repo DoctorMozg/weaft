@@ -70,7 +70,7 @@ fn an_invalid_condition_in_an_excluded_plugin_leaves_the_selected_plugin_alone()
         );
 
         let invalid = filtered(&fixture, command, "other");
-        assert!(!invalid.success, "{command}: {}", invalid.stderr);
+        assert_eq!(invalid.code, Some(1), "{command}: {}", invalid.stderr);
         let findings = lines_with(&invalid.stderr, "WLC016");
         assert_eq!(findings.len(), 1, "{command}: {}", invalid.stderr);
         assert!(
@@ -107,7 +107,7 @@ fn an_invalid_block_for_a_host_outside_the_build_does_not_fail() {
         command.args(["--target", "claude-code"]);
         command
     });
-    assert!(!claude.success, "{}", claude.stderr);
+    assert_eq!(claude.code, Some(1), "{}", claude.stderr);
     assert!(
         lines_with(&claude.stderr, "WLC016")
             .iter()
@@ -123,7 +123,7 @@ fn an_invalid_merged_contributor_from_an_excluded_plugin_withholds_its_host() {
     let fixture = excluded_contributor_fixture("excluded-merged");
 
     let build = filtered(&fixture, "build", "demo");
-    assert!(!build.success, "{}", build.stderr);
+    assert_eq!(build.code, Some(1), "{}", build.stderr);
     let findings = lines_with(&build.stderr, "WLC016");
     assert_eq!(findings.len(), 1, "{}", build.stderr);
     assert!(
@@ -144,7 +144,7 @@ fn an_invalid_merged_contributor_from_an_excluded_plugin_withholds_its_host() {
     );
 
     let lint = filtered(&fixture, "lint", "demo");
-    assert!(!lint.success, "{}", lint.stderr);
+    assert_eq!(lint.code, Some(1), "{}", lint.stderr);
     assert!(
         lines_with(&lint.stderr, "WLC016")
             .iter()
@@ -174,7 +174,7 @@ fn same_named_override_errors_identify_each_source_file() {
         fixture.cmd("lint"),
     ] {
         let result = run(command);
-        assert!(!result.success, "{}", result.stderr);
+        assert_eq!(result.code, Some(1), "{}", result.stderr);
         let findings = lines_with(&result.stderr, "WLC016");
         assert_eq!(findings.len(), sources.len(), "{}", result.stderr);
         for source in sources {
@@ -208,7 +208,7 @@ fn override_error_identifies_a_non_utf8_merged_source() {
 
     for command in ["build", "lint"] {
         let result = filtered(&fixture, command, "demo");
-        assert!(!result.success, "{command}: {}", result.stderr);
+        assert_eq!(result.code, Some(1), "{command}: {}", result.stderr);
         let findings = lines_with(&result.stderr, "WLC016");
         assert_eq!(findings.len(), 1, "{command}: {}", result.stderr);
         assert!(
@@ -232,7 +232,7 @@ fn lint_keeps_an_excluded_contributor_error_beside_a_fatal_dry_run_read() {
             Some(plugin) => filtered(&fixture, "lint", plugin),
             None => run(fixture.cmd("lint")),
         };
-        assert!(!lint.success, "{plugin:?}: {}", lint.stderr);
+        assert_eq!(lint.code, Some(1), "{plugin:?}: {}", lint.stderr);
         let failed = lines_with(&lint.stderr, "WLT001");
         assert!(
             !failed.is_empty()
@@ -275,7 +275,7 @@ fn a_malformed_root_variant_keeps_another_plugins_rejected_effort() {
         assert_variant_and_effort(command, stderr, &held);
     };
     let build = run(fixture.build("dist"));
-    assert!(!build.success, "{}", build.stderr);
+    assert_eq!(build.code, Some(1), "{}", build.stderr);
     assert_both("build", &build.stderr);
     assert_eq!(fixture.bytes(B_REVIEWER_ROLE), agent_before);
 
@@ -285,7 +285,7 @@ fn a_malformed_root_variant_keeps_another_plugins_rejected_effort() {
     assert_eq!(fixture.bytes("out/codex.zip"), zip_before);
 
     let preview = run(fixture.cmd("preview"));
-    assert!(!preview.success, "{}", preview.stderr);
+    assert_eq!(preview.code, Some(1), "{}", preview.stderr);
     assert_both("preview", &preview.stderr);
     assert!(
         !preview.stdout.contains("REVIEW-BODY"),
@@ -294,7 +294,7 @@ fn a_malformed_root_variant_keeps_another_plugins_rejected_effort() {
     );
 
     let lint = run(fixture.cmd("lint"));
-    assert!(!lint.success, "{}", lint.stderr);
+    assert_eq!(lint.code, Some(1), "{}", lint.stderr);
     assert_both("lint", &lint.stderr);
 
     rename(MALFORMED_VARIANT, VALID_VARIANT).unwrap();

@@ -107,8 +107,16 @@ fn targets_lists_hosts() {
         .arg("targets")
         .assert()
         .success()
-        .stdout(predicate::str::contains("claude-code"))
-        .stdout(predicate::str::contains("cursor"));
+        .stdout(predicate::str::contains(
+            "ID           NAME                 SUBAGENTS   ASSETS   TOOLS    ASK           BUDGET\n",
+        ))
+        .stdout(predicate::str::contains("\nclaude-code  Claude Code          yes (Task)  yes      yes      structured    8000\n"))
+        .stdout(predicate::str::contains("\ncursor       Cursor               yes (Agent) no       no       non-blocking  6000\n"))
+        .stdout(predicate::str::contains("\nagents-md    AGENTS.md (generic)"))
+        .stdout(predicate::str::contains("\nopencode     opencode"))
+        .stdout(predicate::str::contains("\ncodex        OpenAI Codex"))
+        .stdout(predicate::str::contains("\nantigravity  Antigravity"))
+        .stdout(predicate::str::contains("\npi           Pi"));
 }
 
 #[test]
@@ -173,23 +181,17 @@ fn build_writes_files() {
 }
 
 #[test]
-fn lint_clean_project_succeeds() {
-    weaft()
-        .args(["lint", "--manifest-path"])
-        .arg(quickstart())
-        .assert()
-        .success();
-}
-
-#[test]
 fn preview_prints_without_writing() {
+    let cwd = tmp_dir("preview-no-write");
     weaft()
+        .current_dir(&cwd)
         .args(["preview", "--target", "cursor", "--manifest-path"])
         .arg(quickstart())
         .assert()
         .success()
-        .stdout(predicate::str::contains("Cursor"))
+        .stdout(predicate::str::starts_with("# preview: Cursor (cursor)\n"))
         .stdout(predicate::str::contains("# === rules/safe-deleter.mdc ==="));
+    assert_eq!(count_files(&cwd), 0, "preview must not write any file");
 }
 
 #[test]
@@ -224,7 +226,11 @@ fn unknown_target_errors() {
         .args(["build", "--target", "gemini", "--manifest-path"])
         .arg(quickstart())
         .assert()
-        .failure();
+        .code(1)
+        .stderr(predicate::str::contains("unknown target: gemini"))
+        .stderr(predicate::str::contains(
+            "known targets: claude-code, cursor, agents-md, opencode, codex,",
+        ));
 }
 
 #[test]
@@ -251,6 +257,7 @@ fn init_then_build_roundtrips() {
         .arg(&out)
         .assert()
         .success();
+    assert!(out.join("claude-code/skills/hello/SKILL.md").is_file());
 
     drop(std::fs::remove_dir_all(&parent));
 }
@@ -264,7 +271,10 @@ fn lint_fails_on_codex_instruction_over_32kib() {
         .args(["lint", "--manifest-path"])
         .arg(&root)
         .assert()
-        .failure();
+        .code(1)
+        .stderr(predicate::str::contains(
+            "error[WLB003 hard-bytes]: AGENTS.md is 40001 bytes",
+        ));
 
     drop(std::fs::remove_dir_all(&root));
 }
@@ -280,20 +290,28 @@ fn build_lint_and_preview_agree_on_an_over_cap_codex_project() {
         .arg("--out")
         .arg(root.join("dist"))
         .assert()
-        .failure();
+        .code(1)
+        .stderr(predicate::str::contains(
+            "error[WLB003 hard-bytes]: AGENTS.md is 40001 bytes",
+        ));
 
     weaft()
         .args(["lint", "--manifest-path"])
         .arg(&root)
         .assert()
-        .failure();
+        .code(1)
+        .stderr(predicate::str::contains(
+            "error[WLB003 hard-bytes]: AGENTS.md is 40001 bytes",
+        ));
 
     weaft()
         .args(["preview", "--manifest-path"])
         .arg(&root)
         .assert()
-        .failure()
-        .stderr(predicate::str::contains("WLB003 hard-bytes"));
+        .code(1)
+        .stderr(predicate::str::contains(
+            "error[WLB003 hard-bytes]: AGENTS.md is 40001 bytes",
+        ));
 
     drop(std::fs::remove_dir_all(&root));
 }
@@ -329,19 +347,10 @@ fn lint_passes_on_a_codex_instruction_under_the_cap() {
         .args(["lint", "--manifest-path"])
         .arg(&root)
         .assert()
-        .success();
+        .success()
+        .stderr(predicate::str::contains("WLB003").not());
 
     drop(std::fs::remove_dir_all(&root));
-}
-
-#[test]
-fn lint_quickstart_exits_zero() {
-    // Drop warnings (e.g. agents-md subagents) are allowed; errors are not.
-    weaft()
-        .args(["lint", "--manifest-path"])
-        .arg(quickstart())
-        .assert()
-        .success();
 }
 
 #[test]

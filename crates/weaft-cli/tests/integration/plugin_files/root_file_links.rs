@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::support::template_imports::flat_stderr;
+
 fn default_approval_gate(t3: &str) -> String {
     t3.lines()
         .map(|line| {
@@ -379,14 +381,16 @@ fn root_files_dereference_only_contained_symlinks_in_shipping_and_template_loadi
         "{% import 'private/alias.j2' as foreign %}{{ foreign.secret }}\n",
     );
     let run = project.cmd("build", "claude-code").assert().code(1);
-    let log = stderr(run.get_output());
-    for path in [
-        "shared/guide.md",
-        "private/alias.j2",
-        "sibling/private/foreign.j2",
-    ] {
-        assert!(log.contains(path), "{path}: {log}");
-    }
+    let log = flat_stderr(run.get_output());
+    assert!(
+        log.contains(
+            "claude-code: render error in `plugins/review/shared/guide.md` \
+             template render failed for claude-code: plugins/review/shared/guide.md \
+             invalid operation: template `private/alias.j2` resolves outside the plugin \
+             to `sibling/private/foreign.j2`"
+        ),
+        "{log}"
+    );
 }
 
 #[cfg(unix)]
@@ -394,10 +398,18 @@ fn root_files_dereference_only_contained_symlinks_in_shipping_and_template_loadi
 fn root_file_walk_rejects_sibling_links_external_links_and_directory_cycles() {
     use std::os::unix::fs::symlink;
 
-    for (link, source) in [
-        ("shared/sibling.txt", "../../sibling/shared/foreign.txt"),
-        ("shared/external.txt", "../../../outside.txt"),
-        ("shared/cycle", "."),
+    for (link, source, reason) in [
+        (
+            "shared/sibling.txt",
+            "../../sibling/shared/foreign.txt",
+            "resolves outside the unit",
+        ),
+        (
+            "shared/external.txt",
+            "../../../outside.txt",
+            "resolves outside the unit",
+        ),
+        ("shared/cycle", ".", "companion directory cycle"),
     ] {
         let project = Collection::new("claude-code");
         project.plugin("sibling", true);
@@ -417,8 +429,13 @@ fn root_file_walk_rejects_sibling_links_external_links_and_directory_cycles() {
             .timeout(std::time::Duration::from_secs(15))
             .assert()
             .code(1);
-        let log = stderr(run.get_output());
-        assert!(log.contains(link) || log.contains("cycle"), "{link}: {log}");
+        let log = flat_stderr(run.get_output());
+        assert!(
+            log.contains(&format!(
+                "plugin `review`: cannot read ./plugins/review/{link}: {reason}"
+            )),
+            "{link}: {log}"
+        );
         assert!(!project.0.join("out/claude-code").exists());
     }
 }

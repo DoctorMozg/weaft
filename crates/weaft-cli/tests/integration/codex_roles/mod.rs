@@ -19,12 +19,7 @@ use std::collections::BTreeMap;
 use std::fs;
 
 use std::path::{Path, PathBuf};
-
 use std::process::Output;
-
-use weaft_hosts::capability::CODEX;
-
-use weaft_hosts::tokens;
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

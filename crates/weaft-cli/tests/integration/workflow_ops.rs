@@ -2,6 +2,7 @@
 
 #![allow(clippy::unwrap_used)]
 
+use crate::support::template_imports::flat_stderr;
 use crate::support::weaft;
 use assert_cmd::Command;
 
@@ -51,20 +52,30 @@ fn confirmation_gates_the_action_on_an_affirmative_reply() {
 
 #[test]
 fn requiring_enforcement_from_prose_fails_the_render() {
-    for invocation in [
-        "readonly(enforce=true)",
-        r#"restrict_tools(["read_file"], enforce=true)"#,
-        r#"require_approval("Apply the plan?", enforce=true)"#,
+    for (invocation, operation) in [
+        ("readonly(enforce=true)", "readonly"),
+        (
+            r#"restrict_tools(["read_file"], enforce=true)"#,
+            "restrict_tools",
+        ),
+        (
+            r#"require_approval("Apply the plan?", enforce=true)"#,
+            "require_approval",
+        ),
     ] {
         let (_project, mut command) = preview(&format!(
             r#"{{% from "weaft/ops.j2" import readonly, restrict_tools, require_approval %}}
 {{{{ {invocation} }}}}"#,
         ));
-        command
-            .assert()
-            .failure()
-            .stderr(predicate::str::contains("requires host"))
-            .stderr(predicate::str::contains("enforcement"));
+        let result = command.assert().code(1);
+        let log = flat_stderr(result.get_output());
+        assert!(
+            log.contains(&format!(
+                "invalid operation: claude-code: {operation} requires host enforcement; \
+                 this operation emits instructions only"
+            )),
+            "{operation}: {log}"
+        );
     }
 }
 
@@ -105,10 +116,12 @@ fn structured_questions_can_allow_chat_or_require_a_tool() {
                 .stdout(predicate::str::contains("Pick a scope"))
                 .stderr(predicate::str::contains("WLT006"));
         } else {
-            command
-                .assert()
-                .failure()
-                .stderr(predicate::str::contains("structured question"));
+            let result = command.assert().code(1);
+            let log = flat_stderr(result.get_output());
+            assert!(
+                log.contains("invalid operation: agents-md: structured question unavailable"),
+                "{log}"
+            );
         }
     }
 }

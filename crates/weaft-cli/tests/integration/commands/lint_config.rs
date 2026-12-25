@@ -24,7 +24,12 @@ fn build_fails_on_missing_phase_include() {
         .arg("--out")
         .arg(&out)
         .assert()
-        .failure();
+        .code(1)
+        .stderr(predicate::str::contains(
+            "template render failed for claude-code: greeter",
+        ))
+        .stderr(predicate::str::contains("template not found"));
+    assert!(!out.exists(), "a failed render must not write output");
 
     drop(std::fs::remove_dir_all(&root));
 }

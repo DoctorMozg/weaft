@@ -69,6 +69,7 @@ fn model_and_effort_are_independent_override_only_fields() {
 fn a_top_level_model_stays_unrepresented_on_codex() {
     let fixture = codex_fixture("codex-top-level");
     let lint = run(fixture.cmd("lint"));
+    assert!(lint.success, "{}", lint.stderr);
     assert!(
         lines_with(&lint.stderr, "WLC003").iter().any(|line| line
             .contains("weaft does not emit the authored `model` field for `codex`")

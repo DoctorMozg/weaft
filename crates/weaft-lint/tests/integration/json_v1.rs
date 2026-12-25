@@ -162,13 +162,18 @@ fn reads_hand_written_contract_examples() {
 #[test]
 fn rejects_null_optional_fields_and_unknown_keys() {
     let valid = include_str!("../fixtures/json-v1/findings.json");
+    serde_json::from_str::<Document>(valid).unwrap();
     for inserted in ["\"line\": null, ", "\"unknown\": true, "] {
         let invalid = valid.replacen(
             "\"rule\": \"WLF003\"",
             &format!("{inserted}\"rule\": \"WLF003\""),
             1,
         );
-        assert!(serde_json::from_str::<Document>(&invalid).is_err());
+        assert_ne!(valid, invalid, "{inserted}");
+        assert!(
+            serde_json::from_str::<Document>(&invalid).is_err(),
+            "{invalid}"
+        );
     }
 }
 

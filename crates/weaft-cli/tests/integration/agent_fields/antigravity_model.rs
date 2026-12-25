@@ -30,6 +30,7 @@ fn canonical_aliases_map_to_antigravity_models() {
         assert_eq!(field(&agent, "model"), expected, "{name}: {agent}");
     }
     let lint = run(fixture.cmd("lint"));
+    assert!(lint.success, "{}", lint.stderr);
     assert!(!lint.stderr.contains("WLC017"), "{}", lint.stderr);
     assert!(
         !lint
@@ -247,9 +248,15 @@ fn the_restriction_guard_keeps_other_keys_closed_next_to_metadata() {
         }
         for command in ["build", "preview", "lint"] {
             let result = run(fixture.cmd(command));
-            assert!(!result.success, "{command} {rejected}: {}", result.stderr);
+            assert_eq!(
+                result.code,
+                Some(1),
+                "{command} {rejected}: {}",
+                result.stderr
+            );
             assert!(
-                result.stderr.contains("antigravity") && result.stderr.contains("reviewer"),
+                result.stderr.contains("error[WLC018 antigravity-restriction]: `antigravity` cannot represent the authored `targets.antigravity.")
+                    && result.stderr.contains("(reviewer → antigravity, agents/reviewer.md)"),
                 "{command} {rejected}: {}",
                 result.stderr
             );

@@ -86,6 +86,7 @@ fn explicit_text_preserves_output_and_exit_codes() {
             .args(args)
             .assert()
             .code(code);
+        assert_eq!(default.get_output().stdout, FATAL_NOTICES.as_bytes());
         assert_eq!(explicit.get_output().stdout, default.get_output().stdout);
         assert_eq!(explicit.get_output().stderr, default.get_output().stderr);
     }
@@ -93,6 +94,9 @@ fn explicit_text_preserves_output_and_exit_codes() {
     let findings = findings_tree();
     let default = findings.cmd().assert().code(1);
     let explicit = findings.cmd().args(["--format", "text"]).assert().code(1);
+    let text = std::str::from_utf8(&default.get_output().stdout).unwrap();
+    assert!(text.starts_with("error[WLS004 yaml-parse]: "), "{text}");
+    assert!(text.ends_with("1 error, 1 warning in 1 file\n"), "{text}");
     assert_eq!(explicit.get_output().stdout, default.get_output().stdout);
     assert_eq!(explicit.get_output().stderr, default.get_output().stderr);
 }

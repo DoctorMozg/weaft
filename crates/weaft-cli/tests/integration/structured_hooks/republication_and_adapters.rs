@@ -162,12 +162,12 @@ fn adapter_requires_handler_and_reserved_path() {
         let project = Collection::new("codex", "");
         project.plugin("memo", ADAPTED, scripts);
         let result = project.run(&["build", "--out", "out"]);
-        assert!(!result.status.success());
+        assert_eq!(result.status.code(), Some(1), "{}", stderr(&result));
         assert!(
             stderr(&result).contains(if scripts.is_empty() {
-                "start.sh"
+                "memo: missing codex hook script scripts/start.sh"
             } else {
-                "weaft-adapter.py"
+                "memo: scripts/weaft-adapter.py is reserved for adapted hooks"
             }),
             "{}",
             stderr(&result)

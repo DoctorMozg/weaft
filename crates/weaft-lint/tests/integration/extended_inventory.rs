@@ -654,8 +654,8 @@ fn marketplace_index_alias_must_stay_in_its_checkout() {
             } else {
                 assert_eq!(skipped.len(), 1, "{report}");
                 assert_eq!(skipped[0]["path"], index, "{report}");
-                assert!(
-                    !skipped[0]["reason"].as_str().unwrap().is_empty(),
+                assert_eq!(
+                    skipped[0]["reason"], "marketplace index points outside its checkout",
                     "{report}"
                 );
             }

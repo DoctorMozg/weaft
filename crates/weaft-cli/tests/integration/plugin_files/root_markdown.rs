@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::support::template_imports::flat_stderr;
+
 fn assert_list(line: &str, paths: &[&str]) {
     let mut tail = line;
     for path in paths {
@@ -189,9 +191,9 @@ fn unsupported_root_placement_reports_only_selected_names_without_processing_mar
         .unwrap();
     assert_list(line, &["references/bad.md", paths[0]]);
     let codex = project.cmd("build", "codex").assert().code(1);
-    let log = stderr(codex.get_output());
+    let log = flat_stderr(codex.get_output());
     assert!(
-        log.contains("references/bad.md") && log.contains("codex") && log.contains("error"),
+        log.contains("codex: render error in `plugins/review/references/bad.md` invalid frontmatter in plugins/review/references/bad.md"),
         "{log}"
     );
 }
@@ -247,9 +249,9 @@ fn filtered_token_reports_still_reject_icons_before_host_placement() {
         .args(["--plugin", "review"])
         .assert()
         .code(1);
-    let log = stderr(run.get_output());
+    let log = flat_stderr(run.get_output());
     assert!(
-        log.contains("excluded") && log.contains("icon.png") && log.contains("icon.svg"),
+        log.contains("plugin `excluded`: multiple icon files: `icon.png` and `icon.svg`"),
         "{log}"
     );
     fs::remove_file(project.0.join("plugins/excluded/icon.svg")).unwrap();
@@ -260,14 +262,14 @@ fn filtered_token_reports_still_reject_icons_before_host_placement() {
         .args(["--plugin", "review"])
         .assert()
         .code(1);
-    let log = stderr(run.get_output());
+    let log = flat_stderr(run.get_output());
     assert!(
-        log.contains("excluded") && log.contains("icon.gif"),
+        log.contains(
+            "plugin `excluded`: `icon.gif` must be a regular icon file with one of: \
+             png, svg, jpg, jpeg, webp"
+        ),
         "{log}"
     );
-    for ext in ["png", "svg", "jpg", "jpeg", "webp"] {
-        assert!(log.contains(ext), "{log}");
-    }
 }
 
 #[test]
@@ -314,7 +316,7 @@ fn standalone_root_markdown_uses_only_the_plugin_template_context() {
         assert!(
             log.contains("claude-code")
                 && log.contains("review/shared/context.md")
-                && log.contains("undefined"),
+                && log.contains("undefined value"),
             "{expr}: {log}"
         );
     }

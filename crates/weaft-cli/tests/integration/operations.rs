@@ -10,6 +10,7 @@ fn targets_shows_portable_operations_only_on_request() {
         .arg("targets")
         .assert()
         .success()
+        .stdout(predicate::str::contains("claude-code"))
         .stdout(predicate::str::contains("portable operations").not());
 
     weaft()

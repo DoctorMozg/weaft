@@ -122,8 +122,7 @@ fn stale_codex_package_withholds_codex_after_claude_code_publishes() {
         .collect();
     assert_eq!(memo.len(), 1, "{sidecar}");
     assert_eq!(
-        memo[0]["fnv1a64"],
-        weaft_hosts::sourcemap::fnv1a64_hex(retimed(MEMO_EMITTED).as_bytes()),
+        memo[0]["fnv1a64"], "9db822b363a163c4",
         "the sidecar hashes the new hook bytes\n{sidecar}"
     );
 }

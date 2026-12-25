@@ -55,10 +55,15 @@ fn code_reviewer_opencode() {
 /// agents-md names the generic host) — the new kind also branches on the capability matrix.
 #[test]
 fn instruction_differs_across_hosts() {
-    assert_ne!(
-        instruction_output("claude-code", "overview"),
-        instruction_output("agents-md", "overview"),
-        "instruction output should differ across targets (host.display_name branch)"
+    let claude = instruction_output("claude-code", "overview");
+    let agents = instruction_output("agents-md", "overview");
+    assert!(
+        claude.contains("You are working under **Claude Code**."),
+        "{claude}"
+    );
+    assert!(
+        agents.contains("You are working under **AGENTS.md (generic)**."),
+        "{agents}"
     );
 }
 
@@ -151,8 +156,5 @@ fn direct_codex_dispatch_reports_authored_file_caller_and_host() {
     ] {
         assert!(message.contains(detail), "{message}");
     }
-    assert!(
-        message.contains("lookup") || message.contains("context"),
-        "{message}"
-    );
+    assert!(message.contains("missing role lookup context"), "{message}");
 }

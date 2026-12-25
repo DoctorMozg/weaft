@@ -431,4 +431,19 @@ fn lint_config_applies_to_dry_run_index_skipped() {
         !stderr.contains("WLP013"),
         "lint.rules WLP013: off must silence index-skipped:\n{stderr}"
     );
+
+    let unmuted = Fixture::new("lint-cfg-wlp013-baseline", &["claude-code"])
+        .skill("alpha", "a", "A.\n")
+        .skill("beta", "b", "B.\n");
+    let out = unmuted
+        .cmd("lint")
+        .args(["--plugin", "alpha"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(out.status.success(), "lint failed:\n{stderr}");
+    assert!(
+        stderr.contains("warning[WLP013 "),
+        "without the config WLP013 must fire:\n{stderr}"
+    );
 }

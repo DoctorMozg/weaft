@@ -6,6 +6,8 @@ use assert_cmd::Command;
 
 use predicates::prelude::*;
 
+use crate::support::template_imports::flat_stderr;
+
 use std::fs;
 
 use std::path::Path;
@@ -32,6 +34,17 @@ fn weaft(project: &Path) -> Command {
     let mut command = crate::support::weaft();
     command.current_dir(project);
     command
+}
+
+/// Runs `weaft <args>` expecting exit 1 and returns the whitespace-flattened diagnostics.
+fn failure(project: &Path, args: &[&str]) -> String {
+    let output = weaft(project)
+        .args(args)
+        .assert()
+        .code(1)
+        .get_output()
+        .clone();
+    flat_stderr(&output)
 }
 
 #[test]
@@ -69,14 +82,13 @@ fn codex_build_serializes_the_native_override_and_independently_selected_effort(
 fn invalid_mapping_fails_build_and_lint_with_the_role_and_host() {
     let project = project("codex", "", "model_tier: advanced", "Inspect the changes.");
     for subcommand in ["build", "lint", "preview", "tokens"] {
-        weaft(project.path())
-            .arg(subcommand)
-            .assert()
-            .failure()
-            .stderr(predicate::str::contains("reviewer"))
-            .stderr(predicate::str::contains("codex"))
-            .stderr(predicate::str::contains("no model mapping for tier"))
-            .stderr(predicate::str::contains("`advanced`"));
+        let log = failure(project.path(), &[subcommand]);
+        assert!(
+            log.contains(
+                "model profile for subagent `reviewer` on codex: no model mapping for tier `advanced`"
+            ),
+            "{subcommand}: {log}"
+        );
     }
     assert!(!project.path().join("dist/codex").exists());
 }
@@ -98,11 +110,14 @@ fn antigravity_accepts_the_profile_pin_but_keeps_its_restriction_guard() {
         &format!("{role}\nreadonly: true"),
         "Inspect the changes.",
     );
-    weaft(rejected.path())
-        .args(["preview", "--target", "antigravity"])
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("read-only mode requires"));
+    let log = failure(rejected.path(), &["preview", "--target", "antigravity"]);
+    assert!(
+        log.contains(
+            "error[WLC018 antigravity-restriction]: `antigravity` cannot represent the authored \
+             `readonly` restriction; read-only mode requires verified Antigravity workspace enforcement"
+        ),
+        "{log}"
+    );
 }
 
 #[test]
@@ -130,15 +145,15 @@ description: Review the changes.
         .unwrap();
     };
     for (argument, reason) in [
-        ("model='advanced'", "model conflict"),
-        ("effort='high'", "effort conflict"),
+        ("model='advanced'", "model conflict for reviewer: advanced"),
+        ("effort='high'", "effort conflict for reviewer: high"),
     ] {
         write_call(argument);
-        weaft(project.path())
-            .arg("preview")
-            .assert()
-            .failure()
-            .stderr(predicate::str::contains(reason));
+        let log = failure(project.path(), &["preview"]);
+        assert!(
+            log.contains(&format!("invalid operation: codex: {reason}")),
+            "{argument}: {log}"
+        );
     }
     write_call("model='standard', effort='medium'");
     weaft(project.path())
@@ -158,11 +173,13 @@ fn explicit_tiers_cannot_select_inheritance() {
         "model_tier: standard\nmodel: inherit",
         "Inspect.",
     );
-    weaft(project.path())
-        .arg("preview")
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("inherit"));
+    let log = failure(project.path(), &["preview"]);
+    assert!(
+        log.contains(
+            "model profile for subagent `reviewer` on claude-code: model_tier standard cannot select inherit"
+        ),
+        "{log}"
+    );
 }
 
 #[test]

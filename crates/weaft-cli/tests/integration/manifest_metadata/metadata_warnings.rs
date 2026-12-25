@@ -197,35 +197,24 @@ fn outer_and_nested_metadata_schemas_stay_closed_and_typed() {
 #[test]
 fn invalid_codex_prompts_report_count_or_one_based_position() {
     let over = format!(" {}\t\u{2003}😀 ", "😀".repeat(511));
-    for (prompts, count, position) in [
-        (vec!["One", "Two", "Three", "Four"], true, None),
-        (vec!["One", " \n\t\u{2003} "], false, Some("2")),
-        (vec!["One", over.as_str()], false, Some("2")),
+    for (prompts, detail) in [
+        (
+            vec!["One", "Two", "Three", "Four"],
+            "got 4 prompts, at most 3 are allowed",
+        ),
+        (
+            vec!["One", " \n\t\u{2003} "],
+            "entry 2 has 0 Unicode scalars after whitespace collapse, expected 1–512",
+        ),
+        (
+            vec!["One", over.as_str()],
+            "entry 2 has 513 Unicode scalars after whitespace collapse, expected 1–512",
+        ),
     ] {
         let project = Collection::new("codex", "");
         project.plugin("review", &prompt_yaml(&prompts), true);
         let diagnostic = assert_invalid_value(&project, "codex", &["review", "default_prompt"]);
-        if count {
-            assert!(diagnostic.contains('3'), "{diagnostic}");
-        }
-        if let Some(position) = position {
-            let line = diagnostic
-                .lines()
-                .find(|line| line.contains("[WLP006 "))
-                .unwrap();
-            assert!(
-                [
-                    format!("[{position}]"),
-                    format!("entry {position}"),
-                    format!("position {position}"),
-                    format!("prompt {position}"),
-                    format!("#{position}")
-                ]
-                .iter()
-                .any(|label| line.contains(label)),
-                "{diagnostic}"
-            );
-        }
+        assert!(diagnostic.contains(detail), "{detail}: {diagnostic}");
     }
 }
 

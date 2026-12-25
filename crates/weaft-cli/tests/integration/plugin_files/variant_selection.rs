@@ -276,7 +276,8 @@ fn alternative_spellings_cannot_add_a_second_claim_to_a_canonical_family() {
     let run = project.cmd("build", "codex").assert().code(1);
     let log = stderr(run.get_output());
     assert!(
-        log.contains("scripts/x##codex.tar.gz") && log.contains("error[WL"),
+        log.lines().any(|line| line
+            == "error[WLP019 malformed-variant-name]: [review] `codex`: malformed variant `plugins/review/scripts/x##codex.tar.gz`: noncanonical variant spelling; use `x.tar##codex.gz`"),
         "{log}"
     );
 }
@@ -309,7 +310,8 @@ fn raw_variant_families_cannot_use_literal_include_members() {
     let run = project.cmd("build", "codex").assert().code(1);
     let log = stderr(run.get_output());
     assert!(
-        log.contains(plain) && log.contains(alternate) && log.contains("include"),
+        log.lines().any(|line| line
+            == "error[WLP019 malformed-variant-name]: [review] `codex`: malformed variant `plugins/review/skills/review/tools/message##codex.txt`: variant family for `tools/message.txt` uses include-only file `skills/review/tools/message.txt`; use a separate include path"),
         "{log}"
     );
 }

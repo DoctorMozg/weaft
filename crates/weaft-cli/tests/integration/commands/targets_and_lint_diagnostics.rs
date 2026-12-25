@@ -72,8 +72,8 @@ fn directory_skill_project(tag: &str, host: &str) -> crate::support::Scratch {
     root
 }
 
-/// Check every emitted finding against the registry and return the IDs for coverage assertions.
-fn strict_fixture_rule_ids(root: &std::path::Path, strict: bool) -> Vec<&'static str> {
+/// Run lint and return each finding's `severity[CODE name]` label, in output order.
+fn lint_finding_labels(root: &std::path::Path, strict: bool) -> Vec<String> {
     let mut command = weaft();
     command.arg("lint");
     if strict {
@@ -81,32 +81,15 @@ fn strict_fixture_rule_ids(root: &std::path::Path, strict: bool) -> Vec<&'static
     }
     let assertion = command.arg("--manifest-path").arg(root).assert();
     let assertion = if strict {
-        assertion.failure()
+        assertion.code(1)
     } else {
-        assertion.success()
+        assertion.code(0)
     };
     let stderr = std::str::from_utf8(&assertion.get_output().stderr).unwrap();
     stderr
         .lines()
         .filter(|line| line.starts_with("warning[") || line.starts_with("error["))
-        .map(|line| {
-            let (severity, rest) = line.split_once('[').unwrap();
-            let (label, _) = rest.split_once("]: ").unwrap();
-            let (code, name) = label
-                .split_once(' ')
-                .unwrap_or_else(|| panic!("missing rule name in {line}"));
-            let rule = weaft_hosts::rules::by_code(code).unwrap();
-            assert_eq!(name, rule.name());
-            assert_eq!(
-                severity,
-                if strict && rule.owner() == weaft_hosts::rules::Owner::Weaft && rule.escalates() {
-                    "error"
-                } else {
-                    "warning"
-                }
-            );
-            rule.code()
-        })
+        .map(|line| line.split_once("]: ").unwrap().0.to_owned() + "]")
         .collect()
 }
 
@@ -131,13 +114,7 @@ fn build_antigravity_only_warns_once_per_declared_artifact() {
 }
 
 #[test]
-fn init_default_targets_are_registry_derived() {
-    // `weaft init` with NO `--target` must prefill `targets.supported` from the registry's
-    // init-default set (`capability::init_default_ids()` == [claude-code, cursor]), not a hardcoded
-    // literal. Asserting against the registry helper (not a `["claude-code","cursor"]` constant in
-    // the test) keeps this a single-source guard: if the init-default flags change, the expectation
-    // tracks them. `init_then_build_roundtrips` independently pins that hello.md/reviewer.md still
-    // scaffold and build, so this case focuses on the manifest's supported set.
+fn init_default_targets_are_claude_code_and_cursor() {
     let parent = tmp_dir("init-registry-default");
     std::fs::create_dir_all(&parent).unwrap();
 
@@ -149,32 +126,10 @@ fn init_default_targets_are_registry_derived() {
 
     let manifest = std::fs::read_to_string(parent.join("demo/weaft.yaml"))
         .expect("init must write demo/weaft.yaml");
-
-    // Every init-default host id (from the registry) must appear as a supported target...
-    let defaults = weaft_hosts::capability::init_default_ids();
     assert!(
-        !defaults.is_empty(),
-        "the registry must declare at least one init-default host",
+        manifest.contains("targets:\n  supported:\n    - claude-code\n    - cursor\n\n"),
+        "init must scaffold exactly claude-code and cursor; got:\n{manifest}",
     );
-    for id in &defaults {
-        assert!(
-            manifest.contains(&format!("- {id}")),
-            "init weaft.yaml must list the registry init-default `{id}` as a supported target; \
-             got:\n{manifest}",
-        );
-    }
-
-    // ...and no NON-default known host id may leak into the scaffolded supported set (proves the
-    // default set is exactly the registry init-default set, not an over-broad literal).
-    for host in weaft_hosts::capability::all() {
-        if !host.init_default {
-            assert!(
-                !manifest.contains(&format!("- {}", host.id)),
-                "init must not scaffold the non-default host `{}` into targets.supported; got:\n{manifest}",
-                host.id,
-            );
-        }
-    }
 
     drop(std::fs::remove_dir_all(&parent));
 }
@@ -196,36 +151,23 @@ fn targets_lists_all_hosts_with_honesty_footer() {
     ]
     .into_iter()
     .fold(assert, |a, id| a.stdout(predicate::str::contains(id)));
-    // Match the load-bearing word stems
-    // ("heuristic"/"approximat") rather than the exact sentence, so a reworded-but-honest footer
-    // still passes while a removed disclaimer fails.
-    assert
-        .stdout(predicate::str::contains("heuristic"))
-        .stdout(predicate::str::contains("approximat"));
+    assert.stdout(predicate::str::contains(
+        "\nbudgets are weaft heuristics; token counts use approximate tokenizers (·tok = token budget, ·byte = hard byte limit).\n",
+    ));
 }
 
 #[test]
 fn targets_surfaces_per_kind_disposition() {
-    // Several kind cells are `Drop` (agents-md subagents and Cursor config kinds),
-    // so a disposition-aware table must surface "drop" somewhere.
     weaft()
         .arg("targets")
         .assert()
         .success()
-        .stdout(predicate::str::contains("drop").or(predicate::str::contains("Drop")));
-}
-
-#[test]
-fn tokens_preserves_honesty_and_reports_a_supported_skill_budget() {
-    // The claude-code Skill cell is non-Drop, so its 8000-token budget is reported alongside the
-    // "approximations" honesty note (C-BUDGET-HONESTY).
-    weaft()
-        .args(["tokens", "--manifest-path"])
-        .arg(quickstart())
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("/8000"))
-        .stdout(predicate::str::contains("approximat"));
+        .stdout(predicate::str::contains(
+            "\nsubagent     native        native        drop          native        native        native        drop",
+        ))
+        .stdout(predicate::str::contains(
+            "\nsettings     project       drop          drop          drop          drop          drop          drop",
+        ));
 }
 
 #[test]
@@ -363,6 +305,16 @@ fn build_mixed_flat_and_directory_skills() {
         out.join("claude-code/skills/dir/SKILL.md").is_file(),
         "the directory skill must emit claude-code/skills/dir/SKILL.md",
     );
+    assert!(
+        std::fs::read_to_string(out.join("claude-code/skills/flat/SKILL.md"))
+            .unwrap()
+            .contains("Flat body.")
+    );
+    assert!(
+        std::fs::read_to_string(out.join("claude-code/skills/dir/SKILL.md"))
+            .unwrap()
+            .contains("Dir body.")
+    );
 
     drop(std::fs::remove_dir_all(&root));
 }
@@ -371,11 +323,26 @@ fn build_mixed_flat_and_directory_skills() {
 fn lint_strict_escalates_only_registered_rules() {
     // ADR-0016's strict test lives here because weaft-hosts cannot run weaft's passes without a cycle.
     let root = strict_lint_project_at("strict-lint-rules");
-    for strict in [false, true] {
-        let mut ids = strict_fixture_rule_ids(&root, strict);
-        ids.sort_unstable();
-        assert_eq!(ids, ["WLB001", "WLB002", "WLX002"]);
-    }
+    let mut relaxed = lint_finding_labels(&root, false);
+    relaxed.sort_unstable();
+    assert_eq!(
+        relaxed,
+        [
+            "warning[WLB001 token-budget]",
+            "warning[WLB002 token-budget-near]",
+            "warning[WLX002 duplicate-skill]",
+        ]
+    );
+    let mut strict = lint_finding_labels(&root, true);
+    strict.sort_unstable();
+    assert_eq!(
+        strict,
+        [
+            "error[WLB001 token-budget]",
+            "error[WLX002 duplicate-skill]",
+            "warning[WLB002 token-budget-near]",
+        ]
+    );
     drop(std::fs::remove_dir_all(&root));
 }
 
@@ -430,8 +397,8 @@ fn lint_warns_on_duplicate_skill_forms() {
         .args(["lint", "--strict", "--manifest-path"])
         .arg(&root)
         .assert()
-        .failure()
-        .stderr(predicate::str::contains("WLX002 duplicate-skill"));
+        .code(1)
+        .stderr(predicate::str::contains("error[WLX002 duplicate-skill]"));
 
     drop(std::fs::remove_dir_all(&root));
 }
@@ -458,7 +425,9 @@ fn lint_warns_on_directory_without_skill_md() {
         .arg(&root)
         .assert()
         .success()
-        .stderr(predicate::str::contains("WLS003 missing-skill-md"));
+        .stderr(predicate::str::contains(
+            "warning[WLS003 missing-skill-md]: directory `skills/x/` has no SKILL.md",
+        ));
 
     drop(std::fs::remove_dir_all(&root));
 }

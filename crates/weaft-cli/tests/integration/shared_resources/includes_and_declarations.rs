@@ -117,7 +117,7 @@ const INVALID: &[Invalid] = &[
         "unknown entry key",
         "shared_resources:\n  - {from: resources/common, plugins: [alpha], dest: x}\n",
         &[("resources/common/a.md", "A.\n")],
-        "dest",
+        "shared_resources[0]: unknown field `dest`, expected `from` or `plugins`",
     ),
 ];
 
@@ -153,7 +153,8 @@ fn includes_resolve_from_the_shared_root_only() {
         1,
     );
     assert!(
-        log.contains("resources/common/who.md") && log.contains("shared/part.md"),
+        log.contains("render error in `resources/common/who.md`")
+            && log.contains("tried to include non-existing template \"shared/part.md\""),
         "{log}"
     );
 }
@@ -189,10 +190,7 @@ fn project_fragments_remain_available_to_shared_markdown() {
                 &project,
                 &format!("{out}/claude-code/plugins/{plugin}/shared/who.md"),
             );
-            assert!(
-                body.contains(&format!("<{plugin}>")) && body.to_lowercase().contains(value),
-                "{plugin} t3={t3}: {body}"
-            );
+            assert_eq!(body, format!("<{plugin}> {value}\n"), "{plugin} t3={t3}");
         }
     }
 }
@@ -255,7 +253,12 @@ fn hidden_entries_are_not_shipped_or_includable() {
             &["--target", "claude-code", "--out", "out"],
             1,
         );
-        assert!(log.contains(hidden), "{hidden}: {log}");
+        assert!(
+            log.contains(&format!(
+                "tried to include non-existing template \"{hidden}\""
+            )),
+            "{hidden}: {log}"
+        );
     }
 }
 

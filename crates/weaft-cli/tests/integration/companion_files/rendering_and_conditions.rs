@@ -87,9 +87,13 @@ fn unsupported_placement_warns_without_rendering_and_an_ineligible_parent_does_n
             .filter(|line| line.contains("companion-skipped"))
             .collect();
         assert_eq!(warnings.len(), 1, "{output}");
-        for expected in ["review", host, "2"] {
-            assert!(warnings[0].contains(expected), "{output}");
-        }
+        assert_eq!(
+            warnings[0],
+            format!(
+                "warning[WLC015 companion-skipped]: skill `review`: host `{host}` skipped 2 companion file(s) (review → {host})"
+            ),
+            "{output}"
+        );
         let map = project.sidecar(host);
         let files = map["files"].as_array().unwrap();
         assert_eq!(files.len(), 1, "{map}");
@@ -237,9 +241,8 @@ fn malformed_condition_names_the_companion_and_suppresses_preview_body() {
         .code(1);
     let output = stderr(error.get_output()).replace('\\', "/");
     assert!(
-        output.contains("review/references/guide.md")
-            && output.contains("when")
-            && output.contains("expression"),
+        output.contains("invalid frontmatter in skills/review/references/guide.md")
+            && output.contains("`when` must be a YAML string containing an expression"),
         "{output}"
     );
     let preview = String::from_utf8_lossy(&error.get_output().stdout);
@@ -249,13 +252,11 @@ fn malformed_condition_names_the_companion_and_suppresses_preview_body() {
 #[test]
 fn non_boolean_and_unknown_host_conditions_are_reported_as_errors() {
     let project = Project::new(CLAUDE);
-    let host_hint = format!(
-        "unknown host `codx`; known hosts: {}",
-        weaft_hosts::capability::known_ids().join(", ")
-    );
+    let host_hint = "unknown host `codx`; known hosts: claude-code, cursor, agents-md, \
+                     opencode, codex, antigravity, pi";
     for (expr, required) in [
         ("'\"text\"'", "type: bool"),
-        ("host_is(\"codx\")", host_hint.as_str()),
+        ("host_is(\"codx\")", host_hint),
     ] {
         project.write(COMPANION, when(expr, "Valid body.\n"));
         let error = project

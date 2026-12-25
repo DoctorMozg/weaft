@@ -5,7 +5,7 @@
 use crate::support::weaft;
 use assert_cmd::Command;
 
-use predicates::prelude::*;
+use crate::support::template_imports::flat_stderr;
 
 use std::fs;
 
@@ -61,6 +61,12 @@ fn build(root: &TempDir) -> Command {
         "build", "--target", "codex", "--plugin", "alpha", "--out", "dist",
     ]);
     cli
+}
+
+/// Builds `alpha`, expecting exit 1, and returns the whitespace-flattened diagnostics.
+fn build_error(root: &TempDir) -> String {
+    let output = build(root).assert().code(1).get_output().clone();
+    flat_stderr(&output)
 }
 
 #[test]
@@ -149,13 +155,15 @@ fn nested_cycles_fail_with_source_and_beneficiary() {
         ),
     );
 
-    build(&root)
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("role dispatch cycle"))
-        .stderr(predicate::str::contains("reviewer"))
-        .stderr(predicate::str::contains("beta"))
-        .stderr(predicate::str::contains("alpha"));
+    let log = build_error(&root);
+    assert!(
+        log.contains("role dispatch cycle: beta:reviewer → beta:reviewer"),
+        "{log}"
+    );
+    assert!(
+        log.contains("codex dispatch from reviewer (plugins/beta/agents/"),
+        "{log}"
+    );
     assert!(!root.path().join("dist/codex/plugins/alpha").exists());
 }
 
@@ -176,11 +184,13 @@ fn ambiguous_dependency_roles_fail_before_publication() {
         "---\nname: reviewer\ndescription: Review the patch.\n---\nReview for gamma.\n",
     );
 
-    build(&root)
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("ambiguous"))
-        .stderr(predicate::str::contains("reviewer"));
+    let log = build_error(&root);
+    assert!(
+        log.contains(
+            "invalid operation: ambiguous role \"reviewer\": beta:reviewer, gamma:reviewer"
+        ),
+        "{log}"
+    );
     assert!(!root.path().join("dist/codex/plugins/alpha").exists());
 }
 
@@ -228,13 +238,15 @@ fn two_sources_cannot_claim_the_same_beneficiary_path() {
         );
     }
 
-    build(&root)
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("plugins/alpha/roles/grader.md"))
-        .stderr(predicate::str::contains("WLP015"))
-        .stderr(predicate::str::contains("plugins/alpha/agents/grader.md"))
-        .stderr(predicate::str::contains("plugins/beta/agents/grader.md"));
+    let log = build_error(&root);
+    assert!(
+        log.contains(
+            "error[WLP015 duplicate]: `plugins/alpha/agents/grader.md` and \
+             `plugins/beta/agents/grader.md` both write `plugins/alpha/roles/grader.md` \
+             for beneficiary `alpha` on `codex`"
+        ),
+        "{log}"
+    );
     assert!(!root.path().join("dist/codex/plugins/alpha").exists());
 }
 

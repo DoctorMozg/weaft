@@ -72,7 +72,7 @@ fn an_ad_hoc_param_does_not_declare_a_when_name() {
         command.args(["--target", "codex", "--param", "ghost=true"]);
         command
     });
-    assert!(!build.success, "{}", build.stderr);
+    assert_eq!(build.code, Some(1), "{}", build.stderr);
     assert!(
         lines_with(&build.stderr, "WLC016")
             .iter()
@@ -106,7 +106,7 @@ fn duplicate_active_writers_fail_build_and_lint() {
         command.args(["--param", "deep=true", "--param", "quick=true"]);
         command
     });
-    assert!(!build.success, "{}", build.stderr);
+    assert_eq!(build.code, Some(1), "{}", build.stderr);
     names_both(&build.stderr);
     assert!(!fixture.0.join("both").join(CODEX_AGENT).exists());
 
@@ -116,7 +116,7 @@ fn duplicate_active_writers_fail_build_and_lint() {
     );
     defaults.agent("reviewer", block);
     let lint = run(defaults.cmd("lint"));
-    assert!(!lint.success, "{}", lint.stderr);
+    assert_eq!(lint.code, Some(1), "{}", lint.stderr);
     names_both(&lint.stderr);
 }
 
@@ -164,7 +164,7 @@ fn conditional_cursor_globs_are_rejected_even_when_inactive() {
         }
 
         let lint = run(fixture.cmd("lint"));
-        assert!(!lint.success, "{}", lint.stderr);
+        assert_eq!(lint.code, Some(1), "{}", lint.stderr);
         let mentions = lines_with(&lint.stderr, "targets.cursor.when.fast.globs");
         assert_eq!(mentions.len(), 1, "{}", lint.stderr);
         assert!(mentions[0].contains("WLC016"), "{}", lint.stderr);
@@ -228,7 +228,7 @@ fn claude_metadata_conditions_need_their_receiving_type_even_when_inactive() {
     let skill_errors = errors(select_flat(&project, "review", "claude-code", &[]));
     assert_eq!(skill_errors.len(), 3, "{skill_errors:?}");
     let lint = run(fixture.cmd("lint"));
-    assert!(!lint.success, "{}", lint.stderr);
+    assert_eq!(lint.code, Some(1), "{}", lint.stderr);
     for key in [
         "argument_hint",
         "disable_model_invocation",

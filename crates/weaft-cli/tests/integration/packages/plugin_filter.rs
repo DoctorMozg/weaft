@@ -56,7 +56,12 @@ fn flat_accepts_implicit_plugin_only() {
         }
         cmd.assert().success();
     }
-    assert_eq!(tree(&plain), tree(&filtered));
+    let plain_tree = tree(&plain);
+    assert!(
+        plain_tree.contains_key("claude-code/skills/safe-deleter/SKILL.md"),
+        "the unfiltered build must write the quickstart output"
+    );
+    assert_eq!(plain_tree, tree(&filtered));
 
     weaft()
         .args(["preview", "--plugin", "other", "--manifest-path"])
@@ -238,7 +243,10 @@ fn filtered_commands_skip_excluded_render_failure() {
         .success()
         .stdout(predicate::str::contains("A."));
 
-    fx.cmd("build").assert().code(1);
+    fx.cmd("build")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("template render failed"));
     let lint_out = fx.cmd("lint").output().unwrap();
     assert_eq!(lint_out.status.code(), Some(1));
     let stderr = String::from_utf8(lint_out.stderr).unwrap();

@@ -141,7 +141,8 @@ fn manifest_file_cannot_stand_in_for_a_source_directory() {
     let fixture = SourceFixture::new();
     bundle(&fixture.project.join("weaft.yaml"), &fixture.archive)
         .assert()
-        .code(1);
+        .code(1)
+        .stderr(predicate::str::contains("must be a real"));
     fixture.assert_preserved();
 }
 
@@ -149,7 +150,10 @@ fn manifest_file_cannot_stand_in_for_a_source_directory() {
 fn invalid_manifest_preserves_existing_source_archive() {
     let fixture = SourceFixture::new();
     write(&fixture.project.join("weaft.yaml"), b"name: [\n");
-    bundle(&fixture.project, &fixture.archive).assert().code(1);
+    bundle(&fixture.project, &fixture.archive)
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("invalid weaft.yaml"));
     fixture.assert_preserved();
 }
 
@@ -196,7 +200,8 @@ fn destination_inside_source_is_rejected_before_creating_any_directory() {
     let missing = fixture.project.join("missing");
     bundle(&fixture.project, &missing.join("out.zip"))
         .assert()
-        .code(1);
+        .code(1)
+        .stderr(predicate::str::contains("outside"));
     assert!(!missing.exists());
 }
 
@@ -206,7 +211,10 @@ fn a_symlink_to_the_source_root_is_rejected() {
     let fixture = SourceFixture::new();
     let alias = fixture.scratch.join("alias");
     std::os::unix::fs::symlink(&fixture.project, &alias).unwrap();
-    bundle(&alias, &fixture.archive).assert().code(1);
+    bundle(&alias, &fixture.archive)
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("must be a real"));
     fixture.assert_preserved();
 }
 
@@ -215,7 +223,10 @@ fn a_symlink_to_the_source_root_is_rejected() {
 fn a_symlink_inside_source_is_rejected_even_if_the_loader_ignores_it() {
     let fixture = SourceFixture::new();
     std::os::unix::fs::symlink("weaft.yaml", fixture.project.join("linked.yaml")).unwrap();
-    bundle(&fixture.project, &fixture.archive).assert().code(1);
+    bundle(&fixture.project, &fixture.archive)
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("linked.yaml is a"));
     fixture.assert_preserved();
 }
 
@@ -225,7 +236,10 @@ fn a_socket_inside_source_is_rejected_even_if_the_loader_ignores_it() {
     let fixture = SourceFixture::new();
     let socket = fixture.project.join("runtime.sock");
     let _listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
-    bundle(&fixture.project, &fixture.archive).assert().code(1);
+    bundle(&fixture.project, &fixture.archive)
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("regular file or directory"));
     fixture.assert_preserved();
 }
 
@@ -237,7 +251,8 @@ fn destination_alias_inside_source_is_rejected_before_creating_any_directory() {
     std::os::unix::fs::symlink(&fixture.project, &alias).unwrap();
     bundle(&fixture.project, &alias.join("missing/out.zip"))
         .assert()
-        .code(1);
+        .code(1)
+        .stderr(predicate::str::contains("outside"));
     assert!(!fixture.project.join("missing").exists());
 }
 

@@ -71,11 +71,7 @@ fn tokens_counts_one_rendered_source_body_for_multiple_role_copies() {
     let body = read_role("alpha");
     assert_eq!(read_role("delta"), body);
 
-    let count = tokens::count(&body, CODEX.tokenizer);
-    assert_eq!(
-        reviewer,
-        [format!("  [beta] reviewer (subagent): {count} (no budget)")]
-    );
+    assert_eq!(reviewer, ["  [beta] reviewer (subagent): 219 (no budget)"]);
 
     let lint = run(&project, &["lint"]);
     let diagnostics = stderr(&lint);
@@ -141,25 +137,13 @@ fn filtered_tokens_counts_each_shipped_role_body() {
         .filter(|line| line.contains(" (subagent):"))
         .collect();
     rows.sort_unstable();
-    let mut expected: Vec<_> = [
-        ("alpha", "local"),
-        ("beta", "companion"),
-        ("beta", "procedure"),
-        ("beta", "reviewer"),
-        ("gamma", "leaf"),
-    ]
-    .into_iter()
-    .map(|(owner, name)| {
-        let body = fs::read_to_string(
-            out.path()
-                .join(format!("codex/plugins/alpha/roles/{name}.md")),
-        )
-        .unwrap();
-        let count = tokens::count(&body, CODEX.tokenizer);
-        format!("  [{owner}] {name} (subagent): {count} (no budget)")
-    })
-    .collect();
-    expected.sort_unstable();
+    let expected = [
+        "  [alpha] local (subagent): 285 (no budget)",
+        "  [beta] companion (subagent): 5 (no budget)",
+        "  [beta] procedure (subagent): 4 (no budget)",
+        "  [beta] reviewer (subagent): 219 (no budget)",
+        "  [gamma] leaf (subagent): 3 (no budget)",
+    ];
     assert_eq!(rows, expected);
 }
 
@@ -169,6 +153,7 @@ fn unfiltered_tokens_omits_orphan_role() {
     assert!(output.status.success(), "{}", stderr(&output));
     let report = String::from_utf8(output.stdout).unwrap();
     assert!(!report.contains("lone (subagent):"), "{report}");
+    assert!(report.starts_with("OpenAI Codex (codex):\n"), "{report}");
 }
 
 #[test]

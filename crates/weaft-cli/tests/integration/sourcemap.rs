@@ -61,6 +61,10 @@ struct SourceMap {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+#[expect(
+    dead_code,
+    reason = "parsing alone rejects a missing, renamed or added key"
+)]
 struct OmissionV1 {
     path: String,
     source_path: String,
@@ -457,22 +461,6 @@ fn build_help_documents_sourcemap_without_unstable_label() {
             .any(|line| line.to_ascii_lowercase().contains("unstable")),
         "the --sourcemap help entry must not mark the flag unstable:\n{help}"
     );
-}
-
-#[test]
-fn omission_entry_uses_the_strict_v1_contract() {
-    let example: SourceMap = serde_json::from_value(serde_json::json!({
-        "version": 1,
-        "files": [],
-        "omitted": [{"path": "skills/s/guide.md", "source_path": "skills/authored/guide.md", "when": "params.flag"}],
-    })).unwrap();
-    let omitted = example.omitted.unwrap();
-    let [entry] = omitted.as_slice() else {
-        panic!("expected one omission")
-    };
-    assert_eq!(entry.path, "skills/s/guide.md");
-    assert_eq!(entry.source_path, "skills/authored/guide.md");
-    assert_eq!(entry.when, "params.flag");
 }
 
 #[test]

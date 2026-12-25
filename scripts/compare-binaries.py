@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Check that two builds of weaft and weaft-lint behave identically.
 
-    compare-binaries.py cases  OLD_DIR NEW_DIR   # examples, fixtures, broken projects
-    compare-binaries.py shadow OLD_DIR           # every CLI call the integration tests make
+    compare-binaries.py cases  OLD_DIR NEW_DIR [--external PROJECT]
+    compare-binaries.py shadow OLD_DIR
 
-Each directory holds a `weaft` and a `weaft-lint` binary. Exit code, raw stdout and stderr, and
-every written path, mode and byte must match. `shadow` builds the working tree itself, in debug.
-Compare debug with debug: MiniJinja adds detail to template errors only in debug builds.
+`cases` runs a fixed list of commands on examples, fixtures and broken projects, and optionally on
+a checkout of the Mozg pipelines. `shadow` builds the working tree and compares every CLI call its
+integration tests make. Each directory holds a debug `weaft` and `weaft-lint`: MiniJinja adds
+detail to template errors only in debug builds.
+
+Exit code, raw stdout and stderr, and every written path, mode and byte must match.
 """
 
 import argparse
@@ -14,12 +17,14 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple, NoReturn, TypedDict
 
@@ -124,6 +129,7 @@ class Record(TypedDict):
 class Case(NamedTuple):
     tool: str
     args: list[str]
+    must_fail: bool = False
 
 
 def tree(root: Path) -> dict[str, str]:
@@ -145,7 +151,7 @@ def tree(root: Path) -> dict[str, str]:
                 except PermissionError:
                     body = "unreadable"
             else:
-                body = "dir"
+                body = "dir" if os.access(path, os.R_OK | os.X_OK) else "unreadable dir"
             entries[os.path.relpath(path, root)] = f"{stat.S_IMODE(info.st_mode):o} {body}"
     return entries
 
@@ -169,118 +175,191 @@ def differences(old: Result, new: Result) -> list[str]:
 # --- cases ---------------------------------------------------------------------------------
 
 
+COMMANDS = (
+    "init", "build", "bundle-source", "package-antigravity-hooks", "package-antigravity-handoff",
+    "stage-antigravity-back-translator", "stage-antigravity-workspace", "lint", "tokens",
+    "preview", "targets",
+)  # fmt: skip
+
+
+class Group(NamedTuple):
+    """Cases that share one scratch directory and run in order."""
+
+    name: str
+    sources: dict[str, Path]
+    files: dict[str, str]
+    cases: list[Case]
+
+
+def supported_hosts(source: Path) -> list[str]:
+    text = (source / "weaft.yaml").read_text().split("supported:")[1]
+    block = text.split("]")[0] if text.lstrip().startswith("[") else text.split("\n\n")[0]
+    names = re.findall(r"[\w-]+", block)
+    return [host for host in HOSTS if host in names]
+
+
 def project_cases(name: str) -> list[Case]:
     at = ["--manifest-path", name]
-    out = f"out/{name}"
     cases = [
-        Case("weaft", ["build", *at, "--out", f"{out}/all", "--sourcemap"]),
+        Case("weaft", ["build", *at, "--out", "out/all", "--sourcemap"]),
+        # A rebuild must clean up after the first one.
+        Case("weaft", ["build", *at, "--out", "out/all"]),
         Case("weaft", ["lint", *at]),
         Case("weaft", ["lint", *at, "--strict"]),
         Case("weaft", ["tokens", *at]),
-        Case("weaft", ["targets", *at]),
-        Case("weaft", ["targets", *at, "--operations"]),
-        Case("weaft", ["bundle-source", *at, "--out", f"{out}/source.zip"]),
+        Case("weaft", ["bundle-source", name, "--out", "out/source.zip"]),
+        Case("weaft", ["preview", *at, "--param", "undeclared=1"]),
     ]
     for host in HOSTS:
         one = [*at, "--target", host]
         cases += [
-            Case("weaft", ["build", *one, "--out", f"{out}/zip", "--zip"]),
+            Case("weaft", ["build", *one, "--out", "out/zip", "--zip"]),
             Case("weaft", ["preview", *one]),
             Case("weaft", ["tokens", *one]),
-        ]
-        emitted = ["--emitted", host, f"{out}/all/{host}"]
-        sidecar = ["--sourcemap", f"{out}/all/.weaft/{host}.sourcemap.json"]
-        cases += [
-            Case("weaft-lint", emitted),
-            Case("weaft-lint", [*emitted, *sidecar, "--format", "json"]),
         ]
     if name in PARAMS:
         flags = [flag for value in PARAMS[name] for flag in ("--param", value)]
         cases += [
-            Case("weaft", ["build", *at, *flags, "--out", f"{out}/params", "--sourcemap"]),
+            Case("weaft", ["build", *at, *flags, "--out", "out/params", "--sourcemap"]),
             Case("weaft", ["lint", *at, *flags]),
             Case("weaft", ["tokens", *at, *flags]),
         ]
         cases += [Case("weaft", ["preview", *at, "--target", host, *flags]) for host in HOSTS]
-    plugins = REPO / PROJECTS.get(name, "missing") / "plugins"
-    if plugins.is_dir():
-        first = min(path.name for path in plugins.iterdir() if path.is_dir())
+    return cases
+
+
+def healthy_cases(name: str, source: Path) -> list[Case]:
+    cases = project_cases(name)
+    at = ["--manifest-path", name]
+    cases.append(Case("weaft", ["build", *at, "--out", "out/lint", "--sourcemap"]))
+    for host in supported_hosts(source):
+        emitted = ["--emitted", host, f"out/lint/{host}"]
+        sidecar = ["--sourcemap", f"out/lint/.weaft/{host}.sourcemap.json"]
         cases += [
-            Case("weaft", ["build", *at, "--plugin", first, "--out", f"{out}/plugin"]),
+            Case("weaft-lint", emitted),
+            Case("weaft-lint", [*emitted, *sidecar, "--format", "json"]),
+        ]
+    if (source / "plugins").is_dir():
+        first = min(path.name for path in (source / "plugins").iterdir() if path.is_dir())
+        cases += [
+            Case("weaft", ["build", *at, "--plugin", first, "--out", "out/plugin"]),
             Case("weaft", ["lint", *at, "--plugin", first]),
-            Case("weaft", ["lint", *at, "--plugin", "no-such-plugin"]),
+            Case("weaft", ["lint", *at, "--plugin", "no-such-plugin"], must_fail=True),
         ]
     return cases
 
 
-def all_cases() -> list[Case]:
-    commands = [
-        "init", "build", "bundle-source", "package-antigravity-hooks",
-        "package-antigravity-handoff", "stage-antigravity-back-translator",
-        "stage-antigravity-workspace", "lint", "tokens", "preview", "targets",
-    ]  # fmt: skip
-    cases = [
-        Case("weaft", ["--help"]),
-        Case("weaft", ["--version"]),
-        Case("weaft-lint", ["--help"]),
+def maintainer_cases(name: str) -> list[Case]:
+    at = ["--manifest-path", name]
+    return [
+        Case("weaft", ["package-antigravity-hooks", *at, "--out", "out/hooks"]),
+        Case("weaft", ["package-antigravity-handoff", *at, "--out", "out/handoff"]),
+        *(
+            # Success needs one pinned Antigravity release, so only the refusals are compared.
+            Case("weaft", [f"stage-antigravity-{role}", *at, *flags, "--out", f"out/{role}"], True)
+            for role in ("back-translator", "workspace")
+            for flags in (["--agy", f"{name}/weaft.yaml"], ["--agy", "missing", "--t3"])
+        ),
     ]
-    cases += [Case("weaft", [command, "--help"]) for command in commands]
-    cases += [
-        Case("weaft", ["init", "full", "--path", "out/init"]),
-        Case("weaft", ["init", "full", "--path", "out/init"]),
-        Case("weaft", ["init", "small", "--path", "out/init", "--minimal", "--target", "codex"]),
-        Case("weaft", ["init", "bad", "--path", "out/init", "--target", "nope"]),
-    ]
-    for name in PROJECTS:
-        cases += project_cases(name)
-        cases.append(Case("weaft", ["preview", "--manifest-path", name, "--param", "undeclared=1"]))
-    for name in BROKEN:
-        cases += project_cases(name)
-    for root in ("installed-config", "."):
-        for style in ("text", "json", "github"):
-            for extra in ([], ["--strict"], ["--profile", "portable", "--profile", "authoring"]):
-                cases.append(Case("weaft-lint", ["--root", root, "--format", style, *extra]))
-    return cases
 
 
-def populate(work: Path) -> None:
-    ignored = shutil.ignore_patterns("dist", "target", "__pycache__")
-    for name, source in {**PROJECTS, "installed-config": "examples/installed-config"}.items():
-        shutil.copytree(REPO / source, work / name, symlinks=True, ignore=ignored)
+def all_groups(external: Path | None) -> list[Group]:
+    general = [Case("weaft", ["--help"]), Case("weaft", ["--version"])]
+    general += [Case("weaft-lint", ["--help"]), Case("weaft-lint", ["--version"])]
+    general += [Case("weaft", [command, "--help"]) for command in COMMANDS]
+    general += [Case("weaft", ["targets"]), Case("weaft", ["targets", "--operations"])]
+    general += [
+        Case("weaft", ["init", "full", "--path", "out"]),
+        Case("weaft", ["init", "full", "--path", "out"]),
+        Case("weaft", ["init", "small", "--path", "out", "--minimal", "--target", "codex"]),
+        Case("weaft", ["init", "bad", "--path", "out", "--target", "nope"]),
+    ]
+    groups = [Group("general", {}, {}, general)]
+    for name, relative in PROJECTS.items():
+        source = REPO / relative
+        cases = healthy_cases(name, source) + maintainer_cases(name)
+        groups.append(Group(name, {name: source}, {}, cases))
+    if external:
+        cases = healthy_cases("external", external) + maintainer_cases("external")
+        groups.append(Group("external", {"external": external}, {}, cases))
     for name, files in BROKEN.items():
-        for path, text in files.items():
-            (work / name / path).parent.mkdir(parents=True, exist_ok=True)
-            (work / name / path).write_text(text)
+        placed = {f"{name}/{path}": text for path, text in files.items()}
+        groups.append(Group(name, {}, placed, project_cases(name)))
+    installed = [
+        Case("weaft-lint", ["--root", "installed-config", "--format", style, *extra])
+        for style in ("text", "json", "github")
+        for extra in ([], ["--strict"], ["--profile", "portable", "--profile", "authoring"])
+    ]
+    source = REPO / "examples/installed-config"
+    groups.append(Group("installed-config", {"installed-config": source}, {}, installed))
+    return groups
 
 
-def execute(binary: Path, args: list[str], work: Path) -> tuple[int, bytes, bytes]:
+def run_group(group: Group, binaries: Path, work: Path) -> list[Result]:
+    """Run every case in a fresh `work`, recording the files present after each one."""
+    ignored = shutil.ignore_patterns("dist", "target", "__pycache__", ".git", ".mz")
+    work.mkdir()
+    for name, source in group.sources.items():
+        shutil.copytree(source, work / name, symlinks=True, ignore=ignored)
+    for path, text in group.files.items():
+        (work / path).parent.mkdir(parents=True, exist_ok=True)
+        (work / path).write_text(text)
     env = {**os.environ, "NO_COLOR": "1", "COLUMNS": "100"}
-    done = subprocess.run([binary, *args], cwd=work, env=env, capture_output=True, check=False)
-    return done.returncode, done.stdout, done.stderr
+    results = []
+    for tool, args, _ in group.cases:
+        done = subprocess.run(
+            [binaries / tool, *args], cwd=work, env=env, capture_output=True, check=False
+        )
+        results.append(Result(done.returncode, done.stdout, done.stderr, tree(work)))
+    shutil.rmtree(work)
+    return results
 
 
-def run_cases(old: Path, new: Path) -> int:
+def shape(case: Case) -> str:
+    """Name what a case exercises: the tool, its command and its flags without values."""
+    command = [case.args[0]] if case.args[0] in COMMANDS else []
+    return " ".join([case.tool, *command, *(arg for arg in case.args if arg.startswith("--"))])
+
+
+def worked(case: Case, result: Result) -> bool:
+    # weaft-lint exits 1 when it has findings and 2 when it could not run.
+    return result.code == 0 or (case.tool == "weaft-lint" and result.code == 1)
+
+
+def run_cases(old: Path, new: Path, external: Path | None) -> int:
+    require_binaries(old)
+    require_binaries(new)
+    failures, total = 0, 0
+    working: dict[str, bool] = {}
     with tempfile.TemporaryDirectory(prefix="weaft-compare-") as scratch:
-        # Equal-length names keep path-dependent line wrapping the same on both sides.
-        sides = [(old.resolve(), Path(scratch) / "old"), (new.resolve(), Path(scratch) / "new")]
-        for _, work in sides:
-            work.mkdir()
-            populate(work)
-        failures, succeeded = 0, 0
-        cases = all_cases()
-        for tool, args in cases:
-            results = []
-            for binaries, work in sides:
-                code, stdout, stderr = execute(binaries / tool, args, work)
-                here = os.fsencode(work)
-                hidden = (stdout.replace(here, b"<work>"), stderr.replace(here, b"<work>"))
-                results.append(Result(code, *hidden, {}))
-            succeeded += results[0].code == 0
-            failures += report(f"{tool} {' '.join(args)}", differences(*results))
-        written = [Result(0, b"", b"", tree(work)) for _, work in sides]
-        failures += report("written files", differences(*written))
-        print(f"{len(cases)} cases ({succeeded} exit 0), {failures} with differences")
-        return 1 if failures else 0
+
+        def both(group: Group) -> tuple[Group, list[Result], list[Result]]:
+            # Both builds use the same path, so output needs no normalising.
+            work = Path(scratch) / group.name
+            before = run_group(group, old.resolve(), work)
+            return group, before, run_group(group, new.resolve(), work)
+
+        with ThreadPoolExecutor() as pool:
+            finished = list(pool.map(both, all_groups(external)))
+        for group, before, after in finished:
+            for case, old_result, new_result in zip(group.cases, before, after, strict=True):
+                total += 1
+                title = f"[{group.name}] {case.tool} {' '.join(case.args)}"
+                found = differences(old_result, new_result)
+                if case.must_fail:
+                    found += ["expected a failure"] * (old_result.code == 0)
+                else:
+                    key = shape(case)
+                    working[key] = working.get(key, False) or worked(case, old_result)
+                failures += report(title, found)
+    # A command that never works would only compare two copies of the same usage error.
+    idle = [name for name, worked in working.items() if not worked]
+    if not external:
+        idle = [name for name in idle if not name.startswith("weaft package-antigravity")]
+    for name in idle:
+        print(f"NEVER SUCCEEDED {name}")
+    print(f"{total} cases, {failures} with differences, {len(idle)} commands never succeeded")
+    return 1 if failures or idle else 0
 
 
 def report(title: str, found: list[str]) -> int:
@@ -292,6 +371,12 @@ def report(title: str, found: list[str]) -> int:
 
 
 # --- shadow --------------------------------------------------------------------------------
+
+
+def require_binaries(directory: Path) -> None:
+    for name in ("weaft", "weaft-lint"):
+        if not os.access(directory / name, os.X_OK):
+            sys.exit(f"no executable {name} in {directory}")
 
 
 def build_tests() -> tuple[list[tuple[Path, Path]], dict[str, Path]]:
@@ -315,8 +400,16 @@ def build_tests() -> tuple[list[tuple[Path, Path]], dict[str, Path]]:
     return tests, tools
 
 
+def checkout_state() -> dict[str, str]:
+    """Every file tests may read in the checkout; the CLIs must not write there."""
+    roots = [REPO / "examples", *sorted((REPO / "crates").glob("*/tests"))]
+    return {f"{root}/{path}": entry for root in roots for path, entry in tree(root).items()}
+
+
 def run_shadow(old: Path) -> int:
+    require_binaries(old)
     tests, tools = build_tests()
+    checkout = checkout_state()
     with tempfile.TemporaryDirectory(prefix="weaft-shadow-", dir=REPO / "target") as scratch:
         log = Path(scratch) / "log"
         log.mkdir()
@@ -355,7 +448,9 @@ def run_shadow(old: Path) -> int:
     )
     for reason in sorted(set(skipped)):
         print(f"  not compared: {reason} ({skipped.count(reason)})")
-    return 1 if failures or broken or not records else 0
+    stray = differences(Result(0, b"", b"", checkout), Result(0, b"", b"", checkout_state()))
+    report("files in the checkout", stray)
+    return 1 if failures or broken or stray or not records else 0
 
 
 def scratch_roots(args: list[str]) -> list[Path]:
@@ -371,7 +466,7 @@ def scratch_roots(args: list[str]) -> list[Path]:
 
 def intercept(old: str, new: str, log: str, args: list[str]) -> NoReturn:
     """Stand in for a CLI binary: run old, restore the inputs, run new, record differences."""
-    skipped, before = "", None
+    found, skipped = [], ""
     stdin = b"" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.buffer.read()
     roots = scratch_roots(args)
     # Restoring replaces the directory, so every run must enter it again by path.
@@ -387,10 +482,20 @@ def intercept(old: str, new: str, log: str, args: list[str]) -> NoReturn:
     with tempfile.TemporaryDirectory(prefix="weaft-restore-") as saved:
         try:
             before = with_restored(roots, Path(saved), lambda: call(old))
+            found = differences(before, after := call(new))
         except (OSError, subprocess.CalledProcessError) as error:
-            skipped = f"inputs could not be copied ({type(error).__name__})"
-        after = call(new)
-    found = differences(before, after) if before else []
+            # A test that denies access also denies the copy. The linter never writes, so its
+            # two runs can share the original directory.
+            denied = any("unreadable" in entry for root in roots for entry in tree(root).values())
+            if not denied:
+                found = [f"harness: {error}"]
+                after = call(new)
+            elif Path(new).name == "weaft-lint":
+                before, after = call(old), call(new)
+                found = differences(before, after)
+            else:
+                skipped = "the test makes its inputs unreadable"
+                after = call(new)
     title = " ".join([Path(new).name, *args]).encode(errors="replace").decode()
     record: Record = {"title": title, "found": found, "skipped": skipped}
     handle, _ = tempfile.mkstemp(dir=log)
@@ -416,9 +521,10 @@ def with_restored(roots: list[Path], saved: Path, action: Callable[[], Result]) 
         if root.is_dir():
             # The root itself stays: it is the working directory of the calling test.
             for entry in root.iterdir():
-                shutil.rmtree(
-                    entry
-                ) if entry.is_dir() and not entry.is_symlink() else entry.unlink()
+                if entry.is_dir() and not entry.is_symlink():
+                    shutil.rmtree(entry)
+                else:
+                    entry.unlink()
         if copy.is_dir():
             subprocess.run(["cp", "-a", f"{copy}/.", root], check=True, capture_output=True)
         elif copy.exists():
@@ -437,11 +543,12 @@ def main() -> int:
     cases = modes.add_parser("cases", help="run a fixed list of commands on both builds")
     cases.add_argument("old", type=Path)
     cases.add_argument("new", type=Path)
+    cases.add_argument("--external", type=Path, help="a Mozg pipelines checkout to compile too")
     shadow = modes.add_parser("shadow", help="compare every CLI call made by the test suite")
     shadow.add_argument("old", type=Path)
     options = parser.parse_args()
     if options.mode == "cases":
-        return run_cases(options.old, options.new)
+        return run_cases(options.old, options.new, options.external)
     return run_shadow(options.old)
 
 

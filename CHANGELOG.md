@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### weaft (weaft-cli, weaft-core)
+
+#### Features
+
+- Preserve documented Claude Code skill guards (`disable-model-invocation`, `user-invocable`, `disallowed-tools`, `paths`, `hooks`, `context`, `agent`) and subagent guards (`disallowedTools`, plus project-scope `hooks` and `permissionMode`), reading `targets.claude-code` overrides first and falling back to top-level keys ([ADR-0049](docs/decisions/0049-strict-migration-guard-loss.md)) ([PR #94](https://github.com/DoctorMozg/weaft/pull/94), [SGO-251](https://linear.app/sgonai/issue/SGO-251))
+- Add `WLC019` (`guard-not-enforced`) warnings across `build`, `build --zip`, `preview` and `lint` for unenforced or invalid activation and tool guards, including merged `AGENTS.md` contributors, Claude `memory` tool additions, partial Claude `readonly`, and emitted Codex role prompts ([PR #94](https://github.com/DoctorMozg/weaft/pull/94), [SGO-251](https://linear.app/sgonai/issue/SGO-251))
+- Add `--strict-migration` to `weaft build`, `weaft preview` and `weaft lint` to turn `WLC019` into an error, bypass `lint.rules`/`lint.allow`, exit `1`, and withhold affected targets ([PR #94](https://github.com/DoctorMozg/weaft/pull/94), [SGO-251](https://linear.app/sgonai/issue/SGO-251))
+
+#### Changes
+
+- Combine `readonly: true` and authored `disallowedTools` under one deduplicated `disallowedTools` key on Claude Code, and omit `hooks` and `permissionMode` on plugin-packaged Claude subagents ([PR #94](https://github.com/DoctorMozg/weaft/pull/94), [SGO-251](https://linear.app/sgonai/issue/SGO-251))
+- Stop reporting newly read top-level Claude guard keys as unknown (`WLC005`) while keeping unsupported override spellings such as `targets.claude-code.disallowedTools` flagged with migration help ([PR #94](https://github.com/DoctorMozg/weaft/pull/94), [SGO-251](https://linear.app/sgonai/issue/SGO-251))
+
 ## [0.2.0] - 2026-12-25
 
 ### License

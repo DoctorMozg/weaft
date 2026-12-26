@@ -22,6 +22,7 @@ pub(crate) struct CompileInput<'a> {
     pub project: &'a Project,
     pub overrides: &'a [(String, String)],
     pub explicit_target: bool,
+    pub strict_migration: bool,
     pub filter: &'a PluginFilter,
     pub(crate) flat_params: Option<ParamValues>,
     sources: OnceCell<SourceDiscovery>,
@@ -38,6 +39,7 @@ impl<'a> CompileInput<'a> {
             project,
             overrides,
             explicit_target,
+            strict_migration: false,
             filter,
             flat_params: None,
             sources: OnceCell::new(),
@@ -184,6 +186,7 @@ impl<'a> CompileInput<'a> {
 
     pub(crate) fn for_project<'b>(&'b self, project: &'b Project) -> CompileInput<'b> {
         CompileInput {
+            strict_migration: self.strict_migration,
             flat_params: self.flat_params.clone(),
             ..CompileInput::with_sources(
                 project,

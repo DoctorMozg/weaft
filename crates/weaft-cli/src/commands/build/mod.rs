@@ -41,6 +41,9 @@ pub struct Args {
     /// Write HOST.zip in the output directory.
     #[arg(long, requires = "target", conflicts_with = "sourcemap")]
     pub zip: bool,
+    /// Treat WLC019 guard-loss findings as errors and withhold affected targets.
+    #[arg(long)]
+    pub strict_migration: bool,
     #[command(flatten)]
     pub plugins: PluginArgs,
 }
@@ -75,6 +78,7 @@ pub(super) fn run_with_targets(
     let overrides = parse_overrides(&args.params)?;
     let targets = select_targets(&project, args.target.as_deref(), lookup);
     let mut input = CompileInput::new(&project, &overrides, args.target.is_some(), &filter);
+    input.strict_migration = args.strict_migration;
     validate_flat_compile_params(&mut input, targets.iter().flatten().copied())?;
     let targets = targets?;
     if report_logical_duplicates(&input, &targets) {

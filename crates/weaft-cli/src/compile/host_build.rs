@@ -41,6 +41,7 @@ impl HostBuild {
         let scope = PreselectScope {
             linting: run.mode == CompileMode::Lint,
             report_drops,
+            check_guards: run.mode != CompileMode::Tokens,
         };
         let (selection, findings) = preselect_units(run.input, run.target, scope);
         self.selection = selection;
@@ -50,14 +51,17 @@ impl HostBuild {
     /// The failure for `error`, keeping the findings retained so far.
     pub(super) fn failure(
         &mut self,
-        filter: &PluginFilter,
+        input: &CompileInput<'_>,
         error: miette::Report,
     ) -> CompileFailure {
+        self.built
+            .diags
+            .extend(self.built.role_guards.take(input.strict_migration));
         compile_failure(
             &mut self.built.diags,
             &mut self.selection,
             &mut self.roles,
-            filter,
+            input.filter,
             error,
         )
     }
@@ -94,6 +98,9 @@ pub(super) fn compile_output(run: &HostRun<'_>, build: HostBuild, named: bool) -
         let unrepresented = unrepresented_role_findings(&built.emissions, input, run.host());
         built.diags.extend(unrepresented);
     }
+    built
+        .diags
+        .extend(built.role_guards.take(input.strict_migration));
 
     let emits_packages = input.project.is_collection() && !named && run.mode != CompileMode::Tokens;
     if emits_packages {

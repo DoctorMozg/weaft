@@ -97,7 +97,7 @@ fn agents_md_skill_typo_suggests_the_key_from_other_hosts() {
 #[test]
 fn rejects_claude_output_keys_authored_as_top_level_fields() {
     for (fields, key) in [
-        ("disallowedTools: [Write]", "disallowedTools"),
+        ("maxTurns: 3", "maxTurns"),
         ("background: true", "background"),
     ] {
         unknown_subagent_field(fields, "claude-code", key);

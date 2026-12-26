@@ -117,15 +117,25 @@ Keys sit under `targets.<host>`, except `name` and `description`.
 | `allowed_tools` | override | `allowed-tools` | no | `allowed-tools` | `allowed-tools` | no | no | no |
 | `model` | override | `model` | no | `model` | `model` | no | no | no |
 | `argument_hint` | override | `argument-hint` | no | no | no | no | no | no |
-| `disable_model_invocation` | override | `disable-model-invocation` | no | no | no | no | no | no |
-| `user_invocable` | override | `user-invocable` | no | no | no | no | no | no |
+| `disable_model_invocation` | override or top (`disable-model-invocation` / `disable_model_invocation`) | `disable-model-invocation` | no | no | no | no | no | no |
+| `user_invocable` | override or top (`user-invocable` / `user_invocable`) | `user-invocable` | no | no | no | no | no | no |
+| `disallowed_tools` | override or top (`disallowed-tools` / `disallowed_tools`) | `disallowed-tools` | no | no | no | no | no | no |
+| `paths` | override or top (`paths`) | `paths` | no | no | no | no | no | no |
+| `hooks` | override or top (`hooks`) | `hooks` | no | no | no | no | no | no |
+| `context` | override or top (`context`) | `context` | no | no | no | no | no | no |
+| `agent` | override or top (`agent`) | `agent` | no | no | no | no | no | no |
 | `globs` | override | no | `globs` | no | no | no | no | no |
 | `always_apply` | override | no | `alwaysApply` | no | no | no | no | no |
 
-"Override first" means `targets.<host>.description` wins over the top-level value on that host. Cursor
-writes a `.mdc` rule and omits the name. `agents-md` merges the body into `AGENTS.md` with no
-frontmatter. Cursor ignores `description` and `globs` when `alwaysApply: true`
-([WLC008](../rules/wlc008.md)).
+"Override first" means `targets.<host>.description` wins over the top-level value on that host.
+For Claude Code skill guard fields (`disable_model_invocation`, `user_invocable`,
+`disallowed_tools`, `paths`, `hooks`, `context`, `agent`), an active `targets.claude-code`
+override wins (and an explicit `null` clears the top-level value); otherwise weaft falls back to
+the documented top-level key. Top-level `disallowed-tools` and `paths` accept either a string
+(comma-separated) or a list of strings. Cursor writes a `.mdc` rule and omits the name.
+`agents-md` merges the body into `AGENTS.md` with no frontmatter. Cursor ignores `description`
+and `globs` when `alwaysApply: true` ([WLC008](../rules/wlc008.md)). Targets that cannot enforce
+an authored guard report [WLC019](../rules/wlc019.md).
 
 ### Subagent
 
@@ -138,6 +148,9 @@ Subagents take top-level keys, plus override blocks for host-only keys.
 | `tools` | top | `tools`, override first | no | no | no | error | `tools` |
 | `model` | top | yes | yes | yes | no, use `targets.codex.model` | alias mapped, override first | no |
 | `readonly` | top, flag | `disallowedTools` | `readonly` | no | no | error | read-only `tools` |
+| `disallowed_tools` | override or top (`disallowedTools` / `disallowed_tools`) | `disallowedTools` | no | no | no | no | no |
+| `hooks` | override or top (`hooks`) | `hooks` (project scope only) | no | no | no | no | no |
+| `permission_mode` | override or top (`permissionMode` / `permission_mode`) | `permissionMode` (project scope only) | no | no | no | no | no |
 | `is_background` | top, flag | `background: true` | `is_background` | no | no | no | no |
 | `main_agent` | top | no | no | no | no | `mainAgent`, default `false` | no |
 | `effort` | top | `effort`, override first | no | no | no | no | no |
@@ -147,6 +160,10 @@ Subagents take top-level keys, plus override blocks for host-only keys.
 
 Notes:
 
+- `claude-code` combines `readonly: true` and `disallowed_tools` (`disallowedTools`) under one
+  deduplicated `disallowedTools` key. Plugin-packaged Claude subagents omit `hooks` and
+  `permissionMode` because Claude Code ignores them in plugin scope (and report
+  [WLC019](../rules/wlc019.md) when restrictive).
 - `opencode` always writes `mode: subagent`. The name comes from the file name.
 - `codex` writes `developer_instructions` from the rendered body. `is_background` is dropped on
   purpose with no warning on `codex` and `opencode`.

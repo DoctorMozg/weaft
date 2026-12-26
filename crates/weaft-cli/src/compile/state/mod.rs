@@ -4,6 +4,7 @@ mod built;
 mod emissions;
 mod lint;
 mod role_findings;
+mod role_guards;
 mod selection;
 mod tokens;
 
@@ -11,6 +12,7 @@ pub(super) use built::Built;
 pub(super) use emissions::Emissions;
 pub(super) use lint::LintState;
 pub(super) use role_findings::RoleFindings;
+pub(super) use role_guards::RoleGuards;
 pub(super) use selection::Selection;
 pub(super) use tokens::{TokenState, retain_dependency_parameter_error};
 

@@ -10,7 +10,10 @@ mod pi;
 
 pub use agents_md::AGENTS_MD;
 pub use antigravity::ANTIGRAVITY;
-pub use claude_code::{CLAUDE_CODE, CLAUDE_NON_WRITING_TOOLS, CLAUDE_WRITE_TOOLS};
+pub use claude_code::{
+    CLAUDE_CODE, CLAUDE_MEMORY_SCOPES, CLAUDE_MEMORY_TOOLS, CLAUDE_NON_WRITING_TOOLS,
+    CLAUDE_PERMISSION_MODES, CLAUDE_SKILL_CONTEXTS, CLAUDE_WRITE_TOOLS,
+};
 pub use codex::CODEX;
 pub use cursor::CURSOR;
 pub use opencode::OPENCODE;

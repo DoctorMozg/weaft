@@ -4,7 +4,11 @@ expression: "build_report(\"quickstart\")"
 ---
 == stdout
 == stderr
+warning[WLC019 guard-not-enforced]: `claude-code` enforces `readonly` only by denying known write tools; surviving tools may still write or remain unknown (code-reviewer → claude-code, agents/code-reviewer.md)
+  help: narrow `tools` to read-only tools or add `disallowedTools` for remaining tools
 warning[WLC001 dropped]: instruction `overview` skipped: host `cursor` cannot represent its kind (overview)
+warning[WLC019 guard-not-enforced]: `cursor` cannot enforce the authored tool allowlist `tools` (code-reviewer → cursor, agents/code-reviewer.md)
+  help: supply a supported host mapping or exclude this artifact from the target
 warning[WLC001 dropped]: mcp_server `mcp` skipped: host `cursor` cannot represent its kind (mcp)
 warning[WLC001 dropped]: settings `settings` skipped: host `cursor` cannot represent its kind (settings)
 warning[WLC001 dropped]: subagent `code-reviewer` skipped: host `agents-md` cannot represent its kind (code-reviewer)

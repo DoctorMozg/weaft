@@ -206,6 +206,9 @@ fn install_fixture_lint_warnings() {
         "warning[WLC003 field-not-represented]: [reviewer-kit] weaft does not emit the authored `model` field for `codex` (code-reviewer)",
         "warning[WLC003 field-not-represented]: [reviewer-kit] weaft does not emit the authored `description` field for `codex` (code-reviewer)",
         "warning[WLC003 field-not-represented]: [reviewer-kit] weaft does not emit the authored `tools` field for `opencode` (code-reviewer)",
+        "warning[WLC019 guard-not-enforced]: [reviewer-kit] `codex` cannot enforce the authored tool allowlist `tools` (code-reviewer → codex, plugins/reviewer-kit/agents/code-reviewer.md)",
+        "warning[WLC019 guard-not-enforced]: [reviewer-kit] `cursor` cannot enforce the authored tool allowlist `tools` (code-reviewer → cursor, plugins/reviewer-kit/agents/code-reviewer.md)",
+        "warning[WLC019 guard-not-enforced]: [reviewer-kit] `opencode` cannot enforce the authored tool allowlist `tools` (code-reviewer → opencode, plugins/reviewer-kit/agents/code-reviewer.md)",
     ];
     expected.sort_unstable();
     assert_eq!(actual, expected);

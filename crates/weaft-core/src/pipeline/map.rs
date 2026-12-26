@@ -13,8 +13,9 @@
 
 use crate::diag::Diagnostic;
 use crate::ir::{Artifact, SINGLETON_KEY};
+use crate::pipeline::denylist::{self, FallbackRead};
 use crate::pipeline::overrides::{AuthoredLeaf, OverrideView};
-use crate::pipeline::resolve::Resolved;
+use crate::pipeline::resolve::{Placement, Resolved};
 use std::path::Path;
 use weaft_hosts::capability::{self, FieldSource, FlagEmit};
 use weaft_hosts::kind::ArtifactKind;
@@ -93,6 +94,15 @@ pub fn map_fields(
             continue;
         };
         let canonical_key = rule.canonical.key();
+        if resolved.placement == Placement::Package
+            && capability::is_project_only_field(
+                resolved.host_id,
+                resolved.effective_kind,
+                canonical_key,
+            )
+        {
+            continue;
+        }
         // A rejected value is reported by `mapped_value_findings`; the field is omitted here.
         let generic = select_value(resolved, artifact, view, rule.canonical).unwrap_or(None);
         let value = if rule.transform {
@@ -107,7 +117,7 @@ pub fn map_fields(
             generic
         };
         if let Some(value) = value {
-            out.push((emitted.to_string(), value));
+            denylist::push_or_merge(&mut out, emitted, value);
         }
     }
     out
@@ -246,11 +256,12 @@ fn read_source<'v>(
     source: FieldSource,
 ) -> (Option<Value>, Option<&'v AuthoredLeaf>) {
     let key = source.key();
+    let (host, kind) = (resolved.host_id, resolved.effective_kind);
+    let has_fallback = matches!(source, FieldSource::TargetOverride(_))
+        && !capability::top_level_fallbacks(host, kind, key).is_empty();
     let reads_override = match source {
         FieldSource::TargetOverride(_) => true,
-        FieldSource::TopLevel(_) => {
-            capability::reads_override_first(resolved.host_id, resolved.effective_kind, key)
-        },
+        FieldSource::TopLevel(_) => capability::reads_override_first(host, kind, key),
         FieldSource::Const { .. } | FieldSource::TopLevelFlag { .. } => false,
     };
     if reads_override {
@@ -258,14 +269,25 @@ fn read_source<'v>(
             return (None, None);
         }
         if let Some(value) = view.get(key) {
+            if has_fallback {
+                let value =
+                    denylist::validate_emitted_fallback(host, kind, key, value.clone(), true);
+                return (value, view.leaf(key));
+            }
             return (Some(value.clone()), view.leaf(key));
         }
     }
+    if has_fallback {
+        let value = match denylist::read_top_level_fallback(artifact, host, kind, key) {
+            FallbackRead::Single { value, .. } => {
+                denylist::validate_emitted_fallback(host, kind, key, value.clone(), false)
+            },
+            FallbackRead::Absent | FallbackRead::Conflict { .. } => None,
+        };
+        return (value, None);
+    }
     let value = read_canonical(artifact, source).or_else(|| match source {
-        FieldSource::TopLevel(_) => {
-            capability::field_default(resolved.host_id, resolved.effective_kind, key)
-                .map(flag_value)
-        },
+        FieldSource::TopLevel(_) => capability::field_default(host, kind, key).map(flag_value),
         _ => None,
     });
     (value, None)

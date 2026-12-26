@@ -8,7 +8,9 @@
 //! `serialize` and the transform impls live in `weaft-targets`, and `merge` in `weaft-cli`, because
 //! they pull in emission dependencies or need both crates' data.
 
+pub(crate) mod denylist;
 pub mod emit;
+pub mod guards;
 pub mod map;
 pub mod overrides;
 pub mod resolve;

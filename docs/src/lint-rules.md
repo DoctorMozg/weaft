@@ -37,6 +37,7 @@ See [Lint configuration](lint-config.md) for source project settings.
 | [`WLC016`](rules/wlc016.md) | conditional-override | `weaft` | `WLC` | true | false | false | live |
 | [`WLC017`](rules/wlc017.md) | model-value-unmapped | `weaft` | `WLC` | true | true | false | live |
 | [`WLC018`](rules/wlc018.md) | antigravity-restriction | `weaft` | `WLC` | true | false | false | live |
+| [`WLC019`](rules/wlc019.md) | guard-not-enforced | `weaft` | `WLC` | true | true | false | live |
 | [`WLS001`](rules/wls001.md) | required-field | `weaft` | `WLS` | true | false | false | live |
 | [`WLS002`](rules/wls002.md) | invalid-name | `weaft` | `WLS` | true | false | false | live |
 | [`WLS003`](rules/wls003.md) | missing-skill-md | `weaft` | `WLS` | true | false | false | live |

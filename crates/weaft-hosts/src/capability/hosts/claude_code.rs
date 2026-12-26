@@ -51,6 +51,31 @@ const CLAUDE_CODE_SKILL_FIELDS: &[FieldRule] = &[
         emitted: Some("user-invocable"),
         transform: false,
     },
+    FieldRule {
+        canonical: FieldSource::TargetOverride("disallowed_tools"),
+        emitted: Some("disallowed-tools"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::TargetOverride("paths"),
+        emitted: Some("paths"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::TargetOverride("hooks"),
+        emitted: Some("hooks"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::TargetOverride("context"),
+        emitted: Some("context"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::TargetOverride("agent"),
+        emitted: Some("agent"),
+        transform: false,
+    },
 ];
 
 const CLAUDE_SUBAGENT_FIELDS: &[FieldRule] = &[
@@ -122,6 +147,21 @@ const CLAUDE_SUBAGENT_FIELDS: &[FieldRule] = &[
         emitted: Some("isolation"),
         transform: false,
     },
+    FieldRule {
+        canonical: FieldSource::TargetOverride("disallowed_tools"),
+        emitted: Some("disallowedTools"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::TargetOverride("hooks"),
+        emitted: Some("hooks"),
+        transform: false,
+    },
+    FieldRule {
+        canonical: FieldSource::TargetOverride("permission_mode"),
+        emitted: Some("permissionMode"),
+        transform: false,
+    },
 ];
 
 /// Claude tools that write files, denied for a `readonly: true` subagent (ADR-0015 §2).
@@ -136,6 +176,42 @@ pub const CLAUDE_NON_WRITING_TOOLS: DatedList = DatedList {
     items: &["Read", "Grep", "Glob", "WebFetch", "WebSearch"],
     source: "https://code.claude.com/docs/en/sub-agents",
     checked_on: "2026-12-10",
+};
+
+/// Claude tools automatically added when a subagent enables `memory` (ADR-0049).
+pub const CLAUDE_MEMORY_TOOLS: DatedList = DatedList {
+    items: &["Read", "Write", "Edit"],
+    source: "https://code.claude.com/docs/en/sub-agents#enable-persistent-memory",
+    checked_on: "2026-12-26",
+};
+
+/// Documented Claude subagent `memory` scopes (ADR-0049).
+pub const CLAUDE_MEMORY_SCOPES: DatedList = DatedList {
+    items: &["user", "project", "local"],
+    source: "https://code.claude.com/docs/en/sub-agents#enable-persistent-memory",
+    checked_on: "2026-12-26",
+};
+
+/// Documented Claude subagent `permissionMode` values (ADR-0049).
+pub const CLAUDE_PERMISSION_MODES: DatedList = DatedList {
+    items: &[
+        "default",
+        "acceptEdits",
+        "auto",
+        "dontAsk",
+        "bypassPermissions",
+        "plan",
+        "manual",
+    ],
+    source: "https://code.claude.com/docs/en/sub-agents",
+    checked_on: "2026-12-26",
+};
+
+/// Documented Claude skill `context` values (ADR-0049).
+pub const CLAUDE_SKILL_CONTEXTS: DatedList = DatedList {
+    items: &["fork"],
+    source: "https://code.claude.com/docs/en/skills#frontmatter-reference",
+    checked_on: "2026-12-26",
 };
 
 const fn claude_code_kinds() -> KindCapabilitiesTable {

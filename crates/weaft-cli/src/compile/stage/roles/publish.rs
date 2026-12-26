@@ -5,9 +5,11 @@ use crate::compile::locations::{source_entry, validate_zip_layout_name};
 use crate::compile::mode::{CompileMode, HostRun};
 use crate::compile::site::{ArtifactSite, CompanionPlan, UnitRender};
 use crate::compile::stage::render::render_artifact;
-use crate::compile::state::{Built, Emissions, Selection};
+use crate::compile::state::{Built, Selection};
 use std::collections::BTreeSet;
 use std::path::Path;
+use weaft_core::pipeline::guards::{GuardCheckInput, check_guards};
+use weaft_core::pipeline::overrides::{ClaudeActivationCandidates, OverrideView};
 use weaft_core::pipeline::resolve::{Scope, resolve};
 
 /// Render the package's own role files and emit the roles its dependencies reach.
@@ -22,7 +24,7 @@ pub(in crate::compile) fn publish_roles(
         return Ok(());
     }
     let own_outputs = publish_own_roles(run, built, selection, render)?;
-    publish_reached_roles(run, &mut built.emissions, render, &own_outputs)
+    publish_reached_roles(run, built, render, &own_outputs)
 }
 
 /// Render the package's own role files; the source paths of those that emitted.
@@ -66,6 +68,19 @@ fn publish_own_roles<'u>(
             built
                 .emissions
                 .mark_role_emitted(artifact.source_path.clone());
+            if run.mode != CompileMode::Tokens {
+                let claude_activation = ClaudeActivationCandidates::default();
+                for diag in check_guards(&GuardCheckInput {
+                    resolved: &site.resolved,
+                    host,
+                    artifact,
+                    view: &view,
+                    claude_activation: &claude_activation,
+                    root: &unit.project.root,
+                }) {
+                    built.role_guards.record(diag, None);
+                }
+            }
         }
     }
     Ok(own_outputs)
@@ -74,7 +89,7 @@ fn publish_own_roles<'u>(
 /// Emit the roles the package's dependencies reach, unless its own files already did.
 fn publish_reached_roles(
     run: &HostRun<'_>,
-    emissions: &mut Emissions,
+    built: &mut Built,
     render: &UnitRender<'_>,
     own_outputs: &BTreeSet<&Path>,
 ) -> miette::Result<()> {
@@ -85,7 +100,7 @@ fn publish_reached_roles(
         if own_outputs.contains(role.identity.source_path) {
             continue;
         }
-        let (_, artifact) = role_source(unit.project, role.identity);
+        let (owner_unit, artifact) = role_source(unit.project, role.identity);
         let resolved = resolve(
             artifact,
             host,
@@ -100,8 +115,30 @@ fn publish_reached_roles(
         let file = run
             .target
             .emit_artifact(&resolved, role.identity.name, framed);
-        emissions.push_emitted(&resolved, file, source_entry(artifact, &unit.project.root)?);
-        emissions.mark_role_emitted(artifact.source_path.clone());
+        built
+            .emissions
+            .push_emitted(&resolved, file, source_entry(artifact, &unit.project.root)?);
+        built
+            .emissions
+            .mark_role_emitted(artifact.source_path.clone());
+        if run.mode != CompileMode::Tokens {
+            let owner_resolved = resolve(artifact, host, Scope::for_unit(owner_unit));
+            let beneficiary = role
+                .beneficiary
+                .filter(|name| Some(*name) != owner_unit.plugin_name());
+            let empty_view = OverrideView::empty();
+            let claude_activation = ClaudeActivationCandidates::default();
+            for diag in check_guards(&GuardCheckInput {
+                resolved: &owner_resolved,
+                host,
+                artifact,
+                view: &empty_view,
+                claude_activation: &claude_activation,
+                root: &unit.project.root,
+            }) {
+                built.role_guards.record(diag, beneficiary);
+            }
+        }
     }
     Ok(())
 }

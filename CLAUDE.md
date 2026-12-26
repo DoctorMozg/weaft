@@ -111,9 +111,11 @@ matrix as data.
     `render/inventory.rs` is the per-target inventory and `render/operations/` the checked
     operation functions. `render/mod.rs` documents the file layering.
   - `pipeline/`: `resolve` (disposition per artifact × host, switched by `Scope::Project` vs
-    `Scope::Package`), `overrides` (the effective `targets.<host>` view that `map` reads), `map`
-    (canonical fields → host-keyed fields via `field_map` + `FieldTransformSet`), and `emit` (path
-    from the layout template).
+    `Scope::Package`), `overrides` (the effective `targets.<host>` view that `map` reads, plus
+    Claude activation candidate selection), `denylist` (top-level fallback and string-list
+    parsing/merging), `map` (canonical fields → host-keyed fields via `field_map` +
+    `FieldTransformSet`), `guards/` (`WLC019 guard-not-enforced` classifier, ADR-0049), and `emit`
+    (path from the layout template).
   - `plugin/`: collection discovery, `plugin.yaml` merge and plugin diagnostics. `Unit` borrows
     project-level or per-plugin state for lint and compilation.
   - `lint/`: `mod.rs` is the facade (`run`, `collect*`, `LintRequest`, config and guard entry
@@ -144,7 +146,7 @@ matrix as data.
   - `compile/` is the per-target compile; `driver.rs` holds the entry points and the pipeline doc.
     Layers, each importing only the ones above it: leaf helpers (`mode.rs` has `HostRun`, the
     read-only side of a compile; `site.rs`, `findings.rs`, `locations.rs`, `input.rs`, `output.rs`)
-    → `state/` (what a compile builds: `Built` = findings, emissions, tokens; `Selection`) →
+    → `state/` (what a compile builds: `Built` = findings, role guards, emissions, tokens; `Selection`) →
     `stage/` (`intake`, `render`, `hooks`, `companions/`, `plugin_files`, `roles/`; a stage takes
     `Built` when it uses findings, emissions and tokens, otherwise only the parts it uses) with
     `preselect.rs` and `name_findings.rs` → `host_build.rs` (`HostBuild` and `compile_output`) → `units.rs` (the unit loop) →

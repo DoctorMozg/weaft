@@ -8,7 +8,9 @@ mod restrictions;
 use self::override_leaves::check_override_leaves;
 use self::restrictions::{check_claude_readonly, restriction_help};
 use super::conditions::LintScope;
-use super::fields::{FieldPosition, emits_at, is_set, known_fields, top_level_known};
+use super::fields::{
+    FieldPosition, emits_at, emits_top_level, is_set, known_fields, top_level_known,
+};
 use super::hosts::artifact_hosts;
 use crate::diag::{Diagnostic, FieldPath};
 use crate::ir::{Artifact, Unit};
@@ -16,7 +18,7 @@ use crate::pipeline::resolve::{Placement, Resolved, Scope, resolve};
 use crate::profiles;
 use std::collections::BTreeSet;
 use std::path::Path;
-use weaft_hosts::capability::{self, CLAUDE_CODE, HostCapabilities, KindCapabilities};
+use weaft_hosts::capability::{self, CLAUDE_CODE, HostCapabilities};
 use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::WLC003;
 use weaft_hosts::serfmt::SerFormat;
@@ -53,7 +55,7 @@ pub(super) fn check_artifact_for_hosts(
             findings.extend(folded_role_description_finding(unit, artifact, &resolved));
             check_host_fields(
                 artifact,
-                (host, resolved.cell),
+                (host, &resolved),
                 &top_level,
                 &unit.project.root,
                 &mut findings,
@@ -71,17 +73,18 @@ pub(super) fn check_artifact_for_hosts(
 /// Check top-level fields against one host's cell.
 fn check_host_fields(
     artifact: &Artifact,
-    (host, cell): (&HostCapabilities, &KindCapabilities),
+    (host, resolved): (&HostCapabilities, &Resolved<'_>),
     known: &BTreeSet<&str>,
     root: &Path,
     findings: &mut Vec<Diagnostic>,
 ) {
+    let cell = resolved.cell;
     for (key, value) in &artifact.frontmatter.fields {
         let key = key.as_str();
         if !known.contains(key)
             || !is_set(value)
             || SCOPED_FIELDS.contains(&(artifact.kind, key))
-            || emits_at(cell, FieldPosition::TopLevel, key)
+            || emits_top_level(resolved, key)
             || (artifact.kind == ArtifactKind::Subagent && profiles::PROFILE_FIELDS.contains(&key))
             || (key == "model" && profiles::opted_in(artifact))
             || (host.id == "pi"

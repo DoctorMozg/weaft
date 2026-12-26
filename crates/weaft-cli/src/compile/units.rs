@@ -43,7 +43,7 @@ pub(super) fn compile_units(
             .try_for_each(|(index, unit)| compile_unit(run, build, index, unit))
     };
     compiled.map_err(|error| {
-        let mut failure = build.failure(run.input.filter, error);
+        let mut failure = build.failure(run.input, error);
         if params_failed {
             failure
                 .diags

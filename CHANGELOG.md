@@ -10,6 +10,7 @@ All notable changes to this project are documented here. The format is based on
 
 #### Features
 
+- Preserve native Claude slash commands and warn about same-scope skill name collisions ([PR #99](https://github.com/DoctorMozg/weaft/pull/99), [SGO-255](https://linear.app/sgonai/issue/SGO-255))
 - Preserve documented Claude Code skill guards (`disable-model-invocation`, `user-invocable`, `disallowed-tools`, `paths`, `hooks`, `context`, `agent`) and subagent guards (`disallowedTools`, plus project-scope `hooks` and `permissionMode`), reading `targets.claude-code` overrides first and falling back to top-level keys ([ADR-0049](docs/decisions/0049-strict-migration-guard-loss.md)) ([PR #94](https://github.com/DoctorMozg/weaft/pull/94), [SGO-251](https://linear.app/sgonai/issue/SGO-251))
 - Add `WLC019` (`guard-not-enforced`) warnings across `build`, `build --zip`, `preview` and `lint` for unenforced or invalid activation and tool guards, including merged `AGENTS.md` contributors, Claude `memory` tool additions, partial Claude `readonly`, and emitted Codex role prompts ([PR #94](https://github.com/DoctorMozg/weaft/pull/94), [SGO-251](https://linear.app/sgonai/issue/SGO-251))
 - Add `--strict-migration` to `weaft build`, `weaft preview` and `weaft lint` to turn `WLC019` into an error, bypass `lint.rules`/`lint.allow`, exit `1`, and withhold affected targets ([PR #94](https://github.com/DoctorMozg/weaft/pull/94), [SGO-251](https://linear.app/sgonai/issue/SGO-251))

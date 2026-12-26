@@ -76,7 +76,7 @@ fn check_files(ctx: &Context, findings: &mut Vec<Finding>) {
                     PathCheck {
                         ctx,
                         path,
-                        skill: false,
+                        kind: FileKind::Prompt,
                     }
                     .check(
                         Some(host),
@@ -107,7 +107,7 @@ impl Content<'_> {
         PathCheck {
             ctx: self.ctx,
             path: &file.rel,
-            skill: is_skill(file.kind),
+            kind: file.kind,
         }
         .check(host, &self.markdown.prose, out);
         let authoring = self.ctx.profiles.contains(AUTHORING);

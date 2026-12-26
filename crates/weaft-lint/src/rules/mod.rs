@@ -23,6 +23,7 @@ mod yaml_parse;
 
 pub(crate) use guidelines::authored_companions;
 pub(crate) use markdown_files::authored;
+pub(crate) use references::rendered_skill_paths;
 
 use std::path::{Path, PathBuf};
 

@@ -8,7 +8,7 @@ use crate::context::{CheckedFile, Context};
 use crate::discovery::Discovery;
 use crate::evidence::{AssetEvidence, CompiledEvidence, Evidence};
 use crate::finding::Finding;
-use crate::hosts::ArtifactKind;
+use crate::hosts::{ArtifactKind, HostCapabilities};
 use crate::{frontmatter, hosts, paths, rules};
 
 /// One surviving file and its UTF-8 text when available.
@@ -131,6 +131,16 @@ pub fn check_authored_companions(
     body: &str,
 ) -> Vec<Finding> {
     rules::authored_companions(root, path, body)
+}
+
+/// Check rendered skill references whose runtime context can be lost during serialization.
+pub fn check_rendered_skill_paths(
+    host: &HostCapabilities,
+    path: &str,
+    body: &str,
+    inline_without_companions: bool,
+) -> Vec<Finding> {
+    rules::rendered_skill_paths(host, path, body, inline_without_companions)
 }
 
 #[cfg(test)]

@@ -328,16 +328,10 @@ output directory or ZIP to inspect the current set of files.
 ## Plugin-root files
 
 Claude Code and Codex preserve paths under a package's `scripts/`, `shared/` and
-`references/` directories and copy its exact `README.md`. These files ship with a
-package artifact or a Claude Code workflow. Other visible root entries
+`references/` directories and copy its exact `README.md`. The host must emit a
+package artifact before any of these files can ship. Other visible root entries
 outside the recognized package inputs draw [WLP021](rules/wlp021.md). The
 `partials/` folder remains available to templates.
-
-Claude Code also auto-discovers `.js` files directly under a plugin's `workflows/`
-directory. weaft copies them byte for byte at mode `0644` and can emit a package and
-marketplace entry for a plugin with only workflows. Other targets report these files
-with [WLP022](rules/wlp022.md), including when the plugin emits no package there.
-See [Claude Code workflows](https://code.claude.com/docs/en/workflows#distribute-a-workflow-in-a-plugin).
 
 Standalone `.md` files in `shared/` and `references/` render with `project`,
 `host`, `params` and `plugin`. The loader resolves includes from the plugin root
@@ -346,6 +340,12 @@ context, so `skill_dir()` fails. Other operations, including `ask`, are bare cal
 A file remains eligible to ship when another template includes it. The optional
 YAML string `when:` controls standalone placement under the same rules as skill companions. Scripts, icons,
 the README and non-Markdown files are copied byte for byte.
+
+Claude Code also auto-discovers `.js` files directly under a plugin's `workflows/`
+directory. weaft copies them byte for byte at mode `0644` and can emit a package and
+marketplace entry for a plugin with only workflows. Other targets report these files
+with [WLP022](rules/wlp022.md), including when the plugin emits no package there.
+See [Claude Code workflows](https://code.claude.com/docs/en/workflows#distribute-a-workflow-in-a-plugin).
 
 Use one `icon.<ext>` with PNG, SVG, JPG, JPEG or WebP. Discovery checks the icon name
 case-insensitively and rejects unsupported or multiple icons even in filtered

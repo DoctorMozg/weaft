@@ -78,6 +78,39 @@ fn source_bundle_preserves_every_path_and_rebuilds_for_two_hosts() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn oversized_host_and_source_zips_fail_before_creating_output() {
+    let scratch = Scratch::new();
+    let project = scratch.join("project");
+    let output = scratch.join("existing");
+    let source_zip = output.join("source.zip");
+    materialize(&project, &inventory(&example("quickstart")));
+    bundle(&project, &source_zip).assert().success();
+    build(&project, &output, "claude-code")
+        .arg("--zip")
+        .assert()
+        .success();
+    let previous = inventory(&output);
+
+    let oversized = project.join("assets/oversized.bin");
+    fs::create_dir_all(oversized.parent().unwrap()).unwrap();
+    // The sparse payload fits its entry field, but the local records push the offset over.
+    fs::File::create(oversized)
+        .unwrap()
+        .set_len(u64::from(u32::MAX) - 1)
+        .unwrap();
+
+    let fresh = scratch.join("fresh");
+    for dir in [&fresh, &output] {
+        let diagnostic = "classic ZIP central directory offset";
+        assert_rejected(&mut bundle(&project, &dir.join("source.zip")), diagnostic);
+        assert_rejected(build(&project, dir, "claude-code").arg("--zip"), diagnostic);
+        assert!(!fresh.exists());
+        assert_eq!(inventory(&output), previous);
+    }
+}
+
 #[test]
 fn bundle_source_requires_a_source_directory_argument() {
     let scratch = Scratch::new();

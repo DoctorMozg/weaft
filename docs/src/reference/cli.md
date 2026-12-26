@@ -160,6 +160,10 @@ $ head -12 sm/.weaft/claude-code.sourcemap.json
 
 Writes one archive for one host. The paths inside the archive are the same as inside `<out>/<host>/`. An existing archive is replaced. `--zip` needs `--target` and cannot be combined with `--sourcemap`. It also cannot be combined with `--plugin`, unless the project declares `shared_resources`. Violations exit `2`.
 
+Both `build --zip` and `bundle-source` check the planned inventory against Classic
+ZIP limits before creating output. A size or entry-count failure exits `1` and
+preserves an existing archive.
+
 ```text
 $ weaft build --manifest-path demo --zip --target cursor --out zout
 built 2 file(s) → zout/cursor.zip

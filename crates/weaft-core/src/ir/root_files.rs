@@ -8,6 +8,7 @@ pub struct RootFiles {
     pub(crate) members: Vec<CompanionFile>,
     pub readme: Option<CompanionFile>,
     pub icon: Option<Icon>,
+    pub workflows: Vec<CompanionFile>,
 }
 
 #[derive(Debug, Clone)]

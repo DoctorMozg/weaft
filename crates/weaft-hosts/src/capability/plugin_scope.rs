@@ -111,6 +111,8 @@ pub struct PackageSpec {
     pub icon_path: Option<&'static str>,
     /// Whether scripts, shared files, references and README ship at the package root.
     pub plugin_files: bool,
+    /// Whether the host discovers `.js` files in the package's `workflows/` directory.
+    pub workflows: bool,
 }
 
 impl PackageSpec {
@@ -126,6 +128,7 @@ impl PackageSpec {
             index_path,
             icon_path,
             plugin_files,
+            workflows: false,
         }
     }
 }

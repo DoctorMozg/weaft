@@ -177,9 +177,9 @@ fn compile_token_unit(
     if placement.own_role {
         tokens.mark_relevant(name);
     }
-    if has_anchor || placement.anchor == AnchorPlacement::NonHook || rejected_hook_prerequisite {
-        plan_plugin_files(run, &mut build.built, unit, Some(&render), true)?;
-    }
+    let artifact_anchor =
+        has_anchor || placement.anchor == AnchorPlacement::NonHook || rejected_hook_prerequisite;
+    plan_plugin_files(run, &mut build.built, unit, Some(&render), artifact_anchor)?;
     if hook_only_root {
         build.built.tokens_mut().mark_relevant(name);
     }
@@ -190,7 +190,7 @@ fn compile_token_unit(
     let hook_errors = build.built.tokens_mut().admit_hook_errors(name);
     build.built.diags.extend(hook_errors);
 
-    if has_anchor {
+    if build.built.emissions.has_package(name) {
         publish_roles(run, &mut build.built, &mut build.selection, &render)?;
         build.built.diags.extend(render.roles().take_warnings());
         build

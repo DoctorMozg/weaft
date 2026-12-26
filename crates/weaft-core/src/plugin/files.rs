@@ -9,7 +9,7 @@ use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::rules::WLP021;
 use weaft_hosts::variants::variant_path;
 
-const FOLDERS: [&str; 3] = ["scripts", "shared", "references"];
+const FOLDERS: [&str; 4] = ["scripts", "shared", "references", "workflows"];
 const ICON_EXTENSIONS: [&str; 5] = ["png", "svg", "jpg", "jpeg", "webp"];
 
 impl RootFiles {
@@ -110,12 +110,39 @@ pub(super) fn discover(
         warnings.push(Diagnostic::warning(
             &WLP021,
             format!(
-                "plugin `{plugin}`: `{}` is excluded from compiled host packages; recognized entries are kind folders, plugin.yaml, assets/, scripts/, shared/, references/, README.md or README.md.j2 and icon.<ext>",
+                "plugin `{plugin}`: `{}` is excluded from compiled host packages; recognized entries are kind folders, plugin.yaml, assets/, scripts/, shared/, references/, workflows/, README.md or README.md.j2 and icon.<ext>",
                 relative_display(project, &path)
             ),
         ));
     }
     Ok(files)
+}
+
+fn discover_workflows(
+    root: &Path,
+    folder: &Path,
+    target: &Path,
+) -> Result<Vec<CompanionFile>, String> {
+    if has_hidden_component(target.strip_prefix(root).expect("contained directory")) {
+        return Ok(Vec::new());
+    }
+    let read_error = |error| format!("cannot read {}: {error}", folder.display());
+    let mut workflows = Vec::new();
+    for entry in target.read_dir().map_err(read_error)? {
+        let entry = entry.map_err(read_error)?;
+        let name = entry.file_name();
+        let name = Path::new(&name);
+        if name.extension().is_none_or(|ext| ext != "js") || has_hidden_component(name) {
+            continue;
+        }
+        let authored = folder.join(name);
+        if let Some(target) = contained_visible(root, &entry.path())?.filter(|path| path.is_file())
+        {
+            workflows.push(CompanionFile { authored, target });
+        }
+    }
+    workflows.sort_by(|a, b| a.authored.cmp(&b.authored));
+    Ok(workflows)
 }
 
 fn is_readme(name: &str) -> bool {
@@ -163,6 +190,10 @@ fn discover_folder(
     target: PathBuf,
     files: &mut RootFiles,
 ) -> Result<(), String> {
+    if folder.file_name().is_some_and(|name| name == "workflows") {
+        files.workflows = discover_workflows(canonical_root, folder, &target)?;
+        return Ok(());
+    }
     let walked =
         walk_companions(canonical_root, folder, target, false).map_err(|error| match error {
             WeftError::Read { path, source } => format!("cannot read {}: {source}", path.display()),

@@ -74,7 +74,22 @@ pub(super) fn preselect_units(
         if !unit_supports_host(unit, host.id) {
             continue;
         }
-        let mut params = None;
+        let resolve_params = || match &input.flat_params {
+            Some(values) => SelectionParams {
+                values: values.clone(),
+                unresolved: Default::default(),
+                error: None,
+            },
+            None => params::resolve_for_selection(
+                &unit.info().parameters,
+                &input.selection_overrides(scope.linting, included),
+            ),
+        };
+        let has_workflows = unit
+            .plugin
+            .is_some_and(|p| !p.root_files.workflows.is_empty())
+            && host.package.is_some_and(|spec| spec.workflows);
+        let mut params = (included && has_workflows).then(resolve_params);
         for (position, artifact) in unit.artifacts().iter().enumerate() {
             if !artifact.frontmatter.targets.supports(host.id) {
                 continue;
@@ -86,17 +101,7 @@ pub(super) fn preselect_units(
             if !should_render(&resolved, included, plugin.is_some()) {
                 continue;
             }
-            let params = params.get_or_insert_with(|| match &input.flat_params {
-                Some(values) => SelectionParams {
-                    values: values.clone(),
-                    unresolved: Default::default(),
-                    error: None,
-                },
-                None => params::resolve_for_selection(
-                    &unit.info().parameters,
-                    &input.selection_overrides(scope.linting, included),
-                ),
-            });
+            let params = params.get_or_insert_with(resolve_params);
             let (view, findings) = admit_overrides(target, unit, artifact, &resolved, params);
             diags.extend(findings);
             if let Some(view) = view {

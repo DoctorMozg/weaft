@@ -138,7 +138,7 @@ fn agent_only_plugin_has_no_codex_package() {
         .agent("solo", "r", "R.\n");
 
     let out = fx.cmd("build").output().unwrap();
-    let stderr = String::from_utf8(out.stderr).unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap().replace('\\', "/");
     assert!(out.status.success(), "build failed:\n{stderr}");
     assert!(!stderr.contains("error["), "unexpected error:\n{stderr}");
 
@@ -287,7 +287,7 @@ fn install_fixture_build_warnings() {
         .arg(&out_dir)
         .output()
         .unwrap();
-    let stderr = String::from_utf8(out.stderr).unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap().replace('\\', "/");
     assert!(out.status.success(), "build failed:\n{stderr}");
     assert!(!stderr.contains("error["), "unexpected error:\n{stderr}");
 

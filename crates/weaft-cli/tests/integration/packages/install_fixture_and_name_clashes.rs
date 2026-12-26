@@ -175,7 +175,7 @@ fn install_fixture_lint_warnings() {
         .arg(install_fixture())
         .output()
         .unwrap();
-    let stderr = String::from_utf8(out.stderr).unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap().replace('\\', "/");
     assert!(out.status.success(), "lint failed:\n{stderr}");
     assert!(!stderr.contains("error["), "unexpected error:\n{stderr}");
 
@@ -428,7 +428,7 @@ fn lint_config_applies_to_dry_run_index_skipped() {
         .skill("beta", "b", "B.\n");
 
     let out = fx.cmd("lint").args(["--plugin", "alpha"]).output().unwrap();
-    let stderr = String::from_utf8(out.stderr).unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap().replace('\\', "/");
     assert!(out.status.success(), "lint failed:\n{stderr}");
     assert!(
         !stderr.contains("WLP013"),
@@ -443,7 +443,7 @@ fn lint_config_applies_to_dry_run_index_skipped() {
         .args(["--plugin", "alpha"])
         .output()
         .unwrap();
-    let stderr = String::from_utf8(out.stderr).unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap().replace('\\', "/");
     assert!(out.status.success(), "lint failed:\n{stderr}");
     assert!(
         stderr.contains("warning[WLP013 "),

@@ -12,6 +12,24 @@ fn parses_skill_through_parse_artifact() {
 }
 
 #[test]
+fn only_the_effective_command_kind_can_omit_its_name() {
+    let path = Path::new("example.md");
+    let native = "---\nkind: command\ndescription: Describes the command.\n---\nExample.\n";
+    let artifact = parse_artifact(path, native, ArtifactKind::Skill).unwrap();
+    assert_eq!(artifact.frontmatter.name, "example");
+    for source in [
+        "---\nkind: skill\ndescription: Describes the skill.\n---\nExample.\n",
+        "---\nkind: command\ndescription: [\n---\nExample.\n",
+        "---\ndescription: No closing fence.\n",
+    ] {
+        assert!(
+            parse_artifact(path, source, ArtifactKind::Command).is_err(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn subagent_with_mistyped_tools_is_a_frontmatter_error() {
     // `tools` must be a sequence; a scalar is a type error. Validation moved to parse time, so
     // this surfaces as a span-bearing frontmatter error here rather than panicking later in

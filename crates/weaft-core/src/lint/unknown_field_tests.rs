@@ -151,11 +151,16 @@ fn unknown_target_override_keys_report_their_full_path() {
 }
 
 #[test]
-fn does_not_lint_extra_fields_on_commands_or_merged_instructions() {
-    for (kind, host) in [(Command, "claude-code"), (Instruction, "agents-md")] {
-        let actual = findings(&project(kind, "extra: true", &[host]), false);
-        assert!(actual.is_empty(), "{kind:?}: {actual:?}");
-    }
+fn lints_unknown_command_fields() {
+    let actual = findings(&project(Command, "extra: true", &["claude-code"]), false);
+    assert_eq!(actual.len(), 1, "{actual:?}");
+    assert_eq!(actual[0].rule(), &WLC005, "{actual:?}");
+}
+
+#[test]
+fn does_not_lint_extra_fields_on_merged_instructions() {
+    let actual = findings(&project(Instruction, "extra: true", &["agents-md"]), false);
+    assert!(actual.is_empty(), "{actual:?}");
 }
 
 #[test]

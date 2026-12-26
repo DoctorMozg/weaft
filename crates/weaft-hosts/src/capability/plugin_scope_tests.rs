@@ -76,7 +76,7 @@ fn package_specs_match_adr_0013() {
 }
 
 #[test]
-fn plugin_scope_cells_match_adr_0013_and_0019() {
+fn plugin_scope_cells_match_expected_layouts() {
     let expected_cell = |host_id: &str, kind: ArtifactKind| -> PluginCell {
         use ArtifactKind as K;
         match (host_id, kind) {
@@ -88,6 +88,7 @@ fn plugin_scope_cells_match_adr_0013_and_0019() {
                 PluginCell::native("skills/{name}/SKILL.md", true)
             },
             ("claude-code", K::Subagent) => PluginCell::native("agents/{name}.md", true),
+            ("claude-code", K::Command) => PluginCell::native("commands/{name}.md", true),
             ("claude-code", K::McpServer) => PluginCell::native(".mcp.json", true),
             ("claude-code" | "codex", K::Hook) => PluginCell::native("hooks/hooks.json", true),
             ("cursor", K::Skill) => PluginCell::native("rules/{name}.mdc", false),

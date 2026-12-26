@@ -142,7 +142,10 @@ const TARGETS: Layers = &[
     ("target", &["emitted", "package", "serialize"]),
     ("opencode_plugin", &["package", "serialize"]),
     ("agents_md", &["emitted", "target"]),
-    ("claude_code", &["emitted", "package", "target"]),
+    (
+        "claude_code",
+        &["emitted", "package", "serialize", "target"],
+    ),
     ("cursor", &["emitted", "package", "target"]),
     ("codex", &["emitted", "package", "target"]),
     (

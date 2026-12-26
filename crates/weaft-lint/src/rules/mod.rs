@@ -5,6 +5,7 @@
 
 mod budget;
 mod codex;
+mod command_names;
 mod content;
 mod guidelines;
 mod hooks;
@@ -60,6 +61,11 @@ const FAMILIES: &[Family] = &[
         specs: &[shadowing::SPECS],
         check: shadowing::check,
         compiled: false,
+    },
+    Family {
+        specs: &[command_names::SPECS],
+        check: command_names::check,
+        compiled: true,
     },
     Family {
         specs: &[budget::SPECS],

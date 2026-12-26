@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### weaft-lint
+
+#### Fixes
+
+- Diagnose missing dependencies of packaged hook scripts ([PR #97](https://github.com/DoctorMozg/weaft/pull/97), [SGO-252](https://linear.app/sgonai/issue/SGO-252))
+
 ### weaft (weaft-cli, weaft-core)
 
 #### Features

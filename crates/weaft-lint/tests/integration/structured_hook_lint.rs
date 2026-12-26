@@ -154,6 +154,104 @@ fn native_codex_package_hooks_resolve_root_aliases_and_manifest_pointer() {
 }
 
 #[test]
+fn node_eval_checks_the_literal_entrypoint_and_its_package_dependencies() {
+    let tree = repo();
+    let path = package(
+        &tree,
+        "plugins/memo",
+        (
+            ".codex-plugin/plugin.json",
+            r#"{"name":"memo","hooks":"./hooks/hooks.json"}"#,
+        ),
+        &[
+            r#"node -e "/*'*/require(path.join(process.env.CLAUDE_PLUGIN_ROOT.split(path.win32.sep).join(path.posix.sep),process.argv[1]))/*'*/" scripts/entry"#,
+            r#"node --eval "require(path.join(process.env.PLUGIN_ROOT, process.argv[1]))" scripts/absent.js"#,
+            r#"node -e "console.log(process.argv[1])" scripts/argument-only.js"#,
+        ],
+    );
+    tree.file(
+        "plugins/memo/scripts/entry.js",
+        "const present = require('./present');\nrequire('node:path');\nspawn(process.execPath, [path.join(__dirname, 'worker.js')], { detached: true });\n",
+    );
+    tree.file(
+        "plugins/memo/scripts/worker.js",
+        "const { helper } = require('./helper');\nrequire('./threads').indexThreads();\n",
+    );
+    tree.file(
+        "plugins/memo/scripts/present.js",
+        "const example = `\nrequire('./ignored-example');\n`;\nrequire('./entry');\n",
+    );
+    let scan = lint(&tree, &[]);
+    let missing = findings(&scan, "WLH002", "codex", &path);
+    assert_eq!(missing.len(), 3, "{scan}");
+    assert_eq!(count(&missing, "scripts/absent.js"), 1, "{scan}");
+    assert_eq!(count(&missing, "scripts/worker.js"), 2, "{scan}");
+    assert_eq!(count(&missing, "./helper"), 1, "{scan}");
+    assert_eq!(count(&missing, "./threads"), 1, "{scan}");
+}
+
+#[test]
+fn a_sibling_hook_wrapper_checks_its_target_and_the_relocated_skill_path() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let tree = repo();
+    let path = package(
+        &tree,
+        "plugins/memo",
+        (".claude-plugin/plugin.json", r#"{"name":"memo"}"#),
+        &[
+            r#"bash "${CLAUDE_PLUGIN_ROOT}/scripts/nested/run-hook.cmd" missing"#,
+            r#""${CLAUDE_PLUGIN_ROOT}/scripts/nested/run-hook.cmd" session-start"#,
+            r#"bash "${CLAUDE_PLUGIN_ROOT}/scripts/commented.sh""#,
+        ],
+    );
+    tree.file(
+        "plugins/memo/scripts/nested/run-hook.cmd",
+        r#":; case "$0" in */*|*\\*) SCRIPT_DIR="${0%[/\\]*}" ;; *) SCRIPT_DIR="." ;; esac
+:; SCRIPT_NAME="$1"; shift; exec "$shell" "${SCRIPT_DIR}/${SCRIPT_NAME}" "$@"
+"#,
+    );
+    tree.file(
+        "plugins/memo/scripts/nested/session-start",
+        r#"#!/bin/sh
+case "$0" in
+  */*|*\\*) SCRIPT_DIR="${0%[/\\]*}" ;;
+  *) SCRIPT_DIR="." ;;
+esac
+PLUGIN_ROOT="${SCRIPT_DIR}/.."
+skill_md="${PLUGIN_ROOT}/skills/start/SKILL.md"
+"#,
+    );
+    std::fs::set_permissions(
+        tree.path().join("plugins/memo/scripts/nested/run-hook.cmd"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    tree.file(
+        "plugins/memo/skills/start/SKILL.md",
+        "---\nname: start\ndescription: Start.\n---\n",
+    );
+    tree.file(
+        "plugins/memo/scripts/commented.sh",
+        r#"#!/bin/sh
+# SCRIPT_DIR="$(dirname "$0")"
+SCRIPT_DIR="/tmp/elsewhere"
+PLUGIN_ROOT="${SCRIPT_DIR}/.."
+example="${PLUGIN_ROOT}/skills/sample/SKILL.md"
+"#,
+    );
+    let scan = lint(&tree, &[]);
+    let missing = findings(&scan, "WLH002", "claude-code", &path);
+    assert_eq!(missing.len(), 2, "{scan}");
+    assert_eq!(count(&missing, "scripts/nested/missing"), 1, "{scan}");
+    assert_eq!(
+        count(&missing, "scripts/skills/start/SKILL.md"),
+        1,
+        "{scan}"
+    );
+}
+
+#[test]
 fn emitted_packages_use_filesystem_modes_on_both_hosts() {
     let tree = repo();
     let claude = package(

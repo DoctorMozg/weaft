@@ -15,9 +15,10 @@ pub(super) enum Syntax {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum RunMode {
-    Direct,
-    Interpreted(Shell),
+pub(super) enum RunMode<'a> {
+    Direct(Option<&'a str>),
+    Interpreted(Shell, Option<&'a str>),
+    Node,
     Other,
 }
 

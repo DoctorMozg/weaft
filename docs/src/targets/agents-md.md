@@ -126,6 +126,7 @@ keeps all fences.
 | --- | --- |
 | [`WLC006`](../rules/wlc006.md) | The `ask` macro used where the host has no structured question tool |
 | [`WLC015`](../rules/wlc015.md) | Skipped skill companions |
+| [`WLC019`](../rules/wlc019.md) | Authored skill activation or tool guards lost when bodies merge into plain `AGENTS.md` |
 | [`WLX004`](../rules/wlx004.md) | `CLAUDE.md` next to `AGENTS.md`, which OpenCode ignores in favor of `AGENTS.md` |
 
 ## Install the output

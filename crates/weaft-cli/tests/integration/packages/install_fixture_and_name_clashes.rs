@@ -175,7 +175,7 @@ fn install_fixture_lint_warnings() {
         .arg(install_fixture())
         .output()
         .unwrap();
-    let stderr = String::from_utf8(out.stderr).unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap().replace('\\', "/");
     assert!(out.status.success(), "lint failed:\n{stderr}");
     assert!(!stderr.contains("error["), "unexpected error:\n{stderr}");
 
@@ -206,6 +206,9 @@ fn install_fixture_lint_warnings() {
         "warning[WLC003 field-not-represented]: [reviewer-kit] weaft does not emit the authored `model` field for `codex` (code-reviewer)",
         "warning[WLC003 field-not-represented]: [reviewer-kit] weaft does not emit the authored `description` field for `codex` (code-reviewer)",
         "warning[WLC003 field-not-represented]: [reviewer-kit] weaft does not emit the authored `tools` field for `opencode` (code-reviewer)",
+        "warning[WLC019 guard-not-enforced]: [reviewer-kit] `codex` cannot enforce the authored tool allowlist `tools` (code-reviewer → codex, plugins/reviewer-kit/agents/code-reviewer.md)",
+        "warning[WLC019 guard-not-enforced]: [reviewer-kit] `cursor` cannot enforce the authored tool allowlist `tools` (code-reviewer → cursor, plugins/reviewer-kit/agents/code-reviewer.md)",
+        "warning[WLC019 guard-not-enforced]: [reviewer-kit] `opencode` cannot enforce the authored tool allowlist `tools` (code-reviewer → opencode, plugins/reviewer-kit/agents/code-reviewer.md)",
     ];
     expected.sort_unstable();
     assert_eq!(actual, expected);
@@ -425,7 +428,7 @@ fn lint_config_applies_to_dry_run_index_skipped() {
         .skill("beta", "b", "B.\n");
 
     let out = fx.cmd("lint").args(["--plugin", "alpha"]).output().unwrap();
-    let stderr = String::from_utf8(out.stderr).unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap().replace('\\', "/");
     assert!(out.status.success(), "lint failed:\n{stderr}");
     assert!(
         !stderr.contains("WLP013"),
@@ -440,7 +443,7 @@ fn lint_config_applies_to_dry_run_index_skipped() {
         .args(["--plugin", "alpha"])
         .output()
         .unwrap();
-    let stderr = String::from_utf8(out.stderr).unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap().replace('\\', "/");
     assert!(out.status.success(), "lint failed:\n{stderr}");
     assert!(
         stderr.contains("warning[WLP013 "),

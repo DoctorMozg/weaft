@@ -1,5 +1,6 @@
 //! Which authored field names a host registry reads, and where. Shared by the field passes.
 
+use crate::pipeline::resolve::{Placement, Resolved};
 use std::collections::BTreeSet;
 use weaft_hosts::capability::{self, FieldRule, FieldSource, KindCapabilities};
 use weaft_hosts::kind::ArtifactKind;
@@ -49,8 +50,6 @@ pub(super) fn known_fields(kind: ArtifactKind) -> BTreeSet<&'static str> {
 /// a key known at override positions only, so the same key at the top level stays unknown.
 const OVERRIDE_ONLY: &[&str] = &[
     "argument_hint",
-    "disable_model_invocation",
-    "user_invocable",
     "max_turns",
     "color",
     "omit_claude_md",
@@ -59,10 +58,12 @@ const OVERRIDE_ONLY: &[&str] = &[
     "model_reasoning_effort",
 ];
 
-/// The names a top-level key is checked against: [`known_fields`] without [`OVERRIDE_ONLY`].
+/// The names a top-level key is checked against: [`known_fields`] without [`OVERRIDE_ONLY`],
+/// plus top-level fallback aliases read by host override rows (ADR-0049).
 pub(super) fn top_level_known(kind: ArtifactKind) -> BTreeSet<&'static str> {
     let mut known = known_fields(kind);
     known.retain(|key| !OVERRIDE_ONLY.contains(key));
+    known.extend(capability::top_level_fallback_keys(kind));
     known
 }
 
@@ -82,6 +83,26 @@ pub(super) fn emits_at(cell: &KindCapabilities, position: FieldPosition, key: &s
         .0
         .iter()
         .any(|rule| rule.canonical.key() == key && authored_position(rule) == Some(position))
+}
+
+/// Whether `resolved` reads top-level `key`, directly or through a scoped fallback alias.
+pub(super) fn emits_top_level(resolved: &Resolved<'_>, key: &str) -> bool {
+    if emits_at(resolved.cell, FieldPosition::TopLevel, key) {
+        return true;
+    }
+    let Some(canonical) = capability::canonical_for_top_level_fallback(
+        resolved.host_id,
+        resolved.effective_kind,
+        key,
+    ) else {
+        return false;
+    };
+    if resolved.placement == Placement::Package
+        && capability::is_project_only_field(resolved.host_id, resolved.effective_kind, canonical)
+    {
+        return false;
+    }
+    emits_at(resolved.cell, FieldPosition::Override, canonical)
 }
 
 /// Levenshtein distance for close spellings, with one row sized to the canonical key.

@@ -89,6 +89,33 @@ printed in reference files and runtime references to `CLAUDE_PLUGIN_ROOT` or
 `PLUGIN_ROOT` in their installed context. Source paths and build paths alone
 cannot verify those runtime expressions.
 
+### Verify guard preservation with `--strict-migration`
+
+Ordinary `weaft build`, `weaft build --zip`, `weaft preview` and `weaft lint`
+warn with [`WLC019`](./rules/wlc019.md) whenever a target projection loses or
+cannot validate an authored activation or tool guard (including merged
+`AGENTS.md` contributors and emitted Codex role prompts). To gate a migration or
+release job on guard preservation, run with `--strict-migration`:
+
+```sh
+weaft lint --manifest-path . --strict-migration --param live=true
+weaft build --manifest-path . --strict-migration --param live=true --out "$STAGE/strict"
+```
+
+- Run `--strict-migration` for every `--param` configuration you plan to publish.
+- Build into a fresh `--out` directory and publish only after the command exits `0`.
+  `--strict-migration` checks the current run's output plan and withholds affected
+  targets; reusing a destination can leave older files, source maps or archives
+  from an earlier build on disk.
+- Review changed Claude Code output when upgrading: documented Claude skill and
+  project-scope subagent guards (`disable-model-invocation`, `user-invocable`,
+  `disallowed-tools`, `paths`, `hooks`, `context`, `agent`, `disallowedTools`,
+  `permissionMode`) are now preserved where documented.
+- When excluding a restricted Codex role from Codex, update its callers (for
+  example with `{% if host_is('claude-code') %}`) so Codex workflows do not
+  dispatch the excluded role.
+  [ADR-0049](../decisions/0049-strict-migration-guard-loss.md)
+
 ## Stage package and installer changes together
 
 | Surface | Candidate and cutover |
@@ -232,4 +259,5 @@ the output of one artifact. `package_files` adds manifests and indexes, only for
 [ADR-0033](../decisions/0033-codex-subagent-packaging.md),
 [ADR-0034](../decisions/0034-manifest-and-marketplace-metadata.md),
 [ADR-0044](../decisions/0044-shared-package-resources-and-lint-environments.md),
-[ADR-0048](../decisions/0048-host-operation-and-model-facts.md)
+[ADR-0048](../decisions/0048-host-operation-and-model-facts.md),
+[ADR-0049](../decisions/0049-strict-migration-guard-loss.md)

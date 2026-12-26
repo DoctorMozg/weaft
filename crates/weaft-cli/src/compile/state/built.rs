@@ -1,12 +1,13 @@
 //! What a host compile builds: its findings, its emissions and the `tokens` bookkeeping.
 
-use super::{Emissions, TokenState};
+use super::{Emissions, RoleGuards, TokenState};
 use weaft_core::diag::Diagnostic;
 
 #[derive(Default)]
 pub(crate) struct Built {
     // Findings are owned here and handed to the helpers that report, so their order stays visible.
     pub(crate) diags: Vec<Diagnostic>,
+    pub(crate) role_guards: RoleGuards,
     pub(crate) emissions: Emissions,
     pub(crate) tokens: Option<TokenState>,
 }

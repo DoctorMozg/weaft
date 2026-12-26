@@ -13,6 +13,7 @@ mod compile;
 mod determinism;
 mod embedded_lint;
 mod golden;
+mod guard_loss;
 mod host_targets;
 mod import_free_operations;
 mod lint_params;

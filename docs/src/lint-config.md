@@ -11,12 +11,14 @@ lint:
 ```
 
 Run `weaft lint --manifest-path examples/quickstart` from the repository root.
-The Claude Code warning about partial `readonly` support for `code-reviewer`
-disappears. The Cursor warning about the missing tool allowlist (`WLC003`) still
-appears.
+The Claude Code `WLC004` advisory about partial `readonly` support for
+`code-reviewer` disappears. Its `WLC019` guard-loss warning and the Cursor
+warnings about the missing tool allowlist (`WLC003` and `WLC019`) still appear.
 
 Only `weaft lint` reads this block. `weaft build` still reports its own drop
-warnings. `weaft preview` and `weaft tokens` also ignore the block.
+and `WLC019` warnings. `weaft preview` and `weaft tokens` also ignore the
+block. When `weaft lint --strict-migration` is passed, `WLC019` stays an error
+regardless of `lint.rules` or `lint.allow`.
 
 ## Profiles
 
@@ -82,6 +84,7 @@ runs in the standalone command produces a notice in `weaft lint`.
 | `WLC006` | Target has no structured question tool |
 | `WLC007` | Target's question tool is unavailable to subagents |
 | `WLC015` | Host skips a surviving skill's companions |
+| `WLC019` | Target cannot enforce an authored activation or tool guard (or guard value is invalid) |
 | `WLT002` | Unused parameter |
 | `WLT003` | Nonblank Markdown companion rendered to whitespace |
 | `WLT004` | Dynamic template include |

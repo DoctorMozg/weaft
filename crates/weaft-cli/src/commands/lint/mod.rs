@@ -31,6 +31,9 @@ pub struct Args {
     /// Treat token-budget overflows and skill-layout warnings as errors (otherwise warnings).
     #[arg(long)]
     pub strict: bool,
+    /// Treat WLC019 guard-loss findings as errors, ignoring lint rule levels and allowances.
+    #[arg(long)]
+    pub strict_migration: bool,
     /// Override a declared parameter, repeatable: `--param key=value`.
     #[arg(long = "param", value_name = "KEY=VALUE")]
     pub params: Vec<String>,
@@ -69,12 +72,21 @@ pub(super) fn run_with_targets(
         diags.extend(logical_duplicates(&project, &targets, &overrides));
     }
     diags.extend(unread_routes(&project, &filter, &overrides));
-    let input = CompileInput::with_sources(&project, &overrides, false, &filter, sources);
+    let mut input = CompileInput::with_sources(&project, &overrides, false, &filter, sources);
+    input.strict_migration = args.strict_migration;
     let mut dry = dry_run(&input, &mut diags, &profiles, &targets);
     dry.extend(authored.findings(&project, &filter, &profiles));
 
     lint::apply_config(&project, &mut diags);
-    lint::apply_config_rules(&project, &mut dry);
+    if args.strict_migration {
+        let (strict_guards, mut rest): (Vec<_>, Vec<_>) =
+            dry.into_iter().partition(|d| d.rule() == &rules::WLC019);
+        lint::apply_config_rules(&project, &mut rest);
+        rest.extend(strict_guards);
+        dry = rest;
+    } else {
+        lint::apply_config_rules(&project, &mut dry);
+    }
     diags.extend(dry);
     lint::drop_guarded_advisories(&mut diags);
 

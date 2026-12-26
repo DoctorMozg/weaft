@@ -56,6 +56,28 @@ fn antigravity_restriction_and_main_agent_type_rules_are_mandatory() {
 }
 
 #[test]
+fn guard_not_enforced_rule_is_registered_and_documented() {
+    let rule = by_code("WLC019").expect("WLC019 is registered");
+    assert_eq!(rule.name(), "guard-not-enforced");
+    assert_eq!(rule.category(), Category::Capability);
+    assert_eq!(rule.owner(), Owner::Weaft);
+    assert!(rule.is_live());
+    assert!(rule.configurable());
+    assert!(!rule.escalates());
+    let doc = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/src/rules/wlc019.md");
+    let text = fs::read_to_string(&doc)
+        .unwrap_or_else(|error| panic!("reading {}: {error}", doc.display()));
+    assert!(
+        text.contains("guard-not-enforced"),
+        "wlc019.md lacks its name"
+    );
+    assert!(
+        text.contains("--strict-migration"),
+        "wlc019.md must document --strict-migration"
+    );
+}
+
+#[test]
 fn override_rule_pages_document_direct_and_conditional_override_paths() {
     for page in ["wlc003.md", "wlc005.md"] {
         let doc = Path::new(env!("CARGO_MANIFEST_DIR"))

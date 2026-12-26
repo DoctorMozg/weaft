@@ -208,6 +208,7 @@ needs a `marketplace:` block.
 | [`WLC003`](../rules/wlc003.md) | `tools` and `effort` on a subagent |
 | [`WLC008`](../rules/wlc008.md) | `globs` and `description` ignored when `alwaysApply` is true, and `tools` on a subagent |
 | [`WLC015`](../rules/wlc015.md) | Skipped skill companions |
+| [`WLC019`](../rules/wlc019.md) | Unenforced activation or tool guards (`tools`, `disallowedTools`, `disable-model-invocation`, `context`, `paths`, `hooks`, `permissionMode`) |
 | [`WLS012`](../rules/wls012.md) | A subagent `name` that differs from its filename |
 | [`WLX003`](../rules/wlx003.md) | Same-name subagents in `.cursor/agents/` and `.claude/agents/` |
 

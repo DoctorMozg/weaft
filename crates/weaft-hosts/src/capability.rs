@@ -15,11 +15,14 @@ pub use cells::{KindCapabilities, KindCapabilitiesTable};
 pub use features::{AgentLayout, AskUserSupport, FrontmatterDialect, PermissionModel, SkillLayout};
 pub use fields::{
     DatedList, FIELD_DEFAULTS, FieldDefault, FieldMap, FieldRule, FieldSource, FlagEmit,
-    OVERRIDE_FIRST, OmittedField, OverrideFirst, field_default, reads_override_first,
+    OVERRIDE_FIRST, OmittedField, OverrideFirst, PROJECT_ONLY_FIELDS, ProjectOnlyField,
+    TOP_LEVEL_FALLBACKS, TopLevelFallback, canonical_for_top_level_fallback, field_default,
+    is_project_only_field, reads_override_first, top_level_fallback_keys, top_level_fallbacks,
 };
 pub use hosts::{
-    AGENTS_MD, ANTIGRAVITY, CLAUDE_CODE, CLAUDE_NON_WRITING_TOOLS, CLAUDE_WRITE_TOOLS, CODEX,
-    CURSOR, OPENCODE, PI, PI_SUBAGENTS, PI_SUBAGENTS_VERSION,
+    AGENTS_MD, ANTIGRAVITY, CLAUDE_CODE, CLAUDE_MEMORY_SCOPES, CLAUDE_MEMORY_TOOLS,
+    CLAUDE_NON_WRITING_TOOLS, CLAUDE_PERMISSION_MODES, CLAUDE_SKILL_CONTEXTS, CLAUDE_WRITE_TOOLS,
+    CODEX, CURSOR, OPENCODE, PI, PI_SUBAGENTS, PI_SUBAGENTS_VERSION,
 };
 pub use layout::{Disposition, Layout};
 pub use model_rules::{EffortRules, EffortValues, ModelNames, ModelRules};

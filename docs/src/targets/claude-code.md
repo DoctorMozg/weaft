@@ -140,15 +140,22 @@ for the Cursor comparison.
 
 ## Fields
 
-Skill fields. Skills read everything except `name` and `description` from `targets.claude-code`.
+Skill fields. Non-guard fields read from `targets.claude-code`. Guard fields read from
+`targets.claude-code` first (with `null` clearing the fallback) and otherwise fall back to the
+documented top-level key.
 
-| Override key | Emitted as |
+| Source key (`targets.claude-code` / top-level fallback) | Emitted as |
 | --- | --- |
-| `allowed_tools` | `allowed-tools` |
-| `model` | `model` |
-| `argument_hint` | `argument-hint` |
-| `disable_model_invocation` | `disable-model-invocation` |
-| `user_invocable` | `user-invocable` |
+| `allowed_tools` (override only) | `allowed-tools` |
+| `model` (override only) | `model` |
+| `argument_hint` (override only) | `argument-hint` |
+| `disable_model_invocation` / `disable-model-invocation` | `disable-model-invocation` |
+| `user_invocable` / `user-invocable` | `user-invocable` |
+| `disallowed_tools` / `disallowed-tools` | `disallowed-tools` |
+| `paths` / `paths` | `paths` |
+| `hooks` / `hooks` | `hooks` |
+| `context` / `context` | `context` |
+| `agent` / `agent` | `agent` |
 
 Subagent fields.
 
@@ -157,7 +164,9 @@ Subagent fields.
 | `name`, `description` | same |
 | `tools` (or `targets.claude-code.tools`, which wins) | `tools` |
 | `model` | `model`, passed through unchanged |
-| `readonly: true` | `disallowedTools: [Write, Edit, NotebookEdit]` |
+| `readonly: true` and `disallowed_tools` / `disallowedTools` | combined under one deduplicated `disallowedTools` list |
+| `hooks` / `targets.claude-code.hooks` | `hooks` (project scope only; omitted in plugin packages) |
+| `permission_mode` / `permissionMode` | `permissionMode` (project scope only; omitted in plugin packages) |
 | `is_background: true` | `background: true`. `false` emits nothing. |
 | `effort` (or `targets.claude-code.effort`, which wins) | `effort` |
 | `targets.claude-code.max_turns` | `maxTurns` |
@@ -251,6 +260,7 @@ files. The build needs a `marketplace:` block. Claude Code also writes an option
 | Rule | Catches |
 | --- | --- |
 | [`WLC003`](../rules/wlc003.md), [`WLC004`](../rules/wlc004.md) | A field the host does not take, or a `readonly` that only partly holds |
+| [`WLC019`](../rules/wlc019.md) | Unenforced or invalid guards (plugin-agent `hooks`/`permissionMode`, partial `readonly`, `memory` tools outside `tools`, empty `tools: []`) |
 | [`WLC008`](../rules/wlc008.md) | `readonly` on a Claude Code subagent |
 | [`WLC012`](../rules/wlc012.md), [`WLC013`](../rules/wlc013.md), [`WLC014`](../rules/wlc014.md) | Tool typos, tools the subagent does not hold, broad `Bash` grants |
 | [`WLS006`](../rules/wls006.md) to [`WLS009`](../rules/wls009.md) | Native subagent and skill frontmatter, enum values, the 1,536-character description cap |

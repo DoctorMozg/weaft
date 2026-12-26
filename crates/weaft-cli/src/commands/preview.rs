@@ -27,6 +27,9 @@ pub struct Args {
     /// Override a declared parameter, repeatable: `--param key=value`.
     #[arg(long = "param", value_name = "KEY=VALUE")]
     pub params: Vec<String>,
+    /// Treat WLC019 guard-loss findings as errors and withhold affected output.
+    #[arg(long)]
+    pub strict_migration: bool,
     #[command(flatten)]
     pub plugins: PluginArgs,
 }
@@ -47,6 +50,7 @@ pub(super) fn run_with_targets(
     // Default to the first selected target rather than every one.
     let targets = select_targets(&project, args.target.as_deref(), lookup);
     let mut input = CompileInput::new(&project, &overrides, args.target.is_some(), &filter);
+    input.strict_migration = args.strict_migration;
     validate_flat_compile_params(&mut input, targets.iter().flatten().copied().take(1))?;
     let target = *targets?
         .first()

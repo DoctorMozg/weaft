@@ -391,12 +391,13 @@ fn lint_quickstart_warns_only() {
         );
     }
     assert_quickstart_embedded_warnings(&stderr);
+    assert_quickstart_guard_losses(&stderr);
     assert_eq!(
         stderr
             .lines()
             .filter(|line| line.starts_with("warning["))
             .count(),
-        11,
+        13,
         "{stderr}"
     );
     assert!(!stderr.contains("WLC005"), "{stderr}");
@@ -413,6 +414,23 @@ fn lint_quickstart_warns_only() {
             "no warning may mention the undeclared `{kind}` kind; got stderr:\n{stderr}",
         );
     }
+}
+
+fn assert_quickstart_guard_losses(stderr: &str) {
+    let guard_losses: Vec<_> = stderr
+        .lines()
+        .filter(|line| line.starts_with("warning[WLC019 guard-not-enforced]:"))
+        .collect();
+    assert_eq!(guard_losses.len(), 2, "{stderr}");
+    assert!(
+        guard_losses
+            .iter()
+            .any(|line| line.contains("code-reviewer → claude-code") && line.contains("`readonly`"))
+            && guard_losses
+                .iter()
+                .any(|line| line.contains("code-reviewer → cursor") && line.contains("`tools`")),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -438,14 +456,23 @@ fn lint_init_starter_warns_only_for_cursor_tools() {
         .lines()
         .filter(|line| line.starts_with("warning[") || line.starts_with("error["))
         .collect();
-    assert_eq!(diagnostics.len(), 1, "{stderr}");
-    let line = diagnostics[0];
+    assert_eq!(diagnostics.len(), 2, "{stderr}");
     assert!(
-        line.starts_with("warning[WLC003 field-not-represented]:")
-            && line.contains("tools")
-            && line.contains("cursor")
-            && line.contains("reviewer"),
-        "{line}",
+        diagnostics.iter().any(|line| {
+            line.starts_with("warning[WLC003 field-not-represented]:")
+                && line.contains("tools")
+                && line.contains("cursor")
+                && line.contains("reviewer")
+        }),
+        "{stderr}",
+    );
+    assert!(
+        diagnostics.iter().any(|line| {
+            line.starts_with("warning[WLC019 guard-not-enforced]:")
+                && line.contains("`tools`")
+                && line.contains("reviewer → cursor")
+        }),
+        "{stderr}",
     );
 }
 

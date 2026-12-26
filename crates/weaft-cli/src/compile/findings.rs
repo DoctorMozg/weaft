@@ -5,7 +5,7 @@ use crate::paths::filesystem_member_path;
 use std::error::Error as _;
 use std::path::Path;
 use weaft_core::companions::{self, CompanionFinding};
-use weaft_core::diag::{Diagnostic, WeftError};
+use weaft_core::diag::{Diagnostic, Severity, WeftError};
 use weaft_core::ir::Artifact;
 use weaft_core::pipeline::resolve::Resolved;
 use weaft_core::render::{self, RoleLookup};
@@ -186,9 +186,23 @@ pub(crate) fn restriction_finding(
     })
 }
 
-/// An invalid merged contributor keeps its override error despite the filter.
+/// Escalate `WLC019` guard-loss findings to errors when `--strict-migration` is active.
+pub(super) fn extend_guard_findings(
+    out: &mut Vec<Diagnostic>,
+    findings: Vec<Diagnostic>,
+    strict_migration: bool,
+) {
+    out.extend(findings.into_iter().map(|mut diag| {
+        if strict_migration {
+            diag.severity = Severity::Error;
+        }
+        diag
+    }));
+}
+
+/// Invalid merged contributors and emitted guard-loss findings keep reporting despite `--plugin`.
 pub(super) fn retains(filter: &PluginFilter, diag: &Diagnostic) -> bool {
-    filter.keeps(diag) || diag.rule() == &rules::WLC016
+    filter.keeps(diag) || diag.rule() == &rules::WLC016 || diag.rule() == &rules::WLC019
 }
 
 /// The drop warning for a present `(artifact, host)` pair whose cell is `Drop`, naming both

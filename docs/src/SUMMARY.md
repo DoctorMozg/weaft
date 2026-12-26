@@ -57,6 +57,7 @@
   - [conditional-override (WLC016)](./rules/wlc016.md)
   - [model-value-unmapped (WLC017)](./rules/wlc017.md)
   - [antigravity-restriction (WLC018)](./rules/wlc018.md)
+  - [guard-not-enforced (WLC019)](./rules/wlc019.md)
   - [required-field (WLS001)](./rules/wls001.md)
   - [invalid-name (WLS002)](./rules/wls002.md)
   - [missing-skill-md (WLS003)](./rules/wls003.md)

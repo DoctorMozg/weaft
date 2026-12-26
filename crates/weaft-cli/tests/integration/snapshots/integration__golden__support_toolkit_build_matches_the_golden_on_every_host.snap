@@ -4,12 +4,16 @@ expression: report
 ---
 == stdout
 == stderr
+warning[WLC019 guard-not-enforced]: `claude-code` enforces `readonly` only by denying known write tools; surviving tools may still write or remain unknown (ticket-reviewer → claude-code, agents/ticket-reviewer.md)
+  help: narrow `tools` to read-only tools or add `disallowedTools` for remaining tools
 warning[WLC001 dropped]: command `triage-status` skipped: host `claude-code` cannot represent its kind (triage-status)
 warning[WLC001 dropped]: hook `hooks` skipped: host `claude-code` cannot represent its kind (hooks)
 warning[WLC001 dropped]: plugin `support-toolkit` skipped: host `claude-code` cannot represent its kind (support-toolkit)
 warning[WLC001 dropped]: ignore `ignore` skipped: host `claude-code` cannot represent its kind (ignore)
 warning[WLC001 dropped]: instruction `handoff-policy` skipped: host `cursor` cannot represent its kind (handoff-policy)
 warning[WLC001 dropped]: instruction `overview` skipped: host `cursor` cannot represent its kind (overview)
+warning[WLC019 guard-not-enforced]: `cursor` cannot enforce the authored tool allowlist `tools` (ticket-reviewer → cursor, agents/ticket-reviewer.md)
+  help: supply a supported host mapping or exclude this artifact from the target
 warning[WLC001 dropped]: command `triage-status` skipped: host `cursor` cannot represent its kind (triage-status)
 warning[WLC001 dropped]: hook `hooks` skipped: host `cursor` cannot represent its kind (hooks)
 warning[WLC001 dropped]: mcp_server `mcp` skipped: host `cursor` cannot represent its kind (mcp)
@@ -24,12 +28,20 @@ warning[WLC001 dropped]: plugin `support-toolkit` skipped: host `agents-md` cann
 warning[WLC001 dropped]: ignore `ignore` skipped: host `agents-md` cannot represent its kind (ignore)
 warning[WLC001 dropped]: instruction `handoff-policy` skipped: host `opencode` cannot represent its kind (handoff-policy)
 warning[WLC001 dropped]: instruction `overview` skipped: host `opencode` cannot represent its kind (overview)
+warning[WLC019 guard-not-enforced]: `opencode` cannot enforce authored `readonly` (ticket-reviewer → opencode, agents/ticket-reviewer.md)
+  help: supply a supported host mapping or exclude this artifact from the target
+warning[WLC019 guard-not-enforced]: `opencode` cannot enforce the authored tool allowlist `tools` (ticket-reviewer → opencode, agents/ticket-reviewer.md)
+  help: supply a supported host mapping or exclude this artifact from the target
 warning[WLC001 dropped]: command `triage-status` skipped: host `opencode` cannot represent its kind (triage-status)
 warning[WLC001 dropped]: hook `hooks` skipped: host `opencode` cannot represent its kind (hooks)
 warning[WLC001 dropped]: mcp_server `mcp` skipped: host `opencode` cannot represent its kind (mcp)
 warning[WLC001 dropped]: settings `settings` skipped: host `opencode` cannot represent its kind (settings)
 warning[WLC001 dropped]: plugin `support-toolkit` skipped: host `opencode` cannot represent its kind (support-toolkit)
 warning[WLC001 dropped]: ignore `ignore` skipped: host `opencode` cannot represent its kind (ignore)
+warning[WLC019 guard-not-enforced]: `codex` cannot enforce authored `readonly` (ticket-reviewer → codex, agents/ticket-reviewer.md)
+  help: supply a supported host mapping or exclude this artifact from the target
+warning[WLC019 guard-not-enforced]: `codex` cannot enforce the authored tool allowlist `tools` (ticket-reviewer → codex, agents/ticket-reviewer.md)
+  help: supply a supported host mapping or exclude this artifact from the target
 warning[WLC001 dropped]: command `triage-status` skipped: host `codex` cannot represent its kind (triage-status)
 warning[WLC001 dropped]: hook `hooks` skipped: host `codex` cannot represent its kind (hooks)
 warning[WLC001 dropped]: mcp_server `mcp` skipped: host `codex` cannot represent its kind (mcp)

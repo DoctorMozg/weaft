@@ -241,6 +241,8 @@ enum Shape {
     NonEmptyString,
     Boolean,
     Integer,
+    /// A YAML mapping (such as scoped `hooks`).
+    Mapping,
     /// A value a mapped-value table checks next.
     String,
     /// A conditional position whose host wire shape is not yet verified.
@@ -273,13 +275,16 @@ impl Shape {
         }
         match key {
             "globs" => Some(Self::Deferred),
-            "allowed_tools" => Some(Self::StringOrList),
-            "model" => Some(Self::NonEmptyString),
+            "allowed_tools" | "disallowed_tools" | "paths" => Some(Self::StringOrList),
+            "hooks" => Some(Self::Mapping),
+            "model" | "agent" => Some(Self::NonEmptyString),
             "always_apply" | "disable_model_invocation" | "user_invocable" | "omit_claude_md" => {
                 Some(Self::Boolean)
             },
             "max_turns" => Some(Self::Integer),
-            "argument_hint" | "color" | "memory" | "isolation" => Some(Self::String),
+            "argument_hint" | "color" | "memory" | "isolation" | "context" | "permission_mode" => {
+                Some(Self::String)
+            },
             _ => None,
         }
     }
@@ -303,6 +308,7 @@ impl Shape {
             Self::NonEmptyString => value.as_str().is_some_and(|text| !text.is_empty()),
             Self::Boolean => value.is_bool(),
             Self::Integer => value.is_i64() || value.is_u64(),
+            Self::Mapping => value.is_mapping(),
             Self::String => value.is_string(),
             Self::Deferred => false,
         };
@@ -315,6 +321,7 @@ impl Shape {
             Self::NonEmptyString => "must be a nonempty string",
             Self::Boolean => "must be a Boolean",
             Self::Integer => "must be an integer",
+            Self::Mapping => "must be a mapping",
             Self::String => "must be a string",
             Self::Deferred => {
                 "is not supported yet; set the direct `targets.cursor.globs` value instead"

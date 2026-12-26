@@ -40,9 +40,7 @@ pub(super) fn check_override_leaves(
         for leaf in overrides::structurally_valid_leaves(artifact, host.id, declared) {
             let role_description = resolved.is_reference_file() && leaf.key == "description";
             if !role_description
-                && ((field_mapped
-                    && reads_mapped
-                    && reads_override(resolved.cell, host.id, &leaf.key))
+                && ((field_mapped && reads_mapped && reads_override(&resolved, &leaf.key))
                     || resolved
                         .cell
                         .omitted_on_purpose
@@ -100,11 +98,15 @@ fn unread_override(
 
 /// Name the canonical key for a native-cased key, else the closest key the host reads there.
 fn override_help(cell: &KindCapabilities, host: &str, key: &str) -> Option<String> {
-    if let Some(rule) = cell.field_map.0.iter().find(|rule| {
-        rule.emitted == Some(key)
-            && rule.canonical.key() != key
-            && authored_position(rule).is_some()
-    }) {
+    let emitted_match = |override_only: bool| {
+        cell.field_map.0.iter().find(|rule| {
+            rule.emitted == Some(key)
+                && rule.canonical.key() != key
+                && authored_position(rule).is_some()
+                && (!override_only || override_keys(cell, host).any(|k| k == rule.canonical.key()))
+        })
+    };
+    if let Some(rule) = emitted_match(true).or_else(|| emitted_match(false)) {
         return Some(format!(
             "`{host}` reads `{}` and emits it as `{key}`.",
             rule.canonical.key()
@@ -134,8 +136,13 @@ fn override_keys<'a>(
         })
 }
 
-fn reads_override(cell: &KindCapabilities, host: &str, key: &str) -> bool {
-    override_keys(cell, host).any(|read| read == key)
+fn reads_override(resolved: &Resolved<'_>, key: &str) -> bool {
+    if resolved.placement == Placement::Package
+        && capability::is_project_only_field(resolved.host_id, resolved.effective_kind, key)
+    {
+        return false;
+    }
+    override_keys(resolved.cell, resolved.host_id).any(|read| read == key)
 }
 
 #[cfg(test)]

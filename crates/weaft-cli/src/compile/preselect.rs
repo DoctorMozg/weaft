@@ -1,15 +1,17 @@
 //! Selection before any render: override views, parameters and the findings they raise.
 
-use super::findings::{drop_warning, retains};
+use super::findings::{drop_warning, extend_guard_findings, retains};
 use super::input::{CompileInput, unit_supports_host};
 use super::name_findings::failed_host_companion_names;
 use super::state::Selection;
 use weaft_core::diag::Diagnostic;
 use weaft_core::ir::{Artifact, Unit};
 use weaft_core::params::{self, ParamValues, SelectionParams};
+use weaft_core::pipeline::guards::{self, GuardCheckInput};
 use weaft_core::pipeline::map::mapped_value_findings;
 use weaft_core::pipeline::overrides::{self, OverrideView};
 use weaft_core::pipeline::resolve::{Placement, Resolved, Scope, resolve};
+use weaft_hosts::capability::HostCapabilities;
 use weaft_targets::Target;
 
 /// What a preselection reports beyond the views it keeps.
@@ -17,6 +19,7 @@ use weaft_targets::Target;
 pub(super) struct PreselectScope {
     pub(super) linting: bool,
     pub(super) report_drops: bool,
+    pub(super) check_guards: bool,
 }
 
 /// The override findings `target` retains for its selected artifacts, without rendering, for a
@@ -36,6 +39,7 @@ pub(crate) fn selection_findings(
         PreselectScope {
             linting: false,
             report_drops: false,
+            check_guards: false,
         },
     );
     diags.extend(findings);
@@ -96,6 +100,11 @@ pub(super) fn preselect_units(
             let (view, findings) = admit_overrides(target, unit, artifact, &resolved, params);
             diags.extend(findings);
             if let Some(view) = view {
+                if scope.check_guards && !resolved.is_reference_file() {
+                    let guard_findings =
+                        check_artifact_guards(host, unit, artifact, &resolved, (&view, params));
+                    extend_guard_findings(&mut diags, guard_findings, input.strict_migration);
+                }
                 selection.insert_view(index, position, view);
             }
         }
@@ -108,6 +117,29 @@ pub(super) fn preselect_units(
         }
     }
     (selection, diags)
+}
+
+fn check_artifact_guards(
+    host: &HostCapabilities,
+    unit: Unit<'_>,
+    artifact: &Artifact,
+    resolved: &Resolved<'_>,
+    (view, params): (&OverrideView, &SelectionParams),
+) -> Vec<Diagnostic> {
+    let claude_activation = overrides::select_claude_activation_candidates(
+        artifact,
+        &unit.info().parameters,
+        &params.values,
+        &params.unresolved,
+    );
+    guards::check_guards(&GuardCheckInput {
+        resolved,
+        host,
+        artifact,
+        view,
+        claude_activation: &claude_activation,
+        root: &unit.project.root,
+    })
 }
 
 /// Select known overrides and retain independent findings before deciding whether to render

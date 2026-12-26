@@ -97,7 +97,7 @@ Compiles the project and writes host files under an output directory.
 
 ```text
 weaft build [--target <ID>] [--out <DIR>] [--param <KEY=VALUE>]... [--plugin <NAME>]...
-            [--sourcemap | --zip]
+            [--sourcemap | --zip] [--strict-migration]
 ```
 
 | Option | Default | Meaning |
@@ -107,6 +107,7 @@ weaft build [--target <ID>] [--out <DIR>] [--param <KEY=VALUE>]... [--plugin <NA
 | `--param`, `--plugin` | | See [shared options](#shared-options). |
 | `--sourcemap` | off | Write `<out>/.weaft/<host>.sourcemap.json` for each host that emitted a file. |
 | `--zip` | off | Write `<out>/<host>.zip` instead of a directory. Requires `--target`. |
+| `--strict-migration` | off | Treat [WLC019](../rules/wlc019.md) guard-loss findings as errors, exit `1`, and withhold affected targets. |
 
 stdout is empty. stderr carries warnings and errors, then `built N file(s) for M target(s) → <out>`. Files go to disk.
 
@@ -129,7 +130,10 @@ dist/cursor/rules/hello.mdc
 - Files outside the host directories are left alone.
 - The one exception is the source map. Before writing a host, `build` removes that host's `<out>/.weaft/<host>.sourcemap.json`. A plain build therefore deletes a stale map, and `--sourcemap` writes a new one after all files for the host are written.
 
-A host withheld by a plugin, hook or host-guard error is not written at all. Other hosts still build. See [WLC016](../rules/wlc016.md), [WLC018](../rules/wlc018.md) and [WLS015](../rules/wls015.md).
+A host withheld by a plugin, hook, host-guard or strict-migration error is not written at all
+(and `--zip` neither creates nor replaces its archive). Other hosts still build. See
+[WLC016](../rules/wlc016.md), [WLC018](../rules/wlc018.md), [WLC019](../rules/wlc019.md) and
+[WLS015](../rules/wls015.md).
 
 ### `--sourcemap`
 
@@ -183,13 +187,14 @@ $ echo $?
 Prints what one host would receive, without writing files.
 
 ```text
-weaft preview [--target <ID>] [--param <KEY=VALUE>]... [--plugin <NAME>]...
+weaft preview [--target <ID>] [--param <KEY=VALUE>]... [--plugin <NAME>]... [--strict-migration]
 ```
 
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `--target <ID>` | the project's first target | One host. Preview never prints more than one host. |
 | `--param`, `--plugin` | | See [shared options](#shared-options). |
+| `--strict-migration` | off | Treat [WLC019](../rules/wlc019.md) guard-loss findings as errors, exit `1`, and withhold preview output for the affected target. |
 
 stdout gets a `# preview: <name> (<id>)` header, then one `# === <path> ===` section per file, sorted by path. Binary files print their size only. Files that a `when:` condition leaves out print as `(omitted: when <condition> is false)`. Warnings and errors go to stderr, and the exit code follows `build`. Nothing prints on stdout when the host is withheld.
 
@@ -222,15 +227,16 @@ Given a diff, list issues grouped by severity (critical, high, medium).
 Checks the source project and dry-runs the build without writing files.
 
 ```text
-weaft lint [--strict] [--param <KEY=VALUE>]... [--plugin <NAME>]...
+weaft lint [--strict] [--strict-migration] [--param <KEY=VALUE>]... [--plugin <NAME>]...
 ```
 
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `--strict` | off | Raise the escalating warnings to errors. |
+| `--strict-migration` | off | Treat [WLC019](../rules/wlc019.md) guard-loss findings as errors, ignoring `lint.rules` and `lint.allow`. |
 | `--param`, `--plugin` | | See [shared options](#shared-options). |
 
-Findings and the summary go to stderr. stdout is empty. The last line is `no issues found` or `N error(s), M warning(s)`. The exit code is `1` when any error remains, otherwise `0`. Settings in the [`lint:` block](../lint-config.md) apply after `--strict`.
+Findings and the summary go to stderr. stdout is empty. The last line is `no issues found` or `N error(s), M warning(s)`. The exit code is `1` when any error remains, otherwise `0`. Settings in the [`lint:` block](../lint-config.md) apply after `--strict`, except `--strict-migration`, which keeps `WLC019` at error regardless of `lint.rules` or `lint.allow`.
 
 ```text
 $ weaft lint --manifest-path big

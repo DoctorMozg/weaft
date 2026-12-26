@@ -70,7 +70,7 @@ fn build_report(example: &str) -> String {
     format!(
         "== stdout\n{}== stderr\n{}== files\n{}",
         stdout.replace(out_arg, "<out>"),
-        stderr.replace(out_arg, "<out>"),
+        stderr.replace(out_arg, "<out>").replace('\\', "/"),
         inventory(&out),
     )
 }

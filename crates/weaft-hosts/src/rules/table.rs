@@ -58,6 +58,7 @@ declare_rules! {
     WLC016, "conditional-override", Capability, Weaft, Status::Live, false, false;
     WLC017, "model-value-unmapped", Capability, Weaft, Status::Live, true, false;
     WLC018, "antigravity-restriction", Capability, Weaft, Status::Live, false, false;
+    WLC019, "guard-not-enforced", Capability, Weaft, Status::Live, true, false;
     WLS001, "required-field", Schema, Weaft, Status::Live, false, false;
     WLS002, "invalid-name", Schema, Weaft, Status::Live, false, false;
     WLS003, "missing-skill-md", Schema, Weaft, Status::Live, false, false;

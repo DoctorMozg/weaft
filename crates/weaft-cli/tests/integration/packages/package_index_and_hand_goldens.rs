@@ -138,7 +138,7 @@ fn agent_only_plugin_has_no_codex_package() {
         .agent("solo", "r", "R.\n");
 
     let out = fx.cmd("build").output().unwrap();
-    let stderr = String::from_utf8(out.stderr).unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap().replace('\\', "/");
     assert!(out.status.success(), "build failed:\n{stderr}");
     assert!(!stderr.contains("error["), "unexpected error:\n{stderr}");
 
@@ -287,7 +287,7 @@ fn install_fixture_build_warnings() {
         .arg(&out_dir)
         .output()
         .unwrap();
-    let stderr = String::from_utf8(out.stderr).unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap().replace('\\', "/");
     assert!(out.status.success(), "build failed:\n{stderr}");
     assert!(!stderr.contains("error["), "unexpected error:\n{stderr}");
 
@@ -313,6 +313,9 @@ fn install_fixture_build_warnings() {
         "warning[WLC001 dropped]: [greeter] mcp_server `mcp` skipped: host `opencode` cannot represent its kind (mcp)",
         "warning[WLC001 dropped]: [reviewer-kit] subagent `code-reviewer` skipped: host `agents-md` cannot represent its kind (code-reviewer)",
         "warning[WLP014 inline-assets]: [greeter] skill `greet` of plugin `greeter` is inlined into the `opencode` code plugin, which carries no assets; its `assets/` files are not shipped (greet)",
+        "warning[WLC019 guard-not-enforced]: [reviewer-kit] `codex` cannot enforce the authored tool allowlist `tools` (code-reviewer → codex, plugins/reviewer-kit/agents/code-reviewer.md)",
+        "warning[WLC019 guard-not-enforced]: [reviewer-kit] `cursor` cannot enforce the authored tool allowlist `tools` (code-reviewer → cursor, plugins/reviewer-kit/agents/code-reviewer.md)",
+        "warning[WLC019 guard-not-enforced]: [reviewer-kit] `opencode` cannot enforce the authored tool allowlist `tools` (code-reviewer → opencode, plugins/reviewer-kit/agents/code-reviewer.md)",
     ];
     expected.sort_unstable();
     assert_eq!(actual, expected);

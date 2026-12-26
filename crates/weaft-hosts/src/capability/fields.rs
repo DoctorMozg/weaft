@@ -141,6 +141,144 @@ pub fn field_default(host: &str, kind: ArtifactKind, field: &str) -> Option<Flag
         .map(|row| row.value)
 }
 
+/// Top-level keys (including host-native aliases) that supply a fallback value for a
+/// `TargetOverride` row when the effective `targets.<host>` override is absent (ADR-0049).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TopLevelFallback {
+    pub host: &'static str,
+    pub kind: ArtifactKind,
+    /// Canonical override key in the host cell's field map.
+    pub field: &'static str,
+    /// Accepted top-level spellings (canonical and host-native aliases).
+    pub top_level_keys: &'static [&'static str],
+}
+
+/// Rows whose `TargetOverride` reads a top-level fallback when the host override is absent.
+pub const TOP_LEVEL_FALLBACKS: &[TopLevelFallback] = &[
+    TopLevelFallback {
+        host: "claude-code",
+        kind: ArtifactKind::Skill,
+        field: "disable_model_invocation",
+        top_level_keys: &["disable_model_invocation", "disable-model-invocation"],
+    },
+    TopLevelFallback {
+        host: "claude-code",
+        kind: ArtifactKind::Skill,
+        field: "user_invocable",
+        top_level_keys: &["user_invocable", "user-invocable"],
+    },
+    TopLevelFallback {
+        host: "claude-code",
+        kind: ArtifactKind::Skill,
+        field: "disallowed_tools",
+        top_level_keys: &["disallowed_tools", "disallowed-tools"],
+    },
+    TopLevelFallback {
+        host: "claude-code",
+        kind: ArtifactKind::Skill,
+        field: "paths",
+        top_level_keys: &["paths"],
+    },
+    TopLevelFallback {
+        host: "claude-code",
+        kind: ArtifactKind::Skill,
+        field: "hooks",
+        top_level_keys: &["hooks"],
+    },
+    TopLevelFallback {
+        host: "claude-code",
+        kind: ArtifactKind::Skill,
+        field: "context",
+        top_level_keys: &["context"],
+    },
+    TopLevelFallback {
+        host: "claude-code",
+        kind: ArtifactKind::Skill,
+        field: "agent",
+        top_level_keys: &["agent"],
+    },
+    TopLevelFallback {
+        host: "claude-code",
+        kind: ArtifactKind::Subagent,
+        field: "disallowed_tools",
+        top_level_keys: &["disallowed_tools", "disallowedTools"],
+    },
+    TopLevelFallback {
+        host: "claude-code",
+        kind: ArtifactKind::Subagent,
+        field: "hooks",
+        top_level_keys: &["hooks"],
+    },
+    TopLevelFallback {
+        host: "claude-code",
+        kind: ArtifactKind::Subagent,
+        field: "permission_mode",
+        top_level_keys: &["permission_mode", "permissionMode"],
+    },
+];
+
+/// Top-level spellings that fall back into `(host, kind, field)`, or an empty slice if none.
+#[must_use]
+pub fn top_level_fallbacks(host: &str, kind: ArtifactKind, field: &str) -> &'static [&'static str] {
+    TOP_LEVEL_FALLBACKS
+        .iter()
+        .find(|row| row.host == host && row.kind == kind && row.field == field)
+        .map_or(&[], |row| row.top_level_keys)
+}
+
+/// The canonical override key that `(host, kind)` fills from top-level `key`, if any.
+#[must_use]
+pub fn canonical_for_top_level_fallback(
+    host: &str,
+    kind: ArtifactKind,
+    key: &str,
+) -> Option<&'static str> {
+    TOP_LEVEL_FALLBACKS
+        .iter()
+        .find(|row| row.host == host && row.kind == kind && row.top_level_keys.contains(&key))
+        .map(|row| row.field)
+}
+
+/// Every top-level fallback spelling (canonical and alias) recognized by any host for `kind`.
+pub fn top_level_fallback_keys(kind: ArtifactKind) -> impl Iterator<Item = &'static str> {
+    TOP_LEVEL_FALLBACKS
+        .iter()
+        .filter(move |row| row.kind == kind)
+        .flat_map(|row| row.top_level_keys.iter().copied())
+}
+
+/// A field-map row honored only in project scope and ignored by the host in plugin packages
+/// (ADR-0032 D6, ADR-0049).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProjectOnlyField {
+    pub host: &'static str,
+    pub kind: ArtifactKind,
+    pub field: &'static str,
+}
+
+/// Rows omitted when emitting inside a plugin package.
+pub const PROJECT_ONLY_FIELDS: &[ProjectOnlyField] = &[
+    ProjectOnlyField {
+        host: "claude-code",
+        kind: ArtifactKind::Subagent,
+        field: "hooks",
+    },
+    ProjectOnlyField {
+        host: "claude-code",
+        kind: ArtifactKind::Subagent,
+        field: "permission_mode",
+    },
+];
+
+/// Whether `(host, kind, field)` is ignored by the host in plugin packages and emitted in
+/// project scope only.
+#[must_use]
+pub fn is_project_only_field(host: &str, kind: ArtifactKind, field: &str) -> bool {
+    PROJECT_ONLY_FIELDS
+        .iter()
+        .any(|row| row.host == host && row.kind == kind && row.field == field)
+}
+
 /// One field-mapping rule: `emitted: None` drops the field, a different key renames it, and
 /// `transform: true` hands the value to the transform hook (ADR-0002).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

@@ -1,8 +1,13 @@
 //! Effective `targets.<host>` override views with `when.<param>` branches (ADR-0031): branches
 //! whose Boolean resolves to `true` merge over the direct block, and every branch is checked.
 
+mod activation;
 mod selection;
 
+pub use activation::{
+    ActivationStatus, ClaudeActivationCandidate, ClaudeActivationCandidates,
+    select_claude_activation_candidates,
+};
 pub use selection::AuthoredLeaf;
 
 use crate::diag::Diagnostic;

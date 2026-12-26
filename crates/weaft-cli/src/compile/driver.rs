@@ -66,7 +66,7 @@ fn compile(
     compile_units(&run, &mut build, named)?;
     if invalid_condition {
         return Err(build.failure(
-            input.filter,
+            input,
             miette::miette!("invalid artifact condition on {}", target.id()),
         ));
     }

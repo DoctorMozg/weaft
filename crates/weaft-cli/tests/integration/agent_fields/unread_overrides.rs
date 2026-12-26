@@ -384,12 +384,26 @@ fn native_cased_claude_keys_are_unknown_with_migration_help() {
         ("review", SKILL, "user-invocable", "user_invocable"),
     ] {
         let path = format!("targets.claude-code.{key}");
-        assert_one_finding(
-            &lint.stderr,
-            "warning[WLC005 ",
-            &path,
-            Some(&context(artifact, "claude-code", source)),
-        );
+        let expected_context = context(artifact, "claude-code", source);
+        if key == "user-invocable" {
+            let unknown: Vec<_> = findings(&lint.stderr, "WLC005")
+                .into_iter()
+                .filter(|line| line.contains(&path) && line.contains(&expected_context))
+                .collect();
+            assert_eq!(unknown.len(), 1, "{path}: {}", lint.stderr);
+            let guard_losses: Vec<_> = findings(&lint.stderr, "WLC019")
+                .into_iter()
+                .filter(|line| line.contains(&path))
+                .collect();
+            assert_eq!(guard_losses.len(), 2, "{path}: {}", lint.stderr);
+        } else {
+            assert_one_finding(
+                &lint.stderr,
+                "warning[WLC005 ",
+                &path,
+                Some(&expected_context),
+            );
+        }
         let migration = format!("`claude-code` reads `{canonical}` and emits it as `{key}`");
         let help = help_for(&lint.stderr, &path);
         assert!(help.contains(&migration), "{path}: {help}");
@@ -440,16 +454,17 @@ fn top_level_claude_only_keys_stay_unknown_fields() {
     let lint = run(fixture.cmd("lint"));
     assert!(lint.success, "{}", lint.stderr);
     let unknown = findings(&lint.stderr, "WLC005");
-    for key in [
-        "argument_hint",
-        "user_invocable",
-        "max_turns",
-        "omit_claude_md",
+    // `user_invocable` is a guard Claude output reads at the top level (ADR-0049).
+    for (key, reports) in [
+        ("argument_hint", 1),
+        ("user_invocable", 0),
+        ("max_turns", 1),
+        ("omit_claude_md", 1),
     ] {
         let field = format!("unknown field `{key}`");
         assert_eq!(
             unknown.iter().filter(|line| line.contains(&field)).count(),
-            1,
+            reports,
             "{key}: {}",
             lint.stderr
         );

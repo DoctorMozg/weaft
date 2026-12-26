@@ -244,6 +244,7 @@ role depends on its tool schema, so a missing required launch control stops disp
 | [WLB004](../rules/wlb004.md) | `weaft-lint` found that Codex's cumulative instruction cap cuts off an installed chain. |
 | [WLC017](../rules/wlc017.md) | `model_reasoning_effort` is outside the accepted set. |
 | [WLC003](../rules/wlc003.md) | A top-level field has no Codex key. |
+| [WLC019](../rules/wlc019.md) | An authored activation or tool guard is not enforced on a Codex skill, agent or emitted package role prompt. |
 | [WLS005](../rules/wls005.md) | `weaft-lint` could not read `.codex/config.toml` or a value in it is the wrong type. |
 | [WLX005](../rules/wlx005.md) | `weaft-lint` could not inspect an instruction file in the chain. |
 | [WLP001](../rules/wlp001.md) | In a collection, an instruction is written outside its package. |

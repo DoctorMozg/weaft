@@ -11,6 +11,7 @@ mod package_pointers;
 mod project_scope_and_tokens;
 mod replacement_routes;
 mod republication_and_adapters;
+mod retired_packages;
 mod route_error_levels;
 mod stale_codex_packages;
 mod stale_source_removal;

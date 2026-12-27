@@ -313,7 +313,7 @@ const COMPILE: Layers = &[
     ("claims", &["output"]),
     ("gate", &["claims", "output"]),
     ("package", &["findings", "input", "merge", "output"]),
-    ("hook_outputs", &["output", "plugin_filter"]),
+    ("hook_outputs", &["merge", "output", "plugin_filter"]),
     ("unread_routes", &["hook_publish", "plugin_filter"]),
     (
         "finish",

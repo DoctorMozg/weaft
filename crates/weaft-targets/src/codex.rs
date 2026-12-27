@@ -11,7 +11,7 @@
 use crate::emitted::EmittedFile;
 use crate::package::mcp;
 use crate::package::{PluginPackage, manifest_and_index};
-use crate::target::Target;
+use crate::target::{Target, frame_mapped_artifact};
 use weaft_core::diag::Diagnostic;
 use weaft_core::ir::{Artifact, Marketplace};
 use weaft_core::pipeline::map::{FieldContext, FieldTransformSet, MappedFields};
@@ -52,12 +52,7 @@ impl Target for Codex {
         if resolved.effective_kind == ArtifactKind::McpServer {
             mcp::remove_transport_type(&mut fields);
         }
-        let format = if resolved.is_reference_file() {
-            weaft_hosts::serfmt::SerFormat::PlainMarkdown
-        } else {
-            resolved.cell.format
-        };
-        crate::serialize::frame(format, &fields, body)
+        frame_mapped_artifact(resolved, &fields, body)
     }
 
     fn package_files(

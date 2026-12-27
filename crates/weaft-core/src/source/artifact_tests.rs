@@ -15,7 +15,7 @@ fn parses_skill_through_parse_artifact() {
 fn only_the_effective_command_kind_can_omit_its_name() {
     let path = Path::new("example.md");
     let native = "---\nkind: command\ndescription: Describes the command.\n---\nExample.\n";
-    let artifact = parse_artifact(path, native, ArtifactKind::Skill).unwrap();
+    let artifact = parse_artifact(path, native, ArtifactKind::Skill, false).unwrap();
     assert_eq!(artifact.frontmatter.name, "example");
     for source in [
         "---\nkind: skill\ndescription: Describes the skill.\n---\nExample.\n",
@@ -23,7 +23,7 @@ fn only_the_effective_command_kind_can_omit_its_name() {
         "---\ndescription: No closing fence.\n",
     ] {
         assert!(
-            parse_artifact(path, source, ArtifactKind::Command).is_err(),
+            parse_artifact(path, source, ArtifactKind::Command, false).is_err(),
             "{source}"
         );
     }

@@ -28,15 +28,15 @@ impl<'a> Scope<'a> {
     #[must_use]
     pub fn for_unit(unit: Unit<'a>) -> Self {
         if unit.project.is_collection() {
-            if let Some(plugin) = unit.plugin
-                && plugin.manifest.mcp_servers.is_some()
-                && plugin
-                    .manifest
-                    .targets
-                    .as_ref()
-                    .and_then(|targets| targets.codex.as_ref())
-                    .is_some_and(|codex| codex.mcp_servers)
-            {
+            if let Some(plugin) = unit.plugin.filter(|plugin| {
+                plugin.manifest.mcp_servers.is_some()
+                    && plugin
+                        .manifest
+                        .targets
+                        .as_ref()
+                        .and_then(|targets| targets.codex.as_ref())
+                        .is_some_and(|codex| codex.mcp_servers)
+            }) {
                 return Self::PackageWithMcp {
                     plugin: &plugin.name,
                 };

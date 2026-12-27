@@ -359,6 +359,7 @@ pub const CLAUDE_CODE: HostCapabilities = HostCapabilities {
             true,
         )
         .with_discovery_paths(&[
+            "SKILL.md",
             "workflows",
             "monitors",
             "output-styles",

@@ -111,6 +111,7 @@ fn declarations_cannot_alias_each_other_across_targets() {
 fn reserved_paths_fail_even_without_a_discovered_component() {
     for path in [
         "HOOKS/custom.json",
+        "skill.md",
         ".MCP.json",
         ".claude-plugin/marketplace.json",
         "bin/tool",

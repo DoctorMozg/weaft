@@ -1,0 +1,84 @@
+name: Qualify release ZIP runtime
+
+on:
+  push:
+    branches: [SGO-321-windows-qualification]
+
+permissions:
+  contents: read
+
+env:
+  CANDIDATE: bb8fb5565f953e13f3116065a6006f7b2da5ec7f
+  CARGO_INCREMENTAL: 0
+  CARGO_NET_RETRY: 5
+  CARGO_TERM_COLOR: never
+  PYTHONUTF8: 1
+
+jobs:
+  native:
+    name: ZIP runtime (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2022]
+    steps:
+      - name: Check out the qualification harness
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check out the release candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ env.CANDIDATE }}
+          path: candidate
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@035fceb3c12fb0c6a9461b52775e16473133e591 # 1.95
+        with:
+          toolchain: '1.95'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+      - name: Qualify both fixture archives
+        shell: bash
+        run: |
+          python .github/scripts/qualify-release-zip.py \
+            candidate "$RUNNER_TEMP/weaft-zip-qualification" "$CANDIDATE"
+      - name: Upload qualification evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: zip-evidence-${{ matrix.os }}
+          path: ${{ runner.temp }}/weaft-zip-qualification/evidence/
+          if-no-files-found: error
+          retention-days: 14
+
+  compare:
+    name: Compare native archive hashes
+    runs-on: ubuntu-latest
+    needs: native
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: zip-evidence-*
+          path: evidence
+      - shell: bash
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          def report(os_name):
+              return json.loads((Path("evidence") / f"zip-evidence-{os_name}" / "summary.json").read_text())
+          linux, windows = report("ubuntu-latest"), report("windows-2022")
+          assert linux["commit"] == windows["commit"]
+          assert linux["fixtures"] == windows["fixtures"]
+          for fixture in ("quickstart", "plugin-collection"):
+              expected = linux["pairs"][fixture]["archives"]
+              actual = windows["pairs"][fixture]["archives"]
+              assert expected == actual, (fixture, expected, actual)
+              print(f"{fixture} host and source archives match on Linux and Windows")
+          assert windows["windows_paths"] == "passed"
+          PY

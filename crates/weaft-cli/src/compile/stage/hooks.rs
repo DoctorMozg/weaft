@@ -76,12 +76,14 @@ fn adapter_companion(
         .files
         .select(host)
         .filter_map(|(path, file)| file.map(|_| path))
-        .chain(plugin.root_files.declared.iter().filter_map(|file| {
-            file.targets
+        .chain(
+            plugin
+                .root_files
+                .declared
                 .iter()
-                .any(|target| target == host)
-                .then(|| Path::new(&file.path))
-        }))
+                .filter(|file| file.targets.iter().any(|target| target == host))
+                .map(|file| Path::new(&file.path)),
+        )
         .collect();
     if members.contains(adapter) {
         miette::bail!(

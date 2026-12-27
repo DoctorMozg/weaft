@@ -89,13 +89,13 @@ pub(super) fn placement_warning(
         Placement::Pending => Some(diags::opencode_pending(artifact, unit.plugin_name())),
         Placement::Inline if artifact.kind == ArtifactKind::Skill => {
             if let Some(plugin) = unit.plugin_name() {
-                if !fs::list_assets(unit.source_dir())?
+                if fs::list_assets(unit.source_dir())?
                     .iter()
                     .any(|asset| legacy_asset(unit, asset))
                 {
-                    None
-                } else {
                     Some(diags::inline_assets(artifact, host.id, plugin))
+                } else {
+                    None
                 }
             } else {
                 None

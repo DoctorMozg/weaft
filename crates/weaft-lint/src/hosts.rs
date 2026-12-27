@@ -7,6 +7,7 @@ use weaft_hosts::tokens::Tokenizer;
 use crate::file_kind::FileKind;
 
 pub use weaft_hosts::capability::Disposition;
+pub(crate) use weaft_hosts::capability::{HostCapabilities, by_id as host_capabilities};
 pub(crate) use weaft_hosts::hooks::{HookDialect, HookGrouping};
 pub use weaft_hosts::kind::ArtifactKind;
 pub use weaft_hosts::rules;

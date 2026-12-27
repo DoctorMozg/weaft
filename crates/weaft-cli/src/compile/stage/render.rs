@@ -13,6 +13,7 @@ use weaft_core::pipeline::map::map_fields;
 use weaft_core::pipeline::overrides::OverrideView;
 use weaft_core::pipeline::resolve::Placement;
 use weaft_core::render;
+use weaft_hosts::kind::ArtifactKind;
 use weaft_targets::InlineArtifact;
 
 /// The body of `site`'s artifact, or `None` when a handled failure left no body to emit.
@@ -81,6 +82,29 @@ pub(in crate::compile) fn render_artifact<'a, 'ctx>(
             .map_err(|e| miette::miette!("{e}"))?
     {
         profile.apply(&mut mapped, render.ctx.host);
+    }
+    if run.mode == CompileMode::Lint
+        && artifact.kind == ArtifactKind::Skill
+        && run.input.filter.includes(site.unit.plugin_name())
+    {
+        let host = run.host();
+        let inline_without_companions = resolved.placement == Placement::Inline
+            && !resolved.ships_companions(host)
+            && weaft_core::companions::directory_root(site.unit, artifact).is_some();
+        let source = source_entry(artifact, render.ctx.project_root)?;
+        let findings = weaft_lint::check_rendered_skill_paths(
+            host,
+            &source.source_path,
+            &body,
+            inline_without_companions,
+        );
+        built.diags.extend(findings.into_iter().map(|finding| {
+            Diagnostic::embedded_warning(finding.rule(), finding.message)
+                .with_artifact(artifact.kind, &artifact.frontmatter.name)
+                .with_host(host.id)
+                .with_plugin(site.unit.plugin_name())
+                .with_source_location(finding.path)
+        }));
     }
     if resolved.placement == Placement::Inline {
         if let Some(plugin) = resolved.plugin {

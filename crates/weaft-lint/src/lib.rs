@@ -40,7 +40,8 @@ mod test_tree;
 pub use cli_runner::main as cli_main;
 
 pub use embedded::{
-    CompiledFile, CompilerInput, check_authored, check_authored_companions, lint_compiled,
+    CompiledFile, CompilerInput, check_authored, check_authored_companions,
+    check_rendered_skill_paths, lint_compiled,
 };
 pub use evidence::AssetEvidence;
 pub use finding::{Finding, Severity};

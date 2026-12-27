@@ -20,6 +20,12 @@ pub(crate) enum ReferenceRoot {
     Project,
 }
 
+pub(super) fn rooted(path: &str) -> Option<(&'static str, ReferenceRoot, &str)> {
+    ROOT_MARKERS
+        .iter()
+        .find_map(|&(prefix, root)| path.strip_prefix(prefix).map(|path| (prefix, root, path)))
+}
+
 fn path_without_suffix(path: &str) -> &str {
     path.split_once(['#', '?']).map_or(path, |(path, _)| path)
 }
@@ -164,7 +170,7 @@ pub(crate) fn prose_paths(line: &str) -> Vec<&str> {
         }
         let first_quote = quoted_paths.len();
         let mut quoted_elision = false;
-        if may_have_elisions && code.contains("...") {
+        if code.contains(['\'', '"']) {
             for (quoted, path) in quoted_rooted_paths(code) {
                 quoted_paths.push(quoted);
                 if has_elision(path) {
@@ -184,7 +190,7 @@ pub(crate) fn prose_paths(line: &str) -> Vec<&str> {
         }
     }
     let elided_link_starts = collect_link_paths(line, &spans, &mut found);
-    if !may_have_elisions {
+    if !may_have_elisions && quoted_paths.is_empty() {
         found.extend(line.split_whitespace().filter_map(bare_rooted_path));
         return found;
     }
@@ -203,6 +209,23 @@ pub(crate) fn prose_paths(line: &str) -> Vec<&str> {
         found.push(path);
     }
     found
+}
+
+pub(super) fn prose_references<'a>(
+    prose: &'a [ProseLine<'_>],
+) -> impl Iterator<Item = (usize, &'a str)> {
+    let labels = markdown_reference_labels(prose);
+    let mut seen = BTreeSet::new();
+    prose.iter().flat_map(move |line| {
+        let definition = link_definition(&line.text)
+            .filter(|(label, _)| labels.contains(label))
+            .map(|(_, path)| path)
+            .filter(|path| !has_elision(path));
+        let mut targets = prose_paths(&line.text);
+        targets.extend(definition);
+        targets.retain(|target| seen.insert(*target));
+        targets.into_iter().map(|target| (line.number, target))
+    })
 }
 
 fn collect_link_paths<'a>(

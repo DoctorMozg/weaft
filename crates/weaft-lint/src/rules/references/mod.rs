@@ -3,17 +3,16 @@
 mod paths;
 
 use crate::context::Context;
+use crate::file_kind::FileKind;
 use crate::finding::Finding;
 use crate::hosts::rules::WLX006;
-use crate::markdown::blocks::ProseLine;
+use crate::hosts::{HostCapabilities, host_capabilities};
+use crate::markdown::blocks::{Markdown, ProseLine};
 use crate::rules::content::examples::{SKILL, example, prompt, spec};
 use crate::rules::content::fields::reported;
-use crate::rules::references::paths::{
-    ROOT_MARKERS, ReferenceRoot, concrete_path, has_elision, link_definition,
-    markdown_reference_labels, prose_paths,
-};
+use crate::rules::content::is_skill;
+use crate::rules::references::paths::{ReferenceRoot, concrete_path, prose_references, rooted};
 use crate::spec::RuleSpec;
-use std::collections::BTreeSet;
 use std::io::ErrorKind;
 
 pub(crate) const SPECS: &[RuleSpec] = &[spec!(
@@ -29,7 +28,7 @@ pub(crate) const SPECS: &[RuleSpec] = &[spec!(
 pub(crate) struct PathCheck<'a> {
     pub(crate) ctx: &'a Context,
     pub(crate) path: &'a str,
-    pub(crate) skill: bool,
+    pub(crate) kind: FileKind,
 }
 
 impl PathCheck<'_> {
@@ -39,57 +38,51 @@ impl PathCheck<'_> {
         prose: &[ProseLine<'_>],
         out: &mut Vec<Finding>,
     ) {
-        let mut seen = BTreeSet::new();
         let plugin = host.and_then(|host| self.ctx.discovery.plugin_root(host, self.path));
         let directory = parent_path(self.path);
-        let reference_labels = markdown_reference_labels(prose);
-        for line in prose {
-            let definition = link_definition(&line.text)
-                .filter(|(label, _)| reference_labels.contains(label))
-                .map(|(_, path)| path)
-                .filter(|path| !has_elision(path));
-            for target in prose_paths(&line.text).into_iter().chain(definition) {
-                if !seen.insert(target) {
-                    continue;
-                }
-                let (base, bound, relative) =
-                    match ROOT_MARKERS.iter().find_map(|(prefix, root)| {
-                        target.strip_prefix(prefix).map(|path| (*root, path))
-                    }) {
-                        Some((ReferenceRoot::Skill, path)) if self.skill => {
-                            (directory, directory, path)
-                        },
-                        Some((ReferenceRoot::Plugin, path)) if plugin.is_some() => {
-                            let root = plugin.unwrap_or_default();
-                            (root, root, path)
-                        },
-                        Some((ReferenceRoot::Project, path))
-                            if plugin.is_none() && !self.ctx.evidence.is_compiled() =>
-                        {
-                            ("", "", path)
-                        },
-                        Some(_) => continue,
-                        None => (directory, plugin.unwrap_or_default(), target),
-                    };
-                let Some(relative) = concrete_path(relative) else {
-                    continue;
-                };
-                let evidence = self.resolve_asset(base, bound, &relative);
-                let (message, missing_reference) = match evidence {
-                    AssetStatus::Missing(path) => (
-                        format!("Local artifact reference `{target}` does not exist"),
-                        Some(path),
-                    ),
-                    AssetStatus::Escapes => (
-                        format!("Local artifact reference `{target}` escapes its known root"),
-                        None,
-                    ),
-                    AssetStatus::Present | AssetStatus::Unknown => continue,
-                };
-                let mut finding = reported(&WLX006, self.path, host, Some(line.number), message);
-                finding.missing_reference = missing_reference;
-                out.push(finding);
+        let skill = is_skill(self.kind);
+        let compiled_host = host
+            .filter(|_| {
+                (skill || self.kind == FileKind::CursorRule) && self.ctx.evidence.is_compiled()
+            })
+            .and_then(host_capabilities);
+        for (line, target) in prose_references(prose) {
+            if let Some(message) = compiled_host.and_then(|host| unsupported_root(host, target)) {
+                out.push(reported(&WLX006, self.path, host, Some(line), message));
+                continue;
             }
+            let (base, bound, relative) = match rooted(target) {
+                Some((_, ReferenceRoot::Skill, path)) if skill => (directory, directory, path),
+                Some((_, ReferenceRoot::Plugin, path)) if plugin.is_some() => {
+                    let root = plugin.unwrap_or_default();
+                    (root, root, path)
+                },
+                Some((_, ReferenceRoot::Project, path))
+                    if plugin.is_none() && !self.ctx.evidence.is_compiled() =>
+                {
+                    ("", "", path)
+                },
+                Some(_) => continue,
+                None => (directory, plugin.unwrap_or_default(), target),
+            };
+            let Some(relative) = concrete_path(relative) else {
+                continue;
+            };
+            let evidence = self.resolve_asset(base, bound, &relative);
+            let (message, missing_reference) = match evidence {
+                AssetStatus::Missing(path) => (
+                    format!("Local artifact reference `{target}` does not exist"),
+                    Some(path),
+                ),
+                AssetStatus::Escapes => (
+                    format!("Local artifact reference `{target}` escapes its known root"),
+                    None,
+                ),
+                AssetStatus::Present | AssetStatus::Unknown => continue,
+            };
+            let mut finding = reported(&WLX006, self.path, host, Some(line), message);
+            finding.missing_reference = missing_reference;
+            out.push(finding);
         }
     }
 
@@ -138,6 +131,52 @@ impl PathCheck<'_> {
         }
         AssetStatus::Present
     }
+}
+
+fn unsupported_root(host: &HostCapabilities, target: &str) -> Option<String> {
+    let (prefix, root, path) = rooted(target)?;
+    let marker = prefix.strip_suffix('/')?;
+    // Angle-bracket markers describe logical locations, independent of host variables.
+    if !marker.starts_with("${") {
+        return None;
+    }
+    let runtime = match root {
+        ReferenceRoot::Skill => host.operations.locations.skill_dir_runtime,
+        ReferenceRoot::Plugin => host.operations.locations.plugin_root_runtime,
+        ReferenceRoot::Project => return None,
+    };
+    (runtime != Some(marker) && concrete_path(path).is_some()).then(|| {
+        format!("Local artifact reference `{target}` uses runtime root `{marker}`, which this host does not provide")
+    })
+}
+
+pub(crate) fn rendered_skill_paths(
+    host: &HostCapabilities,
+    path: &str,
+    body: &str,
+    inline_without_companions: bool,
+) -> Vec<Finding> {
+    let markdown = Markdown::read_body(body, 1);
+    prose_references(&markdown.prose)
+        .filter_map(|(line, target)| {
+            let message = unsupported_root(host, target).or_else(|| {
+                if !inline_without_companions {
+                    return None;
+                }
+                let relative = match rooted(target) {
+                    Some((_, ReferenceRoot::Skill, path)) => path,
+                    Some(_) => return None,
+                    None => target,
+                };
+                let path = concrete_path(relative)?;
+                let path = crate::paths::normalize_from("", &path)?;
+                (!path.is_empty()).then(|| {
+                    format!("Local artifact reference `{target}` has no companion file in the inline skill")
+                })
+            })?;
+            Some(reported(&WLX006, path, Some(host.id), Some(line), message))
+        })
+        .collect()
 }
 
 enum AssetStatus {

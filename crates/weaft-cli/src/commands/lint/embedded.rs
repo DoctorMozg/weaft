@@ -85,6 +85,7 @@ pub(super) struct TargetEvidence {
     plugins: BTreeMap<String, Option<bool>>,
     marketplace: Option<String>,
     incomplete_companion_roots: Vec<String>,
+    rendered_paths: BTreeMap<String, Vec<String>>,
 }
 
 impl TargetEvidence {
@@ -124,11 +125,25 @@ impl TargetEvidence {
                 plugins.insert(plugin.name.clone(), available);
             }
         }
+        let mut rendered_paths: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for finding in &compiled.diags {
+            if let Some(path) = finding
+                .location
+                .as_ref()
+                .filter(|_| finding.rule() == &rules::WLX006)
+            {
+                rendered_paths
+                    .entry(path.clone())
+                    .or_default()
+                    .push(finding.message.clone());
+            }
+        }
         Self {
             host: compiled.host.id,
             plugins,
             marketplace,
             incomplete_companion_roots: std::mem::take(&mut compiled.incomplete_companion_roots),
+            rendered_paths,
         }
     }
 
@@ -163,6 +178,9 @@ impl TargetEvidence {
                     .map(|source| source.source_path.as_str());
                 finding.explain_related(related_source);
                 let source = member.and_then(unique_source);
+                if repeated_path_finding(&self.rendered_paths, &finding, source) {
+                    return None;
+                }
                 if let (Some(MemberKind::Companion { plugin, .. }), Some(origin)) =
                     (member.map(|member| &member.kind), source)
                 {
@@ -195,6 +213,17 @@ impl TargetEvidence {
             })
             .collect()
     }
+}
+
+fn repeated_path_finding(
+    rendered: &BTreeMap<String, Vec<String>>,
+    finding: &Finding,
+    source: Option<&SourceEntry>,
+) -> bool {
+    finding.rule() == &rules::WLX006
+        && source
+            .and_then(|source| rendered.get(&source.source_path))
+            .is_some_and(|messages| messages.contains(&finding.message))
 }
 
 fn companion_diagnostic(

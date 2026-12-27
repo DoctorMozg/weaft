@@ -6,6 +6,7 @@ mod excluded_plugin_claims;
 mod lint_reports;
 mod path_collisions;
 mod rejected_skill_names;
+mod rendered_skill_paths;
 mod rendering_and_conditions;
 
 use crate::support::weaft;

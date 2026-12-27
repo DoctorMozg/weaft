@@ -14,6 +14,10 @@ All notable changes to this project are documented here. The format is based on
 
 ### weaft (weaft-cli, weaft-core)
 
+#### Fixes
+
+- Diagnose unavailable skill paths and companion links in foreign output ([PR #98](https://github.com/DoctorMozg/weaft/pull/98), [SGO-258](https://linear.app/sgonai/issue/SGO-258))
+
 #### Features
 
 - Preserve literal package files and executable modes in directory builds, package ZIPs and source bundles ([PR #100](https://github.com/DoctorMozg/weaft/pull/100), [SGO-257](https://linear.app/sgonai/issue/SGO-257))

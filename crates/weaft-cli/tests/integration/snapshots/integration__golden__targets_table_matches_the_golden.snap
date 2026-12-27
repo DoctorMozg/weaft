@@ -16,7 +16,7 @@ KIND         claude-code   cursor        agents-md     opencode      codex      
 instruction  native        drop          native        drop          native·byte   native·byte   drop         
 skill        native·tok    native·tok    native        native        native        native        native       
 subagent     native        native        drop          native        native        native        drop         
-command      drop          drop          drop          drop          drop          drop          drop         
+command      native        drop          drop          drop          drop          drop          drop         
 mcp_server   native        drop          drop          drop          drop          drop          drop         
 settings     native        drop          drop          drop          drop          drop          drop         
 plugin       drop          drop          drop          drop          drop          drop          drop         
@@ -28,7 +28,7 @@ KIND         claude-code   cursor        agents-md     opencode      codex      
 instruction  project       drop          project       drop          project       drop          drop         
 skill        package       package       project       inline        package       drop          drop         
 subagent     package       package       drop          inline        fold→reference-file drop          drop         
-command      drop          drop          drop          drop          drop          drop          drop         
+command      package       drop          drop          drop          drop          drop          drop         
 mcp_server   package       drop          drop          drop          drop          drop          drop         
 settings     project       drop          drop          drop          drop          drop          drop         
 plugin       drop          drop          drop          drop          drop          drop          drop         

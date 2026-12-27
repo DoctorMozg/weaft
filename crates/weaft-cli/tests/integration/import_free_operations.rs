@@ -195,11 +195,11 @@ fn every_operation_matches_its_explicit_import_in_every_kind() {
     assert_eq!(
         counts,
         [
-            ("skills/s/SKILL.md", 50),
-            ("agents/a.md", 46),
-            ("instructions/i.md", 47),
-            ("skills/s/references/r.md", 50),
-            ("plugins/p/README.md.j2", 46),
+            ("skills/s/SKILL.md", 51),
+            ("agents/a.md", 47),
+            ("instructions/i.md", 48),
+            ("skills/s/references/r.md", 51),
+            ("plugins/p/README.md.j2", 47),
         ]
     );
 }

@@ -1,8 +1,7 @@
 //! Required-field lint: hard errors for a missing project or prose-artifact identity.
 //!
-//! Prose kinds (instructions, skills, subagents, commands) need a non-empty `name` and
-//! `description`. Hooks and config singletons (settings, mcp_server, plugin, ignore) are exempt:
-//! their payload is the document.
+//! Prose kinds need a non-empty `name`. Commands can omit `description`. Hooks and config
+//! singletons are exempt because their payload is the document.
 
 use super::hosts::per_unit;
 use crate::diag::Diagnostic;
@@ -160,7 +159,8 @@ pub fn check_prose(artifact: &Artifact, out: &mut Vec<Diagnostic>) {
                 .with_location(artifact.source_path.display().to_string()),
         );
     }
-    if artifact.frontmatter.description.trim().is_empty() {
+    if artifact.kind != ArtifactKind::Command && artifact.frontmatter.description.trim().is_empty()
+    {
         out.push(
             Diagnostic::error(&rules::WLS001, format!("{kind} `description` is empty"))
                 .with_artifact(artifact.kind, &artifact.frontmatter.name)

@@ -45,8 +45,8 @@ fn retired_embedded_selectors_are_recognized_by_both_invocations() {
 
 const EXTENDED_RULES: &[&str] = &[
     "WLC010", "WLC011", "WLC012", "WLC013", "WLC014", "WLS010", "WLS011", "WLS012", "WLS014",
-    "WLX006", "WLX007", "WLP016", "WLP017", "WLP018", "WLH001", "WLH002", "WLH003", "WLH004",
-    "WLG001", "WLG002", "WLG003", "WLG004", "WLG005", "WLG006", "WLG007",
+    "WLX006", "WLX007", "WLX008", "WLP016", "WLP017", "WLP018", "WLH001", "WLH002", "WLH003",
+    "WLH004", "WLG001", "WLG002", "WLG003", "WLG004", "WLG005", "WLG006", "WLG007",
 ];
 
 fn configure(scope: impl Into<Scope>, entries: &[(&str, Level)]) -> LevelResolution {
@@ -83,7 +83,7 @@ fn registry_codes_and_names_are_unique_and_well_formed() {
         assert_eq!(by_code(rule.code()), Some(*rule));
         assert!(rule.is_live());
     }
-    assert_eq!(all().len(), 103);
+    assert_eq!(all().len(), 104);
     assert_eq!(WLC003.to_string(), "WLC003 field-not-represented");
     assert!(!names.contains("asset-unsupported-by-target"));
     assert!(!names.contains("subagent-unsupported-by-target"));

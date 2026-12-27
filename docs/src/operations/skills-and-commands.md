@@ -96,21 +96,17 @@ invoke_command(name, args="")
 | `name` | required | Name of a command in the same package. |
 | `args` | `""` | Text appended after `with`. Passed through unchanged. |
 
-Today every host drops the `command` kind in both project and plugin scope (see the
-[capability matrix](../capability-matrix.md)). The source `commands/ship.md` builds with a
-[WLC001](../rules/wlc001.md) warning, and `invoke_command("ship")` fails on all seven hosts:
+Claude Code emits `commands/ship.md` beside `skills/` in project and plugin output. For a project
+install, place it in `.claude/commands/ship.md`. For a plugin, keep `commands/ship.md` in the
+plugin root. A same-name skill and command both ship. [WLX008](../rules/wlx008.md) reports
+an advisory when the files share a slash name in the same scope.
 
 ```text
-weaft::compile::render
-
-  × template render failed for claude-code: s
-  ├─▶ invalid operation: claude-code: unavailable command "ship" (in weaft/
-  │   ops.j2:62)
-  ╰─▶ portable operation failed
+Invoke `ship` from `commands/ship.md`.
 ```
 
-`available("command", "ship")` returns `false` everywhere, so a guarded call renders the `else`
-branch. Use [`invoke_skill`](#invoke_skill) for workflows that need to run on a host today.
+Other hosts still drop selected commands with [WLC001](../rules/wlc001.md). Guard portable calls
+with `available("command", "ship")` and provide an alternative for those hosts.
 
 ## `arguments`
 

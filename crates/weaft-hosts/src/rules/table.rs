@@ -80,6 +80,7 @@ declare_rules! {
     WLX005, "codex-doc-unreadable", Conflict, WeaftLint, Status::Live, true, true;
     WLX006, "broken-artifact-path", Conflict, WeaftLint, Status::Live, true, false, embedded;
     WLX007, "unknown-dispatched-agent", Conflict, WeaftLint, Status::Live, true, false, embedded;
+    WLX008, "same-name-claude-command", Conflict, WeaftLint, Status::Live, true, false, embedded;
     WLT001, "render", Template, Weaft, Status::Live, false, false;
     WLT002, "unused-parameter", Template, Weaft, Status::Live, true, false;
     WLT003, "empty-render", Template, Weaft, Status::Live, true, false;

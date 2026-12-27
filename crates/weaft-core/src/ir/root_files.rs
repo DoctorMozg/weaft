@@ -17,6 +17,8 @@ pub struct DeclaredPackageFile {
     pub targets: Vec<String>,
     pub mode: u32,
     pub source: CompanionFile,
+    /// Authored `SKILL.md` path for a declaration owned by a directory skill.
+    pub skill_owner: Option<PathBuf>,
 }
 
 impl RootFiles {

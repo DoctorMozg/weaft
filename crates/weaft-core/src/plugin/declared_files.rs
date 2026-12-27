@@ -25,6 +25,8 @@ const CONTROL_PATHS: &[&str] = &[
     ".cursor-plugin",
 ];
 
+const SKILL_REGISTRATION_PATHS: &[&str] = &["agents/openai.yaml"];
+
 /// Paths owned by the compiler and by the receiving host's discovery rules.
 pub fn reserved_paths(host: &HostCapabilities) -> impl Iterator<Item = &str> {
     let declared = host.package.into_iter().flat_map(|spec| {
@@ -72,6 +74,16 @@ pub(super) fn load(
             if decl.targets.is_empty() {
                 return Err(error("targets must name at least one host".into()));
             }
+            let skill_owner = skill_companion_owner(&decl.path)
+                .map(|owner| {
+                    let owner = format!("skills/{owner}/SKILL.md");
+                    contained_file(root, Path::new(&owner))
+                        .map(|file| file.authored)
+                        .map_err(|reason| {
+                            error(format!("reserved skill path requires `{owner}`: {reason}"))
+                        })
+                })
+                .transpose()?;
             let mut seen = BTreeSet::new();
             for id in &decl.targets {
                 let Some(host) = hosts.iter().find(|host| host.id == id) else {
@@ -83,7 +95,8 @@ pub(super) fn load(
                     return Err(error(format!("target `{id}` is listed twice")));
                 }
                 if let Some(reserved) = reserved_paths(host).find(|path| {
-                    overlaps(&decl.path.to_ascii_lowercase(), &path.to_ascii_lowercase())
+                    !(skill_owner.is_some() && *path == "skills")
+                        && overlaps(&decl.path.to_ascii_lowercase(), &path.to_ascii_lowercase())
                 }) {
                     return Err(error(format!("reserved path `{reserved}` for {id}")));
                 }
@@ -94,9 +107,22 @@ pub(super) fn load(
                 targets: decl.targets.clone(),
                 mode: if decl.executable { 0o755 } else { 0o644 },
                 source,
+                skill_owner,
             })
         })
         .collect()
+}
+
+/// Recognize the owner of a normalized, non-component path beneath a directory skill.
+pub fn skill_companion_owner(path: &str) -> Option<&str> {
+    let (owner, companion) = path.strip_prefix("skills/")?.split_once('/')?;
+    let companion = companion.to_ascii_lowercase();
+    (!owner.eq_ignore_ascii_case("SKILL.md")
+        && !companion.split('/').any(|part| part == "skill.md")
+        && !SKILL_REGISTRATION_PATHS
+            .iter()
+            .any(|reserved| overlaps(&companion, reserved)))
+    .then_some(owner)
 }
 
 pub fn overlaps(path: &str, other: &str) -> bool {

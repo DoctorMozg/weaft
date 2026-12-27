@@ -7,12 +7,14 @@ use crate::commands::import_claude::{
     report::Entry,
     selection::{ComponentKind, Selection},
 };
-use crate::paths::{file_mode, filesystem_member_path};
+use crate::paths::{filesystem_member_path, legacy_companion_is_executable};
 use miette::{IntoDiagnostic, Result, bail};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use weaft_core::plugin::declared_files::{overlaps, relative_file_path, reserved_paths};
+use weaft_core::plugin::declared_files::{
+    overlaps, relative_file_path, reserved_paths, skill_companion_owner,
+};
 use weaft_hosts::capability;
 
 impl Plan<'_> {
@@ -123,13 +125,20 @@ impl Plan<'_> {
 
     fn copy_companion(&mut self, file: &Input, to: &Path) -> Result<()> {
         let logical = to.iter().skip(2).collect::<PathBuf>();
-        let legacy_executable = file_mode(&logical) & 0o111 != 0;
+        let legacy_executable = legacy_companion_is_executable(&logical);
         if legacy_executable != file.executable {
-            let hosts = package_file_targets(self.targets);
-            self.package_files.push(json!({
-                "path": filesystem_member_path(to), "targets": hosts, "executable": file.executable,
-            }));
-            return self.copy(file, to, ("companion", &hosts), file.executable);
+            let path = filesystem_member_path(to);
+            if skill_companion_owner(&path).is_some() {
+                let hosts = package_file_targets(self.targets);
+                self.package_files.push(json!({
+                    "path": path, "targets": hosts, "executable": file.executable,
+                }));
+                return self.copy(file, to, ("companion", &hosts), file.executable);
+            }
+            self.output.report.issues.push(format!(
+                "{}: execute mode needs review at reserved companion path {path}",
+                file.path.display()
+            ));
         }
         if is_markdown(&file.path) {
             self.literal.insert(filesystem_member_path(to));

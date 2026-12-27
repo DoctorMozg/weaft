@@ -21,6 +21,7 @@ fn write_import_case(inputs: &Scratch) {
         "---\nname: ignored\ndescription: Unselected.\n---\nNo.\n",
     );
     inputs.write("package.json", r#"{"name":"fixture"}"#);
+    inputs.write("extra/skills/review/scripts/data.sh", "literal data\n");
 }
 
 #[test]
@@ -62,6 +63,12 @@ fn imports_selected_skills_with_literal_markdown_and_root_files() {
         b"---\r\nupstream: yaml\r\n---\r\n{{ raw }}\r\n"
     );
     assert!(plugin.join("package.json").is_file());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let file = fs::metadata(plugin.join("skills/review/scripts/data.sh")).unwrap();
+        assert_eq!(file.permissions().mode() & 0o777, 0o644);
+    }
     weaft()
         .args([
             "build",

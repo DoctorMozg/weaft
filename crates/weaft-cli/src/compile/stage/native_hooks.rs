@@ -129,7 +129,7 @@ fn validate_destination(host: &HostCapabilities, text: &str) -> Result<(), Strin
             "destination `{text}` overlaps reserved path `{path}`"
         ));
     }
-    if !text.ends_with(".json")
+    if !json_extension(Path::new(text))
         || (overlaps(&key, "hooks/hooks.json") && text != "hooks/hooks.json")
     {
         return Err(format!(
@@ -147,7 +147,7 @@ fn plan_file(
     (included, with_bytes): (bool, bool),
 ) -> Result<Companion, String> {
     let from = relative_file_path(&decl.from)?;
-    if !from.starts_with("native") || from == Path::new("native") || !decl.from.ends_with(".json") {
+    if !from.starts_with("native") || !json_extension(from) {
         return Err(format!(
             "source `{}` must be a JSON file below native/",
             decl.from
@@ -182,6 +182,10 @@ fn plan_file(
         origin: FileOrigin::Local,
         reserved: !included,
     })
+}
+
+fn json_extension(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "json")
 }
 
 fn validate_hooks(bytes: &[u8], dialect: &HookDialect) -> Result<(), String> {
@@ -250,10 +254,10 @@ fn validate_handler(handler: &Value, dialect: &HookDialect) -> Result<(), String
         _ => &["prompt"],
     };
     for key in required {
-        if !handler
+        if handler
             .get(*key)
             .and_then(Value::as_str)
-            .is_some_and(|text| !text.trim().is_empty())
+            .is_none_or(|text| text.trim().is_empty())
         {
             return Err(format!(
                 "handler `{kind}` requires a nonempty `{key}` string"

@@ -5,6 +5,7 @@ mod support;
 mod agent_fields;
 mod antigravity_hook_packages;
 mod artifact_when;
+mod claude_commands;
 mod codex_roles;
 mod commands;
 mod companion_files;

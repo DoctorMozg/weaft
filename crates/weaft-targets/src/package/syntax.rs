@@ -74,9 +74,22 @@ pub(super) fn is_valid_url(value: &str) -> bool {
 }
 
 pub(super) fn is_valid_https_url(value: &str) -> bool {
-    let Some(rest) = value.strip_prefix("https://") else {
-        return false;
-    };
+    value
+        .strip_prefix("https://")
+        .is_some_and(valid_web_location)
+}
+
+pub(super) fn is_valid_mcp_url(value: &str) -> bool {
+    value
+        .strip_prefix("https://")
+        .or_else(|| value.strip_prefix("http://"))
+        .is_some_and(|rest| {
+            let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+            !authority.contains('@') && !rest.contains('#') && valid_web_location(rest)
+        })
+}
+
+fn valid_web_location(rest: &str) -> bool {
     if rest
         .chars()
         .any(|ch| ch.is_whitespace() || ch.is_control() || ch == '\\')

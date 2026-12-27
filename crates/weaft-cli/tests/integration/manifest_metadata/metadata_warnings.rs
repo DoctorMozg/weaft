@@ -145,7 +145,7 @@ targets:
 fn outer_and_nested_metadata_schemas_stay_closed_and_typed() {
     for (field, metadata, expected) in [
         ("icon", "icon: image.png\n".to_owned(), "unknown field"),
-        ("logo", interface_yaml("logo: image.png"), "unknown field"),
+        ("logo", interface_yaml("logo: 123"), "a string"),
         (
             "composerIcon",
             interface_yaml("composerIcon: image.png"),

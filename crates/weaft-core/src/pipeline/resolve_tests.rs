@@ -241,8 +241,10 @@ fn resolve_package_fold_and_inline_synthetic() {
     instr.plugin = PluginCell::fold(ArtifactKind::Skill);
     let mut sub = *claude.kinds.get(ArtifactKind::Subagent);
     sub.plugin = PluginCell::INLINE;
+    let mut command = *claude.kinds.get(ArtifactKind::Command);
+    command.plugin = PluginCell::DROP;
 
-    let synth = host_with_cells(claude, &[instr, sub]);
+    let synth = host_with_cells(claude, &[instr, sub, command]);
 
     let folded = resolve(&artifact(ArtifactKind::Instruction, "i"), &synth, pkg);
     assert_eq!(folded.placement, Placement::Package);

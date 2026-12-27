@@ -73,13 +73,39 @@ source first. [ADR-0021](../decisions/0021-skill-companion-package-files.md)
   [ADR-0024](../decisions/0024-per-host-script-variants.md),
   [ADR-0028](../decisions/0028-hook-routes-and-release-publication.md)
 
+### Move per-skill assets to the package root
+
+On Claude Code and Codex, a collection plugin can ship a file once for all its
+skills. For example, move `plugins/review/assets/schema.json` to
+`plugins/review/shared/schema.json`. The original ZIP for a plugin with `scan` and
+`fix` skills contains two entries for the schema.
+
+```text
+plugins/review/skills/fix/schema.json
+plugins/review/skills/scan/schema.json
+```
+
+After the move, the ZIP contains one entry for the schema.
+
+```text
+plugins/review/shared/schema.json
+```
+
+Update every consumer to read the installed path. In a skill template, use
+`{{ plugin_root(scope="runtime") }}/shared/schema.json` where you previously
+used `asset_path("schema.json")`. This renders a path under `${CLAUDE_PLUGIN_ROOT}`
+on Claude Code and `${PLUGIN_ROOT}` on Codex. Keep files that need to sit beside
+each skill in `assets/`. Check other targets before moving files because this
+placement requires plugin-root file support.
+
 ### Replace vendored copies
 
 Inventory files, modes and Codex roles from a physical-copy build for each
 target and environment before moving shared files. Put one copy in the source
 directory and declare its recipients with
-[`shared_resources`](./plugin-packages.md#shared-resources). Update relative
-includes for the new source root. Pin the compiler in the same change that
+[`shared_resources`](./plugin-packages.md#shared-resources). Each recipient gets
+one copy under its own `shared/`, even when several skills use the file. Update
+relative includes for the new source root. Pin the compiler in the same change that
 removes the copies and compare the candidate ZIP payload with the inventory.
 Keep the baseline outside the compiler under test so it can detect omissions
 from an older compiler.

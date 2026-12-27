@@ -108,22 +108,29 @@ fn publish_package(
     let Some(name) = unit.plugin_name() else {
         return Ok(());
     };
-    let included = run.input.filter.includes(Some(name));
-    let packaged = if included {
-        build.built.emissions.has_package(name)
-    } else {
-        reserves_package
-    };
-    plan_declared_files(run, &mut build.built, unit, packaged)?;
-    if included {
-        if build.built.emissions.has_package(name) {
-            plan_plugin_files(run, &mut build.built, unit, render, true)?;
+    if !unit_supports_host(unit, run.host().id) {
+        return Ok(());
+    }
+    if run.input.filter.includes(Some(name)) {
+        let artifact_anchor = build.built.emissions.has_package(name);
+        plan_plugin_files(run, &mut build.built, unit, render, artifact_anchor)?;
+        let packaged = build.built.emissions.has_package(name);
+        plan_declared_files(run, &mut build.built, unit, packaged)?;
+        if packaged {
             let render = render.expect("package was rendered");
             publish_roles(run, &mut build.built, &mut build.selection, render)?;
         }
-    } else if reserves_package {
-        plan_plugin_files(run, &mut build.built, unit, None, false)?;
-        reserve_roles(&mut build.built.emissions, unit, run.host())?;
+    } else {
+        plan_plugin_files(run, &mut build.built, unit, None, reserves_package)?;
+        let packaged = reserves_package
+            || (run.host().package.is_some_and(|spec| spec.workflows)
+                && unit
+                    .plugin
+                    .is_some_and(|p| !p.root_files.workflows.is_empty()));
+        plan_declared_files(run, &mut build.built, unit, packaged)?;
+        if packaged {
+            reserve_roles(&mut build.built.emissions, unit, run.host())?;
+        }
     }
     Ok(())
 }

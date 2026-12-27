@@ -79,6 +79,7 @@
   - [codex-doc-unreadable (WLX005)](./rules/wlx005.md)
   - [broken-artifact-path (WLX006)](./rules/wlx006.md)
   - [unknown-dispatched-agent (WLX007)](./rules/wlx007.md)
+  - [same-name-claude-command (WLX008)](./rules/wlx008.md)
   - [render (WLT001)](./rules/wlt001.md)
   - [unused-parameter (WLT002)](./rules/wlt002.md)
   - [empty-render (WLT003)](./rules/wlt003.md)

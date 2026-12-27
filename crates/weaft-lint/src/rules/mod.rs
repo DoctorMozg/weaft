@@ -5,6 +5,7 @@
 
 mod budget;
 mod codex;
+mod command_names;
 mod content;
 mod guidelines;
 mod hooks;
@@ -23,6 +24,7 @@ mod yaml_parse;
 
 pub(crate) use guidelines::authored_companions;
 pub(crate) use markdown_files::authored;
+pub(crate) use references::rendered_skill_paths;
 
 use std::path::{Path, PathBuf};
 
@@ -60,6 +62,11 @@ const FAMILIES: &[Family] = &[
         specs: &[shadowing::SPECS],
         check: shadowing::check,
         compiled: false,
+    },
+    Family {
+        specs: &[command_names::SPECS],
+        check: command_names::check,
+        compiled: true,
     },
     Family {
         specs: &[budget::SPECS],

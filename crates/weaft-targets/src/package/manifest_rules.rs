@@ -130,6 +130,7 @@ impl ManifestRules {
 const CLAUDE_CODE: ManifestRules = ManifestRules {
     author_url: true,
     fields: &[
+        Field::new("user_config", Manifest, "userConfig"),
         Field::new("display_name", Manifest, "displayName"),
         Field::icon("icon", "./"),
         Field::new("documentation_url", Manifest, "documentationUrl"),
@@ -137,6 +138,17 @@ const CLAUDE_CODE: ManifestRules = ManifestRules {
         Field::new("privacy_policy_url", Manifest, "privacyPolicyUrl"),
         Field::new("terms_of_service_url", Manifest, "termsOfServiceUrl"),
         Field::new("category", Entry, "category"),
+        Field::new("marketplace_entry.description", Entry, "description"),
+        Field::new("marketplace_entry.display_name", Entry, "displayName"),
+        Field::new("marketplace_entry.category", Entry, "category"),
+        Field::new("marketplace_entry.author", Entry, "author"),
+        Field::new("marketplace_entry.homepage", Entry, "homepage"),
+        Field::new("marketplace_entry.repository", Entry, "repository"),
+        Field::new("marketplace_entry.license", Entry, "license"),
+        Field::new("marketplace_entry.keywords", Entry, "keywords"),
+        Field::new("marketplace_entry.tags", Entry, "tags"),
+        Field::new("marketplace_entry.strict", Entry, "strict"),
+        Field::new("marketplace_entry.default_enabled", Entry, "defaultEnabled"),
         Field::new("dependencies", Manifest, "dependencies"),
         Field::new("marketplace.description", Index, "metadata.description"),
         Field::new("marketplace.version", Index, "metadata.version"),
@@ -197,6 +209,12 @@ const CODEX: ManifestRules = ManifestRules {
             Manifest,
             "interface.brandColor",
         ),
+        Field::new("targets.codex.interface.logo", Manifest, "interface.logo"),
+        Field::new(
+            "targets.codex.interface.composer_icon",
+            Manifest,
+            "interface.composerIcon",
+        ),
     ],
     ..ManifestRules::DEFAULT
 };
@@ -256,4 +274,18 @@ pub(crate) fn opencode_packages<'a, 'p>(
 
 pub(super) fn codex_interface(m: &PluginManifest) -> Option<&CodexInterface> {
     m.targets.as_ref()?.codex.as_ref()?.interface.as_ref()
+}
+
+pub(super) fn codex_asset_fields(
+    interface: &CodexInterface,
+) -> impl Iterator<Item = (&'static str, &str)> {
+    [
+        ("targets.codex.interface.logo", interface.logo.as_deref()),
+        (
+            "targets.codex.interface.composer_icon",
+            interface.composer_icon.as_deref(),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(field, path)| path.map(|path| (field, path.strip_prefix("./").unwrap_or(path))))
 }

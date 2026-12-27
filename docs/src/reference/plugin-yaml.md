@@ -24,8 +24,8 @@ there is no `name` key.
 
 ## Unknown keys
 
-Like `weaft.yaml`, this file rejects unknown keys. The check also covers keys inside `targets`, `author` and
-`targets.codex.interface`. The error lists every accepted key:
+Like `weaft.yaml`, this file rejects unknown keys, including inside `targets`, `author` and `marketplace_entry`.
+The error lists every accepted key:
 
 ```text
 invalid plugin.yaml for plugin `plain`
@@ -84,15 +84,24 @@ the key it inherits every server.
 | `documentation_url`, `support_url` | string | `https://` URL. Claude Code manifest. |
 | `privacy_policy_url`, `terms_of_service_url` | string | `https://` URL. Claude Code and Codex manifests. |
 | `dependencies` | list of strings | `name` or `name@marketplace`, kebab-case, no duplicates. Claude Code only. |
+| `marketplace_entry` | map | Claude Code marketplace listing overrides. |
 | `targets` | map | `supported` and `codex`. |
 | `parameters` | map | Same shape as in [`weaft.yaml`](./weaft-yaml.md#parameters). |
 | `mcp_servers` | map | Same shape as in [`weaft.yaml`](./weaft-yaml.md#mcp_servers). |
+| `user_config` | map | [Typed runtime options](../plugin-packages.md#runtime-options) for Claude Code. |
+
+### `targets.codex.mcp_servers`
+
+This boolean defaults to false. Set it to true to include servers declared in this
+`plugin.yaml` in the Codex package. See the [supported shapes](../plugin-packages.md#codex-package-mcp).
 
 ### `targets.codex.interface`
 
 Codex listing fields, all optional: `short_description`, `long_description`, `developer_name`,
 `category`, `website_url` (`https://`), `brand_color` (`"#RRGGBB"`, quoted), `capabilities` (list) and
-`default_prompt` (list of at most three, 1 to 512 characters each).
+`default_prompt` (list of at most three, 1 to 512 characters each). Set `logo` and `composer_icon`
+to paths relative to the Codex package root. Each path must name a packaged PNG, JPEG, WebP or
+SVG file. The manifest writes these paths with a leading `./`.
 
 ```yaml
 targets:
@@ -101,6 +110,8 @@ targets:
       category: Developer Tools
       brand_color: "#7a2bFC"
       default_prompt: ["Review the current change."]
+      logo: ./references/logo.svg
+      composer_icon: ./references/composer.svg
 ```
 
 ## What is checked, and when
@@ -115,6 +126,8 @@ package.
 | Plugin directory name not kebab-case, or starting with `claude-` or `anthropic-` | Load error. |
 | `targets.supported` names a host the project lacks | Load error. |
 | A parameter changes type | Load error. |
+| A runtime option has an invalid definition | Load error. |
+| An opted-in Codex MCP server has unsupported fields or values | [WLP006](../rules/wlp006.md), withholds Codex. |
 | Codex package missing `version`, `description` or `author` | [WLP005](../rules/wlp005.md), withholds that host. |
 | Bad `version`, URL, `display_name`, `brand_color` or more than three `default_prompt` | [WLP006](../rules/wlp006.md), withholds that host. |
 | Metadata a host cannot represent | [WLP023](../rules/wlp023.md) warning. |
@@ -127,6 +140,23 @@ hosts still write.
 ## Marketplace keys
 
 The marketplace index comes from [`marketplace`](./weaft-yaml.md#marketplace) in `weaft.yaml`, with one
-entry per plugin built from its `plugin.yaml`. Claude Code entries carry `description`, `version` and
-`category`. A `dependencies` entry without a marketplace resolves in the plugin's own marketplace.
+entry per plugin. Claude Code listings use the top-level description, version and category when
+authored. Set `marketplace_entry` to override listing values independently of the package manifest.
+
+```yaml
+description: Review helpers.
+marketplace_entry:
+  description: Review changes and summarize findings.
+  keywords: [code review]
+  tags: [developer tools]
+  strict: false
+```
+
+The block accepts `description`, `display_name`, `category`, `author`, `homepage`, `repository`,
+`license`, `keywords`, `tags`, `strict` and `default_enabled`. All fields are optional. An empty list
+is emitted as authored. The compiler generates the entry name and source path and uses the package
+version. Components stay in the package, so `strict: false` is valid for the generated listing
+even when the package has skills, agents, commands or hooks.
+
+A `dependencies` entry without a marketplace resolves in the plugin's own marketplace.
 Codex takes its listing category from `targets.codex.interface.category`.

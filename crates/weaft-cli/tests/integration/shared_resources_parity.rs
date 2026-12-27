@@ -4,6 +4,7 @@ use crate::support::shared_resources::{
     COMBOS, FIXTURE, Project, baseline, copy_tree, stderr, zip_members,
 };
 
+use std::collections::BTreeMap;
 use std::fs;
 
 use std::path::Path;
@@ -13,6 +14,7 @@ use std::process::Output;
 use weaft_hosts::sourcemap::SourceMap;
 
 use crate::support::Scratch;
+use crate::support::zip::files::inventory;
 
 fn fixture(name: &str) -> Project {
     let project = Project(Scratch::new());
@@ -88,6 +90,66 @@ fn physical_fixture_matches_frozen_baseline() {
 #[test]
 fn shared_fixture_matches_frozen_baseline() {
     check_baseline("shared");
+}
+
+#[test]
+fn package_shared_files_ship_once_per_recipient_even_with_multiple_skills() {
+    let project = Project::new(
+        "claude-code, codex",
+        "shared_resources:\n  - from: resources/common\n    plugins: [alpha, beta]\n",
+    );
+    for plugin in ["alpha", "beta", "gamma"] {
+        project.plugin(plugin, true, "");
+    }
+    project.write(
+        "plugins/alpha/skills/other/SKILL.md",
+        "---\nname: other\ndescription: Other skill.\n---\nOther body.\n",
+    );
+    project.write("plugins/alpha/shared/local.json", "{}");
+    project.write("resources/common/common.json", "[]");
+    project.write("plugins/alpha/assets/per-skill.json", "null");
+
+    let expected = BTreeMap::from([
+        ("plugins/alpha/shared/common.json".to_owned(), "[]"),
+        ("plugins/alpha/shared/local.json".to_owned(), "{}"),
+        (
+            "plugins/alpha/skills/entry/per-skill.json".to_owned(),
+            "null",
+        ),
+        (
+            "plugins/alpha/skills/other/per-skill.json".to_owned(),
+            "null",
+        ),
+        ("plugins/beta/shared/common.json".to_owned(), "[]"),
+    ]);
+    let test_file = |path: &str| {
+        ["local.json", "common.json", "per-skill.json"]
+            .iter()
+            .any(|name| path.ends_with(name))
+    };
+    for host in ["claude-code", "codex"] {
+        success(project.run("build", &["--target", host, "--out", "directory"]));
+        build_zip(&project, host, "t3=false", "zip");
+        let directory = inventory(&project.path().join("directory").join(host));
+        let archive = zip_members(&project.path().join("zip").join(format!("{host}.zip")));
+        let files = directory
+            .iter()
+            .filter(|(path, _)| test_file(path))
+            .map(|(path, bytes)| {
+                (
+                    path.clone(),
+                    std::str::from_utf8(bytes.as_deref().unwrap()).unwrap(),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let members = archive
+            .iter()
+            .filter(|(path, _)| test_file(path))
+            .map(|(path, member)| (path.clone(), member.payload.as_str()))
+            .collect::<BTreeMap<_, _>>();
+        assert_eq!(files, expected, "{host} directory");
+        assert_eq!(members, expected, "{host} ZIP");
+    }
 }
 
 fn sidecar(project: &Project, t3: &str, out: &str) -> SourceMap {

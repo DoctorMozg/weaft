@@ -85,14 +85,11 @@ fn commands_agree_on_artifact_conditions() {
         succeeded(&lint);
         let diagnostics = String::from_utf8_lossy(&lint.stderr);
         assert!(!diagnostics.contains("unused-parameter"), "{diagnostics}");
-        assert_eq!(
-            diagnostics.contains("opt-command"),
-            enabled,
-            "{diagnostics}"
-        );
+        assert!(!diagnostics.contains("opt-command"), "{diagnostics}");
 
         check_host_outputs(&root, out, enabled);
         for path in [
+            "commands/opt-command.md",
             "skills/opt-skill/SKILL.md",
             "skills/opt-skill/references/guide.md",
             "skills/opt-skill/example.txt",
@@ -134,6 +131,7 @@ fn check_host_outputs(root: &Scratch, out: &str, enabled: bool) {
             "{tokens}"
         );
         for body in [
+            "Optional command.",
             "Optional instruction.",
             "Optional skill.",
             "Optional agent.",

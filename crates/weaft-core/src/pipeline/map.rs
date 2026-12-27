@@ -327,7 +327,9 @@ fn read_canonical(artifact: &Artifact, source: FieldSource) -> Option<Value> {
         FieldSource::TargetOverride(_) => None,
         FieldSource::TopLevel("name") => Some(Value::String(artifact.frontmatter.name.clone())),
         FieldSource::TopLevel("description") => {
-            Some(Value::String(artifact.frontmatter.description.clone()))
+            let description = &artifact.frontmatter.description;
+            (artifact.kind != ArtifactKind::Command || !description.is_empty())
+                .then(|| Value::String(description.clone()))
         },
         FieldSource::TopLevel(key) => artifact.frontmatter.fields.get(key).cloned(),
         FieldSource::Const { value, .. } => Some(Value::String(value.to_string())),

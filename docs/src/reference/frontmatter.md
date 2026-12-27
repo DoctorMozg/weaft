@@ -1,8 +1,8 @@
 # Frontmatter
 
-Skills, subagents, instructions and commands are Markdown files that start with a YAML block between
-`---` lines. The body after it is a template. The frontmatter is not templated: weaft reads it as
-typed YAML.
+Skills, subagents, and instructions are Markdown files that start with a YAML block between
+`---` lines. [Commands](#command) can omit that block. The Markdown body is a template.
+weaft reads the frontmatter as typed YAML.
 
 ```markdown
 ---
@@ -32,8 +32,9 @@ Hooks are not Markdown. They live in `hooks/hooks.json`, see [Hooks](./hooks.md)
 | `when` | string | no | Expression that includes or excludes the artifact. |
 | `kind` | string | no | Overrides the folder's kind: `instruction`, `skill`, `subagent`, `command`. |
 
-A file with no frontmatter block fails with `is missing its frontmatter block`. Omitting `name` or
-`description` fails with `missing field`. Any blank value is [WLS001](../rules/wls001.md).
+For skills, subagents, and instructions, missing frontmatter fails with
+`is missing its frontmatter block`. Omitting `name` or `description` fails with
+`missing field`. A blank required value is [WLS001](../rules/wls001.md).
 
 ### targets
 
@@ -187,8 +188,18 @@ Cursor, opencode and Pi drop instructions ([WLC001](../rules/wlc001.md)).
 
 ### Command
 
-No keys beyond the common ones. Every host drops the command kind today, so each build reports
-[WLC001](../rules/wlc001.md) per host.
+Claude Code emits `commands/<name>.md` in the target output or plugin root. A command can omit
+`name`, in which case weaft uses the source filename stem. It can also omit `description` or the
+whole frontmatter block.
+
+Put Claude's documented command keys directly in the header with their native spelling. For
+example, use `argument-hint`, `allowed-tools`, `disallowed-tools`,
+`disable-model-invocation`, and `user-invocable`. The compiler uses `name` to choose the output
+filename. Only the filename supplies the command name in Claude Code. The emitted file excludes
+`name`, `paths`, and compiler metadata such as `when` and `targets`. Other hosts report
+[WLC001](../rules/wlc001.md) for selected commands.
+
+See [Claude Code's command frontmatter](https://code.claude.com/docs/en/skills#choose-where-skills-load).
 
 ## Unknown and unsupported keys
 
@@ -202,7 +213,7 @@ No keys beyond the common ones. Every host drops the command kind today, so each
 | Key written in the wrong place | [WLC003](../rules/wlc003.md) or [WLC005](../rules/wlc005.md) | top-level `allowed_tools` is WLC003 on every host, top-level `argument_hint` is WLC005 |
 | Host ID that does not exist | [WLF002](../rules/wlf002.md) | error; in `targets.supported` it also fails `build`, `preview` and `tokens` |
 
-These are warnings and stay warnings under `--strict`. Command and merged instruction files are
-not checked for unknown keys. A misspelled top-level key within edit distance 2 of a known key gets a
+These are warnings and stay warnings under `--strict`. Merged instructions are exempt from
+unknown-key checks. A misspelled top-level key within edit distance 2 of a known key gets a
 suggestion. A top-level key such as `max_turns` is an override-only key, so use it under
 `targets.claude-code`.

@@ -24,7 +24,6 @@ const HOSTS: Layers = &[
     ("tokens", &[]),
     ("ordered_json", &[]),
     ("hooks", &[]),
-    ("native_hooks", &[]),
     ("rules", &[]),
     ("sourcemap", &[]),
     ("model_aliases", &["kind"]),
@@ -143,7 +142,10 @@ const TARGETS: Layers = &[
     ("target", &["emitted", "package", "serialize"]),
     ("opencode_plugin", &["package", "serialize"]),
     ("agents_md", &["emitted", "target"]),
-    ("claude_code", &["emitted", "package", "target"]),
+    (
+        "claude_code",
+        &["emitted", "package", "serialize", "target"],
+    ),
     ("cursor", &["emitted", "package", "target"]),
     ("codex", &["emitted", "package", "target"]),
     (
@@ -407,6 +409,7 @@ const COMPILE: Layers = &[
 const STAGE: Layers = &[
     ("intake", &[]),
     ("hooks", &[]),
+    ("native_hooks", &[]),
     ("render", &[]),
     ("roles", &["render"]),
     ("companions", &["render", "roles"]),

@@ -21,7 +21,7 @@ pub struct InlineArtifact {
 pub struct PluginPackage<'a> {
     pub name: &'a str,
     pub manifest: &'a PluginManifest,
-    /// Relative paths of this plugin's `Package`-placement files on this host.
+    /// Host-relative paths of package-placement files and included listing assets.
     pub files: Vec<PathBuf>,
     /// Host-relative destination of the selected icon, also present in `files`.
     pub icon_path: Option<PathBuf>,

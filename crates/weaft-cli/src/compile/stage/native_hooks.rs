@@ -190,6 +190,13 @@ fn json_extension(path: &Path) -> bool {
 
 fn validate_hooks(bytes: &[u8], dialect: &HookDialect) -> Result<(), String> {
     let root: Value = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+    let fields = root.as_object().ok_or("expected a hook document object")?;
+    if let Some(key) = fields
+        .keys()
+        .find(|key| !matches!(key.as_str(), "description" | "hooks"))
+    {
+        return Err(format!("unsupported hook document field `{key}`"));
+    }
     let events = root
         .get("hooks")
         .and_then(Value::as_object)

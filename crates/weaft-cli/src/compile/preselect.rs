@@ -79,7 +79,11 @@ pub(super) fn preselect_units(
             .plugin
             .is_some_and(|plugin| plugin.manifest.native_hooks.contains_key(host.id));
         let resolve_params = || selection_params(input, unit, scope.linting, included);
-        let mut params = (included && has_native_hooks).then(resolve_params);
+        let has_workflows = unit
+            .plugin
+            .is_some_and(|p| !p.root_files.workflows.is_empty())
+            && host.package.is_some_and(|spec| spec.workflows);
+        let mut params = (included && (has_native_hooks || has_workflows)).then(resolve_params);
         for (position, artifact) in unit.artifacts().iter().enumerate() {
             if !artifact.frontmatter.targets.supports(host.id)
                 || (has_native_hooks && artifact.kind == ArtifactKind::Hook)

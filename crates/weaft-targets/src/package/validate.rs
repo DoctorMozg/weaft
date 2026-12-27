@@ -1,8 +1,9 @@
 //! Package and marketplace validation, run before any manifest is written.
 
-use super::manifest_rules::{ManifestRules, codex_interface};
+use super::manifest_rules::{ManifestRules, codex_asset_fields, codex_interface};
 use super::model::PluginPackage;
 use super::syntax::{is_valid_https_url, is_valid_semver, is_valid_url};
+use std::path::Path;
 use weaft_core::diag::Diagnostic;
 use weaft_core::ir::{CodexInterface, Marketplace, package_root};
 use weaft_core::plugin::is_kebab_name;
@@ -166,6 +167,44 @@ fn validate_codex_interface(
     if let Some(prompts) = &interface.default_prompt {
         validate_default_prompts(pkg, host_id, prompts, errors);
     }
+    for (field, path) in codex_asset_fields(interface) {
+        validate_codex_asset(pkg, host_id, field, path, errors);
+    }
+}
+
+fn validate_codex_asset(
+    pkg: &PluginPackage<'_>,
+    host: &str,
+    field: &str,
+    path: &str,
+    errors: &mut Vec<Diagnostic>,
+) {
+    let reason = if path.contains(['\\', ':'])
+        || path.chars().any(char::is_control)
+        || path.split('/').any(|part| matches!(part, "" | "." | ".."))
+    {
+        "must be a package-relative path using forward slashes"
+    } else if !Path::new(path)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            ["png", "jpg", "jpeg", "webp", "svg"]
+                .iter()
+                .any(|allowed| ext.eq_ignore_ascii_case(allowed))
+        })
+    {
+        "must reference a PNG, JPEG, WebP or SVG file"
+    } else if !pkg.files.contains(&package_root(pkg.name).join(path)) {
+        "is missing from the package inventory"
+    } else {
+        return;
+    };
+    errors.push(invalid_metadata(
+        pkg,
+        host,
+        field,
+        &format!("{path:?} {reason}"),
+    ));
 }
 
 fn validate_icon_path(pkg: &PluginPackage<'_>, host_id: &str, errors: &mut Vec<Diagnostic>) {

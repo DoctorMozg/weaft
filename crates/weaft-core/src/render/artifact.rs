@@ -1,4 +1,4 @@
-//! Renders one skill, subagent or instruction body in its kind-scoped context.
+//! Renders one prose artifact body in its kind-scoped context.
 
 use super::context::RenderCtx;
 use super::dispatch::DispatchRun;
@@ -90,11 +90,8 @@ pub(super) fn render_agent_with_dispatch(
     render_body(&env, (ctx.host.id, &agent.frontmatter.name), &body, context)
 }
 
-/// Render an instruction body. Unlike skills/subagents an instruction carries no kind-specific
-/// frontmatter object, so templates see only `project`, `host`, and `params`. The body is real
-/// prose (parsed from `instructions/*.md`) that the matrix merges into a shared file
-/// (`AGENTS.md` / `CLAUDE.md`), so it must be rendered, not discarded.
-pub(super) fn render_instruction(
+/// Render instructions and commands with the project and the artifact's host capability cell.
+fn render_project_prose(
     artifact: &Artifact,
     ctx: &RenderCtx<'_>,
     dispatch: Option<&DispatchRun>,
@@ -113,7 +110,7 @@ pub(super) fn render_instruction(
     );
     let context = context! {
         project => project_view(ctx.project),
-        host => host_view(ctx.host, ArtifactKind::Instruction),
+        host => host_view(ctx.host, artifact.kind),
         params => ctx.params,
     };
     let context = with_plugin(context, ctx.plugin);
@@ -162,9 +159,10 @@ pub(crate) fn render_with_dispatch(
             };
             render_agent_with_dispatch(&agent, ctx, dispatch)
         },
-        ArtifactKind::Instruction => render_instruction(artifact, ctx, dispatch),
-        ArtifactKind::Command
-        | ArtifactKind::McpServer
+        ArtifactKind::Instruction | ArtifactKind::Command => {
+            render_project_prose(artifact, ctx, dispatch)
+        },
+        ArtifactKind::McpServer
         | ArtifactKind::Settings
         | ArtifactKind::Plugin
         | ArtifactKind::Hook

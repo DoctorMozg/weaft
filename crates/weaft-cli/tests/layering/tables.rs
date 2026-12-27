@@ -24,7 +24,6 @@ const HOSTS: Layers = &[
     ("tokens", &[]),
     ("ordered_json", &[]),
     ("hooks", &[]),
-    ("native_hooks", &[]),
     ("rules", &[]),
     ("sourcemap", &[]),
     ("model_aliases", &["kind"]),
@@ -407,6 +406,7 @@ const COMPILE: Layers = &[
 const STAGE: Layers = &[
     ("intake", &[]),
     ("hooks", &[]),
+    ("native_hooks", &[]),
     ("render", &[]),
     ("roles", &["render"]),
     ("companions", &["render", "roles"]),

@@ -14,6 +14,7 @@ const CONTROL_PATHS: &[&str] = &[
     ".weaft",
     "dist",
     "fragments",
+    "hooks/hooks.json",
     "native",
     "partials",
     "plugin.yaml",
@@ -24,7 +25,7 @@ const CONTROL_PATHS: &[&str] = &[
     ".cursor-plugin",
 ];
 
-/// Top-level paths owned by the compiler and by the receiving host's discovery rules.
+/// Paths owned by the compiler and by the receiving host's discovery rules.
 pub fn reserved_paths(host: &HostCapabilities) -> impl Iterator<Item = &str> {
     let declared = host.package.into_iter().flat_map(|spec| {
         spec.discovery_paths
@@ -39,13 +40,12 @@ pub fn reserved_paths(host: &HostCapabilities) -> impl Iterator<Item = &str> {
         .chain(declared)
         .chain(ArtifactKind::all().iter().flat_map(|kind| {
             let cell = host.kinds.get(*kind).plugin;
-            let path = cell
-                .layout
-                .path_template
-                .split('/')
-                .next()
-                .filter(|part| !part.is_empty());
-            let source = ArtifactKind::from_folder(kind.as_str()).map(|_| kind.as_str());
+            let template = cell.layout.path_template;
+            let base = template.split_once("/{").map_or(template, |(base, _)| base);
+            let path = (!base.is_empty()).then_some(base);
+            let source = (*kind != ArtifactKind::Hook
+                && ArtifactKind::from_folder(kind.as_str()).is_some())
+            .then_some(kind.as_str());
             path.into_iter().chain(source)
         }))
 }

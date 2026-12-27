@@ -52,11 +52,13 @@ pub fn manifest_metadata_advisories(
                 }
             }
         }
-        if let (Some(market), Some(index)) = (marketplace, spec.index_path)
-            && files
-                .iter()
-                .any(|file| file.relative_path == Path::new(index))
-        {
+        if let Some(market) = marketplace.filter(|_| {
+            spec.index_path.is_some_and(|index| {
+                files
+                    .iter()
+                    .any(|file| file.relative_path == Path::new(index))
+            })
+        }) {
             for (field, _) in marketplace_metadata(market) {
                 if !manifest_rules.accepts(field) {
                     skipped.entry(field).or_default();

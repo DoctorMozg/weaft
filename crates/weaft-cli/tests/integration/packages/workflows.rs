@@ -98,3 +98,66 @@ fn unsupported_hosts_report_workflows_without_a_package_anchor() {
         assert!(zip_members(&fx.out().join(format!("{host}.zip"))).is_empty());
     }
 }
+
+#[test]
+fn claude_package_shape_notices_follow_emitted_commands_and_workflows() {
+    let fx = Fixture::new("shape-notice", &["claude-code", "codex"])
+        .plugin("checks")
+        .file(SOURCE, SCRIPT)
+        .file("plugins/checks/commands/check.md", "Review the patch.\n")
+        .file("plugins/checks/commands/scan.md", "Summarize the change.\n")
+        .skill("ordinary", "read", "Read the files.\n")
+        .file(
+            "plugins/ordinary/commands/disabled.md",
+            "---\nwhen: 'false'\n---\nNever emit this.\n",
+        );
+    for sub in ["build", "preview", "lint"] {
+        let mut command = fx.cmd(sub);
+        if sub != "lint" {
+            command.args(["--target", "claude-code"]);
+        }
+        let result = command.output().unwrap();
+        let stderr = String::from_utf8(result.stderr).unwrap();
+        assert!(result.status.success(), "{sub}: {stderr}");
+        let notices: Vec<_> = stderr
+            .lines()
+            .filter(|line| line.contains("WLP008"))
+            .collect();
+        assert_eq!(notices.len(), 2, "{sub}: {stderr}");
+        assert!(
+            notices
+                .iter()
+                .all(|line| line.contains("`checks`") && line.contains("`claude-code`")),
+            "{sub}: {stderr}"
+        );
+        assert!(
+            notices.iter().any(|line| line.contains("slash commands")),
+            "{sub}: {stderr}"
+        );
+        assert!(
+            notices.iter().any(|line| line.contains("workflows")),
+            "{sub}: {stderr}"
+        );
+    }
+    fx.cmd("build")
+        .args(["--zip", "--target", "claude-code"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("WLP008"));
+    for args in [
+        &["--target", "claude-code", "--plugin", "ordinary"][..],
+        &["--target", "codex"][..],
+    ] {
+        fx.cmd("build")
+            .args(args)
+            .assert()
+            .success()
+            .stderr(predicate::str::contains("WLP008").not());
+    }
+
+    let fx = fx.manifest_extra("lint:\n  rules:\n    WLP008: off\n");
+    fx.cmd("lint")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("WLP008").not());
+}

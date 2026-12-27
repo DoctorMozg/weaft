@@ -29,7 +29,7 @@ discovery observation.
       "component": "hook-registration",
       "source": ".claude-plugin/plugin.json",
       "destination": "plugins/demo/.claude-plugin/plugin.json",
-      "json": [{"pointer": "/hooks", "equals": "./hooks/custom.json"}]
+      "json": [{"pointer": "/hooks", "equals": ["./hooks/custom.json"]}]
     }, {
       "component": "hook-file",
       "source": "hooks/custom.json",

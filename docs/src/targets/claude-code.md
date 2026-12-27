@@ -29,7 +29,7 @@ prefix, but `settings.json` does. See [Install the output](#install-the-output).
 | instruction | `CLAUDE.md`. All instructions merge into this one file. |
 | skill | `skills/<name>/SKILL.md` with YAML frontmatter. Companion files copy beside it. |
 | subagent | `agents/<name>.md` with YAML frontmatter. |
-| command | Dropped. `WLC001` names the command. |
+| command | `commands/<name>.md` with YAML frontmatter. In a collection, commands live inside their plugin package. |
 | mcp_server | `.mcp.json` at the output root. All servers merge under one `mcpServers` object. |
 | settings | `.claude/settings.json`. |
 | plugin | Dropped in a flat project. |

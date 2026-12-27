@@ -6,8 +6,8 @@ For hosts that support packages, each nonempty package is written under
 OpenCode writes a TypeScript entry point for each package with inline artifacts.
 
 Flat projects without `plugins_dir:` remain unchanged
-([ADR-0012](../decisions/0012-plugin-collections.md),
-[ADR-0013](../decisions/0013-plugin-packages.md)).
+([ADR-0012](https://github.com/DoctorMozg/weaft/blob/master/docs/decisions/0012-plugin-collections.md),
+[ADR-0013](https://github.com/DoctorMozg/weaft/blob/master/docs/decisions/0013-plugin-packages.md)).
 
 Build a collection with:
 
@@ -70,7 +70,7 @@ All keys are optional; unknown keys (including `name` and `settings`) are reject
 | `license` | string | License identifier |
 | `keywords` | list of strings | Omitted from emitted manifests when empty |
 | `dependencies` | list of strings | Runtime dependencies emitted in Claude Code plugin manifests |
-| `targets` | `{ supported?, codex? }` | Narrows the project's effective hosts and holds Codex listing fields |
+| `targets` | map | Narrows the project's effective hosts and holds Claude Code and Codex package settings |
 | `parameters` | map | Extends or narrows project parameters |
 | `user_config` | map of runtime option definitions | Emits `userConfig` in the Claude Code package manifest |
 | `mcp_servers` | map | Replaces project `mcp_servers` wholesale when present |
@@ -206,7 +206,7 @@ can resolve each entry's `./plugins/<name>` source.
 
 | Host | Manifest | Marketplace index | Package kinds | Project-scope kinds | Namespaced |
 | --- | --- | --- | --- | --- | --- |
-| `claude-code` | `.claude-plugin/plugin.json` | `.claude-plugin/marketplace.json` | `skill`, `subagent`, `mcp_server`, `hook` | `instruction`, `settings` | yes |
+| `claude-code` | `.claude-plugin/plugin.json` | `.claude-plugin/marketplace.json` | `skill`, `subagent`, `command`, `mcp_server`, `hook` | `instruction`, `settings` | yes |
 | `cursor` | `.cursor-plugin/plugin.json` | `.cursor-plugin/marketplace.json` | `skill`, `subagent` | — | no |
 | `codex` | `.codex-plugin/plugin.json` | `.agents/plugins/marketplace.json` | `skill`, `hook`, `subagent` (reference prompt), `mcp_server` (opt-in) | `instruction` | yes (`$<plugin>:<skill>`) |
 | `agents-md` | — | — | — | `instruction`, `skill` | — |
@@ -227,24 +227,24 @@ that the default and T3 variants have the same approved inventory. Both commands
 source project via `--manifest-path` and refuse modified or unapproved output. The combined
 bundle is approved for clean native profiles and replacement of the exact managed hook-only
 baseline on Antigravity CLI 1.6.1 for Linux x86-64. Full Mozg profile replacement is outside that
-scope. See the [hook approval](../decisions/0042-mozg-hook-runtime.md#six-hook-publication-approval).
+scope. See the [hook approval](https://github.com/DoctorMozg/weaft/blob/master/docs/decisions/0042-mozg-hook-runtime.md#six-hook-publication-approval).
 
 `weaft stage-antigravity-back-translator --agy <executable> --out <new-dir>` writes the exact
 compiled child package to private local staging. Pass `--t3` for the verified T3 variant. Before
 installing, the owner checks the profile, parent settings and active definition origin under
-[ADR-0029](../decisions/0029-antigravity-readonly-restrictions.md#back-translator-parent-reply).
+[ADR-0029](https://github.com/DoctorMozg/weaft/blob/master/docs/decisions/0029-antigravity-readonly-restrictions.md#back-translator-parent-reply).
 
 `weaft stage-antigravity-workspace --agy <executable> --out <new-dir>` privately stages
 the three `mz-workspace` skills and their child-only evidence worker. Pass `--t3` for the
 T3 variant. Both commands check the qualified Linux x86-64 Antigravity CLI 1.6.1 executable
 and refuse output that differs from the pinned package inventory. Use the workspace stage
-with a clean native test profile under the [workspace qualification](../decisions/0029-antigravity-readonly-restrictions.md#workspace-evidence-worker).
+with a clean native test profile under the [workspace qualification](https://github.com/DoctorMozg/weaft/blob/master/docs/decisions/0029-antigravity-readonly-restrictions.md#workspace-evidence-worker).
 
 ### Full Antigravity package activation
 
 Public activation requires two pieces of evidence.
 
-1. Run the [ADR-0026 confirmation checks](../decisions/0026-antigravity-plugin-packages.md#confirmation)
+1. Run the [ADR-0026 confirmation checks](https://github.com/DoctorMozg/weaft/blob/master/docs/decisions/0026-antigravity-plugin-packages.md#confirmation)
    on `agy` **1.5.30**. Record the exact client version, strict JSON validation results for
    generated packages, manifest selection and probe diagnostics, and isolated runtime
    results for install, discovery, hooks and rollback.
@@ -301,12 +301,13 @@ An in-place build withholds the affected host when a discoverable hook from
 an earlier build would remain stale, including a hook left by a retired plugin.
 Move to a fresh output directory to publish a changed registration set.
 
-A plugin declares hooks in one `plugins/<plugin>/hooks/hooks.json`. It uses the Claude Code
+The structured hook source is `plugins/<plugin>/hooks/hooks.json`. It uses the Claude Code
 plugin shape: a `hooks` object that maps each event to matcher groups, and an optional
 `description`. Claude Code and Codex ship it as `hooks/hooks.json` inside the package with
 mode `0644`. Scripts the hooks run ship from the plugin's `scripts/` directory with mode
-`0755` (see [Plugin-root files](#plugin-root-files)). Any other file under `hooks/` draws
-[WLP022](rules/wlp022.md) and is not shipped. A `hooks/*.md` file is a build error.
+`0755` (see [Plugin-root files](#plugin-root-files)). Other files under `hooks/` need a
+[declared package file](#declared-package-files) or a native hook declaration.
+Undeclared files draw [WLP022](rules/wlp022.md). A `hooks/*.md` file is a build error.
 
 Each selected host translates the file before it ships:
 
@@ -519,7 +520,7 @@ expected shared paths in each host output before publication. To roll back,
 restore each copy, its include paths and executable modes, remove the shared
 declaration, and switch the source bundle and compiler together.
 
-See [ADR-0044](../decisions/0044-shared-package-resources-and-lint-environments.md)
+See [ADR-0044](https://github.com/DoctorMozg/weaft/blob/master/docs/decisions/0044-shared-package-resources-and-lint-environments.md)
 for validation, diagnostics and Rust API changes.
 
 ## Per-host file variants

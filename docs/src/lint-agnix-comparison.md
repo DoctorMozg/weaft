@@ -3,8 +3,8 @@
 - **Comparison date:** `2026-12-13`
 - **6-month revisit checkpoint:** `2027-06-13`
 - **`agnix` baseline:** `v0.66.0` (main, checked `2026-12-09`–`2026-12-10`; rule pages `v0.65.1`,
-  ~788 rules), as recorded in [ADR-0011](../decisions/0011-standalone-weaft-lint-cli.md) and
-  [ADR-0014](../decisions/0014-weaft-lint-capability-codex-shadowing-sourcemap-rules.md).
+  ~788 rules), as recorded in [ADR-0011](https://github.com/DoctorMozg/weaft/blob/master/docs/decisions/0011-standalone-weaft-lint-cli.md) and
+  [ADR-0014](https://github.com/DoctorMozg/weaft/blob/master/docs/decisions/0014-weaft-lint-capability-codex-shadowing-sourcemap-rules.md).
 - **Scope:** `weaft-lint` v1 discovered file kinds (`.claude/skills/*/SKILL.md`,
   `.claude/agents/**/*.md`, `.claude/commands/**/*.md`, `.claude/rules/**/*.md`, `CLAUDE.md`,
   `.claude/CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md`,

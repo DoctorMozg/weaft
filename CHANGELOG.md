@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-27
 
 ### weaft-lint
 
@@ -25,10 +25,9 @@ All notable changes to this project are documented here. The format is based on
 - Preserve documented Claude Code skill guards (`disable-model-invocation`, `user-invocable`, `disallowed-tools`, `paths`, `hooks`, `context`, `agent`) and subagent guards (`disallowedTools`, plus project-scope `hooks` and `permissionMode`), reading `targets.claude-code` overrides first and falling back to top-level keys ([ADR-0049](docs/decisions/0049-strict-migration-guard-loss.md)) ([PR #94](https://github.com/DoctorMozg/weaft/pull/94), [SGO-251](https://linear.app/sgonai/issue/SGO-251))
 - Preserve Claude marketplace entry metadata and validate referenced Codex package icons ([PR #102](https://github.com/DoctorMozg/weaft/pull/102), [SGO-262](https://linear.app/sgonai/issue/SGO-262))
 - Add `WLC019` (`guard-not-enforced`) warnings across `build`, `build --zip`, `preview` and `lint` for unenforced or invalid activation and tool guards, including merged `AGENTS.md` contributors, Claude `memory` tool additions, partial Claude `readonly`, and emitted Codex role prompts ([PR #94](https://github.com/DoctorMozg/weaft/pull/94), [SGO-251](https://linear.app/sgonai/issue/SGO-251))
-- Register native plugin hooks by target and withhold directory builds that would retain stale hook registrations ([PR #103](https://github.com/DoctorMozg/weaft/pull/103), [SGO-256](https://linear.app/sgonai/issue/SGO-256))
+- Register native plugin hooks by target and withhold builds that would retain stale or uninspectable hook registrations. Build into a fresh output directory to recover ([PR #103](https://github.com/DoctorMozg/weaft/pull/103), [SGO-256](https://linear.app/sgonai/issue/SGO-256))
 - Add typed Claude plugin runtime options and opt-in Codex package MCP ([PR #101](https://github.com/DoctorMozg/weaft/pull/101), [SGO-261](https://linear.app/sgonai/issue/SGO-261))
 - Add `--strict-migration` to `weaft build`, `weaft preview` and `weaft lint` to turn `WLC019` into an error, bypass `lint.rules`/`lint.allow`, exit `1`, and withhold affected targets ([PR #94](https://github.com/DoctorMozg/weaft/pull/94), [SGO-251](https://linear.app/sgonai/issue/SGO-251))
-
 - Package native Claude workflow files, including workflow-only plugins, and report unsupported targets ([PR #96](https://github.com/DoctorMozg/weaft/pull/96), [SGO-260](https://linear.app/sgonai/issue/SGO-260))
 - Import local Claude plugins from manifests and marketplace entries with a migration report ([PR #106](https://github.com/DoctorMozg/weaft/pull/106), [SGO-254](https://linear.app/sgonai/issue/SGO-254))
 - Check required plugin components, registrations and references against pinned source revisions ([PR #105](https://github.com/DoctorMozg/weaft/pull/105), [SGO-259](https://linear.app/sgonai/issue/SGO-259))
@@ -40,7 +39,14 @@ All notable changes to this project are documented here. The format is based on
 
 #### Fixes
 
+- Add an opt-in import rewrite for README links to relocated skills ([PR #106](https://github.com/DoctorMozg/weaft/pull/106), [SGO-254](https://linear.app/sgonai/issue/SGO-254))
+- Preserve Claude native hook modules and their TypeScript contracts through import and packaging ([PR #106](https://github.com/DoctorMozg/weaft/pull/106), [SGO-256](https://linear.app/sgonai/issue/SGO-256))
 - Check classic ZIP capacity before writing and document one-copy package assets under `shared/` ([PR #95](https://github.com/DoctorMozg/weaft/pull/95), [SGO-253](https://linear.app/sgonai/issue/SGO-253))
+
+#### Breaking changes
+
+- Emit Claude slash commands and workflows that 0.2.0 omitted. `WLP008` flags affected packages and links to the [upgrade steps](docs/src/port-migration.md#upgrade-existing-packages-to-030) ([PR #99](https://github.com/DoctorMozg/weaft/pull/99), [SGO-255](https://linear.app/sgonai/issue/SGO-255), [PR #96](https://github.com/DoctorMozg/weaft/pull/96), [SGO-260](https://linear.app/sgonai/issue/SGO-260))
+- Update Rust struct literals for new package fields and handle `NativeOptIn` in exhaustive `PluginDisposition` matches ([migration guide](docs/src/port-migration.md#rust-callers), [PR #106](https://github.com/DoctorMozg/weaft/pull/106))
 
 ## [0.2.0] - 2026-12-25
 
@@ -285,5 +291,6 @@ All notable changes to this project are documented here. The format is based on
 
 - Token budgets are weaft heuristics, not host-documented limits; token counts use an approximate (`cl100k_base`) tokenizer ([6d55200](https://github.com/DoctorMozg/weaft/commit/6d552007b2c1abde9c4dbaf1edf016558c9dc21f))
 
+[0.3.0]: https://github.com/DoctorMozg/weaft/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/DoctorMozg/weaft/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/doctormozg/weaft/releases/tag/v0.1.0

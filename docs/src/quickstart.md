@@ -70,4 +70,5 @@ Both diffs show capability-aware differences from a single source — see
 
 Use fresh output and pin the compiler and source together. The
 [port migration guide](./port-migration.md) covers directory and ZIP checks,
-conditional files, Codex package layout and installed rollback.
+conditional files, Codex package layout and installed rollback. To start from an
+existing Claude plugin, follow the [Claude import example](https://github.com/DoctorMozg/weaft/blob/master/examples/README.md#import-a-claude-plugin).

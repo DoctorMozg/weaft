@@ -4,7 +4,7 @@ use super::inventory::{Reference, ReferenceStatus};
 use super::mapping;
 use super::selection::Selection;
 use crate::paths::filesystem_member_path;
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -74,6 +74,7 @@ impl Report {
 
 #[derive(Serialize)]
 pub(super) struct Entry {
+    #[serde(serialize_with = "serialize_path")]
     pub source: PathBuf,
     destination: Option<String>,
     component: &'static str,
@@ -114,6 +115,10 @@ impl Entry {
     }
 }
 
+fn serialize_path<S: Serializer>(path: &Path, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&filesystem_member_path(path))
+}
+
 pub(super) fn reference(reference: &Reference) -> Value {
     let status = match reference.status {
         ReferenceStatus::Verified => "verified",
@@ -123,12 +128,12 @@ pub(super) fn reference(reference: &Reference) -> Value {
         ReferenceStatus::Escapes => "escapes",
     };
     serde_json::json!({
-        "source": reference.source,
-        "destination": reference.destination,
+        "source": filesystem_member_path(&reference.source),
+        "destination": filesystem_member_path(&reference.destination),
         "literal": reference.literal,
-        "source_target": reference.source_target,
-        "expected_output": reference.expected_output,
-        "actual_output": reference.actual_output,
+        "source_target": reference.source_target.as_deref().map(filesystem_member_path),
+        "expected_output": reference.expected_output.as_deref().map(filesystem_member_path),
+        "actual_output": reference.actual_output.as_deref().map(filesystem_member_path),
         "status": status,
     })
 }

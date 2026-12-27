@@ -2,13 +2,15 @@
 
 mod json;
 mod manifest_rules;
+pub(crate) mod mcp;
 mod model;
 mod syntax;
 mod validate;
 
 use crate::emitted::EmittedFile;
 use json::{
-    build_index_json, build_manifest_json, hook_pointer, marketplace_metadata, portable_metadata,
+    build_index_json, build_manifest_json, hook_pointer, marketplace_metadata, mcp_pointer,
+    portable_metadata,
 };
 use manifest_rules::manifest_rules;
 use std::collections::{BTreeMap, BTreeSet};
@@ -32,21 +34,28 @@ pub fn manifest_metadata_advisories(
     marketplace: Option<&Marketplace>,
     files: &[EmittedFile],
 ) -> Vec<Diagnostic> {
-    let (Some(spec), Some(manifest_rules)) = (host.package, manifest_rules(host.id)) else {
-        return Vec::new();
-    };
     let mut skipped = BTreeMap::<_, BTreeSet<_>>::new();
-    for pkg in manifest_rules.active_packages(packages) {
-        for (field, _) in portable_metadata(pkg.manifest) {
-            if !manifest_rules.accepts(field) {
-                skipped.entry(field).or_default().insert(pkg.name);
-            }
+    let manifest_rules = manifest_rules(host.id);
+    if !manifest_rules.is_some_and(|rules| rules.accepts("user_config")) {
+        for pkg in packages
+            .iter()
+            .filter(|pkg| !pkg.manifest.user_config.is_empty())
+        {
+            skipped.entry("user_config").or_default().insert(pkg.name);
         }
     }
-    if let (Some(market), Some(index)) = (marketplace, spec.index_path) {
-        if files
-            .iter()
-            .any(|file| file.relative_path == Path::new(index))
+    if let (Some(spec), Some(manifest_rules)) = (host.package, manifest_rules) {
+        for pkg in manifest_rules.active_packages(packages) {
+            for (field, _) in portable_metadata(pkg.manifest) {
+                if !manifest_rules.accepts(field) {
+                    skipped.entry(field).or_default().insert(pkg.name);
+                }
+            }
+        }
+        if let (Some(market), Some(index)) = (marketplace, spec.index_path)
+            && files
+                .iter()
+                .any(|file| file.relative_path == Path::new(index))
         {
             for (field, _) in marketplace_metadata(market) {
                 if !manifest_rules.accepts(field) {
@@ -55,31 +64,46 @@ pub fn manifest_metadata_advisories(
             }
         }
     }
-    skipped
+    let mut findings: Vec<_> = skipped
         .into_iter()
-        .map(|(field, plugins)| {
-            let affected = plugins
-                .into_iter()
-                .map(|name| format!("`{name}`"))
-                .collect::<Vec<_>>();
-            let scope = if affected.is_empty() {
-                " in the marketplace index".to_owned()
-            } else {
-                format!(" for plugins {}", affected.join(", "))
-            };
-            let mut diagnostic = Diagnostic::warning(
+        .map(|(field, plugins)| skipped_metadata(host, field, plugins))
+        .collect();
+    if manifest_rules.is_some_and(|rules| rules.accepts("user_config")) {
+        findings.extend(packages.iter().filter(|pkg| {
+            pkg.is_empty() && !pkg.manifest.user_config.is_empty()
+        }).map(|pkg| {
+            Diagnostic::warning(
                 &rules::WLP023,
-                format!("`{}` skips manifest metadata `{field}`{scope}", host.id),
-            )
-            .with_host(host.id);
-            if host.id == "codex" && field == "category" {
-                diagnostic = diagnostic.with_help(
-                    "Set `targets.codex.interface.category` for Codex's listing category.",
-                );
-            }
-            diagnostic
-        })
-        .collect()
+                format!(
+                    "`{}` skips manifest metadata `user_config` for plugin `{}`: no package is emitted",
+                    host.id, pkg.name,
+                ),
+            ).with_host(host.id).with_plugin(Some(pkg.name))
+        }));
+    }
+    findings
+}
+
+fn skipped_metadata(host: &HostCapabilities, field: &str, plugins: BTreeSet<&str>) -> Diagnostic {
+    let scope = if plugins.is_empty() {
+        " in the marketplace index".to_owned()
+    } else {
+        let affected = plugins
+            .into_iter()
+            .map(|name| format!("`{name}`"))
+            .collect::<Vec<_>>();
+        format!(" for plugins {}", affected.join(", "))
+    };
+    let mut diagnostic = Diagnostic::warning(
+        &rules::WLP023,
+        format!("`{}` skips manifest metadata `{field}`{scope}", host.id),
+    )
+    .with_host(host.id);
+    if host.id == "codex" && field == "category" {
+        diagnostic = diagnostic
+            .with_help("Set `targets.codex.interface.category` for Codex's listing category.");
+    }
+    diagnostic
 }
 
 /// Validate package metadata and emit manifests and an optional marketplace index for one host.
@@ -115,7 +139,8 @@ pub(crate) fn manifest_and_index(
                 .hooks
                 .then(|| hook_pointer(host, pkg))
                 .flatten();
-            let value = build_manifest_json(pkg, manifest_rules, hooks);
+            let mcp = mcp_pointer(host, pkg);
+            let value = build_manifest_json(pkg, manifest_rules, hooks, mcp);
             let json = serde_json::to_string_pretty(&value).unwrap_or_else(|_| "{}".to_owned());
             let mut file = EmittedFile::text(package_root(pkg.name).join(manifest_path), json);
             file.plugin = Some(pkg.name.to_owned());

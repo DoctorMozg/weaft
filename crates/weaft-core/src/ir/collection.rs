@@ -5,6 +5,7 @@ use super::manifest::ProjectInfo;
 use super::parameter::Parameter;
 use super::root_files::RootFiles;
 use super::shared_resource::SharedResource;
+use super::user_config::UserConfigOption;
 use serde::de::Visitor;
 use serde::{Deserialize, Deserializer};
 use std::collections::BTreeMap;
@@ -76,6 +77,9 @@ pub struct PluginManifest {
     /// Present (even empty) replaces the project's servers; absent inherits them.
     #[serde(default)]
     pub mcp_servers: Option<BTreeMap<String, yaml_serde::Value>>,
+    /// Options configured by plugin users at runtime.
+    #[serde(default)]
+    pub user_config: BTreeMap<String, UserConfigOption>,
     #[serde(default)]
     pub parameters: BTreeMap<String, Parameter>,
     #[serde(default)]
@@ -109,6 +113,9 @@ pub struct PluginTargets {
 pub struct CodexPluginTarget {
     #[serde(default)]
     pub interface: Option<CodexInterface>,
+    /// Emit this plugin's own MCP declarations in its Codex package.
+    #[serde(default)]
+    pub mcp_servers: bool,
 }
 
 /// Authored listing fields in the Codex Legacy plugin manifest.
@@ -166,7 +173,7 @@ pub struct Owner {
 }
 
 // Reading a YAML scalar as String directly also accepts numeric and boolean scalars.
-struct MetadataString(String);
+pub(super) struct MetadataString(pub(super) String);
 
 impl<'de> Deserialize<'de> for MetadataString {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {

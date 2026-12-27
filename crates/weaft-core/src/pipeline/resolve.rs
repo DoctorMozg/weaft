@@ -18,6 +18,8 @@ pub enum Scope<'a> {
     Project,
     /// Collection package mode; `plugin: None` for project-level artifacts from `weaft.yaml`.
     Package { plugin: Option<&'a str> },
+    /// Plugin-local MCP declarations explicitly selected for package emission.
+    PackageWithMcp { plugin: &'a str },
 }
 
 impl<'a> Scope<'a> {
@@ -26,6 +28,19 @@ impl<'a> Scope<'a> {
     #[must_use]
     pub fn for_unit(unit: Unit<'a>) -> Self {
         if unit.project.is_collection() {
+            if let Some(plugin) = unit.plugin
+                && plugin.manifest.mcp_servers.is_some()
+                && plugin
+                    .manifest
+                    .targets
+                    .as_ref()
+                    .and_then(|targets| targets.codex.as_ref())
+                    .is_some_and(|codex| codex.mcp_servers)
+            {
+                return Self::PackageWithMcp {
+                    plugin: &plugin.name,
+                };
+            }
             Self::Package {
                 plugin: unit.plugin_name(),
             }
@@ -114,7 +129,13 @@ pub fn resolve<'a>(
 ) -> Resolved<'a> {
     match scope {
         Scope::Project => resolve_project(artifact, host, None),
-        Scope::Package { plugin } => resolve_package(artifact, host, plugin),
+        Scope::Package { plugin } => resolve_package(artifact, host, plugin, false),
+        Scope::PackageWithMcp { plugin } => resolve_package(
+            artifact,
+            host,
+            Some(plugin),
+            artifact.kind == ArtifactKind::McpServer,
+        ),
     }
 }
 
@@ -162,20 +183,21 @@ fn resolve_package<'a>(
     artifact: &Artifact,
     host: &'a HostCapabilities,
     plugin: Option<&'a str>,
+    mcp_opt_in: bool,
 ) -> Resolved<'a> {
     let cell = host.kinds.get(artifact.kind);
     let pcell = cell.plugin;
-    match pcell.disposition {
-        PluginDisposition::Native
-        | PluginDisposition::Fold { .. }
-        | PluginDisposition::ReferenceFile
-        | PluginDisposition::Inline
-            if plugin.is_none() =>
-        {
-            resolve_project(artifact, host, None)
-        },
+    match (pcell.disposition, mcp_opt_in) {
+        (
+            PluginDisposition::Native
+            | PluginDisposition::Fold { .. }
+            | PluginDisposition::ReferenceFile
+            | PluginDisposition::Inline,
+            _,
+        ) if plugin.is_none() => resolve_project(artifact, host, None),
         // A package-only kind (Hook) has a Drop project cell, so the plugin cell decides here.
-        PluginDisposition::Native | PluginDisposition::ReferenceFile => Resolved {
+        (PluginDisposition::Native | PluginDisposition::ReferenceFile, _)
+        | (PluginDisposition::NativeOptIn, true) => Resolved {
             effective_kind: artifact.kind,
             disposition: Disposition::Native,
             cell,
@@ -184,7 +206,7 @@ fn resolve_package<'a>(
             layout: pcell.layout,
             plugin,
         },
-        PluginDisposition::Fold { into } => {
+        (PluginDisposition::Fold { into }, _) => {
             let target = host.kinds.get(into);
             Resolved {
                 effective_kind: into,
@@ -196,7 +218,7 @@ fn resolve_package<'a>(
                 plugin,
             }
         },
-        PluginDisposition::Inline => Resolved {
+        (PluginDisposition::Inline, _) => Resolved {
             effective_kind: artifact.kind,
             disposition: cell.disposition,
             cell,
@@ -205,8 +227,8 @@ fn resolve_package<'a>(
             layout: pcell.layout,
             plugin,
         },
-        PluginDisposition::Project => resolve_project(artifact, host, plugin),
-        PluginDisposition::Drop => Resolved {
+        (PluginDisposition::Project, _) => resolve_project(artifact, host, plugin),
+        (PluginDisposition::Drop, _) | (PluginDisposition::NativeOptIn, false) => Resolved {
             effective_kind: artifact.kind,
             disposition: cell.disposition,
             cell,

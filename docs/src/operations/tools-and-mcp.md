@@ -250,9 +250,9 @@ mcp_servers:
 Verify that the configured MCP server `fs` is connected before continuing. Stop if unavailable.
 ```
 
-Only Claude Code writes `mcp_servers` today (to `.mcp.json`). On the other six hosts the kind is
-dropped with a [WLC001](../rules/wlc001.md) warning, so the server is not part of the output and the
-call fails:
+Claude Code writes `mcp_servers` to `.mcp.json`. Codex can also write a plugin's own
+declarations with an [explicit package opt-in](../plugin-packages.md#codex-package-mcp).
+When a target drops the kind with a [WLC001](../rules/wlc001.md) warning, the call fails:
 
 ```text
   × template render failed for codex: s

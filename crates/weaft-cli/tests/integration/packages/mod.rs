@@ -6,6 +6,7 @@ mod install_fixture_and_name_clashes;
 mod package_index_and_hand_goldens;
 mod plugin_filter;
 mod plugin_params_and_package_tree;
+mod runtime_options;
 
 use crate::support::weaft;
 use assert_cmd::Command;

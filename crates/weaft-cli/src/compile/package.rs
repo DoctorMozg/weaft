@@ -29,6 +29,7 @@ pub(crate) fn package_stage(
         .plugins
         .iter()
         .filter(|plugin| input.filter.includes(Some(&plugin.name)))
+        .filter(|plugin| plugin.info.targets.supports(host.id))
         .map(|plugin| plugin_package(plugin, out))
         .collect();
 

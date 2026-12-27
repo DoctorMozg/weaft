@@ -146,7 +146,7 @@ fn disposition_cell(cell: &KindCapabilities) -> String {
 
 fn print_plugin_dispositions() {
     outln!(
-        "plugin-scope disposition (package / fold→reference-file / project / inline / pending / drop):"
+        "plugin-scope disposition (package / opt-in / fold→reference-file / project / inline / pending / drop):"
     );
     out!("{:<12}", "KIND");
     for host in capability::all() {
@@ -168,6 +168,7 @@ fn plugin_disposition_cell(cell: &KindCapabilities) -> String {
     }
     match cell.plugin.disposition {
         PluginDisposition::Native => "package".to_string(),
+        PluginDisposition::NativeOptIn => "opt-in".to_string(),
         PluginDisposition::Fold { into } => format!("fold→{}", into.serde_name()),
         PluginDisposition::ReferenceFile => "fold→reference-file".to_string(),
         PluginDisposition::Inline => "inline".to_string(),

@@ -8,6 +8,8 @@ use crate::kind::ArtifactKind;
 pub enum PluginDisposition {
     /// Emitted inside the plugin package at `PluginCell.layout` (relative to the package root).
     Native,
+    /// Emitted only when explicitly selected in the owning plugin's manifest.
+    NativeOptIn,
     /// Emitted inside the plugin package using another kind's plugin layout and cell.
     Fold { into: ArtifactKind },
     /// Folded into a standalone reference document in the package.

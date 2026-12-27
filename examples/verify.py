@@ -13,6 +13,7 @@ EXAMPLES = Path(__file__).resolve().parent
 TOOLKIT = EXAMPLES / "support-toolkit"
 COLLECTION = EXAMPLES / "plugin-collection"
 INSTALLED = EXAMPLES / "installed-config"
+CLAUDE_IMPORT = EXAMPLES / "claude-import"
 HOSTS = ("claude-code", "cursor", "agents-md", "opencode", "codex", "antigravity", "pi")
 
 
@@ -80,6 +81,7 @@ def compile_toolkit(weaft: Path, out: Path) -> None:
         for path in out.rglob("*")
     ), out
     claude = out / "claude-code"
+    assert (claude / "commands/triage-status.md").is_file()
     skill = (claude / "skills/triage-ticket/SKILL.md").read_text(encoding="utf-8")
     assert all(text in skill for text in (
         "allowed-tools:", "AskUserQuestion", "support queue", "Offer a follow-up",
@@ -114,6 +116,28 @@ def compile_toolkit(weaft: Path, out: Path) -> None:
     ), merged
     lint = run(weaft, "lint", *manifest, "--strict").stderr
     assert "WLC003" in lint and "WLC007" in lint and "WLC004" not in lint, lint
+    assert "warning[WLC019 " in lint, lint
+    strict = run(weaft, "lint", *manifest, "--strict-migration", status=1).stderr
+    assert "error[WLC019 " in strict, strict
+
+
+def import_claude(weaft: Path, scratch: Path) -> None:
+    source = scratch / "review-source"
+    result = run(
+        weaft, "import-claude", CLAUDE_IMPORT, "--target", "codex",
+        "--rewrite-readme-links", "--out", source,
+    )
+    report = json.loads(result.stdout)
+    assert report["readme_link_rewrites"] == [
+        {"from": "./guides/review/SKILL.md", "to": "./skills/review/SKILL.md"}
+    ], report
+    out = scratch / "review-dist"
+    run(weaft, "build", "--manifest-path", source, "--out", out)
+    for host in ("claude-code", "codex"):
+        package = out / host / "plugins/review-demo"
+        assert (package / "skills/review/SKILL.md").is_file(), package
+        readme = (package / "README.md").read_text(encoding="utf-8")
+        assert "](./skills/review/SKILL.md)" in readme, readme
 
 
 def readme_links() -> None:
@@ -269,6 +293,7 @@ def main() -> None:
         out = scratch / "toolkit-dist"
         scaffold(weaft, scratch)
         readme_links()
+        import_claude(weaft, scratch)
         compile_toolkit(weaft, out)
         unshipped_hook_file(weaft, scratch)
         lint_budgets(weaft, scratch)

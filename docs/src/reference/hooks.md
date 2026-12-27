@@ -2,7 +2,7 @@
 
 How to write `hooks/hooks.json`, what weaft emits for each host, and what it refuses.
 
-A hook source is one Claude Code-shaped JSON file per plugin. weaft translates it for each host that ships hooks and withholds a host when a handler has no verified translation. It checks the declaration, routes and script paths. It does not check what your script does at run time, so test each packaged hook on each host.
+A structured hook source is one Claude Code-shaped JSON file per plugin. weaft translates it for each host that ships hooks and withholds a host when a handler has no verified translation. It checks the declaration, routes and script paths. It does not check what your script does at run time, so test each packaged hook on each host.
 
 ## Where hooks live
 
@@ -16,12 +16,16 @@ plugins/memo/
   skills/...
 ```
 
+This page covers structured hooks. See [native hook packages](../plugin-packages.md#hook-packages)
+for per-target registrations and Claude hook modules.
+
 Rules for the `hooks/` folder:
 
-- `hooks/hooks.json` is the only file read. It must be a regular file.
+- `hooks/hooks.json` is the structured hook source. It must be a regular file.
 - A `hooks/*.md` file is a build error: `Markdown hook files are not read`.
 - A symbolic link under `hooks/` is a build error.
-- Any other file under `hooks/` is not shipped and draws [WLP022](../rules/wlp022.md).
+- Other files under `hooks/` need a [declared package file](../plugin-packages.md#declared-package-files)
+  or a native hook declaration. Undeclared files draw [WLP022](../rules/wlp022.md).
 - A flat project's `hooks/hooks.json` is dropped on every host with one [WLC001](../rules/wlc001.md) per host. No hook file is written.
 
 Scripts the hooks run belong in the plugin's `scripts/` directory. They ship with mode `0755`. See [Plugin-root files](../plugin-packages.md#plugin-root-files) and [Hook packages](../plugin-packages.md#hook-packages).
@@ -286,7 +290,9 @@ Codex gets `codex/plugins/memo/hooks/hooks.json`. The `Notification` handler is 
 }
 ```
 
-The Codex `plugin.json` gains `"hooks": "./hooks/hooks.json"`. Claude Code's manifest never lists hooks, since it loads the file from its fixed place in the package.
+The Codex `plugin.json` gains `"hooks": "./hooks/hooks.json"`. Claude Code discovers
+this default path automatically. Its manifest lists any additional files supplied
+through [`native_hooks`](../plugin-packages.md#hook-packages).
 
 ## What is dropped or rejected
 

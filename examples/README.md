@@ -6,6 +6,9 @@
 | [Support toolkit](support-toolkit/weaft.yaml) | Author all nine artifact kinds, build for all seven targets, and trace a lint finding back to source. |
 | [Plugin collection](plugin-collection/weaft.yaml) | Build two plugins, inspect host-specific manifests and indexes, and select a single plugin. |
 | [Installed config](installed-config/weaft-lint.toml) | Lint host-native files with discovery, a portable profile, and per-path rules. |
+| [Portable operations](portable-operations/README.md) | Build with questions, delegation, and tool names adapted for each host. |
+| [Claude import](claude-import/README.md) | Import a local Claude plugin and repair a README link to its relocated skill. |
+| [ZIP runtime](zip-runtime/README.md) | Load a host archive or compile a source archive in a Rust app. |
 
 ## Run the examples
 
@@ -67,12 +70,20 @@ step. Its host branches change the question guidance, asset reference, and subag
 | [Subagent](support-toolkit/agents/ticket-reviewer.md) | Claude Code emits `tools` and `disallowedTools`, Cursor keeps `readonly`, OpenCode emits `mode: subagent`, and Codex puts the rendered prompt into `developer_instructions` in TOML. It skips Antigravity, which rejects restricted tools, so the Antigravity skill drops its mention of the reviewer. |
 | [Project assets](support-toolkit/assets/triage-rubric.txt) | The build copies the rubric alongside each emitted skill for asset-capable hosts: Claude Code, Codex, Antigravity and Pi. |
 | [MCP and settings](support-toolkit/weaft.yaml) | Claude Code puts both MCP servers in `.mcp.json` and settings in `.claude/settings.json`. The MCP entries are configuration examples. The build does not start servers. |
-| [Command](support-toolkit/commands/triage-status.md), [hook](support-toolkit/hooks/hooks.json), plugin identity, and ignore list | Every project-scope target reports `WLC001` for these kinds. The hook is a project-scope `hooks/hooks.json`, so no host gets a hook file. Hooks ship only in [plugin packages](../docs/src/plugin-packages.md). |
+| [Command](support-toolkit/commands/triage-status.md) | Claude Code emits `commands/triage-status.md`. Other targets report `WLC001`. |
+| [Hook](support-toolkit/hooks/hooks.json), plugin identity, and ignore list | Every project-scope target reports `WLC001` for these kinds. Hooks ship only in [plugin packages](../docs/src/plugin-packages.md). |
 
 The manifest's `lint` block sets levels by category and rule ID, and allows `WLC004` for the
-ticket reviewer. Removing the allowance reveals that Claude Code's read-only mapping still
-permits Bash. The source lint reports field and question-tool differences on other targets as
-well. Token counts are approximate. See [lint configuration](../docs/src/lint-config.md) and
+ticket reviewer. The separate `WLC019` warning still reports that Claude Code's
+read-only mapping permits Bash. The source lint reports field and question-tool
+differences on other targets as well. To treat guard loss as an error, run:
+
+```bash
+weaft lint --manifest-path examples/support-toolkit --strict-migration
+```
+
+This fixture exits 1 with a `WLC019` error. Token counts are approximate. See
+[lint configuration](../docs/src/lint-config.md) and
 the [rule reference](../docs/src/lint-rules.md) for the available controls and diagnostic IDs.
 
 ## Package the plugin collection
@@ -102,6 +113,19 @@ When `weaft targets` shows `inline` for OpenCode plugin skills and agents, inspe
 build. The generated modules register namespaced skills and agents. `WLP014` explains why the
 inline greeter has no copied asset.
 See [plugin packages](../docs/src/plugin-packages.md) for layout details.
+
+## Import a Claude plugin
+
+```bash
+weaft import-claude examples/claude-import --target codex --rewrite-readme-links \
+  --out "$work/review-source" > "$work/migration.json"
+weaft build --manifest-path "$work/review-source" --out "$work/review-dist"
+```
+
+The source plugin selects `guides/review/SKILL.md`. Both generated packages
+contain `skills/review/SKILL.md`, and their README links point to that path.
+Open `migration.json` to see the relocation and the rewritten destination.
+Omit `--rewrite-readme-links` to keep the original README bytes.
 
 ## Lint files already installed for a host
 

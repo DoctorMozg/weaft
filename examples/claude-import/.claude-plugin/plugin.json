@@ -1,0 +1,7 @@
+{
+  "name": "review-demo",
+  "version": "1.0.0",
+  "description": "Review a patch.",
+  "author": { "name": "Example" },
+  "skills": ["./guides/review"]
+}

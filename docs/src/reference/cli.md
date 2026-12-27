@@ -12,7 +12,9 @@ weaft lint --manifest-path my-agents --strict
 
 These apply to every command.
 
-**Streams.** Compiled text goes to stdout only for `preview`, `tokens` and `targets`. Everything else, including `built N file(s)`, lint findings, warnings and errors, goes to stderr. Redirect stdout of `build` and `lint` and you get nothing. Log output from the compiler is limited to warnings by default. Set `RUST_LOG` (for example `RUST_LOG=debug`) to see more on stderr.
+**Streams.** `preview`, `tokens` and `targets` print their results to stdout. `import-claude`
+prints a JSON migration report there. Diagnostics, including build summaries, lint findings,
+warnings and errors, go to stderr. Redirect stdout of `build` and `lint` and you get nothing. Log output from the compiler is limited to warnings by default. Set `RUST_LOG` (for example `RUST_LOG=debug`) to see more on stderr.
 
 **Exit codes.** Every command uses the same three codes.
 

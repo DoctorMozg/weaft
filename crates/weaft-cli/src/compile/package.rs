@@ -7,7 +7,7 @@ use super::output::CompileOutput;
 use super::output::RoleGates;
 use std::collections::BTreeSet;
 use weaft_core::diag::Diagnostic;
-use weaft_core::ir::{Collection, Marketplace, Plugin};
+use weaft_core::ir::{Collection, Marketplace, Plugin, package_root};
 use weaft_core::pipeline::emit::EmittedSpec;
 use weaft_hosts::capability::HostCapabilities;
 use weaft_hosts::rules;
@@ -38,6 +38,9 @@ pub(crate) fn package_stage(
 
     match target.package_files(host, &packages, marketplace) {
         Ok(files) => {
+            if host.id == "claude-code" {
+                report_claude_shape_changes(&packages, &mut out.diags);
+            }
             out.diags.extend(manifest_metadata_advisories(
                 host,
                 &packages,
@@ -47,6 +50,32 @@ pub(crate) fn package_stage(
             append_package_files(out, files);
         },
         Err(diags) => out.diags.extend(diags),
+    }
+}
+
+// Remove this migration notice after the 0.3.0 release.
+fn report_claude_shape_changes(packages: &[PluginPackage<'_>], diags: &mut Vec<Diagnostic>) {
+    for package in packages {
+        let root = package_root(package.name);
+        for (directory, kind) in [("commands", "slash commands"), ("workflows", "workflows")] {
+            let prefix = root.join(directory);
+            if package.files.iter().any(|path| path.starts_with(&prefix)) {
+                diags.push(
+                    Diagnostic::warning(
+                        &rules::WLP008,
+                        format!(
+                            "plugin `{}`: `claude-code` now ships native {kind} under `{directory}/`",
+                            package.name
+                        ),
+                    )
+                    .with_host("claude-code")
+                    .with_plugin(Some(package.name))
+                    .with_help(
+                        "build into a fresh output directory, bump the plugin version for a versioned marketplace install, and reinstall local copies",
+                    ),
+                );
+            }
+        }
     }
 }
 

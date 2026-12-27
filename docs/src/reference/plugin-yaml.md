@@ -85,10 +85,19 @@ the key it inherits every server.
 | `privacy_policy_url`, `terms_of_service_url` | string | `https://` URL. Claude Code and Codex manifests. |
 | `dependencies` | list of strings | `name` or `name@marketplace`, kebab-case, no duplicates. Claude Code only. |
 | `marketplace_entry` | map | Claude Code marketplace listing overrides. |
-| `targets` | map | `supported` and `codex`. |
+| `targets` | map | `supported`, `claude-code` and `codex`. |
+| `native_hooks` | map | [Native hook registrations](../plugin-packages.md#hook-packages) by target. |
+| `package_files` | list | [Literal files and executable modes](../plugin-packages.md#declared-package-files) by target. |
+| `literal_markdown` | list of strings | Plugin-relative paths to Markdown artifacts and companions whose content is literal. The importer sets this for upstream Markdown. |
 | `parameters` | map | Same shape as in [`weaft.yaml`](./weaft-yaml.md#parameters). |
 | `mcp_servers` | map | Same shape as in [`weaft.yaml`](./weaft-yaml.md#mcp_servers). |
 | `user_config` | map | [Typed runtime options](../plugin-packages.md#runtime-options) for Claude Code. |
+
+### `targets.claude-code.types`
+
+A package-relative `.d.ts` path for a Claude plugin's type contract. The file must
+be a `package_files` entry for `claude-code`. The generated manifest writes it
+with a leading `./`.
 
 ### `targets.codex.mcp_servers`
 

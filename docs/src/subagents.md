@@ -94,7 +94,7 @@ Antigravity CLI 1.6.1 supplied `send_message` to the child-only Mozg
 `pipeline-back-translator` even with `tools: [read_file]` and
 `excludeDefaultComponents: true`. The child used it to return the translation
 to its parent. Treat messaging as an effective permission when qualifying this
-role. See the [ADR-0029 qualification](../decisions/0029-antigravity-readonly-restrictions.md#back-translator-parent-reply).
+role. See the [ADR-0029 qualification](https://github.com/DoctorMozg/weaft/blob/master/docs/decisions/0029-antigravity-readonly-restrictions.md#back-translator-parent-reply).
 
 With `targets.pi.subagents: pi-subagents-0.90.0`, Pi emits Markdown definitions
 for the unscoped `nicobailon/pi-subagents` extension. Use

@@ -30,7 +30,7 @@ own UI and runs agents read-only. **weaft** keeps **one** source project and com
 host, branching on a capability matrix so every target gets output adapted to what it can
 actually do — different instructions and different frontmatter, not a renamed file.
 
-> **Status:** pre-1.0 (v0.2.0). Targets include `claude-code`, `cursor`, `agents-md`,
+> **Status:** pre-1.0 (v0.3.0). Targets include `claude-code`, `cursor`, `agents-md`,
 > `opencode`, `codex`, `antigravity`, and `pi`. Antigravity emits project rules,
 > skills, and unrestricted subagents. Pi emits skills and supports subagents
 > through an explicit manifest opt-in. Antigravity package support is pending
@@ -308,7 +308,8 @@ allowlist and a denylist for built-in editors. Cursor gets its native `readonly`
 
 `weaft lint` warns when a target drops a restriction or keeps only part of it. In this
 example, `WLC003` flags the missing tool allowlist on Cursor and `WLC004` flags Bash on
-Claude Code because it can still write.
+Claude Code because it can still write. Both guard losses also trigger `WLC019`.
+Use `--strict-migration` with `build`, `preview` or `lint` to treat those losses as errors.
 
 `agents-md` has no subagent format, so weaft **skips it with a warning**.
 
@@ -322,14 +323,15 @@ Claude Code because it can still write.
 | `weaft init <name>` | scaffold a new project (`--target` repeatable, `--minimal`, `--path`) |
 | `weaft build` | compile every skill + subagent for every supported target into `dist/` (`--target`, `--out`). Use `--sourcemap` to write source maps alongside the host directories. |
 | `weaft build --target <id> --zip` | compile a single host to `<out>/<id>.zip`. Collections that declare shared resources can filter packages with `--plugin`. Use directory builds for `--sourcemap`. |
+| `weaft import-claude <dir> --out <dir>` | turn a local Claude plugin into editable weaft source and print a JSON migration report. See the [import example](examples/README.md#import-a-claude-plugin). |
 | `weaft bundle-source <dir> --out <zip>` | archive a curated source directory containing `weaft.yaml`. Write the ZIP outside the source directory. |
 | `weaft preview --target <id>` | render one target to stdout without writing files |
 | `weaft lint` | check required fields, targets, unused parameters, token budgets, and host capabilities (`--strict` fails on overflow). See [lint configuration](docs/src/lint-config.md) to silence advisory findings. |
 | `weaft tokens` | per-target token usage |
 | `weaft targets` | print the capability matrix |
 
-Project commands accept `--manifest-path` (a `weaft.yaml` or its directory). `bundle-source`
-takes its source directory as a positional argument. The rendering
+Project commands accept `--manifest-path` (a `weaft.yaml` or its directory).
+`import-claude` and `bundle-source` take a source directory as a positional argument. The rendering
 commands — `build`, `preview`, `tokens` — also accept repeatable `--param key=value` to
 override declared parameters.
 

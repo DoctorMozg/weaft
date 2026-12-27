@@ -2,7 +2,7 @@
 
 Call portable operations by name in a skill, subagent or instruction template.
 No import is needed: `confirm("Deploy?")` works as written
-([ADR-0046](../decisions/0046-import-free-operations.md)). At build time, weaft
+([ADR-0046](https://github.com/DoctorMozg/weaft/blob/master/docs/decisions/0046-import-free-operations.md)). At build time, weaft
 checks the selected host profile and project inventory and renders instructions
 for the agent. The host makes runtime decisions about installed tools,
 permissions and model access. `host.supports` remains available. Use
@@ -44,7 +44,7 @@ weaft lint --manifest-path examples/portable-operations
 weaft build --manifest-path examples/portable-operations --out /tmp/weaft-triage
 ```
 
-The [triage example](../../examples/portable-operations/README.md) shows
+The [triage example](https://github.com/DoctorMozg/weaft/blob/master/examples/portable-operations/README.md) shows
 approval followed by advisory delegation and an optional project-authored T3
 route.
 
@@ -103,7 +103,7 @@ one of these.
 
 Declare project helpers once in the root `weaft.yaml`. Rendered templates can
 then call them by their bare names
-([ADR-0043](../decisions/0043-project-template-imports.md)). The built-in
+([ADR-0043](https://github.com/DoctorMozg/weaft/blob/master/docs/decisions/0043-project-template-imports.md)). The built-in
 operations need no declaration. A `weaft/ops.j2` entry still works. Removing it
 narrows [WLT007](#lint-scope). It changes output only where a template uses an
 operation's name without calling it, as in `{% if model is defined %}`.

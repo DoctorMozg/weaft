@@ -111,6 +111,8 @@ pub struct PackageSpec {
     pub icon_path: Option<&'static str>,
     /// Whether scripts, shared files, references and README ship at the package root.
     pub plugin_files: bool,
+    /// Extra package paths the host discovers without an explicit registration.
+    pub discovery_paths: &'static [&'static str],
 }
 
 impl PackageSpec {
@@ -126,7 +128,14 @@ impl PackageSpec {
             index_path,
             icon_path,
             plugin_files,
+            discovery_paths: &[],
         }
+    }
+
+    #[must_use]
+    pub const fn with_discovery_paths(mut self, paths: &'static [&'static str]) -> Self {
+        self.discovery_paths = paths;
+        self
     }
 }
 

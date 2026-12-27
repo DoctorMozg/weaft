@@ -91,6 +91,18 @@ pub struct PluginManifest {
     /// Optional Claude runtime dependencies, as names or qualified names.
     #[serde(default)]
     pub dependencies: Vec<String>,
+    #[serde(default)]
+    pub package_files: Vec<PackageFileDecl>,
+}
+
+/// A literal source file at the same path in selected host packages.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackageFileDecl {
+    pub path: String,
+    pub targets: Vec<String>,
+    #[serde(default)]
+    pub executable: bool,
 }
 
 /// `targets:` in `plugin.yaml`: a non-empty list narrows the project's hosts.

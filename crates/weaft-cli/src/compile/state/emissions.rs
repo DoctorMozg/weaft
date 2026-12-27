@@ -121,7 +121,9 @@ impl Emissions {
             .chain(
                 self.companions
                     .iter()
-                    .filter(|companion| companion.bytes.is_some())
+                    .filter(|companion| {
+                        companion.bytes.is_some() || companion.stream_source.is_some()
+                    })
                     .map(|companion| companion.path.as_path()),
             )
             .collect();

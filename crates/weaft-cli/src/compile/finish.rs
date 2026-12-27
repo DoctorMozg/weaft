@@ -37,7 +37,8 @@ pub(crate) fn finish_target_with_collisions(
     let (mut members, merge_diags) = merge_and_check(out.specs);
     let mut byte_diags = Vec::new();
     for companion in out.companions {
-        if let Some(bytes) = companion.bytes {
+        if companion.bytes.is_some() || companion.stream_source.is_some() {
+            let bytes = companion.bytes.unwrap_or_default();
             if let Some(budget) = companion.budget {
                 let path = filesystem_member_path(&companion.path);
                 check_hard_bytes(&budget, bytes.len(), &path, out.host.id, &mut byte_diags);
@@ -51,6 +52,7 @@ pub(crate) fn finish_target_with_collisions(
                     kind: MemberKind::Companion {
                         plugin: companion.plugin,
                         icon: companion.icon,
+                        stream_source: companion.stream_source,
                     },
                 },
             );

@@ -295,6 +295,7 @@ const CLI: Layers = &[
 ];
 
 const COMPILE: Layers = &[
+    ("declared_files", &[]),
     ("fence", &[]),
     ("hook_publish", &[]),
     ("logical_duplicates", &[]),

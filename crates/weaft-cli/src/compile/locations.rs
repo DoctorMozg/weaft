@@ -89,7 +89,10 @@ pub(super) fn placement_warning(
         Placement::Pending => Some(diags::opencode_pending(artifact, unit.plugin_name())),
         Placement::Inline if artifact.kind == ArtifactKind::Skill => {
             if let Some(plugin) = unit.plugin_name() {
-                if fs::list_assets(unit.source_dir())?.is_empty() {
+                if !fs::list_assets(unit.source_dir())?
+                    .iter()
+                    .any(|asset| legacy_asset(unit, asset))
+                {
                     None
                 } else {
                     Some(diags::inline_assets(artifact, host.id, plugin))
@@ -116,22 +119,31 @@ pub(super) fn skill_asset_copies<'a>(
     resolved: &Resolved<'_>,
     artifact: &Artifact,
     unit_assets: &'a [fs::Asset],
-    project_root: &'a Path,
+    unit: Unit<'a>,
 ) -> impl Iterator<Item = AssetCopy> + 'a {
     let plugin = resolved.plugin.map(str::to_owned);
     let skill_dir = skill_asset_dir(resolved, &artifact.frontmatter.name);
-    unit_assets.iter().map(move |asset| AssetCopy {
-        plugin: plugin.clone(),
-        source: asset.absolute.clone(),
-        dest: skill_dir.join(&asset.relative),
-        source_path: filesystem_member_path(
-            asset
-                .absolute
-                .strip_prefix(project_root)
-                .unwrap_or(&asset.absolute),
-        ),
-        mode: file_mode(&asset.relative),
-    })
+    unit_assets
+        .iter()
+        .filter(move |asset| legacy_asset(unit, asset))
+        .map(move |asset| AssetCopy {
+            plugin: plugin.clone(),
+            source: asset.absolute.clone(),
+            dest: skill_dir.join(&asset.relative),
+            source_path: filesystem_member_path(
+                asset
+                    .absolute
+                    .strip_prefix(&unit.project.root)
+                    .unwrap_or(&asset.absolute),
+            ),
+            mode: file_mode(&asset.relative),
+        })
+}
+
+fn legacy_asset(unit: Unit<'_>, asset: &fs::Asset) -> bool {
+    !unit
+        .plugin
+        .is_some_and(|plugin| plugin.root_files.declares_source(&asset.absolute))
 }
 
 /// The directory a skill's bundled assets land in, relative to `dist/<host>/`: the parent of its

@@ -76,6 +76,12 @@ fn adapter_companion(
         .files
         .select(host)
         .filter_map(|(path, file)| file.map(|_| path))
+        .chain(plugin.root_files.declared.iter().filter_map(|file| {
+            file.targets
+                .iter()
+                .any(|target| target == host)
+                .then(|| Path::new(&file.path))
+        }))
         .collect();
     if members.contains(adapter) {
         miette::bail!(
@@ -94,6 +100,7 @@ fn adapter_companion(
         plugin: Some(plugin.name.clone()),
         source,
         bytes: with_bytes.then(|| weaft_targets::portable_hooks::COMMAND_ADAPTER.to_vec()),
+        stream_source: None,
         mode: file_mode(adapter),
         budget: None,
         icon: false,

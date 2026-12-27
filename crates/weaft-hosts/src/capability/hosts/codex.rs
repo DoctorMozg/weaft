@@ -196,12 +196,15 @@ pub const CODEX: HostCapabilities = HostCapabilities {
     // the Agent Skills YAML-frontmatter standard; this names the headline subagent dialect.
     frontmatter_dialect: FrontmatterDialect::Toml,
     kinds: codex_kinds(),
-    package: Some(PackageSpec::new(
-        Some(".codex-plugin/plugin.json"),
-        Some(".agents/plugins/marketplace.json"),
-        None,
-        true,
-    )),
+    package: Some(
+        PackageSpec::new(
+            Some(".codex-plugin/plugin.json"),
+            Some(".agents/plugins/marketplace.json"),
+            None,
+            true,
+        )
+        .with_discovery_paths(&[".mcp.json", "mcp.json", "plugin.json", ".app.json"]),
+    ),
     hook_dialect: Some(&CODEX_HOOKS),
     operations: CODEX_OPERATIONS,
     models: Some(CODEX_MODELS),

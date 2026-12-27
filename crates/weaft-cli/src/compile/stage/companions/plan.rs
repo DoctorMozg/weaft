@@ -40,6 +40,7 @@ impl CompanionSlot<'_> {
                 source_path: filesystem_member_path(&self.candidate.source_path),
             },
             bytes,
+            stream_source: None,
             mode: file_mode(self.logical),
             path: self.path,
             budget: site.resolved.cell.budget,

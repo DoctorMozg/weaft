@@ -1,6 +1,7 @@
 //! CLI tests for plugin collections (ADR-0012 as amended by ADR-0013).
 
 mod clean_hosts_and_asset_shadowing;
+mod declared_files;
 mod dropped_collection_agents;
 mod install_fixture_and_name_clashes;
 mod package_index_and_hand_goldens;

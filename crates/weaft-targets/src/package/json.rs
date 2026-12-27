@@ -7,7 +7,7 @@ use super::manifest_rules::{
 use super::model::PluginPackage;
 use serde_json::{Map, Value};
 use weaft_core::ir::{Marketplace, PluginManifest, package_root};
-use weaft_hosts::capability::HostCapabilities;
+use weaft_hosts::capability::{HostCapabilities, PluginDisposition};
 use weaft_hosts::kind::ArtifactKind;
 
 fn string_fields<const N: usize>(
@@ -141,10 +141,19 @@ pub(super) fn hook_pointer(host: &HostCapabilities, pkg: &PluginPackage<'_>) -> 
     pkg.files.contains(&path).then(|| format!("./{layout}"))
 }
 
+pub(super) fn mcp_pointer(host: &HostCapabilities, pkg: &PluginPackage<'_>) -> Option<String> {
+    let cell = host.kinds.get(ArtifactKind::McpServer).plugin;
+    let path = cell.layout.path_template;
+    (cell.disposition == PluginDisposition::NativeOptIn
+        && pkg.files.contains(&package_root(pkg.name).join(path)))
+    .then(|| format!("./{path}"))
+}
+
 pub(super) fn build_manifest_json(
     pkg: &PluginPackage<'_>,
     manifest_rules: &ManifestRules,
     hooks: Option<Value>,
+    mcp: Option<String>,
 ) -> Value {
     let mut obj = Map::new();
     let m = pkg.manifest;
@@ -180,9 +189,14 @@ pub(super) fn build_manifest_json(
             ),
         );
     }
-    manifest_rules.write_fields(&mut obj, Manifest, package_metadata(pkg));
+    let user_config =
+        (!m.user_config.is_empty()).then(|| ("user_config", serde_json::json!(m.user_config)));
+    manifest_rules.write_fields(&mut obj, Manifest, package_metadata(pkg).chain(user_config));
     if let Some(hooks) = hooks {
         obj.insert("hooks".into(), hooks);
+    }
+    if let Some(mcp) = mcp {
+        obj.insert("mcpServers".into(), Value::String(mcp));
     }
     obj.insert("name".into(), Value::String(pkg.name.to_owned()));
     if let Some(schema) = manifest_rules.schema {

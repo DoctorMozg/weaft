@@ -12,6 +12,7 @@ mod root_files;
 mod shared_resource;
 mod targets;
 mod template_import;
+mod user_config;
 
 pub use artifact::{Agent, AgentMeta, Artifact, ArtifactMeta, SINGLETON_KEY, Skill, SkillMeta};
 pub use collection::{
@@ -28,3 +29,4 @@ pub use root_files::{DeclaredPackageFile, Icon, RootFiles};
 pub use shared_resource::{SharedResource, SharedResourceDecl};
 pub use targets::Targets;
 pub use template_import::TemplateImport;
+pub use user_config::{UserConfigDefault, UserConfigOption, UserConfigType};

@@ -23,13 +23,13 @@ plugin       drop          drop          drop          drop          drop       
 hook         drop          drop          drop          drop          drop          drop          drop         
 ignore       drop          drop          drop          drop          drop          drop          drop         
 
-plugin-scope disposition (package / fold→reference-file / project / inline / pending / drop):
+plugin-scope disposition (package / opt-in / fold→reference-file / project / inline / pending / drop):
 KIND         claude-code   cursor        agents-md     opencode      codex         antigravity   pi           
 instruction  project       drop          project       drop          project       drop          drop         
 skill        package       package       project       inline        package       drop          drop         
 subagent     package       package       drop          inline        fold→reference-file drop          drop         
 command      package       drop          drop          drop          drop          drop          drop         
-mcp_server   package       drop          drop          drop          drop          drop          drop         
+mcp_server   package       drop          drop          drop          opt-in        drop          drop         
 settings     project       drop          drop          drop          drop          drop          drop         
 plugin       drop          drop          drop          drop          drop          drop          drop         
 hook         package       drop          drop          drop          package       drop          drop         

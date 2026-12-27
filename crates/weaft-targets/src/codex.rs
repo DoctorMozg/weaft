@@ -9,12 +9,15 @@
 //! un-rendered `artifact.body`, so only `frame` can supply it.
 
 use crate::emitted::EmittedFile;
+use crate::package::mcp;
 use crate::package::{PluginPackage, manifest_and_index};
-use crate::target::Target;
+use crate::target::{Target, frame_mapped_artifact};
 use weaft_core::diag::Diagnostic;
-use weaft_core::ir::Marketplace;
-use weaft_core::pipeline::map::{FieldContext, FieldTransformSet};
+use weaft_core::ir::{Artifact, Marketplace};
+use weaft_core::pipeline::map::{FieldContext, FieldTransformSet, MappedFields};
+use weaft_core::pipeline::{overrides::OverrideView, resolve::Resolved};
 use weaft_hosts::capability::{self, HostCapabilities};
+use weaft_hosts::kind::ArtifactKind;
 use yaml_serde::Value;
 
 /// The codex subagent body-carrier field. Kept in sync with
@@ -31,6 +34,25 @@ impl Target for Codex {
 
     fn field_transforms(&self) -> &'static dyn FieldTransformSet {
         &CODEX_TRANSFORMS
+    }
+
+    fn preflight(&self, artifact: &Artifact, _view: &OverrideView) -> Vec<Diagnostic> {
+        if artifact.kind == ArtifactKind::McpServer {
+            return mcp::preflight(artifact);
+        }
+        Vec::new()
+    }
+
+    fn frame_artifact(
+        &self,
+        resolved: &Resolved<'_>,
+        mut fields: MappedFields,
+        body: &str,
+    ) -> String {
+        if resolved.effective_kind == ArtifactKind::McpServer {
+            mcp::remove_transport_type(&mut fields);
+        }
+        frame_mapped_artifact(resolved, &fields, body)
     }
 
     fn package_files(

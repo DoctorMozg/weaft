@@ -72,6 +72,7 @@ All keys are optional; unknown keys (including `name` and `settings`) are reject
 | `dependencies` | list of strings | Runtime dependencies emitted in Claude Code plugin manifests |
 | `targets` | `{ supported?, codex? }` | Narrows the project's effective hosts and holds Codex listing fields |
 | `parameters` | map | Extends or narrows project parameters |
+| `user_config` | map of runtime option definitions | Emits `userConfig` in the Claude Code package manifest |
 | `mcp_servers` | map | Replaces project `mcp_servers` wholesale when present |
 
 Merge semantics against `weaft.yaml`:
@@ -107,6 +108,63 @@ Supply at most three default prompts. When whitespace is trimmed and runs are co
 single spaces, each prompt must contain 1–512 Unicode scalar values. The manifest preserves
 the authored prompt text. Omitted fields remain absent. A Codex category goes into both the
 manifest interface and the marketplace entry when the index is written.
+
+### Runtime options
+
+Declare options for Claude Code users in `plugin.yaml`. The host supplies these values when
+using the installed plugin. For example:
+
+```yaml
+user_config:
+  enabled:
+    type: boolean
+    title: Enable checks
+    description: Run checks after edits.
+    default: true
+  api_token:
+    type: string
+    title: API token
+    description: Token for the review service.
+    sensitive: true
+```
+
+The option types are `string`, `number`, `boolean`, `directory`, and `file`. Options need a
+`title` and `description`. Optional fields include `required`, `default`, and `sensitive`.
+String options accept `multiple` for lists or `options` for a picker. Number options accept
+`min` and `max`. Use `${user_config.api_token}` in Claude MCP fields that support runtime
+substitution. Other targets warn with [WLP023](rules/wlp023.md) when they omit `user_config`.
+See [Claude Code's user configuration reference](https://code.claude.com/docs/en/plugins/manifest-reference#user-configuration).
+
+### Codex package MCP
+
+Set `targets.codex.mcp_servers: true` in a plugin's `plugin.yaml` to bundle that plugin's
+own nonempty `mcp_servers` in its Codex package:
+
+```yaml
+targets:
+  codex:
+    mcp_servers: true
+mcp_servers:
+  docs:
+    type: http
+    url: https://example.com/mcp
+```
+
+Codex receives `.codex-plugin/mcp.json` with a `mcpServers` pointer from the package manifest.
+Supported configurations are stdio (`command`, optional `args` and `env` of literal strings)
+and HTTP (`url` without embedded credentials). weaft withholds the Codex host when an opted-in
+server uses other fields or substitution syntax. Claude preserves its runtime references.
+Without the opt-in, or when a plugin only inherits project-level servers, Codex keeps its
+existing drop behavior. Flat Codex projects also keep that behavior.
+
+Build into fresh output when withdrawing a package, then reinstall from that output to
+update the installed version. Codex 0.179.0 discovered both transports from the installed
+cache in a network-isolated local marketplace fixture. The fixture used a nonexistent
+stdio command and a loopback HTTP URL. After the source configuration was removed,
+`codex mcp list --json` showed both cached declarations. Clearing the manifest pointer
+left the same file in the cache and removed both declarations from the inventory.
+This check covers local installation and discovery. See the
+[Codex manifest reference](https://developers.openai.com/plugins/deploy/submission#package-identity-and-components).
 
 ## Marketplace index and `--plugin`
 
@@ -145,7 +203,7 @@ omits the index, it omits warnings for unsupported marketplace fields.
 | --- | --- | --- | --- | --- | --- |
 | `claude-code` | `.claude-plugin/plugin.json` | `.claude-plugin/marketplace.json` | `skill`, `subagent`, `mcp_server`, `hook` | `instruction`, `settings` | yes |
 | `cursor` | `.cursor-plugin/plugin.json` | `.cursor-plugin/marketplace.json` | `skill`, `subagent` | — | no |
-| `codex` | `.codex-plugin/plugin.json` | `.agents/plugins/marketplace.json` | `skill`, `hook`, `subagent` (reference prompt) | `instruction` | yes (`$<plugin>:<skill>`) |
+| `codex` | `.codex-plugin/plugin.json` | `.agents/plugins/marketplace.json` | `skill`, `hook`, `subagent` (reference prompt), `mcp_server` (opt-in) | `instruction` | yes (`$<plugin>:<skill>`) |
 | `agents-md` | — | — | — | `instruction`, `skill` | — |
 | `opencode` | `plugins/<plugin>/index.ts` (code plugin) | — | `skill`, `subagent` (`inline`, prefixed `<plugin>/<name>`) | — | yes (`<plugin>/<name>`) |
 | `antigravity` | — | — | — | — | — |

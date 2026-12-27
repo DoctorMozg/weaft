@@ -87,6 +87,12 @@ the key it inherits every server.
 | `targets` | map | `supported` and `codex`. |
 | `parameters` | map | Same shape as in [`weaft.yaml`](./weaft-yaml.md#parameters). |
 | `mcp_servers` | map | Same shape as in [`weaft.yaml`](./weaft-yaml.md#mcp_servers). |
+| `user_config` | map | [Typed runtime options](../plugin-packages.md#runtime-options) for Claude Code. |
+
+### `targets.codex.mcp_servers`
+
+This boolean defaults to false. Set it to true to include servers declared in this
+`plugin.yaml` in the Codex package. See the [supported shapes](../plugin-packages.md#codex-package-mcp).
 
 ### `targets.codex.interface`
 
@@ -115,6 +121,8 @@ package.
 | Plugin directory name not kebab-case, or starting with `claude-` or `anthropic-` | Load error. |
 | `targets.supported` names a host the project lacks | Load error. |
 | A parameter changes type | Load error. |
+| A runtime option has an invalid definition | Load error. |
+| An opted-in Codex MCP server has unsupported fields or values | [WLP006](../rules/wlp006.md), withholds Codex. |
 | Codex package missing `version`, `description` or `author` | [WLP005](../rules/wlp005.md), withholds that host. |
 | Bad `version`, URL, `display_name`, `brand_color` or more than three `default_prompt` | [WLP006](../rules/wlp006.md), withholds that host. |
 | Metadata a host cannot represent | [WLP023](../rules/wlp023.md) warning. |

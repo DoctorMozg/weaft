@@ -55,12 +55,7 @@ pub trait Target {
 
     /// Frame mapped fields and a rendered body for the host's reader.
     fn frame_artifact(&self, resolved: &Resolved<'_>, fields: MappedFields, body: &str) -> String {
-        let format = if resolved.is_reference_file() {
-            weaft_hosts::serfmt::SerFormat::PlainMarkdown
-        } else {
-            resolved.cell.format
-        };
-        serialize::frame(format, &fields, body)
+        frame_mapped_artifact(resolved, &fields, body)
     }
 
     /// Emit one resolved artifact into an [`EmittedFile`] from its already-framed body.
@@ -90,6 +85,19 @@ pub trait Target {
     ) -> Result<Vec<EmittedFile>, Vec<Diagnostic>> {
         Ok(Vec::new())
     }
+}
+
+pub(crate) fn frame_mapped_artifact(
+    resolved: &Resolved<'_>,
+    fields: &MappedFields,
+    body: &str,
+) -> String {
+    let format = if resolved.is_reference_file() {
+        weaft_hosts::serfmt::SerFormat::PlainMarkdown
+    } else {
+        resolved.cell.format
+    };
+    serialize::frame(format, fields, body)
 }
 
 #[cfg(test)]

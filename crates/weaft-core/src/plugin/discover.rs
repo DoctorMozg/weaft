@@ -294,6 +294,14 @@ fn read_manifest(
         span: yaml_span(&e, text),
         src: text.to_owned(),
     })?;
+    for (key, option) in &manifest.user_config {
+        option
+            .validate(key)
+            .map_err(|reason| WeftError::PluginConfig {
+                plugin: plugin.to_owned(),
+                message: format!("invalid `user_config.{key}`: {reason}"),
+            })?;
+    }
     let mut identities = std::collections::BTreeSet::new();
     for reference in &manifest.dependencies {
         let (name, marketplace) = reference

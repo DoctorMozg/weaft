@@ -165,6 +165,15 @@ pub struct PluginTargets {
     pub supported: Vec<String>,
     #[serde(default)]
     pub codex: Option<CodexPluginTarget>,
+    #[serde(default, rename = "claude-code")]
+    pub claude_code: Option<ClaudePluginTarget>,
+}
+
+/// Native Claude plugin settings.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClaudePluginTarget {
+    pub types: Option<String>,
 }
 
 /// Native Codex plugin settings.

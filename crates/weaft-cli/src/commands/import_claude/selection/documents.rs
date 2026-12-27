@@ -75,24 +75,23 @@ fn merge_entry_hooks(
         let Value::Object(mut body) = doc.value else {
             unreachable!("validated hook document");
         };
-        let Some(Value::Object(config)) = body.remove("hooks") else {
-            unreachable!("validated hook event map");
-        };
-        for (event, matchers) in config {
-            let Value::Array(mut matchers) = matchers else {
-                unreachable!("validated hook matcher array");
-            };
-            events
-                .entry(event)
-                .or_insert_with(|| Value::Array(Vec::new()))
-                .as_array_mut()
-                .expect("collection contains matcher arrays")
-                .append(&mut matchers);
+        if let Some(Value::Object(config)) = body.remove("hooks") {
+            for (event, matchers) in config {
+                let Value::Array(mut matchers) = matchers else {
+                    unreachable!("validated hook matcher array");
+                };
+                events
+                    .entry(event)
+                    .or_insert_with(|| Value::Array(Vec::new()))
+                    .as_array_mut()
+                    .expect("collection contains matcher arrays")
+                    .append(&mut matchers);
+            }
         }
         if let Some(path) = doc.path {
             for field in body
                 .keys()
-                .filter(|field| !matches!(field.as_str(), "modules" | "description" | "$schema"))
+                .filter(|field| !matches!(field.as_str(), "description" | "$schema"))
             {
                 omissions.push(Omission {
                     path: Some(path.clone()),
@@ -114,21 +113,25 @@ fn hook_file(
     mut body: Map<String, Value>,
     omissions: &mut Vec<Omission>,
 ) -> Result<Option<Document>> {
-    if body.remove("modules").is_some() {
+    if body
+        .get("modules")
+        .and_then(Value::as_array)
+        .is_some_and(Vec::is_empty)
+    {
+        body.remove("modules");
         omissions.push(Omission {
             path: Some(path.clone()),
             field: "hooks.modules".to_owned(),
-            reason: "JavaScript hook modules have no import mapping".to_owned(),
+            reason: "empty module list registers no hooks".to_owned(),
         });
         if !body.contains_key("hooks") {
             return Ok(None);
         }
     }
-    let events = body.get("hooks").and_then(Value::as_object);
-    if let Some(events) = events {
-        check_events(events, &path.display().to_string())?;
-    } else {
-        bail!("`{}` must contain a hooks event map", path.display());
+    match body.get("hooks") {
+        Some(Value::Object(events)) => check_events(events, &path.display().to_string())?,
+        None if body.contains_key("modules") => {},
+        _ => bail!("`{}` must contain a hooks event map", path.display()),
     }
     Ok(Some(Document {
         path: Some(path),

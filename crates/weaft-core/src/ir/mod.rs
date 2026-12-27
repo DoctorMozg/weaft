@@ -17,8 +17,9 @@ mod user_config;
 pub use artifact::{Agent, AgentMeta, Artifact, ArtifactMeta, SINGLETON_KEY, Skill, SkillMeta};
 pub(crate) use collection::marks_literal_markdown;
 pub use collection::{
-    Author, ClaudeMarketplaceEntry, CodexInterface, CodexPluginTarget, Collection, Marketplace,
-    NativeHookDecl, Owner, PackageFileDecl, Plugin, PluginManifest, PluginTargets, package_root,
+    Author, ClaudeMarketplaceEntry, ClaudePluginTarget, CodexInterface, CodexPluginTarget,
+    Collection, Marketplace, NativeHookDecl, Owner, PackageFileDecl, Plugin, PluginManifest,
+    PluginTargets, package_root,
 };
 pub use hosts::{info_hosts, unit_hosts};
 pub(crate) use manifest::INVALID_LINT_TAG;

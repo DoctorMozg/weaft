@@ -4,17 +4,21 @@ use super::mapping::{self, Json};
 use super::plan::{json_bytes, read};
 use super::report::Entry;
 use super::selection::{Document, Selection};
-use crate::paths::filesystem_member_path;
+use crate::paths::{claude_hook_modules, filesystem_member_path};
 use miette::{IntoDiagnostic, Result, bail};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use weaft_core::plugin::declared_files::{overlaps, relative_file_path, reserved_paths};
+use weaft_core::plugin::declared_files::{
+    claude_types_path, overlaps, relative_file_path, reserved_paths,
+};
 use weaft_hosts::capability::CLAUDE_CODE;
 
 #[derive(Default)]
 pub(super) struct Native {
     pub metadata: Json,
     pub hooks: Vec<Hook>,
+    pub claude_files: BTreeSet<PathBuf>,
     pub accounted: Vec<Entry>,
     pub issues: Vec<String>,
 }
@@ -38,11 +42,7 @@ pub(super) fn collect(
     if (codex_hooks.is_some() || codex_mcp) && !targets.iter().any(|target| target == "codex") {
         bail!("Codex runtime selections require --target codex");
     }
-    for (index, document) in selected.hooks.iter().enumerate() {
-        if let Some(hook) = hook(root, "claude-code", document, index, &mut native.issues)? {
-            native.hooks.push(hook);
-        }
-    }
+    collect_claude_hooks(root, selected, &mut native)?;
     for path in &selected.materialized_hook_sources {
         native.accounted.push(Entry::mapped(
             path,
@@ -76,7 +76,46 @@ pub(super) fn collect(
         native.metadata.insert("native_hooks".into(), json!(hosts));
     }
     runtime_metadata(&mut native, selected, codex_mcp);
+    if let Some(types) = selected.manifest.get("types") {
+        let raw = types
+            .as_str()
+            .and_then(|path| path.strip_prefix("./"))
+            .ok_or_else(|| miette::miette!("Claude manifest types must name a local ./ path"))?;
+        let path = claude_types_path(raw)
+            .map_err(|error| miette::miette!("Claude manifest types `{raw}`: {error}"))?;
+        native.claude_files.insert(path.to_owned());
+        let targets = native
+            .metadata
+            .entry("targets")
+            .or_insert_with(|| json!({}));
+        targets["claude-code"] = json!({"types": raw});
+    }
     Ok(native)
+}
+
+fn collect_claude_hooks(root: &Path, selected: &Selection, native: &mut Native) -> Result<()> {
+    for (index, document) in selected.hooks.iter().enumerate() {
+        if let Some(hook) = hook(root, "claude-code", document, index, &mut native.issues)? {
+            if let Some(modules) = document.value.get("modules") {
+                let path = document.path.as_deref().expect("a local module document");
+                if Path::new(&hook.destination) != path {
+                    bail!(
+                        "cannot preserve module paths when relocating `{}`",
+                        path.display()
+                    );
+                }
+                let files = claude_hook_modules(path, modules)
+                    .map_err(|error| miette::miette!("`{}`: {error}", path.display()))?;
+                native.claude_files.extend(files);
+                native.issues.push(format!(
+                    "{}: review module dependencies and use --include-file for additional local files",
+                    path.display()
+                ));
+            }
+            native.hooks.push(hook);
+        }
+    }
+    Ok(())
 }
 
 fn hook(
@@ -90,10 +129,11 @@ fn hook(
     if host == "claude-code" {
         omit_foreign_powershell(&mut value, issues);
     }
-    if value
-        .get("hooks")
-        .and_then(Value::as_object)
-        .is_none_or(serde_json::Map::is_empty)
+    if value.get("modules").is_none()
+        && value
+            .get("hooks")
+            .and_then(Value::as_object)
+            .is_none_or(serde_json::Map::is_empty)
     {
         return Ok(None);
     }

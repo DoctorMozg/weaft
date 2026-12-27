@@ -1,6 +1,6 @@
 //! Machine-readable input dispositions, relocations and reference checks.
 
-use super::inventory::{Reference, ReferenceStatus};
+use super::inventory::{ReadmeLinkRewrite, Reference, ReferenceStatus};
 use super::mapping;
 use super::selection::Selection;
 use crate::paths::filesystem_member_path;
@@ -17,6 +17,8 @@ pub(super) struct Report {
     pub entries: Vec<Entry>,
     pub issues: Vec<String>,
     pub references: Vec<Value>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub readme_link_rewrites: Vec<ReadmeLinkRewrite>,
 }
 
 impl Report {
@@ -68,6 +70,7 @@ impl Report {
             entries: Vec::new(),
             issues,
             references: Vec::new(),
+            readme_link_rewrites: Vec::new(),
         }
     }
 }
@@ -77,7 +80,7 @@ pub(super) struct Entry {
     #[serde(serialize_with = "serialize_path")]
     pub source: PathBuf,
     destination: Option<String>,
-    component: &'static str,
+    pub component: &'static str,
     targets: Vec<String>,
     reason: Option<String>,
     pub mode_evidence: Option<String>,

@@ -1,9 +1,12 @@
 //! Compare the same literal spelling in the source tree and the planned Claude output.
 
 mod candidates;
+mod inline_links;
 
 use self::candidates::{Candidate, Context, candidates};
 use super::{Reference, ReferenceStatus};
+use crate::paths::filesystem_member_path;
+use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
@@ -20,6 +23,63 @@ pub(in super::super) fn references(
         .filter(|candidate| seen.insert((candidate.literal.clone(), candidate.context)))
         .map(|candidate| check(source, destination, candidate, destinations))
         .collect()
+}
+
+#[derive(Serialize)]
+pub(in super::super) struct ReadmeLinkRewrite {
+    from: String,
+    to: String,
+}
+
+pub(in super::super) fn rewrite_readme_links(
+    text: &str,
+    skills: &BTreeMap<&Path, &Path>,
+) -> (Vec<u8>, Vec<ReadmeLinkRewrite>) {
+    let mut output = Vec::new();
+    let mut rewrites = Vec::new();
+    let mut cursor = 0;
+    for span in inline_links::spans(text) {
+        let original = &text[span.clone()];
+        let suffix = original.find(['?', '#']).unwrap_or(original.len());
+        let Some(path) = local_skill_path(&original[..suffix]) else {
+            continue;
+        };
+        let Some(actual) = skills
+            .get(path.as_path())
+            .copied()
+            .filter(|actual| *actual != path)
+        else {
+            continue;
+        };
+        let rewritten = format!(
+            "./{}{}",
+            filesystem_member_path(actual),
+            &original[suffix..]
+        );
+        output.extend_from_slice(&text.as_bytes()[cursor..span.start]);
+        output.extend_from_slice(rewritten.as_bytes());
+        rewrites.push(ReadmeLinkRewrite {
+            from: original.to_owned(),
+            to: rewritten,
+        });
+        cursor = span.end;
+    }
+    if !rewrites.is_empty() {
+        output.extend_from_slice(&text.as_bytes()[cursor..]);
+    }
+    (output, rewrites)
+}
+
+fn local_skill_path(path: &str) -> Option<PathBuf> {
+    if path.starts_with('/') || path.contains(['<', '>', '&']) || dynamic(path) {
+        return None;
+    }
+    let decoded = decode_link(path)?;
+    let normalized = normalize(Path::new(""), Path::new(&decoded))?;
+    normalized
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case("SKILL.md"))
+        .then_some(normalized)
 }
 
 fn check(

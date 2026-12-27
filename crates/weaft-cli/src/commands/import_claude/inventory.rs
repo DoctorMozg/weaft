@@ -3,7 +3,7 @@
 mod git;
 mod reference;
 
-pub(super) use reference::references;
+pub(super) use reference::{ReadmeLinkRewrite, references, rewrite_readme_links};
 
 use miette::{IntoDiagnostic, Result, WrapErr, bail};
 use std::fmt;

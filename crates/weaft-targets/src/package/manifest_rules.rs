@@ -131,6 +131,7 @@ const CLAUDE_CODE: ManifestRules = ManifestRules {
     author_url: true,
     fields: &[
         Field::new("user_config", Manifest, "userConfig"),
+        Field::new("targets.claude-code.types", Manifest, "types"),
         Field::new("display_name", Manifest, "displayName"),
         Field::icon("icon", "./"),
         Field::new("documentation_url", Manifest, "documentationUrl"),

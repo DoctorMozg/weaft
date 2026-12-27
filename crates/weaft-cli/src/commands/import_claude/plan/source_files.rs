@@ -90,6 +90,7 @@ impl Plan<'_> {
             .iter()
             .map(|entry| entry.source.clone())
             .collect();
+        let package_targets = package_file_targets(self.targets);
         for (path, file) in originals {
             if planned.contains(path) {
                 continue;
@@ -107,7 +108,7 @@ impl Plan<'_> {
             {
                 self.copy_companion(file, &to)?;
             } else if explicit.contains(path) || (root_payload(file) && !private_payload(path)) {
-                self.root_file(file, explicit.contains(path))?;
+                self.root_file(file, &package_targets, explicit.contains(path))?;
             } else {
                 let reason = if is_skill_source(path) {
                     "outside the effective skill selection"
@@ -147,8 +148,7 @@ impl Plan<'_> {
         self.copy(file, to, ("companion", &hosts), file.executable)
     }
 
-    fn root_file(&mut self, file: &Input, explicit: bool) -> Result<()> {
-        let hosts = package_file_targets(self.targets);
+    pub(super) fn root_file(&mut self, file: &Input, hosts: &[&str], required: bool) -> Result<()> {
         let text = filesystem_member_path(&file.path);
         let invalid = relative_file_path(&text).is_err()
             || private_payload(&file.path)
@@ -170,8 +170,8 @@ impl Plan<'_> {
             } else {
                 "no selected target ships literal package files"
             };
-            if explicit {
-                bail!("--include-file {}: {reason}", file.path.display());
+            if required {
+                bail!("required package file {}: {reason}", file.path.display());
             }
             self.output
                 .report
@@ -181,7 +181,7 @@ impl Plan<'_> {
         }
         self.package_files
             .push(json!({"path": text, "targets": hosts, "executable": file.executable}));
-        self.copy(file, &file.path, ("package-file", &hosts), file.executable)
+        self.copy(file, &file.path, ("package-file", hosts), file.executable)
     }
 }
 

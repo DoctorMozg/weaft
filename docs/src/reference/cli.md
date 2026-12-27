@@ -110,6 +110,15 @@ A plugin with a reviewed Codex hook file can pass `--codex-hooks PATH` to
 select that local file. Pass `--codex-mcp` to opt into Codex package MCP for
 the imported definitions. Both options require `--target codex`.
 
+Claude hook modules and the manifest's local `types` file keep their package
+paths. Review each module's runtime dependencies and use `--include-file` for
+additional local files that the importer would otherwise omit.
+
+The package README is copied verbatim by default. Pass `--rewrite-readme-links`
+to update simple inline Markdown links that point to selected skills with a
+new package path. The report lists each changed destination in
+`readme_link_rewrites`, alongside the original reference inventory.
+
 The JSON report on stdout records input dispositions, path moves, installed
 identity changes, execute-mode evidence, unresolved references, and fields
 that need author review. The import reads local data, leaving upstream bytes

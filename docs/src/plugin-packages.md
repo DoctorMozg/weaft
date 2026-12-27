@@ -291,6 +291,12 @@ remaining entries in order. Codex registers one file. A native declaration
 replaces the structured hook for its host and can anchor a package by itself.
 The structured declaration still supplies other targets.
 
+Claude native hook documents can also contain a nonempty `modules` list. Use
+`./` paths relative to the hook document and list each entry point and its local
+dependencies under `package_files` for `claude-code`. To register a TypeScript
+contract, declare its package-relative `.d.ts` path in `targets.claude-code.types`
+and include the file in the same target's `package_files`.
+
 An in-place build withholds the affected host when a discoverable hook from
 an earlier build would remain stale, including a hook left by a retired plugin.
 Move to a fresh output directory to publish a changed registration set.

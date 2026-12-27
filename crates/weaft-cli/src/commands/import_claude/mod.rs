@@ -33,6 +33,9 @@ pub struct Args {
     /// An additional exact plugin-relative data file to preserve, repeatable.
     #[arg(long = "include-file")]
     include_files: Vec<String>,
+    /// Rewrite verified relocated skill links in the generated package README.
+    #[arg(long)]
+    rewrite_readme_links: bool,
     /// Explicit plugin-relative Codex hook file to use when targeting Codex.
     #[arg(long)]
     codex_hooks: Option<PathBuf>,

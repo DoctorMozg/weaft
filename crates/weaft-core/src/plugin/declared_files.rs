@@ -1,6 +1,6 @@
 use crate::diag::WeftError;
 use crate::fs::CompanionFile;
-use crate::ir::{DeclaredPackageFile, PackageFileDecl, ProjectInfo, info_hosts};
+use crate::ir::{DeclaredPackageFile, PluginManifest, ProjectInfo, info_hosts};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -56,11 +56,12 @@ pub(super) fn load(
     name: &str,
     root: &Path,
     info: &ProjectInfo,
-    declarations: &[PackageFileDecl],
+    manifest: &PluginManifest,
 ) -> Result<Vec<DeclaredPackageFile>, WeftError> {
     let hosts = info_hosts(info);
     let mut paths = BTreeSet::new();
-    declarations
+    let declared = manifest
+        .package_files
         .iter()
         .map(|decl| {
             let error = |reason| WeftError::PluginConfig {
@@ -110,7 +111,36 @@ pub(super) fn load(
                 skill_owner,
             })
         })
-        .collect()
+        .collect::<Result<Vec<_>, _>>()?;
+    validate_types(name, manifest, &declared)?;
+    Ok(declared)
+}
+
+fn validate_types(
+    name: &str,
+    manifest: &PluginManifest,
+    declared: &[DeclaredPackageFile],
+) -> Result<(), WeftError> {
+    if let Some(types) = manifest
+        .targets
+        .as_ref()
+        .and_then(|targets| targets.claude_code.as_ref())
+        .and_then(|claude| claude.types.as_deref())
+    {
+        let error = |message| WeftError::PluginConfig {
+            plugin: name.to_owned(),
+            message: format!("targets.claude-code.types `{types}`: {message}"),
+        };
+        claude_types_path(types).map_err(error)?;
+        if !declared.iter().any(|file| {
+            file.path == types
+                && file.skill_owner.is_none()
+                && file.targets.iter().any(|id| id == "claude-code")
+        }) {
+            return Err(error("must name a Claude package_files entry".into()));
+        }
+    }
+    Ok(())
 }
 
 /// Recognize the owner of a normalized, non-component path beneath a directory skill.
@@ -147,6 +177,14 @@ pub fn relative_file_path(path: &str) -> Result<&Path, String> {
         return Err("expected an exact, portable relative file path".into());
     }
     Ok(Path::new(path))
+}
+
+/// The path to a Claude plugin's `TypeScript` contract, relative to the package.
+pub fn claude_types_path(path: &str) -> Result<&Path, String> {
+    if !path.ends_with(".d.ts") {
+        return Err("expected a TypeScript declaration file ending in .d.ts".into());
+    }
+    relative_file_path(path)
 }
 
 /// Inspect every path component without following a link.

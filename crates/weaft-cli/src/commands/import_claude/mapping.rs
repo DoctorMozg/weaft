@@ -163,7 +163,7 @@ pub(super) fn plugin_metadata(selection: &Selection) -> (Json, Vec<String>) {
     {
         match key.as_str() {
             "name" | "skills" | "commands" | "agents" | "workflows" | "hooks" | "mcpServers"
-            | "userConfig" => {},
+            | "userConfig" | "types" => {},
             "displayName" | "documentationUrl" | "supportUrl" | "privacyPolicyUrl"
             | "termsOfServiceUrl" => {
                 let mapped = match key.as_str() {

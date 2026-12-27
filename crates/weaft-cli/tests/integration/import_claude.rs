@@ -133,13 +133,17 @@ fn retains_native_hook_helpers_and_reports_unsupported_registrations() {
     let inputs = Scratch::new();
     inputs.write(
         ".claude-plugin/plugin.json",
-        r#"{"name":"fixture","hooks":["./hooks/modules.json"]}"#,
+        r#"{"name":"fixture","hooks":["./hooks/empty.json","./hooks/modules.json"],"types":"./hooks/band/types.d.ts"}"#,
     );
     inputs.write(
         "hooks/hooks.json",
         r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"true","powershell":"foreign hook"}]}]}}"#,
     );
-    inputs.write("hooks/modules.json", r#"{"hooks":{},"modules":[]}"#);
+    inputs.write("hooks/empty.json", r#"{"hooks":{},"modules":[]}"#);
+    let modules = r#"{"hooks":{},"modules":["./band/register.tsx"]}"#;
+    inputs.write("hooks/modules.json", modules);
+    inputs.write("hooks/band/register.tsx", "export function register() {}\n");
+    inputs.write("hooks/band/types.d.ts", "export type Note = string\n");
     inputs.write("hooks/entry.cmd", "rem inert fixture\n");
     let output = Scratch::new();
     let source = output.join("source");
@@ -164,7 +168,140 @@ fn retains_native_hook_helpers_and_reports_unsupported_registrations() {
         .success();
     let package = compiled.join("claude-code/plugins/fixture");
     assert!(package.join("hooks/entry.cmd").is_file());
-    assert!(!package.join("hooks/modules.json").exists());
+    assert!(!package.join("hooks/empty.json").exists());
+    assert_eq!(
+        fs::read(package.join("hooks/modules.json")).unwrap(),
+        modules.as_bytes()
+    );
+    assert!(package.join("hooks/band/register.tsx").is_file());
+    assert!(package.join("hooks/band/types.d.ts").is_file());
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(package.join(".claude-plugin/plugin.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        manifest["hooks"],
+        serde_json::json!(["./hooks/modules.json"])
+    );
+    assert_eq!(manifest["types"], "./hooks/band/types.d.ts");
     let hook = fs::read_to_string(package.join("hooks/hooks.json")).unwrap();
     assert!(!hook.contains("powershell"));
+}
+
+const README_ORIGINAL: &str = concat!(
+    "# Review\r\n\r\n",
+    "- [Réview](./extra/skills/review/SKILL.md#usage) ",
+    "[`review`](<./%65xtra/skills/review/SKILL.md?raw=1#usage> \"details\")\r\n",
+    "- [Review again](./extra/skills/review/SKILL.md#usage)\r\n",
+);
+const README_REWRITTEN: &str = concat!(
+    "# Review\r\n\r\n",
+    "- [Réview](./skills/review/SKILL.md#usage) ",
+    "[`review`](<./skills/review/SKILL.md?raw=1#usage> \"details\")\r\n",
+    "- [Review again](./skills/review/SKILL.md#usage)\r\n",
+);
+const README_UNTOUCHED: &str = concat!(
+    "\r\n",
+    "[Unselected](./other/not-selected/SKILL.md) ",
+    "[External](https://example.invalid/extra/skills/review/SKILL.md)\r\n",
+    "[Companion](./extra/skills/review/details.md)\r\n",
+    "![Image](./extra/skills/review/SKILL.md)\r\n",
+    "\\[Escape](./extra/skills/review/SKILL.md)\r\n",
+    "`[Example](./extra/skills/review/SKILL.md)`\r\n",
+    "Text <span title=\" >[Attribute](./extra/skills/review/SKILL.md)\">HTML</span>\r\n",
+    "\r\n    [Indented](./extra/skills/review/SKILL.md)\r\n",
+    "\r\n````markdown\r\n```\r\n[Fenced](./extra/skills/review/SKILL.md)\r\n````\r\n",
+    "<!--\r\n[Comment](./extra/skills/review/SKILL.md)\r\n-->\r\n",
+    "<pre>\r\n\r\n[Pre](./extra/skills/review/SKILL.md)\r\n</pre>\r\n",
+    "{{ raw }} ./extra/skills/review/SKILL.md\r\n",
+);
+
+#[test]
+fn rewrites_only_opted_in_readme_links_to_selected_skills() {
+    let inputs = Scratch::new();
+    let output = Scratch::new();
+    write_import_case(&inputs);
+    let readme = format!("{README_ORIGINAL}{README_UNTOUCHED}");
+    inputs.write("README.md", &readme);
+    inputs.write("extra/skills/review/README.md", README_ORIGINAL);
+    for opt_in in [false, true] {
+        let mode = if opt_in { "rewritten" } else { "default" };
+        let source = output.join(format!("{mode}-source"));
+        let mut import = weaft();
+        import
+            .arg("import-claude")
+            .arg(&inputs)
+            .arg("--out")
+            .arg(&source);
+        if opt_in {
+            import.arg("--rewrite-readme-links");
+        }
+        let result = import.assert().success();
+        let report: Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
+        assert_eq!(
+            report["readme_link_rewrites"],
+            if opt_in {
+                serde_json::json!([
+                    {"from": "./extra/skills/review/SKILL.md#usage", "to": "./skills/review/SKILL.md#usage"},
+                    {"from": "./%65xtra/skills/review/SKILL.md?raw=1#usage", "to": "./skills/review/SKILL.md?raw=1#usage"},
+                    {"from": "./extra/skills/review/SKILL.md#usage", "to": "./skills/review/SKILL.md#usage"}
+                ])
+            } else {
+                Value::Null
+            },
+        );
+        let compiled = output.join(format!("{mode}-compiled"));
+        weaft()
+            .args(["build", "--target", "claude-code", "--manifest-path"])
+            .arg(&source)
+            .arg("--out")
+            .arg(&compiled)
+            .assert()
+            .success();
+        let package = compiled.join("claude-code/plugins/fixture");
+        let expected = if opt_in {
+            format!("{README_REWRITTEN}{README_UNTOUCHED}")
+        } else {
+            readme.clone()
+        };
+        assert_eq!(
+            fs::read(package.join("README.md")).unwrap(),
+            expected.as_bytes()
+        );
+        assert!(package.join("skills/review/SKILL.md").is_file());
+        assert_eq!(
+            fs::read(package.join("skills/review/README.md")).unwrap(),
+            README_ORIGINAL.as_bytes(),
+        );
+    }
+    assert_eq!(
+        fs::read(inputs.join("README.md")).unwrap(),
+        readme.as_bytes()
+    );
+}
+
+#[test]
+fn rewrites_readme_link_to_the_selected_root_skill() {
+    let inputs = Scratch::new();
+    let output = Scratch::new();
+    inputs.write(".claude-plugin/plugin.json", r#"{"name":"fixture"}"#);
+    inputs.write(
+        "SKILL.md",
+        "---\nname: review\ndescription: Review.\n---\nReview.\n",
+    );
+    inputs.write("README.md", "[Review](SKILL.md)\n");
+    let source = output.join("source");
+    weaft()
+        .arg("import-claude")
+        .arg(&inputs)
+        .arg("--out")
+        .arg(&source)
+        .arg("--rewrite-readme-links")
+        .assert()
+        .success();
+    let package = source.join("plugins/fixture");
+    assert_eq!(
+        fs::read(package.join("README.md")).unwrap(),
+        b"[Review](./skills/review/SKILL.md)\n",
+    );
+    assert!(package.join("skills/review/SKILL.md").is_file());
 }

@@ -96,7 +96,23 @@ fn package_metadata(pkg: &PluginPackage<'_>) -> impl Iterator<Item = (&'static s
             ),
         )
     });
-    portable_metadata(pkg.manifest).chain(native).chain(icon)
+    let types = pkg
+        .manifest
+        .targets
+        .as_ref()
+        .and_then(|targets| targets.claude_code.as_ref())
+        .and_then(|claude| claude.types.as_ref())
+        .filter(|path| pkg.files.contains(&package_root(pkg.name).join(path)))
+        .map(|path| {
+            (
+                "targets.claude-code.types",
+                Value::String(format!("./{path}")),
+            )
+        });
+    portable_metadata(pkg.manifest)
+        .chain(native)
+        .chain(icon)
+        .chain(types)
 }
 
 pub(super) fn marketplace_metadata(

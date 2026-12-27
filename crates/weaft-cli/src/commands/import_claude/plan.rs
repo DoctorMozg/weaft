@@ -1,6 +1,7 @@
 //! Materialize one canonical source tree and account for each inspected input.
 
 use super::Args;
+mod readme_links;
 mod source_files;
 
 use super::inventory::{self, Input, Inventory};
@@ -25,6 +26,7 @@ pub(super) struct Migration {
 
 enum Payload {
     Copied(PathBuf, u32),
+    Edited(Vec<u8>, u32),
     Generated(Vec<u8>),
 }
 
@@ -38,6 +40,7 @@ impl Migration {
         for (path, payload) in &self.files {
             match payload {
                 Payload::Generated(bytes) => containment::write(output, path, bytes, 0o644)?,
+                Payload::Edited(bytes, mode) => containment::write(output, path, bytes, *mode)?,
                 Payload::Copied(source, mode) => {
                     let file =
                         weaft_core::plugin::declared_files::contained_file(&self.root, source)
@@ -98,13 +101,26 @@ pub(super) fn plan(
         args.codex_mcp,
         &targets,
     );
-    plan.native(native?, &mut metadata)?;
+    let native = native?;
+    for path in &native.claude_files {
+        let file = originals.get(path).ok_or_else(|| {
+            miette::miette!(
+                "Claude native hook input `{}` is missing or excluded",
+                path.display()
+            )
+        })?;
+        plan.root_file(file, &["claude-code"], true)?;
+    }
+    plan.native(native, &mut metadata)?;
     plan.remaining(&originals, &skill_roots, &explicit)?;
     for info in input.omissions {
         plan.output
             .report
             .entries
             .push(Entry::omitted(&info.path, info.reason));
+    }
+    if args.rewrite_readme_links {
+        plan.rewrite_readme_links(selected)?;
     }
     plan.references(&originals)?;
     plan.finish(&name, metadata, selected)

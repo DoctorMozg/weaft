@@ -244,7 +244,7 @@ fn load_plugin(
             });
         }
     }
-    let declared = super::declared_files::load(&name, &dir, &info, &manifest.package_files)?;
+    let declared = super::declared_files::load(&name, &dir, &info, &manifest)?;
     let root_files = super::files::discover(root, (&name, &dir), declared, warnings)?;
     super::files::report_native_inputs((&name, &dir), &info, &manifest, warnings);
     let LoadedArtifacts {

@@ -4,7 +4,7 @@ use crate::compile::state::Built;
 use crate::output::archive::inventory::{
     EntryKind, FileOrigin, portable_path_key, validate_inventory,
 };
-use crate::paths::filesystem_member_path;
+use crate::paths::{claude_hook_modules, filesystem_member_path};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -158,7 +158,8 @@ fn plan_file(
         .then(|| {
             let input = contained_file(&plugin.dir, from)?;
             let bytes = input.read_bytes().map_err(|error| error.to_string())?;
-            validate_hooks(&bytes, dialect).map_err(|error| format!("`{}`: {error}", decl.from))?;
+            validate_hooks(&bytes, dialect, decl, plugin)
+                .map_err(|error| format!("`{}`: {error}", decl.from))?;
             Ok::<_, String>(bytes)
         })
         .transpose()?;
@@ -188,20 +189,40 @@ fn json_extension(path: &Path) -> bool {
     path.extension().is_some_and(|ext| ext == "json")
 }
 
-fn validate_hooks(bytes: &[u8], dialect: &HookDialect) -> Result<(), String> {
+fn validate_hooks(
+    bytes: &[u8],
+    dialect: &HookDialect,
+    decl: &NativeHookDecl,
+    plugin: &Plugin,
+) -> Result<(), String> {
     let root: Value = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
     let fields = root.as_object().ok_or("expected a hook document object")?;
-    if let Some(key) = fields
-        .keys()
-        .find(|key| !matches!(key.as_str(), "description" | "hooks"))
-    {
+    if let Some(key) = fields.keys().find(|key| {
+        !(matches!(key.as_str(), "description" | "hooks")
+            || dialect.native_source && key.as_str() == "modules")
+    }) {
         return Err(format!("unsupported hook document field `{key}`"));
     }
-    let events = root
-        .get("hooks")
-        .and_then(Value::as_object)
-        .filter(|events| !events.is_empty())
-        .ok_or("expected a nonempty top-level hooks object")?;
+    let modules = root.get("modules");
+    if let Some(modules) = modules {
+        for path in claude_hook_modules(Path::new(&decl.path), modules)? {
+            if !plugin.root_files.declared.iter().any(|file| {
+                Path::new(&file.path) == path
+                    && file.skill_owner.is_none()
+                    && file.targets.iter().any(|host| host == "claude-code")
+            }) {
+                return Err(format!(
+                    "module `{}` must name a Claude package_files entry",
+                    path.display()
+                ));
+            }
+        }
+    }
+    let events = match root.get("hooks") {
+        Some(Value::Object(events)) if !events.is_empty() || modules.is_some() => events,
+        None if modules.is_some() => return Ok(()),
+        _ => return Err("expected a nonempty top-level hooks object or Claude modules".into()),
+    };
     for (name, groups) in events {
         if dialect.event(name).is_none() {
             return Err(format!("unverified hook event `{name}`"));

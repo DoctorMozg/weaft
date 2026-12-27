@@ -2,7 +2,7 @@
 
 use crate::diag::{Diagnostic, WeftError};
 use crate::fs::{CompanionFile, has_hidden_component, relative_display, walk_companions};
-use crate::ir::{DeclaredPackageFile, Icon, RootFiles};
+use crate::ir::{DeclaredPackageFile, Icon, PluginManifest, ProjectInfo, RootFiles, info_hosts};
 use crate::variants::markdown;
 use std::path::{Path, PathBuf};
 use weaft_hosts::kind::ArtifactKind;
@@ -90,8 +90,10 @@ pub(super) fn discover(
         if discover_readme_or_icon(&canonical, &path, &name, &mut files).map_err(&error)? {
             continue;
         }
-        if matches!(name.as_ref(), "plugin.yaml" | "assets" | "partials")
-            || ArtifactKind::from_folder(&name).is_some()
+        if matches!(
+            name.as_ref(),
+            "plugin.yaml" | "assets" | "native" | "partials"
+        ) || ArtifactKind::from_folder(&name).is_some()
             || files
                 .declared
                 .iter()
@@ -108,6 +110,63 @@ pub(super) fn discover(
         ));
     }
     Ok(files)
+}
+
+pub(super) fn report_native_inputs(
+    (plugin, root): (&str, &Path),
+    info: &ProjectInfo,
+    manifest: &PluginManifest,
+    warnings: &mut Vec<Diagnostic>,
+) {
+    let hosts = info_hosts(info);
+    for id in manifest.native_hooks.keys() {
+        if !hosts.iter().any(|host| host.id == id) {
+            warnings.push(
+                Diagnostic::warning(
+                    &WLP021,
+                    format!("native_hooks target `{id}` is outside the plugin's targets"),
+                )
+                .with_plugin(Some(plugin)),
+            );
+        }
+    }
+    let native = root.join("native");
+    if native.symlink_metadata().is_err() {
+        return;
+    }
+    for entry in walkdir::WalkDir::new(native)
+        .follow_root_links(false)
+        .sort_by_file_name()
+    {
+        let Ok(entry) = entry else {
+            if let Err(error) = entry {
+                warnings.push(
+                    Diagnostic::warning(&WLP021, format!("cannot list native input: {error}"))
+                        .with_plugin(Some(plugin)),
+                );
+            }
+            continue;
+        };
+        let path = entry.path().strip_prefix(root).expect("plugin source");
+        if !entry.file_type().is_dir()
+            && !manifest
+                .native_hooks
+                .values()
+                .flatten()
+                .any(|decl| Path::new(&decl.from) == path)
+        {
+            warnings.push(
+                Diagnostic::warning(
+                    &WLP021,
+                    format!(
+                        "undeclared native input `{}` is excluded from compiled packages",
+                        path.display()
+                    ),
+                )
+                .with_plugin(Some(plugin)),
+            );
+        }
+    }
 }
 
 fn discover_readme_or_icon(

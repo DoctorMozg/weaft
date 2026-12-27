@@ -13,6 +13,7 @@ use super::stage::companions::{
 };
 use super::stage::hooks::publish_hooks;
 use super::stage::intake::{accept_artifact, record_artifact};
+use super::stage::native_hooks::plan_native_hooks;
 use super::stage::plugin_files::{plan_declared_files, plan_plugin_files};
 use super::stage::roles::{publish_roles, reserve_roles};
 use super::state::Built;
@@ -146,8 +147,12 @@ pub(super) fn compile_unit_artifacts(
     let mut unit_assets = (host_enabled && host.supports_assets && run.mode != CompileMode::Zip)
         .then(|| fs::list_assets(unit.source_dir()))
         .transpose()?;
-    let mut reserves_package = false;
+    let native_hooks = host_enabled && plan_native_hooks(run, &mut build.built, unit);
+    let mut reserves_package = native_hooks;
     for (position, artifact) in unit.artifacts().iter().enumerate() {
+        if native_hooks && artifact.kind == ArtifactKind::Hook {
+            continue;
+        }
         let resolved = resolve(artifact, host, Scope::for_unit(unit));
         if resolved.is_reference_file() {
             continue;

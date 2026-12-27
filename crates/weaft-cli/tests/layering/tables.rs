@@ -24,6 +24,7 @@ const HOSTS: Layers = &[
     ("tokens", &[]),
     ("ordered_json", &[]),
     ("hooks", &[]),
+    ("native_hooks", &[]),
     ("rules", &[]),
     ("sourcemap", &[]),
     ("model_aliases", &["kind"]),

@@ -6,6 +6,7 @@ mod failed_route_hosts;
 mod hook_file_modes;
 #[cfg(unix)]
 mod linked_destinations;
+mod native_files;
 mod package_pointers;
 mod project_scope_and_tokens;
 mod replacement_routes;

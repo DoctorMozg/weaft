@@ -8,6 +8,7 @@
 pub(super) mod companions;
 pub(super) mod hooks;
 pub(super) mod intake;
+pub(super) mod native_hooks;
 pub(super) mod plugin_files;
 pub(super) mod render;
 pub(super) mod roles;

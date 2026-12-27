@@ -233,6 +233,7 @@ fn load_plugin(
     let info = effective_info(project, &name, &manifest)?;
     let declared = super::declared_files::load(&name, &dir, &info, &manifest.package_files)?;
     let root_files = super::files::discover(root, (&name, &dir), declared, warnings)?;
+    super::files::report_native_inputs((&name, &dir), &info, &manifest, warnings);
     let LoadedArtifacts {
         mut artifacts,
         shadowed,

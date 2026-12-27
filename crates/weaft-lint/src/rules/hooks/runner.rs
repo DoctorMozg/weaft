@@ -1,8 +1,11 @@
 //! Resolving and inspecting the script a hook command runs.
 
+mod dependencies;
+
+use self::dependencies::ScriptText;
 use crate::file_kind::FileKind;
 use crate::finding::Finding;
-use crate::hosts::rules::{Rule, WLH002, WLH003, WLH004};
+use crate::hosts::rules::{Rule, WLH002, WLH004};
 use crate::hosts::{ANTIGRAVITY, CLAUDE, CODEX, CURSOR};
 use crate::paths::normalize_from;
 use crate::rules::hooks::HookFile;
@@ -99,7 +102,7 @@ impl Runner<'_> {
                     self.inspect(
                         script,
                         Syntax::PowerShell,
-                        RunMode::Interpreted(Shell::Pwsh),
+                        RunMode::Interpreted(Shell::Pwsh, None),
                         findings,
                     );
                 }
@@ -136,7 +139,12 @@ impl Runner<'_> {
         let program = command.rsplit('/').next().unwrap_or(command);
         if matches!(syntax, Syntax::Posix) && matches!(program, "." | "source") {
             if let Some(path) = args.first().filter(|path| path.contains('/')) {
-                self.inspect(path, syntax, RunMode::Interpreted(Shell::Posix), findings);
+                self.inspect(
+                    path,
+                    syntax,
+                    RunMode::Interpreted(Shell::Posix, None),
+                    findings,
+                );
             }
             return;
         }
@@ -148,7 +156,12 @@ impl Runner<'_> {
             },
             _ => {
                 if command.contains('/') {
-                    self.inspect(command, syntax, RunMode::Direct, findings);
+                    self.inspect(
+                        command,
+                        syntax,
+                        RunMode::Direct(args.first().copied()),
+                        findings,
+                    );
                 }
                 return;
             },
@@ -157,30 +170,20 @@ impl Runner<'_> {
             return;
         };
         if flags.contains(&first) {
-            if self.file.ctx.profiles.contains("authoring") && args.len() > 1 {
-                self.warn(
-                    &WLH003,
-                    format!("inline interpreter code in `{program}`; move the hook to a script"),
-                    findings,
-                );
-            }
-            if let Some(code) = args.get(1).filter(|_| matches!(shell, Some(Shell::Posix))) {
-                self.posix_text(code, None, findings);
-            }
+            self.inline_interpreter(program, shell, args, findings);
             return;
         }
-        let target = if first == "--" || first.eq_ignore_ascii_case("-File") {
-            args.get(1).copied()
-        } else {
-            (!first.starts_with('-')).then_some(first)
-        };
+        let position = usize::from(first == "--" || first.eq_ignore_ascii_case("-File"));
+        let target = args
+            .get(position)
+            .filter(|target| position == 1 || !target.starts_with('-'));
         if let Some(target) = target {
-            self.inspect(
-                target,
-                syntax,
-                shell.map_or(RunMode::Other, RunMode::Interpreted),
-                findings,
-            );
+            let mode = match (shell, program) {
+                (Some(shell), _) => RunMode::Interpreted(shell, args.get(position + 1).copied()),
+                (None, "node") => RunMode::Node,
+                _ => RunMode::Other,
+            };
+            self.inspect(target, syntax, mode, findings);
         }
     }
 
@@ -254,7 +257,13 @@ impl Runner<'_> {
         Some(ResolvedScript { relative, bundled })
     }
 
-    fn inspect(&self, target: &str, syntax: Syntax, mode: RunMode, findings: &mut Vec<Finding>) {
+    fn inspect(
+        &self,
+        target: &str,
+        syntax: Syntax,
+        mode: RunMode<'_>,
+        findings: &mut Vec<Finding>,
+    ) {
         let Some(script) = self.resolve(target, syntax) else {
             return;
         };
@@ -265,7 +274,7 @@ impl Runner<'_> {
     fn read_script(
         &self,
         script: &ResolvedScript,
-        mode: RunMode,
+        mode: RunMode<'_>,
         visited: &mut BTreeSet<String>,
         findings: &mut Vec<Finding>,
     ) {
@@ -284,7 +293,7 @@ impl Runner<'_> {
             },
             AssetRead::Unreadable => return,
         };
-        if matches!(mode, RunMode::Direct) && executable == Some(false) {
+        if matches!(mode, RunMode::Direct(_)) && executable == Some(false) {
             let path = &script.relative;
             findings.push(
                 self.file
@@ -297,8 +306,17 @@ impl Runner<'_> {
             );
         }
         let Some(text) = text else { return };
-        if matches!(mode, RunMode::Interpreted(Shell::Posix))
-            || (matches!(mode, RunMode::Direct) && posix_shebang(&text))
+        self.check_dependencies(
+            ScriptText {
+                resolved: script,
+                text: &text,
+            },
+            mode,
+            visited,
+            findings,
+        );
+        if matches!(mode, RunMode::Interpreted(Shell::Posix, _))
+            || (matches!(mode, RunMode::Direct(_)) && posix_shebang(&text))
         {
             self.posix_text(&text, Some(&script.relative), findings);
             self.sourced(&text, visited, findings);
@@ -336,7 +354,7 @@ impl Runner<'_> {
                     if let Some(script) = self.resolve(&target.text, Syntax::Posix) {
                         self.read_script(
                             &script,
-                            RunMode::Interpreted(Shell::Posix),
+                            RunMode::Interpreted(Shell::Posix, None),
                             visited,
                             findings,
                         );

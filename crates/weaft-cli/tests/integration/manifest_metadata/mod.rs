@@ -2,6 +2,7 @@
 
 mod claude_marketplace_entry;
 mod codex_destination_inspection;
+mod codex_listing_assets;
 #[cfg(unix)]
 mod codex_withdrawn_rebuilds;
 mod competing_codex_roots;

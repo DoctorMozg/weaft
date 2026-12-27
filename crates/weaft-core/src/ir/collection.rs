@@ -160,6 +160,10 @@ pub struct CodexInterface {
     pub website_url: Option<String>,
     #[serde(default, deserialize_with = "optional_metadata_string")]
     pub brand_color: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub logo: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub composer_icon: Option<String>,
 }
 
 /// A plugin's author, as written to host manifests.

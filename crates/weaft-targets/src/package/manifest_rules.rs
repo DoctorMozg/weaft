@@ -208,6 +208,12 @@ const CODEX: ManifestRules = ManifestRules {
             Manifest,
             "interface.brandColor",
         ),
+        Field::new("targets.codex.interface.logo", Manifest, "interface.logo"),
+        Field::new(
+            "targets.codex.interface.composer_icon",
+            Manifest,
+            "interface.composerIcon",
+        ),
     ],
     ..ManifestRules::DEFAULT
 };
@@ -267,4 +273,18 @@ pub(crate) fn opencode_packages<'a, 'p>(
 
 pub(super) fn codex_interface(m: &PluginManifest) -> Option<&CodexInterface> {
     m.targets.as_ref()?.codex.as_ref()?.interface.as_ref()
+}
+
+pub(super) fn codex_asset_fields(
+    interface: &CodexInterface,
+) -> impl Iterator<Item = (&'static str, &str)> {
+    [
+        ("targets.codex.interface.logo", interface.logo.as_deref()),
+        (
+            "targets.codex.interface.composer_icon",
+            interface.composer_icon.as_deref(),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(field, path)| path.map(|path| (field, path.strip_prefix("./").unwrap_or(path))))
 }

@@ -2,11 +2,11 @@
 
 use super::manifest_rules::{
     Destination::{Entry, Index, Manifest},
-    ManifestRules, SourceStyle, codex_interface,
+    ManifestRules, SourceStyle, codex_asset_fields, codex_interface,
 };
 use super::model::PluginPackage;
 use serde_json::{Map, Value};
-use weaft_core::ir::{Author, Marketplace, PluginManifest, package_root};
+use weaft_core::ir::{Author, CodexInterface, Marketplace, PluginManifest, package_root};
 use weaft_hosts::capability::HostCapabilities;
 use weaft_hosts::kind::ArtifactKind;
 
@@ -32,51 +32,57 @@ pub(super) fn portable_metadata(m: &PluginManifest) -> impl Iterator<Item = (&'s
     )
 }
 
+fn codex_metadata(interface: &CodexInterface) -> impl Iterator<Item = (&'static str, Value)> {
+    string_fields([
+        (
+            "targets.codex.interface.category",
+            interface.category.as_ref(),
+        ),
+        (
+            "targets.codex.interface.short_description",
+            interface.short_description.as_ref(),
+        ),
+        (
+            "targets.codex.interface.long_description",
+            interface.long_description.as_ref(),
+        ),
+        (
+            "targets.codex.interface.developer_name",
+            interface.developer_name.as_ref(),
+        ),
+        (
+            "targets.codex.interface.website_url",
+            interface.website_url.as_ref(),
+        ),
+        (
+            "targets.codex.interface.brand_color",
+            interface.brand_color.as_ref(),
+        ),
+    ])
+    .chain(
+        [
+            (
+                "targets.codex.interface.capabilities",
+                interface.capabilities.as_ref(),
+            ),
+            (
+                "targets.codex.interface.default_prompt",
+                interface.default_prompt.as_ref(),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(field, list)| list.map(|list| (field, serde_json::json!(list)))),
+    )
+    .chain(
+        codex_asset_fields(interface)
+            .map(|(field, path)| (field, Value::String(format!("./{path}")))),
+    )
+}
+
 fn package_metadata(pkg: &PluginPackage<'_>) -> impl Iterator<Item = (&'static str, Value)> {
     let native = codex_interface(pkg.manifest)
         .into_iter()
-        .flat_map(|interface| {
-            string_fields([
-                (
-                    "targets.codex.interface.category",
-                    interface.category.as_ref(),
-                ),
-                (
-                    "targets.codex.interface.short_description",
-                    interface.short_description.as_ref(),
-                ),
-                (
-                    "targets.codex.interface.long_description",
-                    interface.long_description.as_ref(),
-                ),
-                (
-                    "targets.codex.interface.developer_name",
-                    interface.developer_name.as_ref(),
-                ),
-                (
-                    "targets.codex.interface.website_url",
-                    interface.website_url.as_ref(),
-                ),
-                (
-                    "targets.codex.interface.brand_color",
-                    interface.brand_color.as_ref(),
-                ),
-            ])
-            .chain(
-                [
-                    (
-                        "targets.codex.interface.capabilities",
-                        interface.capabilities.as_ref(),
-                    ),
-                    (
-                        "targets.codex.interface.default_prompt",
-                        interface.default_prompt.as_ref(),
-                    ),
-                ]
-                .into_iter()
-                .filter_map(|(field, list)| list.map(|list| (field, serde_json::json!(list)))),
-            )
-        });
+        .flat_map(codex_metadata);
     let icon = pkg.icon_path.as_deref().map(|path| {
         let relative = path
             .strip_prefix(package_root(pkg.name))

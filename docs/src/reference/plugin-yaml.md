@@ -93,7 +93,9 @@ the key it inherits every server.
 
 Codex listing fields, all optional: `short_description`, `long_description`, `developer_name`,
 `category`, `website_url` (`https://`), `brand_color` (`"#RRGGBB"`, quoted), `capabilities` (list) and
-`default_prompt` (list of at most three, 1 to 512 characters each).
+`default_prompt` (list of at most three, 1 to 512 characters each). Set `logo` and `composer_icon`
+to paths relative to the Codex package root. Each path must name a packaged PNG, JPEG, WebP or
+SVG file. The manifest writes these paths with a leading `./`.
 
 ```yaml
 targets:
@@ -102,6 +104,8 @@ targets:
       category: Developer Tools
       brand_color: "#7a2bFC"
       default_prompt: ["Review the current change."]
+      logo: ./references/logo.svg
+      composer_icon: ./references/composer.svg
 ```
 
 ## What is checked, and when

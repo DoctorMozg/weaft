@@ -18,6 +18,7 @@ pub(super) struct Marketplace<'a> {
 #[derive(Debug)]
 pub(super) struct Selection {
     pub(super) manifest: Map<String, Value>,
+    pub(super) authored_manifest: Option<Map<String, Value>>,
     pub(super) marketplace_entry: Option<Map<String, Value>>,
     pub(super) marketplace_name: Option<String>,
     pub(super) marketplace_source: Option<String>,
@@ -104,6 +105,7 @@ pub(super) fn select(
         });
     Ok(Selection {
         manifest,
+        authored_manifest: source,
         marketplace_entry,
         marketplace_name,
         marketplace_source,

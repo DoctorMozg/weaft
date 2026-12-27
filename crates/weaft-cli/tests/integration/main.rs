@@ -15,6 +15,7 @@ mod embedded_lint;
 mod golden;
 mod guard_loss;
 mod host_targets;
+mod import_claude;
 mod import_free_operations;
 mod lint_params;
 mod manifest_metadata;

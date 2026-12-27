@@ -16,6 +16,34 @@ use std::path::{Path, PathBuf};
 /// The project info file name.
 const MANIFEST_NAME: &str = "weaft.yaml";
 
+/// Read Markdown frontmatter as a caller-chosen type, leaving the source body intact.
+pub fn markdown_header<'a, T: serde::de::DeserializeOwned>(
+    path: &Path,
+    source: &'a str,
+) -> Result<(Option<T>, &'a str), WeftError> {
+    let Some((header, body)) = crate::source_text::frontmatter::leading_frontmatter(source) else {
+        if source
+            .strip_prefix('\u{feff}')
+            .unwrap_or(source)
+            .lines()
+            .next()
+            == Some("---")
+        {
+            return Err(WeftError::NoFrontmatter {
+                path: path.to_path_buf(),
+            });
+        }
+        return Ok((None, source));
+    };
+    let meta = parse_yaml(header).map_err(|e| WeftError::Frontmatter {
+        path: path.to_path_buf(),
+        label: yaml_label(&e),
+        span: crate::source_text::frontmatter::frontmatter_span(&e, source, header),
+        src: source.to_owned(),
+    })?;
+    Ok((meta, body))
+}
+
 /// Load a whole project given a path to `weaft.yaml` (or a directory containing it).
 pub fn load_project(manifest_path: &Path) -> Result<Project, WeftError> {
     load_project_observing(manifest_path, &mut |_, _| {})

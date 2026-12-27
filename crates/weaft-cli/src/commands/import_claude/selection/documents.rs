@@ -111,10 +111,10 @@ fn merge_entry_hooks(
 
 fn hook_file(
     path: PathBuf,
-    body: Map<String, Value>,
+    mut body: Map<String, Value>,
     omissions: &mut Vec<Omission>,
 ) -> Result<Option<Document>> {
-    if body.contains_key("modules") {
+    if body.remove("modules").is_some() {
         omissions.push(Omission {
             path: Some(path.clone()),
             field: "hooks.modules".to_owned(),

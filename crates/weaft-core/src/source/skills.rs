@@ -1,6 +1,6 @@
 //! Loading skills in both the flat and the directory form.
 
-use super::read::{ArtifactObserver, markdown_paths, read_artifact};
+use super::read::{ArtifactObserver, ArtifactSource, markdown_paths, read_artifact};
 use crate::diag::WeftError;
 use crate::fs::{is_file, subdirectories};
 use crate::ir::Artifact;
@@ -16,9 +16,8 @@ use weaft_hosts::kind::ArtifactKind;
 /// (the `duplicate_skill` lint reports it in flat projects). Both forms go through
 /// [`parse_artifact`](super::artifact::parse_artifact), so a `kind:` override reclassifies either.
 pub(super) fn load_skill_dir(
-    plugin_root: &Path,
+    input: ArtifactSource<'_>,
     skills_dir: &Path,
-    containment: Option<(&str, &Path)>,
     observe: &mut ArtifactObserver<'_>,
 ) -> Result<(Vec<Artifact>, Vec<PathBuf>), WeftError> {
     if !skills_dir.is_dir() {
@@ -42,7 +41,7 @@ pub(super) fn load_skill_dir(
         artifacts.push(read_artifact(
             &skill_md,
             ArtifactKind::Skill,
-            (plugin_root, containment),
+            input,
             observe,
         )?);
     }
@@ -59,12 +58,7 @@ pub(super) fn load_skill_dir(
                 continue;
             }
         }
-        artifacts.push(read_artifact(
-            &path,
-            ArtifactKind::Skill,
-            (plugin_root, containment),
-            observe,
-        )?);
+        artifacts.push(read_artifact(&path, ArtifactKind::Skill, input, observe)?);
     }
 
     Ok((artifacts, shadowed))

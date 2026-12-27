@@ -14,6 +14,7 @@ mod targets;
 mod template_import;
 
 pub use artifact::{Agent, AgentMeta, Artifact, ArtifactMeta, SINGLETON_KEY, Skill, SkillMeta};
+pub(crate) use collection::marks_literal_markdown;
 pub use collection::{
     Author, CodexInterface, CodexPluginTarget, Collection, Marketplace, NativeHookDecl, Owner,
     PackageFileDecl, Plugin, PluginManifest, PluginTargets, package_root,

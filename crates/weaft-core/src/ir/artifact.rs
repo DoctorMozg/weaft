@@ -60,8 +60,8 @@ pub const SINGLETON_KEY: &str = "__singleton";
 pub struct Artifact {
     pub kind: ArtifactKind,
     pub frontmatter: ArtifactMeta,
-    /// Raw Jinja source for the body, exactly as authored (post-frontmatter). Empty for
-    /// singleton config artifacts whose payload lives entirely in the frontmatter.
+    /// Source body after frontmatter, interpreted as Jinja unless marked literal by the plugin.
+    /// Empty for singleton config artifacts whose payload lives in the frontmatter.
     pub body: String,
     /// Absolute path to the source `.md` file (synthetic singletons use a sentinel path).
     pub source_path: PathBuf,

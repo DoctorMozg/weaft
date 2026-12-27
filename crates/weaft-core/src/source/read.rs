@@ -9,19 +9,37 @@ use weaft_hosts::kind::ArtifactKind;
 
 pub(crate) type ArtifactObserver<'a> = dyn FnMut(&Artifact, &str) + 'a;
 
+#[derive(Clone, Copy)]
+pub(crate) struct ArtifactSource<'a> {
+    pub(crate) root: &'a Path,
+    pub(crate) containment: Option<(&'a str, &'a Path)>,
+    pub(crate) literal_markdown: &'a [String],
+}
+
+impl<'a> ArtifactSource<'a> {
+    pub(crate) fn project(root: &'a Path) -> Self {
+        Self {
+            root,
+            containment: None,
+            literal_markdown: &[],
+        }
+    }
+}
+
 pub(super) fn read_artifact(
     path: &Path,
     kind: ArtifactKind,
-    (plugin_root, containment): (&Path, Option<(&str, &Path)>),
+    input: ArtifactSource<'_>,
     observe: &mut ArtifactObserver<'_>,
 ) -> Result<Artifact, WeftError> {
-    let source = if let Some((plugin, canonical_root)) = containment {
-        let contained = crate::fs::check_contained_path(plugin, plugin_root, path, canonical_root)?;
+    let source = if let Some((plugin, canonical_root)) = input.containment {
+        let contained = crate::fs::check_contained_path(plugin, input.root, path, canonical_root)?;
         read(&contained)?
     } else {
         read(path)?
     };
-    let artifact = parse_artifact(path, &source, kind)?;
+    let literal = crate::ir::marks_literal_markdown(input.root, input.literal_markdown, path);
+    let artifact = parse_artifact(path, &source, kind, literal)?;
     observe(&artifact, &source);
     Ok(artifact)
 }

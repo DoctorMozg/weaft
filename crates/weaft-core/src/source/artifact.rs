@@ -16,8 +16,9 @@ pub(super) fn parse_artifact(
     path: &Path,
     src: &str,
     folder_kind: ArtifactKind,
+    literal: bool,
 ) -> Result<Artifact, WeftError> {
-    let (fm_src, body) = split_frontmatter(path, src)?;
+    let (fm_src, body) = split_frontmatter(path, src, literal)?;
     let frontmatter: ArtifactMeta = parse_yaml(fm_src).map_err(|e| WeftError::Frontmatter {
         path: path.to_path_buf(),
         label: yaml_label(&e),

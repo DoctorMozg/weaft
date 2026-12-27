@@ -53,7 +53,7 @@ fn directory_skill_loads_from_skill_md() {
         "---\nname: greeter\ndescription: Says hello.\n---\nHello there.\n",
     );
 
-    let artifacts = load_skill_dir(&skills, &skills, None, &mut |_, _| {})
+    let artifacts = load_skill_dir(ArtifactSource::project(&skills), &skills, &mut |_, _| {})
         .map(|(skills, _)| skills)
         .expect("a directory skill must load");
     assert_eq!(
@@ -87,7 +87,7 @@ fn flat_skill_still_loads() {
         "---\nname: safe\ndescription: A flat skill.\n---\nBe careful.\n",
     );
 
-    let artifacts = load_skill_dir(&skills, &skills, None, &mut |_, _| {})
+    let artifacts = load_skill_dir(ArtifactSource::project(&skills), &skills, &mut |_, _| {})
         .map(|(skills, _)| skills)
         .expect("a flat skill must still load");
     assert_eq!(
@@ -122,7 +122,7 @@ fn directory_form_shadows_flat_form() {
         "---\nname: dup\ndescription: the DIRECTORY form.\n---\nDirectory body.\n",
     );
 
-    let artifacts = load_skill_dir(&skills, &skills, None, &mut |_, _| {})
+    let artifacts = load_skill_dir(ArtifactSource::project(&skills), &skills, &mut |_, _| {})
         .map(|(skills, _)| skills)
         .expect("coexisting forms must load");
     let dups: Vec<&Artifact> = artifacts
@@ -160,7 +160,7 @@ fn non_skill_md_files_in_skill_dir_are_not_artifacts() {
         "Phase research content.\n",
     );
 
-    let artifacts = load_skill_dir(&skills, &skills, None, &mut |_, _| {})
+    let artifacts = load_skill_dir(ArtifactSource::project(&skills), &skills, &mut |_, _| {})
         .map(|(skills, _)| skills)
         .expect("a directory skill with phases must load");
     assert_eq!(
@@ -188,7 +188,7 @@ fn mixed_flat_and_directory_skills_coexist() {
         "---\nname: dir\ndescription: a directory skill.\n---\nDir body.\n",
     );
 
-    let artifacts = load_skill_dir(&skills, &skills, None, &mut |_, _| {})
+    let artifacts = load_skill_dir(ArtifactSource::project(&skills), &skills, &mut |_, _| {})
         .map(|(skills, _)| skills)
         .expect("mixed forms must load");
     assert_eq!(
@@ -215,7 +215,7 @@ fn kind_override_still_applies_to_directory_skill() {
         "---\nname: rev\ndescription: lives in skills/ but is a subagent.\nkind: subagent\n---\nReview code.\n",
     );
 
-    let artifacts = load_skill_dir(&skills, &skills, None, &mut |_, _| {})
+    let artifacts = load_skill_dir(ArtifactSource::project(&skills), &skills, &mut |_, _| {})
         .map(|(skills, _)| skills)
         .expect("a directory skill with kind override must load");
     let rev = artifact_named(&artifacts, "rev");
@@ -241,7 +241,7 @@ fn stray_top_level_skill_md_is_excluded_from_flat_set() {
         "---\nname: stray\ndescription: a top-level SKILL.md, not a directory skill.\n---\nBody.\n",
     );
 
-    let artifacts = load_skill_dir(&skills, &skills, None, &mut |_, _| {})
+    let artifacts = load_skill_dir(ArtifactSource::project(&skills), &skills, &mut |_, _| {})
         .map(|(skills, _)| skills)
         .expect("a stray top-level SKILL.md must load cleanly");
     assert_eq!(
@@ -269,7 +269,7 @@ fn dot_named_skill_directory_does_not_crash() {
     )
     .unwrap();
 
-    let artifacts = load_skill_dir(&skills, &skills, None, &mut |_, _| {})
+    let artifacts = load_skill_dir(ArtifactSource::project(&skills), &skills, &mut |_, _| {})
         .map(|(skills, _)| skills)
         .expect("a skills/foo.md/SKILL.md directory skill must load without crashing");
     assert_eq!(

@@ -14,20 +14,22 @@ pub(crate) fn frontmatter_span(
     (base + span.offset(), span.len()).into()
 }
 
-/// Split a Markdown source into its leading `---`-fenced YAML frontmatter and the
-/// remaining body. Returns `(frontmatter_yaml, body)`.
+/// Split the leading `---`-fenced YAML from the body. Keep the initial blank lines of literal bodies.
 pub(crate) fn split_frontmatter<'a>(
     path: &Path,
     src: &'a str,
+    literal: bool,
 ) -> Result<(&'a str, String), WeftError> {
     let (fm, mut body) = leading_frontmatter(src).ok_or_else(|| WeftError::NoFrontmatter {
         path: path.to_path_buf(),
     })?;
-    while let Some(after_blank) = body
-        .strip_prefix('\n')
-        .or_else(|| body.strip_prefix("\r\n"))
-    {
-        body = after_blank;
+    if !literal {
+        while let Some(after_blank) = body
+            .strip_prefix('\n')
+            .or_else(|| body.strip_prefix("\r\n"))
+        {
+            body = after_blank;
+        }
     }
     Ok((fm, body.to_owned()))
 }

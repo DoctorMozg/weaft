@@ -9,7 +9,7 @@ use serde::de::Visitor;
 use serde::{Deserialize, Deserializer};
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The relative root directory of a plugin's package under `dist/<host>/` (ADR-0013 item 1).
 #[must_use]
@@ -91,6 +91,9 @@ pub struct PluginManifest {
     /// Optional Claude runtime dependencies, as names or qualified names.
     #[serde(default)]
     pub dependencies: Vec<String>,
+    /// Exact plugin-relative names of Markdown artifacts and companions with literal content.
+    #[serde(default, deserialize_with = "metadata_list")]
+    pub literal_markdown: Vec<String>,
     #[serde(default)]
     pub package_files: Vec<PackageFileDecl>,
     #[serde(default)]
@@ -113,6 +116,12 @@ pub struct PackageFileDecl {
     pub targets: Vec<String>,
     #[serde(default)]
     pub executable: bool,
+}
+
+pub(crate) fn marks_literal_markdown(root: &Path, marked: &[String], source: &Path) -> bool {
+    source
+        .strip_prefix(root)
+        .is_ok_and(|relative| marked.iter().any(|path| Path::new(path) == relative))
 }
 
 /// `targets:` in `plugin.yaml`: a non-empty list narrows the project's hosts.
@@ -221,6 +230,11 @@ fn optional_metadata_list<'de, D: Deserializer<'de>>(
 ) -> Result<Option<Vec<String>>, D::Error> {
     Option::<Vec<MetadataString>>::deserialize(deserializer)
         .map(|values| values.map(|list| list.into_iter().map(|text| text.0).collect()))
+}
+
+fn metadata_list<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    Vec::<MetadataString>::deserialize(deserializer)
+        .map(|values| values.into_iter().map(|text| text.0).collect())
 }
 
 #[cfg(test)]

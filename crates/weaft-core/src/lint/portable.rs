@@ -25,6 +25,7 @@ pub(super) fn check_with_overrides(
     per_unit(project, |unit| {
         unit.artifacts()
             .iter()
+            .filter(|artifact| !unit.is_literal_markdown(&artifact.source_path))
             .flat_map(|artifact| check_artifact(unit, artifact, overrides))
             .collect()
     })

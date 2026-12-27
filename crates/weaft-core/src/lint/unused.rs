@@ -86,6 +86,9 @@ fn add_artifact_sources(unit: Unit<'_>, lint: LintScope<'_>, references: &mut Re
         if let Some(when) = artifact.frontmatter.when.as_deref() {
             add_text(when, &mut references.bodies);
         }
+        if unit.is_literal_markdown(&artifact.source_path) {
+            continue;
+        }
         add_text(&artifact.body, &mut references.bodies);
         if references.fragments.is_none()
             || !matches!(

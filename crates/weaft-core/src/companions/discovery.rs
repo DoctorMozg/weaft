@@ -7,7 +7,7 @@ use crate::fs::{CompanionWalk, companion_files, project_relative};
 use crate::ir::Project;
 use crate::variants::{VariantFamily, variant_for_host};
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use weaft_hosts::variants::{has_variant_marker, variant_path};
@@ -16,6 +16,7 @@ use weaft_hosts::variants::{has_variant_marker, variant_path};
 pub(super) struct SourceSnapshot {
     pub(super) scope: VariantScope,
     pub(super) skills: BTreeMap<PathBuf, Result<CompanionWalk, WeftError>>,
+    literal_markdown: BTreeSet<PathBuf>,
 }
 
 #[derive(Debug)]
@@ -64,6 +65,13 @@ impl SourceDiscovery {
         }
         for unit in project.units() {
             if let Some(plugin) = unit.plugin {
+                snapshot.literal_markdown.extend(
+                    plugin
+                        .manifest
+                        .literal_markdown
+                        .iter()
+                        .map(|path| plugin.dir.join(path)),
+                );
                 for file in &plugin.root_files.members {
                     snapshot.scope.admit(file, unit.source_dir(), false, false);
                 }
@@ -87,6 +95,10 @@ impl SourceDiscovery {
             snapshot: snapshot.into(),
             probe: None,
         }
+    }
+
+    pub(crate) fn is_literal_markdown(&self, authored: &Path) -> bool {
+        self.snapshot.literal_markdown.contains(authored)
     }
 
     pub(super) fn member(&self, authored: &Path) -> Option<&VariantMember> {

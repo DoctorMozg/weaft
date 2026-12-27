@@ -142,6 +142,9 @@ pub(crate) fn render_with_dispatch(
     ctx: &RenderCtx<'_>,
     dispatch: Option<&DispatchRun>,
 ) -> Result<String, WeftError> {
+    if ctx.sources().is_literal_markdown(&artifact.source_path) {
+        return Ok(artifact.body.replace("\r\n", "\n"));
+    }
     match artifact.kind {
         ArtifactKind::Skill => {
             let skill = Skill {

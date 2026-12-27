@@ -1,6 +1,6 @@
 //! Walking the kind folders under a source root.
 
-use super::read::{ArtifactObserver, markdown_paths, read_artifact};
+use super::read::{ArtifactObserver, ArtifactSource, markdown_paths, read_artifact};
 use super::skills::load_skill_dir;
 use crate::diag::WeftError;
 use crate::hooks::HookAdvisory;
@@ -21,13 +21,13 @@ pub(crate) struct LoadedArtifacts {
 /// a `kind:` frontmatter override then wins over the folder. Unknown top-level folders are not
 /// folder-backed kinds, so they are simply skipped — never an error (C-SOURCE-LAYOUT).
 pub(crate) fn load_artifacts_with_shadowed(
-    root: &Path,
-    containment: Option<(&str, &Path)>,
+    input: ArtifactSource<'_>,
     observe: &mut ArtifactObserver<'_>,
 ) -> Result<LoadedArtifacts, WeftError> {
     let mut artifacts: Vec<Artifact> = Vec::new();
     let mut shadowed: Vec<PathBuf> = Vec::new();
     let mut hook_advisories = Vec::new();
+    let root = input.root;
     for kind in ArtifactKind::all() {
         // Only the prose kinds are folder-backed; `as_str` is exactly the folder name for
         // those and round-trips through `from_folder` (the manifest-only kinds return None).
@@ -38,22 +38,16 @@ pub(crate) fn load_artifacts_with_shadowed(
         // Skill is the only two-mode kind (flat `skills/<name>.md` PLUS directory
         // `skills/<name>/SKILL.md`, ADR-0007); every other folder-backed kind stays flat-only.
         if *kind == ArtifactKind::Skill {
-            let (skills, hidden) = load_skill_dir(root, &root.join(folder), containment, observe)?;
+            let (skills, hidden) = load_skill_dir(input, &root.join(folder), observe)?;
             artifacts.extend(skills);
             shadowed.extend(hidden);
         } else if *kind == ArtifactKind::Hook {
             // ADR-0027: hooks are one structured hooks/hooks.json, never Markdown.
-            let (hook, advisories) = crate::hooks::load_hooks_dir(root, containment)?;
+            let (hook, advisories) = crate::hooks::load_hooks_dir(root, input.containment)?;
             artifacts.extend(hook);
             hook_advisories = advisories;
         } else {
-            artifacts.extend(load_kind_dir(
-                root,
-                &root.join(folder),
-                *kind,
-                containment,
-                observe,
-            )?);
+            artifacts.extend(load_kind_dir(input, &root.join(folder), *kind, observe)?);
         }
     }
 
@@ -77,10 +71,9 @@ pub(crate) fn load_artifacts_with_shadowed(
 /// honoring a per-file `kind:` override. A missing folder yields an empty list — a project
 /// need not populate every kind.
 fn load_kind_dir(
-    plugin_root: &Path,
+    input: ArtifactSource<'_>,
     dir: &Path,
     folder_kind: ArtifactKind,
-    containment: Option<(&str, &Path)>,
     observe: &mut ArtifactObserver<'_>,
 ) -> Result<Vec<Artifact>, WeftError> {
     if !dir.is_dir() {
@@ -89,6 +82,6 @@ fn load_kind_dir(
     let paths = markdown_paths(dir)?;
     paths
         .into_iter()
-        .map(|path| read_artifact(&path, folder_kind, (plugin_root, containment), observe))
+        .map(|path| read_artifact(&path, folder_kind, input, observe))
         .collect()
 }

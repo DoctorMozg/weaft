@@ -4,7 +4,7 @@ use std::path::Path;
 #[test]
 fn parses_skill_through_parse_artifact() {
     let src = "---\nname: demo\ndescription: A demo skill.\n---\nBody {{ skill.name }}\n";
-    let artifact = parse_artifact(Path::new("demo.md"), src, ArtifactKind::Skill).unwrap();
+    let artifact = parse_artifact(Path::new("demo.md"), src, ArtifactKind::Skill, false).unwrap();
     assert_eq!(artifact.kind, ArtifactKind::Skill);
     assert_eq!(artifact.frontmatter.name, "demo");
     assert_eq!(artifact.frontmatter.description, "A demo skill.");
@@ -17,7 +17,13 @@ fn subagent_with_mistyped_tools_is_a_frontmatter_error() {
     // this surfaces as a span-bearing frontmatter error here rather than panicking later in
     // `ArtifactMeta::to_agent_meta` during compile.
     let src = "---\nname: rev\ndescription: Reviewer.\ntools: Read\n---\nBody.\n";
-    let err = parse_artifact(Path::new("agents/rev.md"), src, ArtifactKind::Subagent).unwrap_err();
+    let err = parse_artifact(
+        Path::new("agents/rev.md"),
+        src,
+        ArtifactKind::Subagent,
+        false,
+    )
+    .unwrap_err();
     assert!(
         matches!(err, WeftError::Frontmatter { .. }),
         "a mistyped subagent `tools` must be a frontmatter parse error, not a panic; got: {err:?}",
@@ -29,7 +35,13 @@ fn valid_subagent_parses_through_parse_artifact() {
     // The added Subagent validation must not reject a well-formed agent: the happy path still
     // yields a Subagent artifact whose body is preserved.
     let src = "---\nname: rev\ndescription: Reviewer.\ntools: [Read, Grep]\nmodel: inherit\n---\nYou review.\n";
-    let artifact = parse_artifact(Path::new("agents/rev.md"), src, ArtifactKind::Subagent).unwrap();
+    let artifact = parse_artifact(
+        Path::new("agents/rev.md"),
+        src,
+        ArtifactKind::Subagent,
+        false,
+    )
+    .unwrap();
     assert_eq!(artifact.kind, ArtifactKind::Subagent);
     assert_eq!(artifact.frontmatter.name, "rev");
     assert_eq!(artifact.body, "You review.\n");
@@ -44,7 +56,7 @@ fn malformed_kind_override_is_a_parse_error() {
     let path = Path::new("skills/broken.md");
     let src = "---\nname: broken\ndescription: bad kind value.\nkind: wizard\n---\nBody.\n";
 
-    let err = parse_artifact(path, src, ArtifactKind::Skill).unwrap_err();
+    let err = parse_artifact(path, src, ArtifactKind::Skill, false).unwrap_err();
     let WeftError::Frontmatter {
         path: error_path,
         label,
@@ -75,7 +87,7 @@ fn when_on_a_kind_without_conditions_is_a_frontmatter_error() {
         let src =
             format!("---\nname: cond\ndescription: d.\nkind: {kind}\nwhen: host.ok\n---\nBody.\n");
 
-        let err = parse_artifact(&path, &src, ArtifactKind::Skill).expect_err(kind);
+        let err = parse_artifact(&path, &src, ArtifactKind::Skill, false).expect_err(kind);
         assert_eq!(
             err.to_string(),
             format!("invalid frontmatter in {}", path.display()),
@@ -106,7 +118,7 @@ fn type_errors_point_at_the_offending_value_in_the_file() {
         ),
     ];
     for (kind, src, value) in cases {
-        let err = parse_artifact(Path::new("a.md"), src, kind).expect_err(value);
+        let err = parse_artifact(Path::new("a.md"), src, kind, false).expect_err(value);
         let offsets: Vec<_> = err
             .labels()
             .expect("frontmatter errors carry a label")

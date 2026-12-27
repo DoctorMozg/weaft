@@ -4,6 +4,7 @@ use crate::diag::WeftError;
 use crate::fs::read;
 use crate::hooks::HookAdvisory;
 use crate::ir::{Artifact, INVALID_LINT_TAG, Project, ProjectInfo};
+use crate::source::read::ArtifactSource;
 use crate::source::singletons::project_singletons;
 use crate::source::walk::load_artifacts_with_shadowed;
 use crate::source_text::yaml::{parse_yaml, yaml_label, yaml_span};
@@ -62,7 +63,7 @@ pub fn load_project_observing(
         });
     }
 
-    let loaded = load_artifacts_with_shadowed(&root, None, observe)?;
+    let loaded = load_artifacts_with_shadowed(ArtifactSource::project(&root), observe)?;
     let mut artifacts = loaded.artifacts;
     // Append manifest singletons after the deterministically-sorted file-backed artifacts. They
     // are synthesized only when the manifest declares them so an undeclared config kind

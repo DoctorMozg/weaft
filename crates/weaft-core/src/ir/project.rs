@@ -1,5 +1,5 @@
 use super::artifact::Artifact;
-use super::collection::{Collection, Plugin};
+use super::collection::{Collection, Plugin, marks_literal_markdown};
 use super::manifest::ProjectInfo;
 use super::shared_resource::SharedResource;
 use crate::diag::Diagnostic;
@@ -51,6 +51,12 @@ impl<'a> Unit<'a> {
     /// The plugin name, `None` for the project-level unit.
     pub fn plugin_name(self) -> Option<&'a str> {
         self.plugin.map(|p| p.name.as_str())
+    }
+
+    pub(crate) fn is_literal_markdown(self, source: &Path) -> bool {
+        self.plugin.is_some_and(|plugin| {
+            marks_literal_markdown(&plugin.dir, &plugin.manifest.literal_markdown, source)
+        })
     }
 
     /// Validated package resources for this consumer.

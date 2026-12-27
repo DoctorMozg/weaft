@@ -6,7 +6,7 @@ use crate::fs::{check_contained_path, entries, read, relative_display};
 use crate::hooks::HookAdvisory;
 use crate::ir::{Collection, Marketplace, Plugin, PluginManifest, ProjectInfo};
 use crate::source::ROOT_SOURCES;
-use crate::source::read::ArtifactObserver;
+use crate::source::read::{ArtifactObserver, ArtifactSource};
 use crate::source::singletons::plugin_singletons;
 use crate::source::walk::{LoadedArtifacts, load_artifacts_with_shadowed};
 use crate::source_text::yaml::{parse_yaml, yaml_label, yaml_span};
@@ -230,7 +230,20 @@ fn load_plugin(
 ) -> Result<(Plugin, Vec<HookAdvisory>), WeftError> {
     check_plugin_symlinks(&name, &dir, canonical_root)?;
     let manifest = read_manifest(&name, &dir, marketplace.map(|market| market.name.as_str()))?;
+    super::literal_markdown::validate_paths(&name, &dir, &manifest.literal_markdown)?;
     let info = effective_info(project, &name, &manifest)?;
+    for literal in &manifest.literal_markdown {
+        if manifest
+            .package_files
+            .iter()
+            .any(|decl| decl.path.eq_ignore_ascii_case(literal))
+        {
+            return Err(WeftError::PluginConfig {
+                plugin: name.clone(),
+                message: format!("literal_markdown path `{literal}` is owned by package_files"),
+            });
+        }
+    }
     let declared = super::declared_files::load(&name, &dir, &info, &manifest.package_files)?;
     let root_files = super::files::discover(root, (&name, &dir), declared, warnings)?;
     super::files::report_native_inputs((&name, &dir), &info, &manifest, warnings);
@@ -238,7 +251,14 @@ fn load_plugin(
         mut artifacts,
         shadowed,
         hook_advisories,
-    } = load_artifacts_with_shadowed(&dir, Some((&name, canonical_root)), observe)?;
+    } = load_artifacts_with_shadowed(
+        ArtifactSource {
+            root: &dir,
+            containment: Some((&name, canonical_root)),
+            literal_markdown: &manifest.literal_markdown,
+        },
+        observe,
+    )?;
     // A manifest-only kind (reachable through a `kind:` override) belongs in
     // weaft.yaml, never in a plugin's Markdown.
     if let Some(artifact) = artifacts
@@ -259,18 +279,17 @@ fn load_plugin(
         .iter()
         .map(|path| path.strip_prefix(&dir).unwrap_or(path).to_path_buf())
         .collect();
-    Ok((
-        Plugin {
-            name,
-            dir,
-            manifest,
-            info,
-            artifacts,
-            shadowed_skills,
-            root_files,
-        },
-        hook_advisories,
-    ))
+    let plugin = Plugin {
+        name,
+        dir,
+        manifest,
+        info,
+        artifacts,
+        shadowed_skills,
+        root_files,
+    };
+    super::literal_markdown::validate_discovery(&plugin)?;
+    Ok((plugin, hook_advisories))
 }
 
 /// Parse `plugin.yaml`; an absent or empty file means all defaults.

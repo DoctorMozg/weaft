@@ -32,7 +32,11 @@ pub(crate) struct Member {
 
 pub(crate) enum MemberKind {
     Artifact,
-    Companion { plugin: Option<String>, icon: bool },
+    Companion {
+        plugin: Option<String>,
+        icon: bool,
+        stream_source: Option<PathBuf>,
+    },
     // Keep legacy inputs streaming for ZIPs and source-less in the sidecar.
     LegacyAsset(PathBuf),
 }
@@ -49,14 +53,23 @@ impl Member {
 
     pub(crate) fn bytes(&self) -> miette::Result<Cow<'_, [u8]>> {
         match &self.kind {
-            MemberKind::LegacyAsset(path) => Ok(Cow::Owned(fs::read_bytes(path)?)),
+            MemberKind::LegacyAsset(path)
+            | MemberKind::Companion {
+                stream_source: Some(path),
+                ..
+            } => Ok(Cow::Owned(fs::read_bytes(path)?)),
             _ => Ok(Cow::Borrowed(&self.contents)),
         }
     }
 
     /// Open the source without loading it, so a caller can fail before it writes anything.
     pub(crate) fn check_readable(&self) -> miette::Result<()> {
-        if let MemberKind::LegacyAsset(path) = &self.kind {
+        if let MemberKind::LegacyAsset(path)
+        | MemberKind::Companion {
+            stream_source: Some(path),
+            ..
+        } = &self.kind
+        {
             File::open(path).map_err(|source| WeftError::Read {
                 path: path.clone(),
                 source,

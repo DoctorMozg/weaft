@@ -50,12 +50,15 @@ pub(crate) struct Companion {
     pub plugin: Option<String>,
     pub source: SourceEntry,
     pub bytes: Option<Vec<u8>>,
+    pub stream_source: Option<PathBuf>,
     pub mode: u32,
     pub budget: Option<Budget>,
     pub icon: bool,
     pub origin: FileOrigin,
     pub reserved: bool,
 }
+
+pub(crate) const DECLARED_PACKAGE_FILE_KIND: &str = "declared-package-file";
 
 /// One target's compile result: the emitted specs, planned asset copies, package metadata inputs,
 /// gate inventory and diagnostics.

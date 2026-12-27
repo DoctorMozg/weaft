@@ -104,19 +104,18 @@ pub(crate) fn load_collection(
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
         validate_plugin_name(&name)?;
-        let root_files = super::files::discover(root, &name, &dir, &mut warnings)?;
-        let (mut plugin, hook_advisories) = load_plugin(
+        let (plugin, hook_advisories) = load_plugin(
             (name, dir),
             info,
-            (canonical_root.as_path(), marketplace.as_ref()),
+            (root, canonical_root.as_path(), marketplace.as_ref()),
             observe,
+            &mut warnings,
         )?;
         warnings.extend(
             hook_advisories
                 .iter()
                 .map(|a| a.to_diagnostic().with_plugin(Some(&plugin.name))),
         );
-        plugin.root_files = root_files;
         plugins.push(plugin);
     }
     if plugins.is_empty() {
@@ -225,12 +224,15 @@ pub(crate) fn is_plugin_dir(dir: &Path) -> bool {
 fn load_plugin(
     (name, dir): (String, PathBuf),
     project: &ProjectInfo,
-    (canonical_root, marketplace): (&Path, Option<&Marketplace>),
+    (root, canonical_root, marketplace): (&Path, &Path, Option<&Marketplace>),
     observe: &mut ArtifactObserver<'_>,
+    warnings: &mut Vec<Diagnostic>,
 ) -> Result<(Plugin, Vec<HookAdvisory>), WeftError> {
     check_plugin_symlinks(&name, &dir, canonical_root)?;
     let manifest = read_manifest(&name, &dir, marketplace.map(|market| market.name.as_str()))?;
     let info = effective_info(project, &name, &manifest)?;
+    let declared = super::declared_files::load(&name, &dir, &info, &manifest.package_files)?;
+    let root_files = super::files::discover(root, (&name, &dir), declared, warnings)?;
     let LoadedArtifacts {
         mut artifacts,
         shadowed,
@@ -264,7 +266,7 @@ fn load_plugin(
             info,
             artifacts,
             shadowed_skills,
-            root_files: Default::default(),
+            root_files,
         },
         hook_advisories,
     ))

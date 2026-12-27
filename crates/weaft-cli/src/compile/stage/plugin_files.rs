@@ -4,7 +4,7 @@ use super::companions::{RenderedAt, RenderedCompanion, handle_companion_render};
 use crate::compile::findings::required_companion_error;
 use crate::compile::locations::package_file_candidates;
 use crate::compile::mode::{CompileMode, HostRun};
-use crate::compile::output::Companion;
+use crate::compile::output::{Companion, DECLARED_PACKAGE_FILE_KIND};
 use crate::compile::site::UnitRender;
 use crate::compile::state::Built;
 use crate::output::archive::inventory::FileOrigin;
@@ -14,7 +14,7 @@ use std::path::Path;
 use weaft_core::companions::CompanionFinding;
 use weaft_core::diag::Diagnostic;
 use weaft_core::fs;
-use weaft_core::ir::{Unit, package_root};
+use weaft_core::ir::{DeclaredPackageFile, Unit, package_root};
 use weaft_core::plugin::{diags, files};
 use weaft_core::render::{self, RenderCtx};
 use weaft_hosts::rules;
@@ -107,6 +107,81 @@ pub(in crate::compile) fn plan_plugin_files<'a>(
     Ok(())
 }
 
+pub(in crate::compile) fn plan_declared_files(
+    run: &HostRun<'_>,
+    built: &mut Built,
+    unit: Unit<'_>,
+    packaged: bool,
+) -> miette::Result<()> {
+    let Some(plugin) = unit.plugin else {
+        return Ok(());
+    };
+    let host = run.host();
+    let ships_files = host.package.is_some_and(|spec| spec.plugin_files);
+    let included = run.input.filter.includes(Some(&plugin.name));
+    let mut skipped = Vec::new();
+    for file in &plugin.root_files.declared {
+        if !file.targets.iter().any(|id| id == host.id) {
+            continue;
+        }
+        if !ships_files || !packaged || included && !declared_owner_present(built, unit, file) {
+            if included {
+                skipped.push(Path::new(&file.path));
+            }
+            continue;
+        }
+        let source = &file.source.authored;
+        let source_path = filesystem_member_path(
+            source
+                .strip_prefix(&unit.project.root)
+                .expect("project source"),
+        );
+        let stream_source = (included && run.mode == CompileMode::Zip).then(|| source.clone());
+        let bytes = (included && matches!(run.mode, CompileMode::Build | CompileMode::Lint))
+            .then(|| file.source.read_bytes())
+            .transpose()?;
+        let companion = Companion {
+            path: package_root(&plugin.name).join(&file.path),
+            plugin: Some(plugin.name.clone()),
+            source: SourceEntry {
+                artifact: plugin.name.clone(),
+                kind: DECLARED_PACKAGE_FILE_KIND.into(),
+                source_path,
+            },
+            bytes,
+            stream_source,
+            mode: file.mode,
+            budget: None,
+            icon: false,
+            origin: FileOrigin::Local,
+            reserved: !included,
+        };
+        if included {
+            built.emissions.push_package_companion(companion);
+        } else {
+            built.emissions.push_companion(companion);
+        }
+    }
+    if !skipped.is_empty() {
+        built
+            .diags
+            .push(diags::plugin_files_skipped(host.id, &plugin.name, skipped));
+    }
+    Ok(())
+}
+
+fn declared_owner_present(built: &Built, unit: Unit<'_>, file: &DeclaredPackageFile) -> bool {
+    file.skill_owner.as_ref().is_none_or(|owner| {
+        let source = owner
+            .strip_prefix(&unit.project.root)
+            .expect("project source");
+        let plugin = unit.plugin_name().expect("declared package file owner");
+        built
+            .emissions
+            .has_packaged_skill(plugin, &filesystem_member_path(source))
+    })
+}
+
 impl<'a> PluginFiles<'_, 'a> {
     fn plan_icon(
         &mut self,
@@ -173,6 +248,7 @@ impl<'a> PluginFiles<'_, 'a> {
                 source_path,
             },
             bytes,
+            stream_source: None,
             mode: file_mode(logical),
             budget: None,
             origin: if shared_root.is_some() {

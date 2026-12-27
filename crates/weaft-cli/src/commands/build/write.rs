@@ -10,6 +10,22 @@ use std::io::ErrorKind;
 use std::path::Path;
 use weaft_hosts::sourcemap::{SourceMap, SourceMapFile, VERSION, fnv1a64_hex, sidecar_path};
 
+pub(super) fn inspect_declared_destinations(
+    plan: &HostPlan,
+    out: &Path,
+    host: &str,
+) -> miette::Result<Option<weaft_core::diag::Diagnostic>> {
+    if !plan.has_declared_files() || plan.hooks.carries_hooks() {
+        return Ok(None);
+    }
+    for path in plan.members.keys() {
+        if let Some(diag) = containment::inspect(out, &Path::new(host).join(path), host)? {
+            return Ok(Some(diag));
+        }
+    }
+    containment::inspect(out, &sidecar_path(Path::new(""), host), host)
+}
+
 /// Invalidate the old map before writing, and publish the new one after all member writes.
 /// A `contained` host (one that carries hooks) never writes through a link (ADR-0027 D6).
 pub(super) fn write_plan(
@@ -18,14 +34,12 @@ pub(super) fn write_plan(
     out: &Path,
     sourcemap: bool,
 ) -> miette::Result<usize> {
+    let contained = plan.hooks.carries_hooks() || plan.has_declared_files();
     let HostPlan {
-        members,
-        omitted,
-        hooks,
+        members, omitted, ..
     } = plan;
     // Assets are read one by one below; an unreadable one must not leave a half-written host.
     members.values().try_for_each(Member::check_readable)?;
-    let contained = hooks.carries_hooks();
     let relative_sidecar = sidecar_path(Path::new(""), host_id);
     let sidecar = out.join(&relative_sidecar);
     remove_sidecar(&sidecar)?;

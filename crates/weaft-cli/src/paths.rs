@@ -5,18 +5,22 @@ use std::path::{Component, Path};
 
 /// Apply the class-relative executable convention shared by host and source archives.
 pub(crate) fn file_mode(relative: &Path) -> u32 {
-    if relative
+    if legacy_companion_is_executable(relative) {
+        0o755
+    } else {
+        0o644
+    }
+}
+
+/// Whether an undeclared companion would ship executable, given its class-relative logical path.
+pub(crate) fn legacy_companion_is_executable(relative: &Path) -> bool {
+    relative
         .components()
         .any(|part| part.as_os_str() == "scripts")
         || relative
             .file_name()
             .and_then(OsStr::to_str)
             .is_some_and(|name| name.as_bytes().ends_with(b".sh"))
-    {
-        0o755
-    } else {
-        0o644
-    }
 }
 
 /// Normalize a path to a forward-slash string (C-DETERMINISM): emitted keys are `/`-separated

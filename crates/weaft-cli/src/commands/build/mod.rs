@@ -160,6 +160,10 @@ fn build_directory_target(
     let written = plan
         .hooks
         .check(&args.out, target.id(), plan.members.keys())
+        .and_then(|unsafe_output| match unsafe_output {
+            Some(diag) => Ok(Some(diag)),
+            None => write::inspect_declared_destinations(&plan, &args.out, target.id()),
+        })
         .and_then(|unsafe_output| {
             if let Some(diag) = unsafe_output {
                 all_diags.push(diag);

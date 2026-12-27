@@ -349,6 +349,38 @@ extension and writes that destination to the manifest's `icon` field. See the
 for the release gate and other hosts. [WLP022](rules/wlp022.md) lists selected files
 that have no placement on a host where the plugin emits a package.
 
+### Declared package files
+
+Use `package_files` in `plugin.yaml` to ship a literal file at its original
+package-relative path. For example, a Claude Code package can ship a helper at
+the path referenced by its hook.
+
+```yaml
+package_files:
+  - path: scripts/check.sh
+    targets: [claude-code]
+    executable: true
+  - path: assets/example.json
+    targets: [claude-code, codex]
+```
+
+Each entry names an exact regular file and at least one target supported by the
+plugin. The file's bytes stay intact. `executable` sets the mode to `0755` and
+defaults to false (`0644`), including after a source ZIP round trip. A declaration
+takes over the source path for all targets, so these files skip folder discovery,
+Markdown rendering and asset copying into individual skill directories.
+
+An exact skill companion path under `skills/<owner>/` requires a regular
+`skills/<owner>/SKILL.md`. The declared companion ships only on targets where
+that owner compiles into the package. Flat skills, `SKILL.md` files and skill
+registration metadata such as `agents/openai.yaml` are reserved.
+
+The usual package eligibility still applies. Claude Code and Codex ship
+declared files in eligible packages. WLP022 reports selected files where the
+package or host cannot ship them. Paths cannot use links or overlap one another,
+compiler control paths or locations the selected host treats as components.
+Directory builds and ZIPs use the same file inventory.
+
 ## Shared resources
 
 Declare common package files once in the collection's `weaft.yaml`.

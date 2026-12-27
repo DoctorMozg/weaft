@@ -10,6 +10,7 @@ use weaft_core::pipeline::emit::EmittedSpec;
 use weaft_core::pipeline::resolve::{Placement, Resolved};
 use weaft_hosts::budget::Budget;
 use weaft_hosts::capability::HostCapabilities;
+use weaft_hosts::kind::ArtifactKind;
 use weaft_hosts::sourcemap::{SourceEntry, SourceMapOmitted};
 use weaft_targets::{ArtifactEmission, EmittedFile, InlineArtifact};
 
@@ -112,6 +113,16 @@ impl Emissions {
         self.package_paths.contains_key(plugin)
     }
 
+    pub(crate) fn has_packaged_skill(&self, plugin: &str, source: &str) -> bool {
+        self.package_paths.get(plugin).is_some_and(|paths| {
+            self.files.iter().any(|emission| {
+                emission.source.kind == ArtifactKind::Skill.serde_name()
+                    && emission.source.source_path == source
+                    && paths.contains(&emission.file.relative_path)
+            })
+        })
+    }
+
     /// Drop package paths no emitted file or rendered companion backs, and plugins left empty.
     pub(crate) fn retain_emitted_package_paths(&mut self) {
         let emitted_paths: BTreeSet<_> = self
@@ -121,7 +132,9 @@ impl Emissions {
             .chain(
                 self.companions
                     .iter()
-                    .filter(|companion| companion.bytes.is_some())
+                    .filter(|companion| {
+                        companion.bytes.is_some() || companion.stream_source.is_some()
+                    })
                     .map(|companion| companion.path.as_path()),
             )
             .collect();

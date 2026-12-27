@@ -57,6 +57,7 @@ fn companion(path: &str, bytes: Option<&[u8]>) -> Companion {
         plugin: Some("alpha".into()),
         source: source(),
         bytes: bytes.map(<[u8]>::to_vec),
+        stream_source: None,
         mode: 0o644,
         budget: None,
         icon: false,

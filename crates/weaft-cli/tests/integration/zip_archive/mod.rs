@@ -15,7 +15,7 @@ use crate::support::Scratch;
 use crate::support::zip::files::{inventory, materialize, write};
 
 use crate::support::weaft;
-use crate::support::zip::{build, example, read_stored_zip};
+use crate::support::zip::{build, example, read_stored_zip, zip_external_modes};
 
 fn regular_files(path: &Path) -> crate::support::zip::files::Inventory {
     let mut entries = inventory(path);
@@ -102,27 +102,4 @@ fn assert_directory_modes_after_overwrite(
         let path = host_dir.join("skills/scripts").join(member.relative);
         assert_mode(&path, member.mode);
     }
-}
-
-fn zip_external_modes(bytes: &[u8]) -> std::collections::BTreeMap<String, u32> {
-    let u16_at =
-        |offset| u16::from_le_bytes(bytes[offset..offset + 2].try_into().unwrap()) as usize;
-    let u32_at = |offset| u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
-    let end = bytes.len() - 22;
-    let mut header = u32_at(end + 16) as usize;
-    let mut modes = std::collections::BTreeMap::new();
-    for _ in 0..u16_at(end + 10) {
-        assert_eq!(&bytes[header..header + 4], b"PK\x01\x02");
-        assert_eq!(bytes[header + 5], 3, "Unix creator");
-        let name_len = u16_at(header + 28);
-        let name = std::str::from_utf8(&bytes[header + 46..header + 46 + name_len]).unwrap();
-        assert!(
-            modes
-                .insert(name.to_owned(), u32_at(header + 38) >> 16)
-                .is_none()
-        );
-        header += 46 + name_len + u16_at(header + 30) + u16_at(header + 32);
-    }
-    assert_eq!(header, end);
-    modes
 }

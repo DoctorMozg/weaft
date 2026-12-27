@@ -13,7 +13,7 @@ use super::stage::companions::{
 };
 use super::stage::hooks::publish_hooks;
 use super::stage::intake::{accept_artifact, record_artifact};
-use super::stage::plugin_files::plan_plugin_files;
+use super::stage::plugin_files::{plan_declared_files, plan_plugin_files};
 use super::stage::roles::{publish_roles, reserve_roles};
 use super::state::Built;
 use weaft_core::fs;
@@ -107,7 +107,14 @@ fn publish_package(
     let Some(name) = unit.plugin_name() else {
         return Ok(());
     };
-    if run.input.filter.includes(Some(name)) {
+    let included = run.input.filter.includes(Some(name));
+    let packaged = if included {
+        build.built.emissions.has_package(name)
+    } else {
+        reserves_package
+    };
+    plan_declared_files(run, &mut build.built, unit, packaged)?;
+    if included {
         if build.built.emissions.has_package(name) {
             plan_plugin_files(run, &mut build.built, unit, render, true)?;
             let render = render.expect("package was rendered");

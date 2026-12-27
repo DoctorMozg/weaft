@@ -2,7 +2,7 @@
 
 use crate::diag::{Diagnostic, WeftError};
 use crate::fs::{CompanionFile, has_hidden_component, relative_display, walk_companions};
-use crate::ir::{Icon, RootFiles};
+use crate::ir::{DeclaredPackageFile, Icon, RootFiles};
 use crate::variants::markdown;
 use std::path::{Path, PathBuf};
 use weaft_hosts::kind::ArtifactKind;
@@ -52,8 +52,8 @@ pub fn renders_markdown(path: &Path) -> bool {
 
 pub(super) fn discover(
     project: &Path,
-    plugin: &str,
-    root: &Path,
+    (plugin, root): (&str, &Path),
+    declared: Vec<DeclaredPackageFile>,
     warnings: &mut Vec<Diagnostic>,
 ) -> Result<RootFiles, WeftError> {
     let error = |message| WeftError::PluginConfig {
@@ -69,12 +69,15 @@ pub(super) fn discover(
         .map_err(|e| error(format!("cannot read {}: {e}", root.display())))?;
     entries.sort_by_key(std::fs::DirEntry::file_name);
 
-    let mut files = RootFiles::default();
+    let mut files = RootFiles {
+        declared,
+        ..RootFiles::default()
+    };
     for entry in entries {
         let name = entry.file_name();
         let name = name.to_string_lossy();
         let path = entry.path();
-        if name.starts_with('.') {
+        if name.starts_with('.') || files.declares_source(&path) {
             continue;
         }
         if FOLDERS.contains(&name.as_ref()) {
@@ -84,26 +87,15 @@ pub(super) fn discover(
                 continue;
             }
         }
-        if is_readme(&name) || icon_extension(&name).is_some() {
-            let Some(target) = contained_visible(&canonical, &path).map_err(&error)? else {
-                continue;
-            };
-            let file = CompanionFile {
-                authored: path.clone(),
-                target,
-            };
-            if let Some(ext) = icon_extension(&name) {
-                files.icon =
-                    Some(validate_icon(&name, ext, file, files.icon.as_ref()).map_err(&error)?);
-                continue;
-            }
-            if file.target.is_file() {
-                files.add_readme(file, &name).map_err(&error)?;
-                continue;
-            }
+        if discover_readme_or_icon(&canonical, &path, &name, &mut files).map_err(&error)? {
+            continue;
         }
         if matches!(name.as_ref(), "plugin.yaml" | "assets" | "partials")
             || ArtifactKind::from_folder(&name).is_some()
+            || files
+                .declared
+                .iter()
+                .any(|file| file.source.authored.starts_with(&path))
         {
             continue;
         }
@@ -116,6 +108,33 @@ pub(super) fn discover(
         ));
     }
     Ok(files)
+}
+
+fn discover_readme_or_icon(
+    root: &Path,
+    path: &Path,
+    name: &str,
+    files: &mut RootFiles,
+) -> Result<bool, String> {
+    let ext = icon_extension(name);
+    if !is_readme(name) && ext.is_none() {
+        return Ok(false);
+    }
+    let Some(target) = contained_visible(root, path)? else {
+        return Ok(true);
+    };
+    let file = CompanionFile {
+        authored: path.to_owned(),
+        target,
+    };
+    if let Some(ext) = ext {
+        files.icon = Some(validate_icon(name, ext, file, files.icon.as_ref())?);
+    } else if file.target.is_file() {
+        files.add_readme(file, name)?;
+    } else {
+        return Ok(false);
+    }
+    Ok(true)
 }
 
 fn is_readme(name: &str) -> bool {
@@ -175,6 +194,9 @@ fn discover_folder(
         );
     }
     for file in walked.files {
+        if files.declares_source(&file.authored) {
+            continue;
+        }
         let relative = file
             .authored
             .strip_prefix(plugin_root)

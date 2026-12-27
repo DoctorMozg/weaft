@@ -80,6 +80,7 @@ pub(super) struct Entry {
     targets: Vec<String>,
     reason: Option<String>,
     pub mode_evidence: Option<String>,
+    pub executable: Option<bool>,
 }
 
 impl Entry {
@@ -96,6 +97,7 @@ impl Entry {
             targets: targets.iter().map(|id| (*id).into()).collect(),
             reason: None,
             mode_evidence: None,
+            executable: None,
         }
     }
 
@@ -107,11 +109,12 @@ impl Entry {
             targets: Vec::new(),
             reason: Some(reason.into()),
             mode_evidence: None,
+            executable: None,
         }
     }
 }
 
-pub(super) fn reference(reference: Reference) -> Value {
+pub(super) fn reference(reference: &Reference) -> Value {
     let status = match reference.status {
         ReferenceStatus::Verified => "verified",
         ReferenceStatus::Missing => "missing",

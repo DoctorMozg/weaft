@@ -77,6 +77,16 @@ pub(super) fn prose(path: &Path, kind: ComponentKind, source: &str) -> Result<Pr
     } else if kind != ArtifactKind::Command {
         metadata.insert("description".into(), json!(format!("Imported {upstream}.")));
     }
+    map_fields(&mut metadata, input, kind, &mut omissions);
+    let header = serde_json::to_string_pretty(&metadata).into_diagnostic()?;
+    Ok(Prose {
+        destination,
+        bytes: format!("---\n{header}\n---\n{body}").into_bytes(),
+        omissions,
+    })
+}
+
+fn map_fields(metadata: &mut Json, input: Json, kind: ArtifactKind, omissions: &mut Vec<String>) {
     let native_fields = CLAUDE_CODE.kinds.get(kind).field_map.0;
     let mut claude = Json::new();
     for (key, mut value) in input {
@@ -107,12 +117,6 @@ pub(super) fn prose(path: &Path, kind: ComponentKind, source: &str) -> Result<Pr
     if !claude.is_empty() {
         metadata.insert("targets".into(), json!({"claude-code": claude}));
     }
-    let header = serde_json::to_string_pretty(&metadata).into_diagnostic()?;
-    Ok(Prose {
-        destination,
-        bytes: format!("---\n{header}\n---\n{body}").into_bytes(),
-        omissions,
-    })
 }
 
 fn is_guard(key: &str) -> bool {

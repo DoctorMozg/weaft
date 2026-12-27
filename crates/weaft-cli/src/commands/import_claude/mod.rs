@@ -51,7 +51,7 @@ pub fn run(args: &Args) -> Result<ExitCode> {
         .map(|(path, entry)| selection::Marketplace { path, entry });
     let selected = selection::select(&source, selected_marketplace)?;
     let inventory = inventory::inventory(&source)?;
-    let migration = plan::plan(&source, selected, inventory, args)?;
+    let migration = plan::plan(&source, &selected, inventory, args)?;
     let parent = destination.parent().expect("validated output parent");
     let staging = tempfile::Builder::new()
         .prefix(".weaft-import-")
@@ -61,7 +61,7 @@ pub fn run(args: &Args) -> Result<ExitCode> {
     migration.write(staging.path())?;
     crate::compile::load(&staging.path().join("weaft.yaml"))
         .wrap_err("checking imported source")?;
-    publish(staging, &destination)?;
+    publish(&staging, &destination)?;
     outln!("{}", migration.report_json()?);
     errln!("imported Claude plugin → {}", destination.display());
     Ok(ExitCode::SUCCESS)
@@ -109,7 +109,7 @@ fn check_empty(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn publish(staging: tempfile::TempDir, destination: &Path) -> Result<()> {
+fn publish(staging: &tempfile::TempDir, destination: &Path) -> Result<()> {
     check_empty(destination)?;
     #[cfg(windows)]
     if destination.is_dir() {

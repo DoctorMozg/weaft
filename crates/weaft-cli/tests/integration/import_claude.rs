@@ -8,10 +8,7 @@ const MANIFEST: &str = r#"{
   "author": {"name":"Example"}, "skills":["./extra/skills/review"]
 }"#;
 
-#[test]
-fn imports_selected_skills_with_literal_markdown_and_root_files() {
-    let inputs = Scratch::new();
-    let output = Scratch::new();
+fn write_import_case(inputs: &Scratch) {
     inputs.write(".claude-plugin/plugin.json", MANIFEST);
     inputs.write("extra/skills/review/SKILL.md",
         "---\nname: review\ndescription: Review code.\ndisable-model-invocation: true\n---\n{{ raw }} [Read](./details.md)\n");
@@ -24,6 +21,13 @@ fn imports_selected_skills_with_literal_markdown_and_root_files() {
         "---\nname: ignored\ndescription: Unselected.\n---\nNo.\n",
     );
     inputs.write("package.json", r#"{"name":"fixture"}"#);
+}
+
+#[test]
+fn imports_selected_skills_with_literal_markdown_and_root_files() {
+    let inputs = Scratch::new();
+    let output = Scratch::new();
+    write_import_case(&inputs);
     let source = output.join("source");
     let report = weaft()
         .arg("import-claude")
@@ -115,4 +119,45 @@ fn refuses_a_nonempty_destination_without_changing_it() {
         fs::read(output.join("keep.txt")).unwrap(),
         b"existing output"
     );
+}
+
+#[test]
+fn retains_native_hook_helpers_and_reports_unsupported_registrations() {
+    let inputs = Scratch::new();
+    inputs.write(
+        ".claude-plugin/plugin.json",
+        r#"{"name":"fixture","hooks":["./hooks/modules.json"]}"#,
+    );
+    inputs.write(
+        "hooks/hooks.json",
+        r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"true","powershell":"foreign hook"}]}]}}"#,
+    );
+    inputs.write("hooks/modules.json", r#"{"hooks":{},"modules":[]}"#);
+    inputs.write("hooks/entry.cmd", "rem inert fixture\n");
+    let output = Scratch::new();
+    let source = output.join("source");
+    weaft()
+        .arg("import-claude")
+        .arg(&inputs)
+        .arg("--out")
+        .arg(&source)
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("hooks.modules")
+                .and(predicate::str::contains("Copilot-specific powershell")),
+        );
+    let compiled = output.join("compiled");
+    weaft()
+        .args(["build", "--manifest-path"])
+        .arg(&source)
+        .arg("--out")
+        .arg(&compiled)
+        .assert()
+        .success();
+    let package = compiled.join("claude-code/plugins/fixture");
+    assert!(package.join("hooks/entry.cmd").is_file());
+    assert!(!package.join("hooks/modules.json").exists());
+    let hook = fs::read_to_string(package.join("hooks/hooks.json")).unwrap();
+    assert!(!hook.contains("powershell"));
 }

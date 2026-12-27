@@ -86,7 +86,18 @@ fn hook(
     index: usize,
     issues: &mut Vec<String>,
 ) -> Result<Option<Hook>> {
-    if let Some(field) = mapping::secret_path(&document.value, "hooks") {
+    let mut value = document.value.clone();
+    if host == "claude-code" {
+        omit_foreign_powershell(&mut value, issues);
+    }
+    if value
+        .get("hooks")
+        .and_then(Value::as_object)
+        .is_none_or(serde_json::Map::is_empty)
+    {
+        return Ok(None);
+    }
+    if let Some(field) = mapping::secret_path(&value, "hooks") {
         issues.push(format!(
             "{host}: omitted hook with a credential in {field}; use a runtime reference"
         ));
@@ -97,7 +108,11 @@ fn hook(
         "hooks/hooks.json".into()
     } else if let Some(path) = &document.path {
         let path = filesystem_member_path(path);
-        if path.ends_with(".json") && !reserved_non_hook(&path) {
+        if Path::new(&path)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+            && !reserved_non_hook(&path)
+        {
             path
         } else {
             format!("hooks/imported-{index}.json")
@@ -110,13 +125,11 @@ fn hook(
         .as_deref()
         .map(|path| read(root, path))
         .transpose()?
-        .filter(|bytes| {
-            serde_json::from_slice::<Value>(bytes).is_ok_and(|parsed| parsed == document.value)
-        });
+        .filter(|bytes| serde_json::from_slice::<Value>(bytes).is_ok_and(|parsed| parsed == value));
     let bytes = if let Some(bytes) = unchanged {
         bytes
     } else {
-        json_bytes(&document.value)?
+        json_bytes(&value)?
     };
     Ok(Some(Hook {
         source: document.path.clone(),
@@ -125,6 +138,29 @@ fn hook(
         destination,
         bytes,
     }))
+}
+
+fn omit_foreign_powershell(value: &mut Value, issues: &mut Vec<String>) {
+    let Some(events) = value.get_mut("hooks").and_then(Value::as_object_mut) else {
+        return;
+    };
+    for (event, matchers) in events {
+        let groups = matchers.as_array_mut().into_iter().flatten();
+        for group in groups {
+            let hooks = group
+                .get_mut("hooks")
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten();
+            for hook in hooks.filter_map(Value::as_object_mut) {
+                if hook.remove("powershell").is_some() {
+                    issues.push(format!(
+                        "Claude hook {event}: omitted the Copilot-specific powershell field"
+                    ));
+                }
+            }
+        }
+    }
 }
 
 fn reserved_non_hook(path: &str) -> bool {
@@ -169,11 +205,11 @@ fn runtime_metadata(native: &mut Native, selection: &Selection, codex_mcp: bool)
                 .insert("targets".into(), json!({"codex": {"mcp_servers": true}}));
         }
     }
-    if let Some(options) = selection
-        .manifest
-        .get("userConfig")
-        .and_then(Value::as_object)
-    {
+    runtime_options(native, &selection.manifest);
+}
+
+fn runtime_options(native: &mut Native, manifest: &Json) {
+    if let Some(options) = manifest.get("userConfig").and_then(Value::as_object) {
         let mut typed = Json::new();
         for (key, value) in options {
             let secret = (value.get("sensitive").and_then(Value::as_bool) == Some(true)

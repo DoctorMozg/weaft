@@ -353,8 +353,9 @@ pub const CLAUDE_CODE: HostCapabilities = HostCapabilities {
     skill_layout: SkillLayout::ClaudeStyle,
     frontmatter_dialect: FrontmatterDialect::YamlDashes,
     kinds: claude_code_kinds(),
-    package: Some(
-        PackageSpec::new(
+    package: Some(PackageSpec {
+        workflows: true,
+        ..PackageSpec::new(
             Some(".claude-plugin/plugin.json"),
             Some(".claude-plugin/marketplace.json"),
             Some(".claude-plugin/icon.{ext}"),
@@ -369,8 +370,8 @@ pub const CLAUDE_CODE: HostCapabilities = HostCapabilities {
             "bin",
             ".lsp.json",
             "settings.json",
-        ]),
-    ),
+        ])
+    }),
     hook_dialect: Some(&CLAUDE_CODE_HOOKS),
     operations: CLAUDE_CODE_OPERATIONS,
     models: Some(CLAUDE_CODE_MODELS),

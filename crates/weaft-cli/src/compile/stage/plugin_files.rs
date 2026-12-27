@@ -17,6 +17,7 @@ use weaft_core::fs;
 use weaft_core::ir::{Unit, package_root};
 use weaft_core::plugin::{diags, files};
 use weaft_core::render::{self, RenderCtx};
+use weaft_hosts::capability::PackageSpec;
 use weaft_hosts::rules;
 use weaft_hosts::sourcemap::SourceEntry;
 
@@ -33,6 +34,7 @@ struct PluginFiles<'s, 'a> {
     built: &'s mut Built,
     unit: Unit<'a>,
     render: Option<&'s UnitRender<'a>>,
+    included: bool,
     // Findings of files the package only touches in passing, kept until it proves relevant.
     incidental: Vec<Diagnostic>,
 }
@@ -43,55 +45,34 @@ pub(in crate::compile) fn plan_plugin_files<'a>(
     built: &mut Built,
     unit: Unit<'a>,
     render: Option<&UnitRender<'a>>,
-    included: bool,
+    artifact_anchor: bool,
 ) -> miette::Result<()> {
     let host = run.host();
-    let (Some(spec), Some(plugin)) = (host.package, unit.plugin) else {
+    let Some(plugin) = unit.plugin else {
         return Ok(());
     };
     let name = plugin.name.as_str();
+    let has_workflows = !plugin.root_files.workflows.is_empty();
+    let ships_workflows = host.package.is_some_and(|spec| spec.workflows);
+    let support_spec = host
+        .package
+        .filter(|_| artifact_anchor || (ships_workflows && has_workflows));
+    if !has_workflows && support_spec.is_none() {
+        return Ok(());
+    }
     let root = package_root(name);
     let mut planner = PluginFiles {
         run,
         built,
         unit,
         render,
+        included: run.input.filter.includes(Some(name)),
         incidental: Vec::new(),
     };
     let mut skipped = Vec::new();
-    for (logical, source, shared_root) in package_file_candidates(unit, host.id) {
-        let logical = logical.as_ref();
-        if let Some(source) = source {
-            if spec.plugin_files {
-                planner.plan_file(&PackageFile {
-                    file: source,
-                    path: &root.join(files::destination(logical)),
-                    logical,
-                    shared_root,
-                })?;
-            } else if included {
-                let source_base = if shared_root.is_some() {
-                    &unit.project.root
-                } else {
-                    &plugin.dir
-                };
-                skipped.push(
-                    source
-                        .authored
-                        .strip_prefix(source_base)
-                        .unwrap_or(&source.authored),
-                );
-            }
-        } else if included && spec.plugin_files {
-            planner
-                .built
-                .diags
-                .push(diags::missing_variant(host.id, Some(name), logical));
-        }
-    }
-    let skipped_icon = planner.plan_icon(&root, spec.icon_path)?;
-    if included {
-        skipped.extend(skipped_icon);
+    planner.plan_workflows(&root, ships_workflows, &mut skipped)?;
+    if let Some(spec) = support_spec {
+        planner.plan_support_files(&root, spec, &mut skipped)?;
     }
     let PluginFiles {
         built, incidental, ..
@@ -171,6 +152,82 @@ pub(in crate::compile) fn plan_declared_files(
 }
 
 impl<'a> PluginFiles<'_, 'a> {
+    fn plan_workflows(
+        &mut self,
+        root: &Path,
+        ships_workflows: bool,
+        skipped: &mut Vec<&'a Path>,
+    ) -> miette::Result<()> {
+        let plugin = self.unit.plugin.expect("plugin package owner");
+        for file in &plugin.root_files.workflows {
+            let logical = file
+                .authored
+                .strip_prefix(&plugin.dir)
+                .expect("plugin workflow source");
+            if ships_workflows {
+                self.plan_file(
+                    &PackageFile {
+                        file,
+                        path: &root.join(logical),
+                        logical,
+                        shared_root: None,
+                    },
+                    true,
+                )?;
+            } else if self.included {
+                skipped.push(logical);
+            }
+        }
+        Ok(())
+    }
+
+    fn plan_support_files(
+        &mut self,
+        root: &Path,
+        spec: PackageSpec,
+        skipped: &mut Vec<&'a Path>,
+    ) -> miette::Result<()> {
+        let host = self.run.host();
+        let plugin = self.unit.plugin.expect("plugin package owner");
+        for (logical, source, shared_root) in package_file_candidates(self.unit, host.id) {
+            let logical = logical.as_ref();
+            if let Some(source) = source {
+                if spec.plugin_files {
+                    self.plan_file(
+                        &PackageFile {
+                            file: source,
+                            path: &root.join(files::destination(logical)),
+                            logical,
+                            shared_root,
+                        },
+                        false,
+                    )?;
+                } else if self.included {
+                    let source_base = if shared_root.is_some() {
+                        &self.unit.project.root
+                    } else {
+                        &plugin.dir
+                    };
+                    skipped.push(
+                        source
+                            .authored
+                            .strip_prefix(source_base)
+                            .unwrap_or(&source.authored),
+                    );
+                }
+            } else if self.included && spec.plugin_files {
+                self.built
+                    .diags
+                    .push(diags::missing_variant(host.id, Some(&plugin.name), logical));
+            }
+        }
+        let skipped_icon = self.plan_icon(root, spec.icon_path)?;
+        if self.included {
+            skipped.extend(skipped_icon);
+        }
+        Ok(())
+    }
+
     fn plan_icon(
         &mut self,
         root: &Path,
@@ -191,16 +248,23 @@ impl<'a> PluginFiles<'_, 'a> {
             ));
         };
         let logical = icon.destination(template);
-        self.plan_file(&PackageFile {
-            file: &icon.source,
-            path: &root.join(&logical),
-            logical: &logical,
-            shared_root: None,
-        })?;
+        self.plan_file(
+            &PackageFile {
+                file: &icon.source,
+                path: &root.join(&logical),
+                logical: &logical,
+                shared_root: None,
+            },
+            false,
+        )?;
         Ok(None)
     }
 
-    fn plan_file(&mut self, package_file: &PackageFile<'_>) -> miette::Result<()> {
+    fn plan_file(
+        &mut self,
+        package_file: &PackageFile<'_>,
+        package_anchor: bool,
+    ) -> miette::Result<()> {
         let PackageFile {
             file,
             path,
@@ -224,7 +288,7 @@ impl<'a> PluginFiles<'_, 'a> {
             Some(_) if self.run.mode != CompileMode::Tokens => Some(file.read_bytes()?),
             _ => None,
         };
-        self.built.emissions.push_companion(Companion {
+        let companion = Companion {
             path: path.to_path_buf(),
             plugin: plugin.map(str::to_owned),
             source: SourceEntry {
@@ -249,7 +313,12 @@ impl<'a> PluginFiles<'_, 'a> {
                 .plugin
                 .and_then(|plugin| plugin.root_files.icon.as_ref())
                 .is_some_and(|icon| icon.source.authored == file.authored),
-        });
+        };
+        if package_anchor && !companion.reserved {
+            self.built.emissions.push_package_companion(companion);
+        } else {
+            self.built.emissions.push_companion(companion);
+        }
         Ok(())
     }
 

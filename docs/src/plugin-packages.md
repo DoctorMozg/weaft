@@ -370,6 +370,12 @@ A file remains eligible to ship when another template includes it. The optional
 YAML string `when:` controls standalone placement under the same rules as skill companions. Scripts, icons,
 the README and non-Markdown files are copied byte for byte.
 
+Claude Code also auto-discovers `.js` files directly under a plugin's `workflows/`
+directory. weaft copies them byte for byte at mode `0644` and can emit a package and
+marketplace entry for a plugin with only workflows. Other targets report these files
+with [WLP022](rules/wlp022.md), including when the plugin emits no package there.
+See [Claude Code workflows](https://code.claude.com/docs/en/workflows#distribute-a-workflow-in-a-plugin).
+
 Use one `icon.<ext>` with PNG, SVG, JPG, JPEG or WebP. Discovery checks the icon name
 case-insensitively and rejects unsupported or multiple icons even in filtered
 commands. Claude Code copies it to `.claude-plugin/icon.<ext>` with a lowercase

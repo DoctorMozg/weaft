@@ -113,6 +113,8 @@ pub struct PackageSpec {
     pub plugin_files: bool,
     /// Extra package paths the host discovers without an explicit registration.
     pub discovery_paths: &'static [&'static str],
+    /// Whether the host discovers `.js` files in the package's `workflows/` directory.
+    pub workflows: bool,
 }
 
 impl PackageSpec {
@@ -129,6 +131,7 @@ impl PackageSpec {
             icon_path,
             plugin_files,
             discovery_paths: &[],
+            workflows: false,
         }
     }
 

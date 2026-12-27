@@ -27,6 +27,8 @@ All notable changes to this project are documented here. The format is based on
 - Register native plugin hooks by target and withhold directory builds that would retain stale hook registrations ([PR #103](https://github.com/DoctorMozg/weaft/pull/103), [SGO-256](https://linear.app/sgonai/issue/SGO-256))
 - Add `--strict-migration` to `weaft build`, `weaft preview` and `weaft lint` to turn `WLC019` into an error, bypass `lint.rules`/`lint.allow`, exit `1`, and withhold affected targets ([PR #94](https://github.com/DoctorMozg/weaft/pull/94), [SGO-251](https://linear.app/sgonai/issue/SGO-251))
 
+- Package native Claude workflow files, including workflow-only plugins, and report unsupported targets ([PR #96](https://github.com/DoctorMozg/weaft/pull/96), [SGO-260](https://linear.app/sgonai/issue/SGO-260))
+
 #### Changes
 
 - Combine `readonly: true` and authored `disallowedTools` under one deduplicated `disallowedTools` key on Claude Code, and omit `hooks` and `permissionMode` on plugin-packaged Claude subagents ([PR #94](https://github.com/DoctorMozg/weaft/pull/94), [SGO-251](https://linear.app/sgonai/issue/SGO-251))

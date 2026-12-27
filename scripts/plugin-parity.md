@@ -95,8 +95,9 @@ discovery observation.
   row's comparison, with the differences still shown. Missing source evidence, a failed
   build, a missing diagnostic log, and selected blocked diagnostics fail independently.
 
-The text summary gives counts, package bytes, diagnostic codes, and the first five affected
-rows per run. The JSON report preserves every row and the recorded verification scope.
+The text summary gives counts, package bytes, diagnostic codes, and up to five affected
+rows per run with three differences per row. The JSON report preserves all comparison details
+and the recorded verification scope.
 Exit 0 means all required rows pass or have an applicable deviation, exit 1 means the comparison
 failed, and exit 2 means the input or report could not be processed.
 

@@ -14,6 +14,8 @@ All notable changes to this project are documented here. The format is based on
 - Add `WLC019` (`guard-not-enforced`) warnings across `build`, `build --zip`, `preview` and `lint` for unenforced or invalid activation and tool guards, including merged `AGENTS.md` contributors, Claude `memory` tool additions, partial Claude `readonly`, and emitted Codex role prompts ([PR #94](https://github.com/DoctorMozg/weaft/pull/94), [SGO-251](https://linear.app/sgonai/issue/SGO-251))
 - Add `--strict-migration` to `weaft build`, `weaft preview` and `weaft lint` to turn `WLC019` into an error, bypass `lint.rules`/`lint.allow`, exit `1`, and withhold affected targets ([PR #94](https://github.com/DoctorMozg/weaft/pull/94), [SGO-251](https://linear.app/sgonai/issue/SGO-251))
 
+- Check required plugin components, registrations and references against pinned source revisions ([PR #105](https://github.com/DoctorMozg/weaft/pull/105), [SGO-259](https://linear.app/sgonai/issue/SGO-259))
+
 #### Changes
 
 - Combine `readonly: true` and authored `disallowedTools` under one deduplicated `disallowedTools` key on Claude Code, and omit `hooks` and `permissionMode` on plugin-packaged Claude subagents ([PR #94](https://github.com/DoctorMozg/weaft/pull/94), [SGO-251](https://linear.app/sgonai/issue/SGO-251))

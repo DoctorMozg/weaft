@@ -362,8 +362,10 @@ def show(report: RunReport) -> None:
     )
     for row in flagged[:5]:
         print(f"  {row.status.upper()} {row.component} {row.source} -> {row.destination}")
-        for problem in row.problems:
+        for problem in row.problems[:3]:
             print(f"    {problem}")
+        if len(row.problems) > 3:
+            print(f"    {len(row.problems) - 3} more differences (use --report for details)")
         if row.deviation:
             print(f"    Accepted deviation ({row.deviation})")
     if len(flagged) > 5:

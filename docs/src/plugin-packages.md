@@ -468,6 +468,11 @@ defaults to false (`0644`), including after a source ZIP round trip. A declarati
 takes over the source path for all targets, so these files skip folder discovery,
 Markdown rendering and asset copying into individual skill directories.
 
+An exact skill companion path under `skills/<owner>/` requires a regular
+`skills/<owner>/SKILL.md`. The declared companion ships only on targets where
+that owner compiles into the package. Flat skills, `SKILL.md` files and skill
+registration metadata such as `agents/openai.yaml` are reserved.
+
 Claude Code and Codex ship declared files in eligible packages. Native hooks
 can qualify a package on either host, and workflows can qualify one on Claude Code.
 WLP022 reports selected files where the package or host cannot ship them.

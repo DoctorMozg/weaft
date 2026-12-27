@@ -14,7 +14,7 @@ use std::path::Path;
 use weaft_core::companions::CompanionFinding;
 use weaft_core::diag::Diagnostic;
 use weaft_core::fs;
-use weaft_core::ir::{Unit, package_root};
+use weaft_core::ir::{DeclaredPackageFile, Unit, package_root};
 use weaft_core::plugin::{diags, files};
 use weaft_core::render::{self, RenderCtx};
 use weaft_hosts::capability::PackageSpec;
@@ -105,7 +105,7 @@ pub(in crate::compile) fn plan_declared_files(
         if !file.targets.iter().any(|id| id == host.id) {
             continue;
         }
-        if !ships_files || !packaged {
+        if !ships_files || !packaged || included && !declared_owner_present(built, unit, file) {
             if included {
                 skipped.push(Path::new(&file.path));
             }
@@ -149,6 +149,18 @@ pub(in crate::compile) fn plan_declared_files(
             .push(diags::plugin_files_skipped(host.id, &plugin.name, skipped));
     }
     Ok(())
+}
+
+fn declared_owner_present(built: &Built, unit: Unit<'_>, file: &DeclaredPackageFile) -> bool {
+    file.skill_owner.as_ref().is_none_or(|owner| {
+        let source = owner
+            .strip_prefix(&unit.project.root)
+            .expect("project source");
+        let plugin = unit.plugin_name().expect("declared package file owner");
+        built
+            .emissions
+            .has_packaged_skill(plugin, &filesystem_member_path(source))
+    })
 }
 
 impl<'a> PluginFiles<'_, 'a> {

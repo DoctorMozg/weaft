@@ -80,8 +80,15 @@ impl SourceDiscovery {
                 .skills()
                 .filter_map(|owner| unit.directory_skill_root(owner))
             {
-                let walk = companion_files(unit.source_dir(), root);
-                if let Ok(walk) = &walk {
+                let mut walk = companion_files(unit.source_dir(), root);
+                if let Ok(walk) = &mut walk {
+                    if let Some(plugin) = unit.plugin {
+                        let keep = |file: &crate::fs::CompanionFile| {
+                            !plugin.root_files.declares_source(&file.authored)
+                        };
+                        walk.inventory.files.retain(keep);
+                        walk.inventory.rejected.pruned_files.retain(keep);
+                    }
                     if walk.errors.is_empty() {
                         for file in &walk.inventory.files {
                             snapshot.scope.admit(file, root, true, false);

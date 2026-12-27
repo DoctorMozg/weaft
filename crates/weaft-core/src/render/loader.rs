@@ -48,6 +48,12 @@ pub(super) fn template_loader(
             Missing => return Ok(None),
             Ordinary => candidate,
         };
+        if sources.is_literal_markdown(&candidate) {
+            return Err(Error::new(
+                ErrorKind::InvalidOperation,
+                format!("literal_markdown file `{name}` cannot be loaded as a template"),
+            ));
+        }
         let target = match candidate.canonicalize() {
             Ok(path) => path,
             Err(_) if containment_root.is_none() => return read_contained_template(&candidate),

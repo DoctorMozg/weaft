@@ -151,6 +151,30 @@ fn embedded_lint_checks_emitted_hook_scripts_and_commands_on_both_hosts() {
 }
 
 #[test]
+fn embedded_lint_uses_the_emitted_inventory_for_hook_dependencies() {
+    let project = Collection::new(BOTH, "");
+    let source = r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"node -e \"require(path.join(process.env.CLAUDE_PLUGIN_ROOT, process.argv[1]))\" scripts/check.js"}]}]}}"#;
+    project.plugin("memo", source, &[]);
+    project.write(
+        "plugins/memo/scripts/check.js",
+        "const packaged = require('./packaged');\nrequire('../private/unshipped');\n",
+    );
+    project.write("plugins/memo/scripts/packaged.js", "module.exports = {};\n");
+    project.write(
+        "plugins/memo/private/unshipped.js",
+        "module.exports = {};\n",
+    );
+    let linted = project.run(&["lint"]);
+    succeeded(&linted, "lint");
+    let log = stderr(&linted);
+    for host in HOSTS {
+        let missing = memo_findings(&log, "WLH002", host);
+        assert_eq!(missing.len(), 1, "{host}\n{log}");
+        assert!(missing[0].contains("../private/unshipped"), "{log}");
+    }
+}
+
+#[test]
 fn embedded_lint_reports_computed_hook_commands_under_the_authoring_profile() {
     // The second handler runs a 0644 tool, so every lint run shows the hook was checked.
     let source = r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"bash \"$(dirname \"$0\")/scripts/session-brief.sh\"","timeout":20},{"type":"command","command":"\"${CLAUDE_PLUGIN_ROOT}\"/shared/brief-tool","timeout":20}]}]}}"#;

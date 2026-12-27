@@ -66,7 +66,14 @@ impl IncludeScan<'_> {
             return Vec::new();
         };
         if let Some(family) = self.sources.rendered_family(&local) {
-            return family.values().map(|path| (path.clone(), true)).collect();
+            return family
+                .values()
+                .filter(|path| !self.sources.is_literal_markdown(path))
+                .map(|path| (path.clone(), true))
+                .collect();
+        }
+        if self.sources.is_literal_markdown(&local) {
+            return Vec::new();
         }
         if self
             .files
@@ -95,6 +102,9 @@ impl IncludeScan<'_> {
         path: &Path,
         mode: TemplateSource,
     ) -> Option<Cow<'a, str>> {
+        if self.sources.is_literal_markdown(path) {
+            return None;
+        }
         if path == owner.source_path && mode == TemplateSource::Standalone {
             return Some(Cow::Borrowed(&owner.body));
         }
@@ -153,21 +163,23 @@ impl IncludeScan<'_> {
         owner: &Artifact,
         standalone: impl Fn(&Path) -> bool,
     ) -> VecDeque<(PathBuf, TemplateSource, bool)> {
-        let mut pending =
-            VecDeque::from([(owner.source_path.clone(), TemplateSource::Standalone, false)]);
-        pending.extend(
-            self.declared
-                .iter()
-                .flat_map(|name| self.targets(name))
-                .map(|(path, _)| (path, TemplateSource::Reached, false)),
-        );
-        pending.extend(
-            self.files
-                .iter()
-                .map(|file| &file.authored)
-                .filter(|path| markdown(path) && standalone(path))
-                .map(|path| (path.clone(), TemplateSource::Standalone, false)),
-        );
+        let mut pending = VecDeque::new();
+        let owner_renders = !self.sources.is_literal_markdown(&owner.source_path);
+        if owner_renders {
+            pending.push_back((owner.source_path.clone(), TemplateSource::Standalone, false));
+        }
+        let companions = self.files.iter().map(|file| &file.authored).filter(|path| {
+            markdown(path) && !self.sources.is_literal_markdown(path) && standalone(path)
+        });
+        if owner_renders || companions.clone().next().is_some() {
+            pending.extend(
+                self.declared
+                    .iter()
+                    .flat_map(|name| self.targets(name))
+                    .map(|(path, _)| (path, TemplateSource::Reached, false)),
+            );
+        }
+        pending.extend(companions.map(|path| (path.clone(), TemplateSource::Standalone, false)));
         pending
     }
 

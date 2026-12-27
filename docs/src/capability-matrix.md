@@ -29,6 +29,9 @@ record this exception in `omitted_on_purpose`. Sources checked 2026-12-10.
 
 Run `weaft targets` to print the live matrix.
 
+Claude Code emits native slash commands at `commands/<name>.md` in project and plugin scope.
+Other hosts drop the Command kind. See [command frontmatter](./reference/frontmatter.md#command).
+
 ## Antigravity and Pi projects
 
 | Host | Instructions | Skills | Subagents |

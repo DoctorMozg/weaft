@@ -34,6 +34,8 @@ enum Command {
     Build(commands::build::Args),
     /// Archive a curated source project for runtime compilation.
     BundleSource(commands::bundle_source::Args),
+    /// Convert a local Claude plugin into editable weaft source.
+    ImportClaude(commands::import_claude::Args),
     /// Stage the four approved Antigravity hook-only packages in a new directory.
     PackageAntigravityHooks(commands::antigravity::hooks::Args),
     /// Stage the approved Antigravity handoff skill and hook bundle.
@@ -69,6 +71,7 @@ fn main() -> ExitCode {
         Command::Init(args) => commands::init::run(&args),
         Command::Build(args) => commands::build::run(manifest, &args),
         Command::BundleSource(args) => commands::bundle_source::run(&args),
+        Command::ImportClaude(args) => commands::import_claude::run(&args),
         Command::PackageAntigravityHooks(args) => {
             commands::antigravity::hooks::run(manifest, &args)
         },

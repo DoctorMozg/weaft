@@ -7,7 +7,7 @@ use crate::capability::{
     AgentLayout, AskUserSupport, Disposition, EffortRules, EffortValues, FieldMap, FieldRule,
     FieldSource, FrontmatterDialect, HostCapabilities, KindCapabilities, KindCapabilitiesTable,
     Layout, Locations, ModelNames, ModelRules, NativeTools, OmittedField, OperationProfile,
-    PackageSpec, PermissionModel, PluginCell, SkillLayout,
+    PackageSpec, PermissionModel, PluginCell, PluginDisposition, SkillLayout,
 };
 use crate::hooks::CODEX_HOOKS;
 use crate::kind::ArtifactKind;
@@ -97,7 +97,14 @@ const fn codex_kinds() -> KindCapabilitiesTable {
             plugin: PluginCell::reference_file("roles/{name}.md"),
         },
         drop_cell(ArtifactKind::Command),
-        drop_cell(ArtifactKind::McpServer),
+        KindCapabilities {
+            format: SerFormat::Json,
+            plugin: PluginCell {
+                disposition: PluginDisposition::NativeOptIn,
+                ..PluginCell::native(".codex-plugin/mcp.json", false)
+            },
+            ..drop_cell(ArtifactKind::McpServer)
+        },
         drop_cell(ArtifactKind::Settings),
         drop_cell(ArtifactKind::Plugin),
         package_hook_cell(),
@@ -196,12 +203,15 @@ pub const CODEX: HostCapabilities = HostCapabilities {
     // the Agent Skills YAML-frontmatter standard; this names the headline subagent dialect.
     frontmatter_dialect: FrontmatterDialect::Toml,
     kinds: codex_kinds(),
-    package: Some(PackageSpec::new(
-        Some(".codex-plugin/plugin.json"),
-        Some(".agents/plugins/marketplace.json"),
-        None,
-        true,
-    )),
+    package: Some(
+        PackageSpec::new(
+            Some(".codex-plugin/plugin.json"),
+            Some(".agents/plugins/marketplace.json"),
+            None,
+            true,
+        )
+        .with_discovery_paths(&[".mcp.json", "mcp.json", "plugin.json", ".app.json"]),
+    ),
     hook_dialect: Some(&CODEX_HOOKS),
     operations: CODEX_OPERATIONS,
     models: Some(CODEX_MODELS),

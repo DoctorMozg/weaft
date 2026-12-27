@@ -6,7 +6,6 @@ expression: report
 == stderr
 warning[WLC019 guard-not-enforced]: `claude-code` enforces `readonly` only by denying known write tools; surviving tools may still write or remain unknown (ticket-reviewer → claude-code, agents/ticket-reviewer.md)
   help: narrow `tools` to read-only tools or add `disallowedTools` for remaining tools
-warning[WLC001 dropped]: command `triage-status` skipped: host `claude-code` cannot represent its kind (triage-status)
 warning[WLC001 dropped]: hook `hooks` skipped: host `claude-code` cannot represent its kind (hooks)
 warning[WLC001 dropped]: plugin `support-toolkit` skipped: host `claude-code` cannot represent its kind (support-toolkit)
 warning[WLC001 dropped]: ignore `ignore` skipped: host `claude-code` cannot represent its kind (ignore)
@@ -62,11 +61,11 @@ warning[WLC001 dropped]: mcp_server `mcp` skipped: host `pi` cannot represent it
 warning[WLC001 dropped]: settings `settings` skipped: host `pi` cannot represent its kind (settings)
 warning[WLC001 dropped]: plugin `support-toolkit` skipped: host `pi` cannot represent its kind (support-toolkit)
 warning[WLC001 dropped]: ignore `ignore` skipped: host `pi` cannot represent its kind (ignore)
-built 25 file(s) for 7 target(s) → <out>
+built 26 file(s) for 7 target(s) → <out>
 == files
 .weaft/agents-md.sourcemap.json 564 46aeb69ec1f70ed4
 .weaft/antigravity.sourcemap.json 836 fd5fa5ccdec9d598
-.weaft/claude-code.sourcemap.json 1673 b08bdc48da120ed1
+.weaft/claude-code.sourcemap.json 1934 ebe071f2f3b8af32
 .weaft/codex.sourcemap.json 1237 2013c3e70b985e5a
 .weaft/cursor.sourcemap.json 561 4ea85deca95edeb4
 .weaft/opencode.sourcemap.json 586 6c1bd213d7defb70
@@ -80,6 +79,7 @@ claude-code/.claude/settings.json 55 276fae28ca20461d
 claude-code/.mcp.json 272 5aeb0445b3e31b83
 claude-code/CLAUDE.md 265 a075c7333f244355
 claude-code/agents/ticket-reviewer.md 554 afbce4dee2175721
+claude-code/commands/triage-status.md 112 c2591b52d60d3465
 claude-code/skills/triage-ticket/SKILL.md 806 e770f6a9dd8f69ba
 claude-code/skills/triage-ticket/triage-rubric.txt 189 e75eb6988f6364cf
 claude-code/skills/write-handoff/SKILL.md 239 4476f6a2125be8ad

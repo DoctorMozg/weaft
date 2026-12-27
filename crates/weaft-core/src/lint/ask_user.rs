@@ -31,7 +31,7 @@ fn check_unit(unit: Unit<'_>, lint: LintScope<'_>) -> Vec<Diagnostic> {
 
     // (a) A subagent asks via a primitive its host cannot use inside a subagent.
     for agent in unit.agents() {
-        if !uses_ask(&agent.body) {
+        if unit.is_literal_markdown(&agent.source_path) || !uses_ask(&agent.body) {
             continue;
         }
         for host in artifact_hosts(unit, &agent.frontmatter.targets) {
@@ -58,7 +58,7 @@ fn check_unit(unit: Unit<'_>, lint: LintScope<'_>) -> Vec<Diagnostic> {
 
     // (b) Any artifact asks on a host that has no structured question primitive at all.
     for artifact in unit.skills().chain(unit.agents()) {
-        if !uses_ask(&artifact.body) {
+        if unit.is_literal_markdown(&artifact.source_path) || !uses_ask(&artifact.body) {
             continue;
         }
         let name = &artifact.frontmatter.name;

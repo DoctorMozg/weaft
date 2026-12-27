@@ -314,7 +314,7 @@ fn raw_text_ignores_declared_names() {
     assert_eq!(trees[0], trees[1]);
 }
 
-/// Commands drop on every host, so a missing export in their only module is never evaluated.
+/// Commands drop on Codex, so a missing export in their only module is never evaluated.
 #[test]
 fn dropped_command_skips_declared_modules() {
     let mut outputs = Vec::new();
@@ -325,7 +325,7 @@ fn dropped_command_skips_declared_modules() {
         } else {
             ""
         };
-        manifest(&fx, "claude-code, codex", tail);
+        manifest(&fx, "codex", tail);
         fx.write("fragments/bad.j2", "{% macro other() %}O{% endmacro %}");
         fx.write("commands/c.md", &prose("c", "", "{{ helper() }}\n"));
         let mut runs = Vec::new();

@@ -165,12 +165,15 @@ pub const CURSOR: HostCapabilities = HostCapabilities {
     skill_layout: SkillLayout::CursorMdc,
     frontmatter_dialect: FrontmatterDialect::YamlDashes,
     kinds: cursor_kinds(),
-    package: Some(PackageSpec::new(
-        Some(".cursor-plugin/plugin.json"),
-        Some(".cursor-plugin/marketplace.json"),
-        None,
-        false,
-    )),
+    package: Some(
+        PackageSpec::new(
+            Some(".cursor-plugin/plugin.json"),
+            Some(".cursor-plugin/marketplace.json"),
+            None,
+            false,
+        )
+        .with_discovery_paths(&["hooks.json", ".mcp.json", "mcp.json"]),
+    ),
     hook_dialect: None,
     operations: CURSOR_OPERATIONS,
     models: Some(CURSOR_MODELS),

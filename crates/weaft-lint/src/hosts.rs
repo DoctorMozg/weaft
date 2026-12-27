@@ -7,6 +7,7 @@ use weaft_hosts::tokens::Tokenizer;
 use crate::file_kind::FileKind;
 
 pub use weaft_hosts::capability::Disposition;
+pub(crate) use weaft_hosts::capability::{HostCapabilities, by_id as host_capabilities};
 pub(crate) use weaft_hosts::hooks::{HookDialect, HookGrouping};
 pub use weaft_hosts::kind::ArtifactKind;
 pub use weaft_hosts::rules;
@@ -112,10 +113,11 @@ fn classify_format(
     kind: ArtifactKind,
     format: SerFormat,
 ) -> Option<Result<FileKind, &'static str>> {
-    use ArtifactKind::{Instruction, Skill, Subagent};
+    use ArtifactKind::{Command, Instruction, Skill, Subagent};
     use FileKind::{
-        AgentSkill, AgentsMd, AntigravityAgent, AntigravityRule, ClaudeMemory, ClaudeSkill,
-        ClaudeSubagent, CursorAgent, CursorRule, OpencodeAgent, OpencodeSkill, PiAgent, PiSkill,
+        AgentSkill, AgentsMd, AntigravityAgent, AntigravityRule, ClaudeCommand, ClaudeMemory,
+        ClaudeSkill, ClaudeSubagent, CursorAgent, CursorRule, OpencodeAgent, OpencodeSkill,
+        PiAgent, PiSkill,
     };
     use SerFormat::{Json, Mdc, PlainMarkdown, Toml, YamlFrontmatterMarkdown};
 
@@ -133,6 +135,7 @@ fn classify_format(
         ("opencode", Skill, YamlFrontmatterMarkdown) => OpencodeSkill,
         ("cursor", Skill, Mdc) => CursorRule,
         ("claude-code", Subagent, YamlFrontmatterMarkdown) => ClaudeSubagent,
+        ("claude-code", Command, YamlFrontmatterMarkdown) => ClaudeCommand,
         ("cursor", Subagent, YamlFrontmatterMarkdown) => CursorAgent,
         ("opencode", Subagent, YamlFrontmatterMarkdown) => OpencodeAgent,
         _ => return None,

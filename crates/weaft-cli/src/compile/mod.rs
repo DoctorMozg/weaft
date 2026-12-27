@@ -6,6 +6,7 @@
 //! sit beside the stages.
 
 mod claims;
+mod declared_files;
 pub(crate) mod driver;
 mod fence;
 pub(crate) mod findings;
@@ -41,5 +42,7 @@ mod asset_path_tests;
 
 /// Load a project from a `--manifest-path` (file or containing directory).
 pub(crate) fn load(manifest: &Path) -> miette::Result<Project> {
-    Ok(parse::load_project(manifest)?)
+    let project = parse::load_project(manifest)?;
+    declared_files::validate(&project)?;
+    Ok(project)
 }

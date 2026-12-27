@@ -67,10 +67,11 @@ my-project/
 - A skill is either `skills/<name>.md` or `skills/<name>/SKILL.md`. When both exist for one name, the
   directory form wins and the flat file is shadowed. Only the directory form can carry
   [companion files](../plugin-packages.md#skill-companion-files).
-- Prose files need a `---` YAML frontmatter block. See [Frontmatter](./frontmatter.md).
+- Skills, subagents, and instructions need a `---` YAML frontmatter block. See
+  [Frontmatter](./frontmatter.md).
 - `hooks/` holds `hooks.json`. A `hooks/*.md` file is a build error. See [Hooks](./hooks.md).
-- `commands/` files parse, but every host currently drops the command kind, so each build reports
-  [WLC001](../rules/wlc001.md) per host. Run `weaft targets` for the matrix.
+- Claude Code emits `commands/` files in project and plugin builds. Other hosts report
+  [WLC001](../rules/wlc001.md) when they drop a command. Run `weaft targets` for the matrix.
 - Files in `assets/` are listed recursively and copied on hosts with asset support.
 - With `plugins_dir`, the root `skills/`, `agents/`, `instructions/`, `commands/`, `hooks/` and
   `assets/` folders are rejected. Put them inside each plugin. `fragments/` stays at the root.

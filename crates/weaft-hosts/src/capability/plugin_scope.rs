@@ -8,6 +8,8 @@ use crate::kind::ArtifactKind;
 pub enum PluginDisposition {
     /// Emitted inside the plugin package at `PluginCell.layout` (relative to the package root).
     Native,
+    /// Emitted only when explicitly selected in the owning plugin's manifest.
+    NativeOptIn,
     /// Emitted inside the plugin package using another kind's plugin layout and cell.
     Fold { into: ArtifactKind },
     /// Folded into a standalone reference document in the package.
@@ -111,6 +113,10 @@ pub struct PackageSpec {
     pub icon_path: Option<&'static str>,
     /// Whether scripts, shared files, references and README ship at the package root.
     pub plugin_files: bool,
+    /// Extra package paths the host discovers without an explicit registration.
+    pub discovery_paths: &'static [&'static str],
+    /// Whether the host discovers `.js` files in the package's `workflows/` directory.
+    pub workflows: bool,
 }
 
 impl PackageSpec {
@@ -126,7 +132,15 @@ impl PackageSpec {
             index_path,
             icon_path,
             plugin_files,
+            discovery_paths: &[],
+            workflows: false,
         }
+    }
+
+    #[must_use]
+    pub const fn with_discovery_paths(mut self, paths: &'static [&'static str]) -> Self {
+        self.discovery_paths = paths;
+        self
     }
 }
 

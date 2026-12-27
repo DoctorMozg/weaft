@@ -5,11 +5,12 @@ use super::manifest::ProjectInfo;
 use super::parameter::Parameter;
 use super::root_files::RootFiles;
 use super::shared_resource::SharedResource;
+use super::user_config::UserConfigOption;
 use serde::de::Visitor;
 use serde::{Deserialize, Deserializer};
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The relative root directory of a plugin's package under `dist/<host>/` (ADR-0013 item 1).
 #[must_use]
@@ -76,6 +77,9 @@ pub struct PluginManifest {
     /// Present (even empty) replaces the project's servers; absent inherits them.
     #[serde(default)]
     pub mcp_servers: Option<BTreeMap<String, yaml_serde::Value>>,
+    /// Options configured by plugin users at runtime.
+    #[serde(default)]
+    pub user_config: BTreeMap<String, UserConfigOption>,
     #[serde(default)]
     pub parameters: BTreeMap<String, Parameter>,
     #[serde(default)]
@@ -91,6 +95,66 @@ pub struct PluginManifest {
     /// Optional Claude runtime dependencies, as names or qualified names.
     #[serde(default)]
     pub dependencies: Vec<String>,
+    /// Exact plugin-relative names of Markdown artifacts and companions with literal content.
+    #[serde(default, deserialize_with = "metadata_list")]
+    pub literal_markdown: Vec<String>,
+    #[serde(default)]
+    pub package_files: Vec<PackageFileDecl>,
+    #[serde(default)]
+    pub native_hooks: BTreeMap<String, Vec<NativeHookDecl>>,
+    #[serde(default)]
+    pub marketplace_entry: Option<ClaudeMarketplaceEntry>,
+}
+
+/// Listing overrides for the generated Claude Code marketplace entry.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClaudeMarketplaceEntry {
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub description: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub display_name: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub category: Option<String>,
+    #[serde(default)]
+    pub author: Option<Author>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub homepage: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub repository: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub license: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_list")]
+    pub keywords: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "optional_metadata_list")]
+    pub tags: Option<Vec<String>>,
+    /// Components belong to the generated plugin and never appear on the entry.
+    pub strict: Option<bool>,
+    pub default_enabled: Option<bool>,
+}
+
+/// Native hook source and its registered package-relative destination.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeHookDecl {
+    pub from: String,
+    pub path: String,
+}
+
+/// A literal source file at the same path in selected host packages.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackageFileDecl {
+    pub path: String,
+    pub targets: Vec<String>,
+    #[serde(default)]
+    pub executable: bool,
+}
+
+pub(crate) fn marks_literal_markdown(root: &Path, marked: &[String], source: &Path) -> bool {
+    source
+        .strip_prefix(root)
+        .is_ok_and(|relative| marked.iter().any(|path| Path::new(path) == relative))
 }
 
 /// `targets:` in `plugin.yaml`: a non-empty list narrows the project's hosts.
@@ -101,6 +165,15 @@ pub struct PluginTargets {
     pub supported: Vec<String>,
     #[serde(default)]
     pub codex: Option<CodexPluginTarget>,
+    #[serde(default, rename = "claude-code")]
+    pub claude_code: Option<ClaudePluginTarget>,
+}
+
+/// Native Claude plugin settings.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClaudePluginTarget {
+    pub types: Option<String>,
 }
 
 /// Native Codex plugin settings.
@@ -109,6 +182,9 @@ pub struct PluginTargets {
 pub struct CodexPluginTarget {
     #[serde(default)]
     pub interface: Option<CodexInterface>,
+    /// Emit this plugin's own MCP declarations in its Codex package.
+    #[serde(default)]
+    pub mcp_servers: bool,
 }
 
 /// Authored listing fields in the Codex Legacy plugin manifest.
@@ -131,6 +207,10 @@ pub struct CodexInterface {
     pub website_url: Option<String>,
     #[serde(default, deserialize_with = "optional_metadata_string")]
     pub brand_color: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub logo: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub composer_icon: Option<String>,
 }
 
 /// A plugin's author, as written to host manifests.
@@ -166,7 +246,7 @@ pub struct Owner {
 }
 
 // Reading a YAML scalar as String directly also accepts numeric and boolean scalars.
-struct MetadataString(String);
+pub(super) struct MetadataString(pub(super) String);
 
 impl<'de> Deserialize<'de> for MetadataString {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -199,6 +279,11 @@ fn optional_metadata_list<'de, D: Deserializer<'de>>(
 ) -> Result<Option<Vec<String>>, D::Error> {
     Option::<Vec<MetadataString>>::deserialize(deserializer)
         .map(|values| values.map(|list| list.into_iter().map(|text| text.0).collect()))
+}
+
+fn metadata_list<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    Vec::<MetadataString>::deserialize(deserializer)
+        .map(|values| values.into_iter().map(|text| text.0).collect())
 }
 
 #[cfg(test)]

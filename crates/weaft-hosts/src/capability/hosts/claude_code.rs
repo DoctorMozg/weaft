@@ -1,5 +1,7 @@
 //! Claude Code host data. Docs: <https://code.claude.com/docs/en/skills> (checked 2026-05).
 
+mod command;
+
 use crate::capability::cells::{
     drop_cell, json_singleton_cell, merged_markdown_cell, package_hook_cell, skill_token_budget,
 };
@@ -249,7 +251,7 @@ const fn claude_code_kinds() -> KindCapabilitiesTable {
             plugin: PluginCell::native("agents/{name}.md", true),
         },
         // 3 Command
-        drop_cell(ArtifactKind::Command),
+        command::CELL,
         // 4 McpServer: one `mcpServers` document at the repo root `.mcp.json`, not under `.claude/`.
         json_singleton_cell(
             ArtifactKind::McpServer,
@@ -351,12 +353,25 @@ pub const CLAUDE_CODE: HostCapabilities = HostCapabilities {
     skill_layout: SkillLayout::ClaudeStyle,
     frontmatter_dialect: FrontmatterDialect::YamlDashes,
     kinds: claude_code_kinds(),
-    package: Some(PackageSpec::new(
-        Some(".claude-plugin/plugin.json"),
-        Some(".claude-plugin/marketplace.json"),
-        Some(".claude-plugin/icon.{ext}"),
-        true,
-    )),
+    package: Some(PackageSpec {
+        workflows: true,
+        ..PackageSpec::new(
+            Some(".claude-plugin/plugin.json"),
+            Some(".claude-plugin/marketplace.json"),
+            Some(".claude-plugin/icon.{ext}"),
+            true,
+        )
+        .with_discovery_paths(&[
+            "SKILL.md",
+            "workflows",
+            "monitors",
+            "output-styles",
+            "themes",
+            "bin",
+            ".lsp.json",
+            "settings.json",
+        ])
+    }),
     hook_dialect: Some(&CLAUDE_CODE_HOOKS),
     operations: CLAUDE_CODE_OPERATIONS,
     models: Some(CLAUDE_CODE_MODELS),

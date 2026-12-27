@@ -61,7 +61,7 @@ pub(super) fn render_companion_with_dispatch(
         let error = Error::new(ErrorKind::InvalidOperation, message);
         return Err(render_error(ctx.host.id, &label, error));
     }
-    if !candidate.is_markdown() {
+    if !candidate.is_markdown() || ctx.sources().is_literal_markdown(&candidate.file.authored) {
         return Ok(CompanionRender::Emitted {
             bytes: candidate.read_bytes()?,
             findings: Vec::new(),
@@ -99,6 +99,12 @@ pub(super) fn render_plugin_markdown_with_dispatch(
     ctx: &RenderCtx<'_>,
     dispatch: Option<&DispatchRun>,
 ) -> Result<CompanionRender, WeftError> {
+    if ctx.sources().is_literal_markdown(&file.authored) {
+        return Ok(CompanionRender::Emitted {
+            bytes: file.read_bytes()?,
+            findings: Vec::new(),
+        });
+    }
     check_standalone_markdown(file, (ctx.sources(), ctx.project_root, ctx.host.id))?;
     let bytes = file.read_bytes()?;
     let source = file

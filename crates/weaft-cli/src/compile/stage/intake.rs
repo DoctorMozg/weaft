@@ -37,12 +37,7 @@ pub(in crate::compile) fn record_artifact(
             Some(assets) => assets,
             None => unit_assets.insert(fs::list_assets_strict(unit.source_dir())?),
         };
-        emissions.push_assets(skill_asset_copies(
-            resolved,
-            artifact,
-            assets,
-            &unit.project.root,
-        ));
+        emissions.push_assets(skill_asset_copies(resolved, artifact, assets, *unit));
     }
     if let Some(diag) = placement_warning(*unit, artifact, host, resolved)? {
         diags.push(diag);

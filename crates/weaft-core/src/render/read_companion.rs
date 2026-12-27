@@ -112,14 +112,23 @@ impl CompanionReader {
     pub(crate) fn read(&self, state: &State<'_, '_>, path: &str) -> Result<String, Error> {
         let candidate = self.find(path)?;
         let fail = |error| self.nested(path, error);
-        check_standalone_markdown(
-            &candidate.file,
-            (&self.sources, &self.project_root, self.host.id),
-        )
-        .map_err(fail)?;
+        let literal = self.sources.is_literal_markdown(&candidate.file.authored);
+        if !literal {
+            check_standalone_markdown(
+                &candidate.file,
+                (&self.sources, &self.project_root, self.host.id),
+            )
+            .map_err(fail)?;
+        } else if self.ships {
+            return Ok(format!("Read `{path}` in this skill's directory."));
+        }
         let bytes = candidate.read_bytes().map_err(fail)?;
         let source = std::str::from_utf8(&bytes)
             .map_err(|_| self.fail(&format!("companion `{path}` is not UTF-8")))?;
+        if literal {
+            self.copied.record(&self.owner.source_path, path, None);
+            return Ok(source.to_owned());
+        }
         let (when, body) = companion_header(&candidate.source_path, source).map_err(fail)?;
         let label = format!("{}/{path}", self.owner.frontmatter.name);
         if let Some(when) = when {

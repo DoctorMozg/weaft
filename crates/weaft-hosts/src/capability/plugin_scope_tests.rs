@@ -76,7 +76,7 @@ fn package_specs_match_adr_0013() {
 }
 
 #[test]
-fn plugin_scope_cells_match_adr_0013_and_0019() {
+fn plugin_scope_cells_match_expected_layouts() {
     let expected_cell = |host_id: &str, kind: ArtifactKind| -> PluginCell {
         use ArtifactKind as K;
         match (host_id, kind) {
@@ -88,7 +88,12 @@ fn plugin_scope_cells_match_adr_0013_and_0019() {
                 PluginCell::native("skills/{name}/SKILL.md", true)
             },
             ("claude-code", K::Subagent) => PluginCell::native("agents/{name}.md", true),
+            ("claude-code", K::Command) => PluginCell::native("commands/{name}.md", true),
             ("claude-code", K::McpServer) => PluginCell::native(".mcp.json", true),
+            ("codex", K::McpServer) => PluginCell {
+                disposition: PluginDisposition::NativeOptIn,
+                ..PluginCell::native(".codex-plugin/mcp.json", false)
+            },
             ("claude-code" | "codex", K::Hook) => PluginCell::native("hooks/hooks.json", true),
             ("cursor", K::Skill) => PluginCell::native("rules/{name}.mdc", false),
             ("cursor", K::Subagent) => PluginCell::native("agents/{name}.md", false),
@@ -142,6 +147,7 @@ fn is_packaged_disposition(disp: PluginDisposition) -> bool {
     matches!(
         disp,
         PluginDisposition::Native
+            | PluginDisposition::NativeOptIn
             | PluginDisposition::Fold { .. }
             | PluginDisposition::ReferenceFile
             | PluginDisposition::Inline
@@ -182,7 +188,9 @@ fn assert_plugin_scope_invariants(host: &capability::HostCapabilities) {
         }
         if matches!(
             plugin.disposition,
-            PluginDisposition::Native | PluginDisposition::ReferenceFile
+            PluginDisposition::Native
+                | PluginDisposition::NativeOptIn
+                | PluginDisposition::ReferenceFile
         ) {
             assert_package_layout(host.id, *kind, plugin);
         }

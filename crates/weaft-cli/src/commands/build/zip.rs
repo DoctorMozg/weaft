@@ -63,7 +63,11 @@ pub(super) fn build_zip(
         .into_iter()
         .map(|(path, member)| {
             match member.kind {
-                MemberKind::LegacyAsset(source) => ArchiveEntry::file(path, source),
+                MemberKind::LegacyAsset(source)
+                | MemberKind::Companion {
+                    stream_source: Some(source),
+                    ..
+                } => ArchiveEntry::file(path, source),
                 _ => ArchiveEntry::bytes(path, member.contents),
             }
             .with_mode(member.mode)

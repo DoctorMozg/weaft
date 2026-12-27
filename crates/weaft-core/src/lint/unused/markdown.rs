@@ -92,6 +92,9 @@ impl<'a> CompanionReads<'a> {
 
     /// Follows fragments by name, so a computed include of a listed name counts as well.
     fn of(&self, skill: &Artifact) -> bool {
+        if self.sources.is_literal_markdown(&skill.source_path) {
+            return false;
+        }
         let mut pending = vec![skill.body.clone()];
         pending.push(self.declared.join("\n"));
         if let Ok(discovered) = self.sources.companions(skill, self.unit, false) {
@@ -99,7 +102,10 @@ impl<'a> CompanionReads<'a> {
             pending.extend(
                 companions
                     .chain(&discovered.include_only_markdown)
-                    .filter(|file| markdown(&file.authored))
+                    .filter(|file| {
+                        markdown(&file.authored)
+                            && !self.sources.is_literal_markdown(&file.authored)
+                    })
                     .filter_map(|file| std::fs::read_to_string(&file.target).ok()),
             );
         }
@@ -201,7 +207,7 @@ fn add_markdown_sources<'a>(
 ) {
     let mut readers = BTreeMap::new();
     for (host, file) in files {
-        if markdown_source(sources, file, host) {
+        if !sources.is_literal_markdown(&file.authored) && markdown_source(sources, file, host) {
             let (_, hosts) = readers
                 .entry(&file.authored)
                 .or_insert_with(|| (file, Vec::new()));

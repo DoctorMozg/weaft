@@ -195,14 +195,14 @@ fn rejected_branches_keep_independent_direct_and_inactive_unread_leaves() {
 }
 
 #[test]
-fn kinds_without_known_fields_report_authored_overrides() {
+fn merged_instructions_and_dropped_commands_report_authored_overrides() {
     let fixture = Fixture::new(
         "unread-fieldless-kinds",
-        "targets: {supported: [antigravity, claude-code]}\nparameters:\n  fast: {type: bool, default: false}\n",
+        "targets: {supported: [antigravity, codex]}\nparameters:\n  fast: {type: bool, default: false}\n",
     );
     let sources = [
         ("antigravity", "guidance", "instructions/guidance.md"),
-        ("claude-code", "action", "commands/action.md"),
+        ("codex", "action", "commands/action.md"),
     ];
     for (host, _, source) in sources {
         fixture.source(
@@ -219,16 +219,17 @@ fn kinds_without_known_fields_report_authored_overrides() {
     assert!(
         findings(&lint.stderr, "WLC001")
             .iter()
-            .any(|line| line.contains("action") && line.contains("claude-code")),
+            .any(|line| line.contains("action") && line.contains("codex")),
         "{}",
         lint.stderr
     );
     assert!(
-        naming(&lint.stderr, "top_typo").is_empty(),
+        naming(&lint.stderr, "top_typo").len() == 1
+            && naming(&lint.stderr, "top_typo")[0].contains("action"),
         "{}",
         lint.stderr
     );
-    assert_eq!(findings(&lint.stderr, "WLC005").len(), 4, "{}", lint.stderr);
+    assert_eq!(findings(&lint.stderr, "WLC005").len(), 5, "{}", lint.stderr);
     for (host, name, source) in sources {
         let attribution = context(name, host, source);
         for leaf in ["direct_typo", "when.fast.inactive_typo"] {

@@ -59,6 +59,7 @@ See [Lint configuration](lint-config.md) for source project settings.
 | [`WLX005`](rules/wlx005.md) | codex-doc-unreadable | `weaft-lint` | `WLX` | false | true | true | live |
 | [`WLX006`](rules/wlx006.md) | broken-artifact-path | `weaft-lint` | `WLX` | true | true | false | live |
 | [`WLX007`](rules/wlx007.md) | unknown-dispatched-agent | `weaft-lint` | `WLX` | true | true | false | live |
+| [`WLX008`](rules/wlx008.md) | same-name-claude-command | `weaft-lint` | `WLX` | true | true | false | live |
 | [`WLT001`](rules/wlt001.md) | render | `weaft` | `WLT` | true | false | false | live |
 | [`WLT002`](rules/wlt002.md) | unused-parameter | `weaft` | `WLT` | true | true | false | live |
 | [`WLT003`](rules/wlt003.md) | empty-render | `weaft` | `WLT` | true | true | false | live |
@@ -145,6 +146,7 @@ See [Lint configuration](lint-config.md) for source project settings.
 | `WLX005` | hard | error | codex | A Codex project document probe fails (e.g. a looping symlink), or a selected document cannot be read while budget remains; Codex 0.173.0 drops the entire project instruction chain. | https://github.com/openai/codex/blob/ec29bc224d01685e84c0886f2aa2b204bfa5db63/codex-rs/core/src/agents_md.rs | 2026-12-12 |  |
 | `WLX006` | recommendation | warning |  | A literal Markdown link or root-relative artifact reference is absent or escapes its known root. | https://spec.commonmark.org/0.31.2/#link-destination | 2026-12-13 |  |
 | `WLX007` | recommendation | warning | claude-code | A literal Claude dispatch names a missing agent in a locally evidenced plugin namespace. | https://code.claude.com/docs/en/sub-agents | 2026-12-13 |  |
+| `WLX008` | recommendation | warning | claude-code | A Claude Code command and skill share a slash name in the same project or plugin scope. | https://code.claude.com/docs/en/skills#resolve-skills-that-share-a-name | 2026-12-27 |  |
 | `WLP016` | recommendation | warning | claude-code | A Claude plugin dispatches to a sibling absent from its dependency declarations, or a declared local dependency is provably unavailable. | https://code.claude.com/docs/en/plugins/dependencies | 2026-12-13 |  |
 | `WLP017` | hard | warning | claude-code, cursor, codex | A plugin symlink is broken or a Claude marketplace link resolves outside the copied marketplace boundary. | https://code.claude.com/docs/en/plugins/host-marketplace#share-files-within-a-marketplace-with-symlinks | 2026-12-13 |  |
 | `WLP018` | recommendation | warning | claude-code | A local Claude marketplace entry and its plugin manifest disagree on the version. The authoring profile also checks the marketplace-wide version convention. | https://code.claude.com/docs/en/plugins/marketplace-reference#plugin-entries | 2026-12-13 |  |

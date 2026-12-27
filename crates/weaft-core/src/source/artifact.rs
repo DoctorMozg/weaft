@@ -8,6 +8,7 @@ use serde::de::Visitor;
 use serde::{Deserialize, Deserializer};
 use std::path::Path;
 use weaft_hosts::kind::ArtifactKind;
+use yaml_serde::{Mapping, Value};
 
 /// Parse one source file into a kind-tagged [`Artifact`]. The artifact's kind defaults to the
 /// containing folder's `folder_kind`; a `kind:` frontmatter override (a closed [`ArtifactKind`]
@@ -16,14 +17,16 @@ pub(super) fn parse_artifact(
     path: &Path,
     src: &str,
     folder_kind: ArtifactKind,
+    literal: bool,
 ) -> Result<Artifact, WeftError> {
-    let (fm_src, body) = split_frontmatter(path, src)?;
-    let frontmatter: ArtifactMeta = parse_yaml(fm_src).map_err(|e| WeftError::Frontmatter {
-        path: path.to_path_buf(),
-        label: yaml_label(&e),
-        span: frontmatter_span(&e, src, fm_src),
-        src: src.to_string(),
-    })?;
+    let (fm_src, body) = split_artifact_source(path, src, folder_kind, literal)?;
+    let frontmatter =
+        parse_metadata(fm_src, path, folder_kind).map_err(|e| WeftError::Frontmatter {
+            path: path.to_path_buf(),
+            label: yaml_label(&e),
+            span: frontmatter_span(&e, src, fm_src),
+            src: src.to_string(),
+        })?;
     let kind = frontmatter.kind_override.unwrap_or(folder_kind);
     if kind == ArtifactKind::Hook {
         return Err(HookSourceError {
@@ -74,6 +77,53 @@ pub(super) fn parse_artifact(
         frontmatter,
         body,
         source_path: path.to_path_buf(),
+    })
+}
+
+fn split_artifact_source<'a>(
+    path: &Path,
+    src: &'a str,
+    folder_kind: ArtifactKind,
+    literal: bool,
+) -> Result<(&'a str, String), WeftError> {
+    let markdown = src.strip_prefix('\u{feff}').unwrap_or(src);
+    if folder_kind == ArtifactKind::Command
+        && !markdown.starts_with("---\n")
+        && !markdown.starts_with("---\r\n")
+    {
+        return Ok((&src[..0], markdown.to_owned()));
+    }
+    split_frontmatter(path, src, literal)
+}
+
+fn parse_metadata(
+    header: &str,
+    path: &Path,
+    folder_kind: ArtifactKind,
+) -> Result<ArtifactMeta, yaml_serde::Error> {
+    parse_yaml(header).or_else(|error| {
+        let Ok(fields) = parse_yaml::<Option<Mapping>>(header) else {
+            return Err(error);
+        };
+        let mut fields = fields.unwrap_or_default();
+        let is_command = match fields.get("kind") {
+            None | Some(Value::Null) => folder_kind == ArtifactKind::Command,
+            Some(kind) => kind.as_str() == Some("command"),
+        };
+        if !is_command || (fields.contains_key("name") && fields.contains_key("description")) {
+            return Err(error);
+        }
+        let stem = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or_default();
+        fields
+            .entry("name".into())
+            .or_insert_with(|| Value::String(stem.to_owned()));
+        fields
+            .entry("description".into())
+            .or_insert_with(|| Value::String(String::new()));
+        yaml_serde::from_value(Value::Mapping(fields))
     })
 }
 

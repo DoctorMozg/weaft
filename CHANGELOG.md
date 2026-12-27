@@ -6,18 +6,41 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### weaft-lint
+
+#### Fixes
+
+- Diagnose missing dependencies of packaged hook scripts ([PR #97](https://github.com/DoctorMozg/weaft/pull/97), [SGO-252](https://linear.app/sgonai/issue/SGO-252))
+
 ### weaft (weaft-cli, weaft-core)
+
+#### Fixes
+
+- Diagnose unavailable skill paths and companion links in foreign output ([PR #98](https://github.com/DoctorMozg/weaft/pull/98), [SGO-258](https://linear.app/sgonai/issue/SGO-258))
 
 #### Features
 
+- Preserve literal package files and executable modes in directory builds, package ZIPs and source bundles ([PR #100](https://github.com/DoctorMozg/weaft/pull/100), [SGO-257](https://linear.app/sgonai/issue/SGO-257))
+- Preserve native Claude slash commands and warn about same-scope skill name collisions ([PR #99](https://github.com/DoctorMozg/weaft/pull/99), [SGO-255](https://linear.app/sgonai/issue/SGO-255))
 - Preserve documented Claude Code skill guards (`disable-model-invocation`, `user-invocable`, `disallowed-tools`, `paths`, `hooks`, `context`, `agent`) and subagent guards (`disallowedTools`, plus project-scope `hooks` and `permissionMode`), reading `targets.claude-code` overrides first and falling back to top-level keys ([ADR-0049](docs/decisions/0049-strict-migration-guard-loss.md)) ([PR #94](https://github.com/DoctorMozg/weaft/pull/94), [SGO-251](https://linear.app/sgonai/issue/SGO-251))
+- Preserve Claude marketplace entry metadata and validate referenced Codex package icons ([PR #102](https://github.com/DoctorMozg/weaft/pull/102), [SGO-262](https://linear.app/sgonai/issue/SGO-262))
 - Add `WLC019` (`guard-not-enforced`) warnings across `build`, `build --zip`, `preview` and `lint` for unenforced or invalid activation and tool guards, including merged `AGENTS.md` contributors, Claude `memory` tool additions, partial Claude `readonly`, and emitted Codex role prompts ([PR #94](https://github.com/DoctorMozg/weaft/pull/94), [SGO-251](https://linear.app/sgonai/issue/SGO-251))
+- Register native plugin hooks by target and withhold directory builds that would retain stale hook registrations ([PR #103](https://github.com/DoctorMozg/weaft/pull/103), [SGO-256](https://linear.app/sgonai/issue/SGO-256))
+- Add typed Claude plugin runtime options and opt-in Codex package MCP ([PR #101](https://github.com/DoctorMozg/weaft/pull/101), [SGO-261](https://linear.app/sgonai/issue/SGO-261))
 - Add `--strict-migration` to `weaft build`, `weaft preview` and `weaft lint` to turn `WLC019` into an error, bypass `lint.rules`/`lint.allow`, exit `1`, and withhold affected targets ([PR #94](https://github.com/DoctorMozg/weaft/pull/94), [SGO-251](https://linear.app/sgonai/issue/SGO-251))
+
+- Package native Claude workflow files, including workflow-only plugins, and report unsupported targets ([PR #96](https://github.com/DoctorMozg/weaft/pull/96), [SGO-260](https://linear.app/sgonai/issue/SGO-260))
+- Import local Claude plugins from manifests and marketplace entries with a migration report ([PR #106](https://github.com/DoctorMozg/weaft/pull/106), [SGO-254](https://linear.app/sgonai/issue/SGO-254))
+- Check required plugin components, registrations and references against pinned source revisions ([PR #105](https://github.com/DoctorMozg/weaft/pull/105), [SGO-259](https://linear.app/sgonai/issue/SGO-259))
 
 #### Changes
 
 - Combine `readonly: true` and authored `disallowedTools` under one deduplicated `disallowedTools` key on Claude Code, and omit `hooks` and `permissionMode` on plugin-packaged Claude subagents ([PR #94](https://github.com/DoctorMozg/weaft/pull/94), [SGO-251](https://linear.app/sgonai/issue/SGO-251))
 - Stop reporting newly read top-level Claude guard keys as unknown (`WLC005`) while keeping unsupported override spellings such as `targets.claude-code.disallowedTools` flagged with migration help ([PR #94](https://github.com/DoctorMozg/weaft/pull/94), [SGO-251](https://linear.app/sgonai/issue/SGO-251))
+
+#### Fixes
+
+- Check classic ZIP capacity before writing and document one-copy package assets under `shared/` ([PR #95](https://github.com/DoctorMozg/weaft/pull/95), [SGO-253](https://linear.app/sgonai/issue/SGO-253))
 
 ## [0.2.0] - 2026-12-25
 

@@ -51,21 +51,30 @@ pub fn run(args: &Args) -> Result<ExitCode> {
         .iter()
         .map(|unit| unit.source_dir().join("assets"))
         .collect();
+    let declared_modes: std::collections::BTreeMap<_, _> = project
+        .collection
+        .iter()
+        .flat_map(|collection| &collection.plugins)
+        .flat_map(|plugin| &plugin.root_files.declared)
+        .map(|file| (&file.source.authored, file.mode))
+        .collect();
     let entries: Vec<_> = inventory
         .members
         .into_iter()
         .map(|(name, kind)| match kind {
             EntryKind::File => {
                 let input = source.join(&name);
-                let mode = sources.logical_path(&input).map_or_else(
-                    || {
-                        assets
-                            .iter()
-                            .find_map(|root| input.strip_prefix(root).ok())
-                            .map_or(0o644, file_mode)
-                    },
-                    |logical| file_mode(&logical),
-                );
+                let mode = declared_modes.get(&input).copied().unwrap_or_else(|| {
+                    sources.logical_path(&input).map_or_else(
+                        || {
+                            assets
+                                .iter()
+                                .find_map(|root| input.strip_prefix(root).ok())
+                                .map_or(0o644, file_mode)
+                        },
+                        |logical| file_mode(&logical),
+                    )
+                });
                 ArchiveEntry::file(name, input).with_mode(mode)
             },
             EntryKind::Directory => ArchiveEntry::directory(name),

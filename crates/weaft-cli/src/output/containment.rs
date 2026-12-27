@@ -16,6 +16,19 @@ pub(crate) fn inspect(
     relative: &Path,
     host: &str,
 ) -> miette::Result<Option<Diagnostic>> {
+    Ok(match file_status(out, relative)? {
+        FileStatus::Unsafe(path, reason) => Some(unsafe_destination(host, &path, reason)),
+        FileStatus::Missing | FileStatus::Present => None,
+    })
+}
+
+enum FileStatus {
+    Missing,
+    Present,
+    Unsafe(PathBuf, &'static str),
+}
+
+fn file_status(out: &Path, relative: &Path) -> miette::Result<FileStatus> {
     let mut path = out.to_path_buf();
     let mut shown = PathBuf::new();
     let mut components = relative.components().peekable();
@@ -23,7 +36,7 @@ pub(crate) fn inspect(
         path.push(component);
         shown.push(component);
         let Some(kind) = lstat(&path)? else {
-            return Ok(None);
+            return Ok(FileStatus::Missing);
         };
         let leaf = components.peek().is_none();
         let reason = if kind.is_symlink() {
@@ -35,9 +48,9 @@ pub(crate) fn inspect(
         } else {
             continue;
         };
-        return Ok(Some(unsafe_destination(host, &shown, reason)));
+        return Ok(FileStatus::Unsafe(shown, reason));
     }
-    Ok(None)
+    Ok(FileStatus::Present)
 }
 
 fn unsafe_destination(host: &str, shown: &Path, reason: &str) -> Diagnostic {
@@ -60,10 +73,14 @@ pub(crate) fn lstat(path: &Path) -> miette::Result<Option<std::fs::FileType>> {
     }
 }
 
-pub(crate) fn exists(path: &Path) -> miette::Result<bool> {
-    path.try_exists()
-        .into_diagnostic()
-        .wrap_err_with(|| format!("inspecting output destination {}", path.display()))
+pub(crate) fn file_exists(out: &Path, relative: &Path) -> miette::Result<bool> {
+    match file_status(out, relative)? {
+        FileStatus::Present => Ok(true),
+        FileStatus::Missing => Ok(false),
+        FileStatus::Unsafe(path, reason) => {
+            miette::bail!("`{}` {reason}", filesystem_member_path(&path))
+        },
+    }
 }
 
 /// Create `relative` under `root` one component at a time, refusing any existing component that

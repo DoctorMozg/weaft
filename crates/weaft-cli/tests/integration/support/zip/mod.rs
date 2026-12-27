@@ -73,3 +73,26 @@ fn u16_at(bytes: &[u8], offset: usize) -> usize {
 fn u32_at(bytes: &[u8], offset: usize) -> usize {
     u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize
 }
+
+pub fn zip_external_modes(bytes: &[u8]) -> BTreeMap<String, u32> {
+    let u16_at =
+        |offset| u16::from_le_bytes(bytes[offset..offset + 2].try_into().unwrap()) as usize;
+    let u32_at = |offset| u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
+    let end = bytes.len() - 22;
+    let mut header = u32_at(end + 16) as usize;
+    let mut modes = BTreeMap::new();
+    for _ in 0..u16_at(end + 10) {
+        assert_eq!(&bytes[header..header + 4], b"PK\x01\x02");
+        assert_eq!(bytes[header + 5], 3, "Unix creator");
+        let name_len = u16_at(header + 28);
+        let name = std::str::from_utf8(&bytes[header + 46..header + 46 + name_len]).unwrap();
+        assert!(
+            modes
+                .insert(name.to_owned(), u32_at(header + 38) >> 16)
+                .is_none()
+        );
+        header += 46 + name_len + u16_at(header + 30) + u16_at(header + 32);
+    }
+    assert_eq!(header, end);
+    modes
+}

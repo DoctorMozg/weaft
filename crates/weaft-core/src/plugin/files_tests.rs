@@ -4,8 +4,8 @@ use crate::test_support::Tree;
 fn discover_in(tree: &Tree) -> Result<RootFiles, WeftError> {
     discover(
         tree.root(),
-        "alpha",
-        &tree.root().join("plugins/alpha"),
+        ("alpha", &tree.root().join("plugins/alpha")),
+        Vec::new(),
         &mut Vec::new(),
     )
 }

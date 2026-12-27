@@ -72,6 +72,7 @@ All keys are optional; unknown keys (including `name` and `settings`) are reject
 | `dependencies` | list of strings | Runtime dependencies emitted in Claude Code plugin manifests |
 | `targets` | `{ supported?, codex? }` | Narrows the project's effective hosts and holds Codex listing fields |
 | `parameters` | map | Extends or narrows project parameters |
+| `user_config` | map of runtime option definitions | Emits `userConfig` in the Claude Code package manifest |
 | `mcp_servers` | map | Replaces project `mcp_servers` wholesale when present |
 
 Merge semantics against `weaft.yaml`:
@@ -108,6 +109,63 @@ single spaces, each prompt must contain 1–512 Unicode scalar values. The manif
 the authored prompt text. Omitted fields remain absent. A Codex category goes into both the
 manifest interface and the marketplace entry when the index is written.
 
+### Runtime options
+
+Declare options for Claude Code users in `plugin.yaml`. The host supplies these values when
+using the installed plugin. For example:
+
+```yaml
+user_config:
+  enabled:
+    type: boolean
+    title: Enable checks
+    description: Run checks after edits.
+    default: true
+  api_token:
+    type: string
+    title: API token
+    description: Token for the review service.
+    sensitive: true
+```
+
+The option types are `string`, `number`, `boolean`, `directory`, and `file`. Options need a
+`title` and `description`. Optional fields include `required`, `default`, and `sensitive`.
+String options accept `multiple` for lists or `options` for a picker. Number options accept
+`min` and `max`. Use `${user_config.api_token}` in Claude MCP fields that support runtime
+substitution. Other targets warn with [WLP023](rules/wlp023.md) when they omit `user_config`.
+See [Claude Code's user configuration reference](https://code.claude.com/docs/en/plugins/manifest-reference#user-configuration).
+
+### Codex package MCP
+
+Set `targets.codex.mcp_servers: true` in a plugin's `plugin.yaml` to bundle that plugin's
+own nonempty `mcp_servers` in its Codex package:
+
+```yaml
+targets:
+  codex:
+    mcp_servers: true
+mcp_servers:
+  docs:
+    type: http
+    url: https://example.com/mcp
+```
+
+Codex receives `.codex-plugin/mcp.json` with a `mcpServers` pointer from the package manifest.
+Supported configurations are stdio (`command`, optional `args` and `env` of literal strings)
+and HTTP (`url` without embedded credentials). weaft withholds the Codex host when an opted-in
+server uses other fields or substitution syntax. Claude preserves its runtime references.
+Without the opt-in, or when a plugin only inherits project-level servers, Codex keeps its
+existing drop behavior. Flat Codex projects also keep that behavior.
+
+Build into fresh output when withdrawing a package, then reinstall from that output to
+update the installed version. Codex 0.179.0 discovered both transports from the installed
+cache in a network-isolated local marketplace fixture. The fixture used a nonexistent
+stdio command and a loopback HTTP URL. After the source configuration was removed,
+`codex mcp list --json` showed both cached declarations. Clearing the manifest pointer
+left the same file in the cache and removed both declarations from the inventory.
+This check covers local installation and discovery. See the
+[Codex manifest reference](https://developers.openai.com/plugins/deploy/submission#package-identity-and-components).
+
 ## Marketplace index and `--plugin`
 
 Hosts that publish a marketplace index require a top-level `marketplace:` block in `weaft.yaml`
@@ -127,6 +185,11 @@ Claude Code writes the optional marketplace fields under `metadata`. Package met
 a host cannot represent draws a grouped [WLP023](rules/wlp023.md) warning. When a command
 omits the index, it omits warnings for unsupported marketplace fields.
 
+For Claude Code, set [`marketplace_entry`](reference/plugin-yaml.md#marketplace-keys) in a plugin's
+`plugin.yaml` to customize its listing. Publish the generated `dist/claude-code/` directory as a
+tree. Keep `.claude-plugin/marketplace.json` and `plugins/` under that same root so Claude Code
+can resolve each entry's `./plugins/<name>` source.
+
 `build`, `preview`, `tokens`, and `lint` accept repeatable `--plugin <name>` flags:
 
 - Merged project-level files (`CLAUDE.md`, `AGENTS.md`) stay complete and fence each plugin's
@@ -145,7 +208,7 @@ omits the index, it omits warnings for unsupported marketplace fields.
 | --- | --- | --- | --- | --- | --- |
 | `claude-code` | `.claude-plugin/plugin.json` | `.claude-plugin/marketplace.json` | `skill`, `subagent`, `mcp_server`, `hook` | `instruction`, `settings` | yes |
 | `cursor` | `.cursor-plugin/plugin.json` | `.cursor-plugin/marketplace.json` | `skill`, `subagent` | — | no |
-| `codex` | `.codex-plugin/plugin.json` | `.agents/plugins/marketplace.json` | `skill`, `hook`, `subagent` (reference prompt) | `instruction` | yes (`$<plugin>:<skill>`) |
+| `codex` | `.codex-plugin/plugin.json` | `.agents/plugins/marketplace.json` | `skill`, `hook`, `subagent` (reference prompt), `mcp_server` (opt-in) | `instruction` | yes (`$<plugin>:<skill>`) |
 | `agents-md` | — | — | — | `instruction`, `skill` | — |
 | `opencode` | `plugins/<plugin>/index.ts` (code plugin) | — | `skill`, `subagent` (`inline`, prefixed `<plugin>/<name>`) | — | yes (`<plugin>/<name>`) |
 | `antigravity` | — | — | — | — | — |
@@ -206,6 +269,38 @@ gate for the specific client, tool schema and execution route. See [Codex roles]
 
 ## Hook packages
 
+For a host-specific hook file, list the JSON source and its package destination
+under `native_hooks` in `plugin.yaml`.
+
+```yaml
+native_hooks:
+  claude-code:
+    - from: native/claude/default.json
+      path: hooks/hooks.json
+    - from: native/claude/additional.json
+      path: config/extra-hooks.json
+  codex:
+    - from: native/codex/hooks.json
+      path: hooks/hooks.json
+```
+
+Use the receiving host's wrapped `{"hooks": {...}}` document format. Sources
+must be plain files below `native/`, and destinations must be free of other
+component owners. Claude loads its default hook file first and registers the
+remaining entries in order. Codex registers one file. A native declaration
+replaces the structured hook for its host and can anchor a package by itself.
+The structured declaration still supplies other targets.
+
+Claude native hook documents can also contain a nonempty `modules` list. Use
+`./` paths relative to the hook document and list each entry point and its local
+dependencies under `package_files` for `claude-code`. To register a TypeScript
+contract, declare its package-relative `.d.ts` path in `targets.claude-code.types`
+and include the file in the same target's `package_files`.
+
+An in-place build withholds the affected host when a discoverable hook from
+an earlier build would remain stale, including a hook left by a retired plugin.
+Move to a fresh output directory to publish a changed registration set.
+
 A plugin declares hooks in one `plugins/<plugin>/hooks/hooks.json`. It uses the Claude Code
 plugin shape: a `hooks` object that maps each event to matcher groups, and an optional
 `description`. Claude Code and Codex ship it as `hooks/hooks.json` inside the package with
@@ -228,10 +323,10 @@ The Codex package manifest uses the Legacy path `.codex-plugin/plugin.json`. A c
 package-root `plugin.json` entry blocks a build for Codex before it writes the new manifest,
 index or source map.
 
-Codex's `.codex-plugin/plugin.json` gets a top-level `"hooks": "./hooks/hooks.json"` only
-when hooks survive translation. The Claude Code manifest never lists hooks, because Claude
-Code loads `hooks/hooks.json` from its fixed place in the package. Manifests of plugins
-without hooks do not change.
+When structured hooks survive translation, Codex registers them with
+`"hooks": "./hooks/hooks.json"` in `.codex-plugin/plugin.json`. Claude Code discovers
+that file automatically. Extra native Claude hook files are registered in the manifest
+in declaration order.
 
 A plugin that only has hooks gets a package with a manifest and the hook file. If no
 handler is left for a host, [WLH007](rules/wlh007.md) warns and the host gets no hook
@@ -329,9 +424,12 @@ output directory or ZIP to inspect the current set of files.
 
 Claude Code and Codex preserve paths under a package's `scripts/`, `shared/` and
 `references/` directories and copy its exact `README.md`. The host must emit a
-package artifact before any of these files can ship. Other visible root entries
-outside the recognized package inputs draw [WLP021](rules/wlp021.md). The
-`partials/` folder remains available to templates.
+package artifact before any of these files can ship. Each `shared/` file ships
+once at the package root in directory builds and host ZIPs. The `assets/` tree
+ships alongside each emitted skill where assets are supported. See the
+[migration example](./port-migration.md#move-per-skill-assets-to-the-package-root).
+Other visible root entries outside the recognized package inputs draw
+[WLP021](rules/wlp021.md). The `partials/` folder remains available to templates.
 
 Standalone `.md` files in `shared/` and `references/` render with `project`,
 `host`, `params` and `plugin`. The loader resolves includes from the plugin root
@@ -341,6 +439,12 @@ A file remains eligible to ship when another template includes it. The optional
 YAML string `when:` controls standalone placement under the same rules as skill companions. Scripts, icons,
 the README and non-Markdown files are copied byte for byte.
 
+Claude Code also auto-discovers `.js` files directly under a plugin's `workflows/`
+directory. weaft copies them byte for byte at mode `0644` and can emit a package and
+marketplace entry for a plugin with only workflows. Other targets report these files
+with [WLP022](rules/wlp022.md), including when the plugin emits no package there.
+See [Claude Code workflows](https://code.claude.com/docs/en/workflows#distribute-a-workflow-in-a-plugin).
+
 Use one `icon.<ext>` with PNG, SVG, JPG, JPEG or WebP. Discovery checks the icon name
 case-insensitively and rejects unsupported or multiple icons even in filtered
 commands. Claude Code copies it to `.claude-plugin/icon.<ext>` with a lowercase
@@ -348,6 +452,39 @@ extension and writes that destination to the manifest's `icon` field. See the
 [capability matrix](./capability-matrix.md#plugin-scope-disposition)
 for the release gate and other hosts. [WLP022](rules/wlp022.md) lists selected files
 that have no placement on a host where the plugin emits a package.
+
+### Declared package files
+
+Use `package_files` in `plugin.yaml` to ship a literal file at its original
+package-relative path. For example, a Claude Code package can ship a helper at
+the path referenced by its hook.
+
+```yaml
+package_files:
+  - path: scripts/check.sh
+    targets: [claude-code]
+    executable: true
+  - path: assets/example.json
+    targets: [claude-code, codex]
+```
+
+Each entry names an exact regular file and at least one target supported by the
+plugin. The file's bytes stay intact. `executable` sets the mode to `0755` and
+defaults to false (`0644`), including after a source ZIP round trip. A declaration
+takes over the source path for all targets, so these files skip folder discovery,
+Markdown rendering and asset copying into individual skill directories.
+
+An exact skill companion path under `skills/<owner>/` requires a regular
+`skills/<owner>/SKILL.md`. The declared companion ships only on targets where
+that owner compiles into the package. Flat skills, `SKILL.md` files and skill
+registration metadata such as `agents/openai.yaml` are reserved.
+
+Claude Code and Codex ship declared files in eligible packages. Native hooks
+can qualify a package on either host, and workflows can qualify one on Claude Code.
+WLP022 reports selected files where the package or host cannot ship them.
+Paths cannot use links or overlap one another,
+compiler control paths or locations the selected host treats as components.
+Directory builds and ZIPs use the same file inventory.
 
 ## Shared resources
 
@@ -359,11 +496,11 @@ shared_resources:
     plugins: [review, release]
 ```
 
-Each listed plugin gets the visible files under its installed `shared/` directory
-on hosts that support plugin-root files. A package anchor is still required. A
-Markdown file renders with the recipient's `plugin`, `host`, and `params`, and
-uses that recipient's dispatch scope. Resolve local includes from `from` and
-put compile-only templates in project `fragments/`.
+Each listed plugin gets one copy of each visible file under its installed
+`shared/` directory on hosts that support plugin-root files. A package anchor is
+still required. A Markdown file renders with the recipient's `plugin`, `host`,
+and `params`, and uses that recipient's dispatch scope. Resolve local includes
+from `from` and put compile-only templates in project `fragments/`.
 
 Use a project-relative directory disjoint from other shared sources and from
 the plugin, artifact, fragment, and asset roots. Validation rejects links and

@@ -13,7 +13,8 @@ use super::stage::companions::{
 };
 use super::stage::hooks::publish_hooks;
 use super::stage::intake::{accept_artifact, record_artifact};
-use super::stage::plugin_files::plan_plugin_files;
+use super::stage::native_hooks::plan_native_hooks;
+use super::stage::plugin_files::{plan_declared_files, plan_plugin_files};
 use super::stage::roles::{publish_roles, reserve_roles};
 use super::state::Built;
 use weaft_core::fs;
@@ -107,15 +108,29 @@ fn publish_package(
     let Some(name) = unit.plugin_name() else {
         return Ok(());
     };
+    if !unit_supports_host(unit, run.host().id) {
+        return Ok(());
+    }
     if run.input.filter.includes(Some(name)) {
-        if build.built.emissions.has_package(name) {
-            plan_plugin_files(run, &mut build.built, unit, render, true)?;
+        let artifact_anchor = build.built.emissions.has_package(name);
+        plan_plugin_files(run, &mut build.built, unit, render, artifact_anchor)?;
+        let packaged = build.built.emissions.has_package(name);
+        plan_declared_files(run, &mut build.built, unit, packaged)?;
+        if packaged {
             let render = render.expect("package was rendered");
             publish_roles(run, &mut build.built, &mut build.selection, render)?;
         }
-    } else if reserves_package {
-        plan_plugin_files(run, &mut build.built, unit, None, false)?;
-        reserve_roles(&mut build.built.emissions, unit, run.host())?;
+    } else {
+        plan_plugin_files(run, &mut build.built, unit, None, reserves_package)?;
+        let packaged = reserves_package
+            || (run.host().package.is_some_and(|spec| spec.workflows)
+                && unit
+                    .plugin
+                    .is_some_and(|p| !p.root_files.workflows.is_empty()));
+        plan_declared_files(run, &mut build.built, unit, packaged)?;
+        if packaged {
+            reserve_roles(&mut build.built.emissions, unit, run.host())?;
+        }
     }
     Ok(())
 }
@@ -139,8 +154,12 @@ pub(super) fn compile_unit_artifacts(
     let mut unit_assets = (host_enabled && host.supports_assets && run.mode != CompileMode::Zip)
         .then(|| fs::list_assets(unit.source_dir()))
         .transpose()?;
-    let mut reserves_package = false;
+    let native_hooks = host_enabled && plan_native_hooks(run, &mut build.built, unit);
+    let mut reserves_package = native_hooks;
     for (position, artifact) in unit.artifacts().iter().enumerate() {
+        if native_hooks && artifact.kind == ArtifactKind::Hook {
+            continue;
+        }
         let resolved = resolve(artifact, host, Scope::for_unit(unit));
         if resolved.is_reference_file() {
             continue;

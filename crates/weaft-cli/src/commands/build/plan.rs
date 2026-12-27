@@ -6,7 +6,7 @@ use crate::compile::finish::{discard_hook_route_notices, finish_target};
 use crate::compile::hook_outputs::HookOutputs;
 use crate::compile::input::CompileInput;
 use crate::compile::merge::Member;
-use crate::compile::output::CompileFailure;
+use crate::compile::output::{CompileFailure, DECLARED_PACKAGE_FILE_KIND};
 use crate::compile::withhold::withholds_target;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -19,6 +19,17 @@ pub(super) struct HostPlan {
     pub(super) members: BTreeMap<PathBuf, Member>,
     pub(super) omitted: Vec<SourceMapOmitted>,
     pub(super) hooks: HookOutputs,
+}
+
+impl HostPlan {
+    pub(super) fn has_declared_files(&self) -> bool {
+        self.members.values().any(|member| {
+            member
+                .sources
+                .iter()
+                .any(|source| source.kind == DECLARED_PACKAGE_FILE_KIND)
+        })
+    }
 }
 
 /// Whether a compiled host may be written.

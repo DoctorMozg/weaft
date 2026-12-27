@@ -30,7 +30,7 @@ pub(crate) fn package_stage(
         .iter()
         .filter(|plugin| input.filter.includes(Some(&plugin.name)))
         .filter(|plugin| plugin.info.targets.supports(host.id))
-        .map(|plugin| plugin_package(plugin, out))
+        .map(|plugin| plugin_package(plugin, out, false))
         .collect();
 
     let has_non_empty = packages.iter().any(|pkg| !pkg.is_empty());
@@ -65,7 +65,7 @@ pub(super) fn token_role_package_gates(
         .plugins
         .iter()
         .filter(|plugin| relevant.contains(&plugin.name))
-        .map(|plugin| plugin_package(plugin, out))
+        .map(|plugin| plugin_package(plugin, out, true))
         .collect();
     let mut index_findings = Vec::new();
     let marketplace = select_marketplace(
@@ -109,29 +109,57 @@ pub(super) fn token_role_package_gates(
     out.diags.extend(index_findings);
 }
 
-fn plugin_package<'a>(plugin: &'a Plugin, out: &CompileOutput) -> PluginPackage<'a> {
+fn plugin_package<'a>(
+    plugin: &'a Plugin,
+    out: &CompileOutput,
+    include_planned_companions: bool,
+) -> PluginPackage<'a> {
+    let name = plugin.name.as_str();
     let icon_path = out
         .companions
         .iter()
         .find(|companion| {
-            companion.icon
-                && companion.bytes.is_some()
-                && companion.plugin.as_deref() == Some(plugin.name.as_str())
+            companion.icon && companion.bytes.is_some() && companion.plugin.as_deref() == Some(name)
         })
         .map(|companion| companion.path.clone());
-    let mut files = out
-        .package_paths
-        .get(&plugin.name)
-        .cloned()
-        .unwrap_or_default();
+    let mut files = out.package_paths.get(name).cloned().unwrap_or_default();
     files.extend(icon_path.iter().cloned());
-    PluginPackage {
-        name: &plugin.name,
+    let mut package = PluginPackage {
+        name,
         manifest: &plugin.manifest,
         files,
         icon_path,
-        inline: out.inline.get(&plugin.name).cloned().unwrap_or_default(),
+        inline: out.inline.get(name).cloned().unwrap_or_default(),
+    };
+    if out.host.id == "codex" && !package.is_empty() && has_listing_assets(plugin) {
+        // Assets can validate a listing pointer, but cannot anchor a package.
+        package.files.extend(
+            out.companions
+                .iter()
+                .filter(|file| {
+                    file.plugin.as_deref() == Some(name)
+                        && (file.bytes.is_some() || (include_planned_companions && !file.reserved))
+                })
+                .map(|file| file.path.clone())
+                .chain(
+                    out.assets
+                        .iter()
+                        .filter(|asset| asset.plugin.as_deref() == Some(name))
+                        .map(|asset| asset.dest.clone()),
+                ),
+        );
     }
+    package
+}
+
+fn has_listing_assets(plugin: &Plugin) -> bool {
+    plugin
+        .manifest
+        .targets
+        .as_ref()
+        .and_then(|targets| targets.codex.as_ref())
+        .and_then(|codex| codex.interface.as_ref())
+        .is_some_and(|interface| interface.logo.is_some() || interface.composer_icon.is_some())
 }
 
 fn append_package_files(out: &mut CompileOutput, files: Vec<EmittedFile>) {

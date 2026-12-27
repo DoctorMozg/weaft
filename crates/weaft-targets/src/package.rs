@@ -9,8 +9,8 @@ mod validate;
 
 use crate::emitted::EmittedFile;
 use json::{
-    build_index_json, build_manifest_json, hook_pointer, marketplace_metadata, mcp_pointer,
-    native_hook_pointer, portable_metadata,
+    build_index_json, build_manifest_json, entry_metadata, hook_pointer, marketplace_metadata,
+    mcp_pointer, native_hook_pointer, portable_metadata,
 };
 use manifest_rules::manifest_rules;
 use std::collections::{BTreeMap, BTreeSet};
@@ -45,18 +45,20 @@ pub fn manifest_metadata_advisories(
         }
     }
     if let (Some(spec), Some(manifest_rules)) = (host.package, manifest_rules) {
+        let writes_index = spec.index_path.is_some_and(|index| {
+            files
+                .iter()
+                .any(|file| file.relative_path == Path::new(index))
+        });
         for pkg in manifest_rules.active_packages(packages) {
-            for (field, _) in portable_metadata(pkg.manifest) {
+            let listing = writes_index.then(|| entry_metadata(pkg.manifest));
+            for (field, _) in portable_metadata(pkg.manifest).chain(listing.into_iter().flatten()) {
                 if !manifest_rules.accepts(field) {
                     skipped.entry(field).or_default().insert(pkg.name);
                 }
             }
         }
-        if let (Some(market), Some(index)) = (marketplace, spec.index_path)
-            && files
-                .iter()
-                .any(|file| file.relative_path == Path::new(index))
-        {
+        if let Some(market) = marketplace.filter(|_| writes_index) {
             for (field, _) in marketplace_metadata(market) {
                 if !manifest_rules.accepts(field) {
                     skipped.entry(field).or_default();

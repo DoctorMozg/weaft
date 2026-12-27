@@ -99,6 +99,35 @@ pub struct PluginManifest {
     pub package_files: Vec<PackageFileDecl>,
     #[serde(default)]
     pub native_hooks: BTreeMap<String, Vec<NativeHookDecl>>,
+    #[serde(default)]
+    pub marketplace_entry: Option<ClaudeMarketplaceEntry>,
+}
+
+/// Listing overrides for the generated Claude Code marketplace entry.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClaudeMarketplaceEntry {
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub description: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub display_name: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub category: Option<String>,
+    #[serde(default)]
+    pub author: Option<Author>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub homepage: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub repository: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub license: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_list")]
+    pub keywords: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "optional_metadata_list")]
+    pub tags: Option<Vec<String>>,
+    /// Components belong to the generated plugin and never appear on the entry.
+    pub strict: Option<bool>,
+    pub default_enabled: Option<bool>,
 }
 
 /// Native hook source and its registered package-relative destination.
@@ -160,6 +189,10 @@ pub struct CodexInterface {
     pub website_url: Option<String>,
     #[serde(default, deserialize_with = "optional_metadata_string")]
     pub brand_color: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub logo: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub composer_icon: Option<String>,
 }
 
 /// A plugin's author, as written to host manifests.

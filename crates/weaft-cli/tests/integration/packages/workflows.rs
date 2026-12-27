@@ -7,8 +7,13 @@ const SCRIPT: &str = "export const meta = { name: 'check', description: '{{ lite
 
 #[test]
 fn workflow_only_plugin_has_a_claude_package_and_index() {
+    let helper = "plugins/checks/tools/check.sh";
     let fx = Fixture::new("workflow-package", &["claude-code"])
-        .plugin("checks")
+        .plugin_yaml(
+            "checks",
+            "description: Checks files.\nversion: 1.0.0\nauthor: {name: Fixture}\npackage_files:\n  - path: tools/check.sh\n    targets: [claude-code]\n    executable: true\n",
+        )
+        .file(helper, "#!/bin/sh\ntrue\n")
         .file(SOURCE, SCRIPT)
         .file("plugins/checks/workflows/nested/check.js", SCRIPT)
         .file("plugins/checks/workflows/check.ts", SCRIPT)
@@ -21,7 +26,8 @@ fn workflow_only_plugin_has_a_claude_package_and_index() {
     let dir = fx.out().join("claude-code");
     let files = tree(&dir);
     assert_eq!(files[SOURCE], SCRIPT.as_bytes());
-    assert_eq!(files.len(), 3, "unexpected files: {:?}", files.keys());
+    assert_eq!(files[helper], b"#!/bin/sh\ntrue\n");
+    assert_eq!(files.len(), 4, "unexpected files: {:?}", files.keys());
 
     let manifest: Value =
         serde_json::from_slice(&files["plugins/checks/.claude-plugin/plugin.json"]).unwrap();
@@ -40,7 +46,7 @@ fn workflow_only_plugin_has_a_claude_package_and_index() {
     assert_eq!(members.len(), files.len());
     for (path, member) in members {
         assert_eq!(member.payload.as_bytes(), files[&path], "{path}");
-        assert_eq!(member.mode, 0o644, "{path}");
+        assert_eq!(member.mode, if path == helper { 0o755 } else { 0o644 });
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

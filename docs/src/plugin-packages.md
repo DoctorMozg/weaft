@@ -185,6 +185,11 @@ Claude Code writes the optional marketplace fields under `metadata`. Package met
 a host cannot represent draws a grouped [WLP023](rules/wlp023.md) warning. When a command
 omits the index, it omits warnings for unsupported marketplace fields.
 
+For Claude Code, set [`marketplace_entry`](reference/plugin-yaml.md#marketplace-keys) in a plugin's
+`plugin.yaml` to customize its listing. Publish the generated `dist/claude-code/` directory as a
+tree. Keep `.claude-plugin/marketplace.json` and `plugins/` under that same root so Claude Code
+can resolve each entry's `./plugins/<name>` source.
+
 `build`, `preview`, `tokens`, and `lint` accept repeatable `--plugin <name>` flags:
 
 - Merged project-level files (`CLAUDE.md`, `AGENTS.md`) stay complete and fence each plugin's
@@ -312,10 +317,10 @@ The Codex package manifest uses the Legacy path `.codex-plugin/plugin.json`. A c
 package-root `plugin.json` entry blocks a build for Codex before it writes the new manifest,
 index or source map.
 
-Codex's `.codex-plugin/plugin.json` gets a top-level `"hooks": "./hooks/hooks.json"` only
-when hooks survive translation. The Claude Code manifest never lists hooks, because Claude
-Code loads `hooks/hooks.json` from its fixed place in the package. Manifests of plugins
-without hooks do not change.
+When structured hooks survive translation, Codex registers them with
+`"hooks": "./hooks/hooks.json"` in `.codex-plugin/plugin.json`. Claude Code discovers
+that file automatically. Extra native Claude hook files are registered in the manifest
+in declaration order.
 
 A plugin that only has hooks gets a package with a manifest and the hook file. If no
 handler is left for a host, [WLH007](rules/wlh007.md) warns and the host gets no hook
@@ -463,9 +468,10 @@ defaults to false (`0644`), including after a source ZIP round trip. A declarati
 takes over the source path for all targets, so these files skip folder discovery,
 Markdown rendering and asset copying into individual skill directories.
 
-The usual package eligibility still applies. Claude Code and Codex ship
-declared files in eligible packages. WLP022 reports selected files where the
-package or host cannot ship them. Paths cannot use links or overlap one another,
+Claude Code and Codex ship declared files in eligible packages. Native hooks
+can qualify a package on either host, and workflows can qualify one on Claude Code.
+WLP022 reports selected files where the package or host cannot ship them.
+Paths cannot use links or overlap one another,
 compiler control paths or locations the selected host treats as components.
 Directory builds and ZIPs use the same file inventory.
 

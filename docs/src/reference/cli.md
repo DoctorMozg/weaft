@@ -34,7 +34,7 @@ These apply to every command.
 | `-h`, `--help` | | Print help. |
 | `-V`, `--version` | | Print the version. |
 
-`init`, `targets` and `bundle-source` accept `--manifest-path` but ignore it. `init` creates its own project directory, `targets` reads no project, and `bundle-source` takes its source as an argument.
+`init`, `targets`, `import-claude` and `bundle-source` accept `--manifest-path` but ignore it. The import and bundle commands take their source as an argument.
 
 ## Shared options
 
@@ -90,6 +90,31 @@ agents/reviewer.md
 fragments/footer.md.j2
 skills/hello.md
 ```
+
+## `weaft import-claude`
+
+Create editable weaft source from a local Claude plugin. The destination must
+be a new or empty directory outside the source, with an existing parent.
+
+```sh
+weaft import-claude ./upstream --out ./port --target codex > migration.json
+weaft build --manifest-path ./port --target claude-code --out ./compiled
+```
+
+The importer uses the plugin manifest when present and includes Claude Code in
+the target set. Use `--marketplace FILE --entry NAME` together to apply an
+explicit local marketplace entry. Repeat `--target` to add hosts and
+`--include-file` to retain additional exact package-relative data files.
+
+A plugin with a reviewed Codex hook file can pass `--codex-hooks PATH` to
+select that local file. Pass `--codex-mcp` to opt into Codex package MCP for
+the imported definitions. Both options require `--target codex`.
+
+The JSON report on stdout records input dispositions, path moves, installed
+identity changes, execute-mode evidence, unresolved references, and fields
+that need author review. The import reads local data, leaving upstream bytes
+intact. It can succeed with omissions. Compare the report with a fresh
+compiled package before publishing.
 
 ## `weaft build`
 

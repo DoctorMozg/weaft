@@ -8,7 +8,8 @@ mod validate;
 
 use crate::emitted::EmittedFile;
 use json::{
-    build_index_json, build_manifest_json, hook_pointer, marketplace_metadata, portable_metadata,
+    build_index_json, build_manifest_json, hook_pointer, marketplace_metadata, native_hook_pointer,
+    portable_metadata,
 };
 use manifest_rules::manifest_rules;
 use std::collections::{BTreeMap, BTreeSet};
@@ -111,10 +112,13 @@ pub(crate) fn manifest_and_index(
     let mut files = Vec::new();
     if let Some(manifest_path) = spec.manifest_path {
         for pkg in &non_empty {
-            let hooks = manifest_rules
-                .hooks
-                .then(|| hook_pointer(host, pkg))
-                .flatten();
+            let hooks = if pkg.manifest.native_hooks.contains_key(host.id) {
+                native_hook_pointer(host, pkg)
+            } else if manifest_rules.hooks {
+                hook_pointer(host, pkg).map(serde_json::Value::String)
+            } else {
+                None
+            };
             let value = build_manifest_json(pkg, manifest_rules, hooks);
             let json = serde_json::to_string_pretty(&value).unwrap_or_else(|_| "{}".to_owned());
             let mut file = EmittedFile::text(package_root(pkg.name).join(manifest_path), json);

@@ -206,6 +206,32 @@ gate for the specific client, tool schema and execution route. See [Codex roles]
 
 ## Hook packages
 
+For a host-specific hook file, list the JSON source and its package destination
+under `native_hooks` in `plugin.yaml`.
+
+```yaml
+native_hooks:
+  claude-code:
+    - from: native/claude/default.json
+      path: hooks/hooks.json
+    - from: native/claude/additional.json
+      path: config/extra-hooks.json
+  codex:
+    - from: native/codex/hooks.json
+      path: hooks/hooks.json
+```
+
+Use the receiving host's wrapped `{"hooks": {...}}` document format. Sources
+must be plain files below `native/`, and destinations must be free of other
+component owners. Claude loads its default hook file first and registers the
+remaining entries in order. Codex registers one file. A native declaration
+replaces the structured hook for its host and can anchor a package by itself.
+The structured declaration still supplies other targets.
+
+An in-place build withholds the affected host when a discoverable hook from
+an earlier build would remain stale, including a hook left by a retired plugin.
+Move to a fresh output directory to publish a changed registration set.
+
 A plugin declares hooks in one `plugins/<plugin>/hooks/hooks.json`. It uses the Claude Code
 plugin shape: a `hooks` object that maps each event to matcher groups, and an optional
 `description`. Claude Code and Codex ship it as `hooks/hooks.json` inside the package with

@@ -93,6 +93,16 @@ pub struct PluginManifest {
     pub dependencies: Vec<String>,
     #[serde(default)]
     pub package_files: Vec<PackageFileDecl>,
+    #[serde(default)]
+    pub native_hooks: BTreeMap<String, Vec<NativeHookDecl>>,
+}
+
+/// Native hook source and its registered package-relative destination.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeHookDecl {
+    pub from: String,
+    pub path: String,
 }
 
 /// A literal source file at the same path in selected host packages.

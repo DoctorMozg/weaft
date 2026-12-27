@@ -12,6 +12,7 @@ use weaft_core::pipeline::map::mapped_value_findings;
 use weaft_core::pipeline::overrides::{self, OverrideView};
 use weaft_core::pipeline::resolve::{Placement, Resolved, Scope, resolve};
 use weaft_hosts::capability::HostCapabilities;
+use weaft_hosts::kind::ArtifactKind;
 use weaft_targets::Target;
 
 /// What a preselection reports beyond the views it keeps.
@@ -74,9 +75,15 @@ pub(super) fn preselect_units(
         if !unit_supports_host(unit, host.id) {
             continue;
         }
-        let mut params = None;
+        let has_native_hooks = unit
+            .plugin
+            .is_some_and(|plugin| plugin.manifest.native_hooks.contains_key(host.id));
+        let resolve_params = || selection_params(input, unit, scope.linting, included);
+        let mut params = (included && has_native_hooks).then(resolve_params);
         for (position, artifact) in unit.artifacts().iter().enumerate() {
-            if !artifact.frontmatter.targets.supports(host.id) {
+            if !artifact.frontmatter.targets.supports(host.id)
+                || (has_native_hooks && artifact.kind == ArtifactKind::Hook)
+            {
                 continue;
             }
             let resolved = resolve(artifact, host, Scope::for_unit(unit));
@@ -86,17 +93,7 @@ pub(super) fn preselect_units(
             if !should_render(&resolved, included, plugin.is_some()) {
                 continue;
             }
-            let params = params.get_or_insert_with(|| match &input.flat_params {
-                Some(values) => SelectionParams {
-                    values: values.clone(),
-                    unresolved: Default::default(),
-                    error: None,
-                },
-                None => params::resolve_for_selection(
-                    &unit.info().parameters,
-                    &input.selection_overrides(scope.linting, included),
-                ),
-            });
+            let params = params.get_or_insert_with(resolve_params);
             let (view, findings) = admit_overrides(target, unit, artifact, &resolved, params);
             diags.extend(findings);
             if let Some(view) = view {
@@ -117,6 +114,25 @@ pub(super) fn preselect_units(
         }
     }
     (selection, diags)
+}
+
+fn selection_params(
+    input: &CompileInput<'_>,
+    unit: Unit<'_>,
+    linting: bool,
+    included: bool,
+) -> SelectionParams {
+    match &input.flat_params {
+        Some(values) => SelectionParams {
+            values: values.clone(),
+            unresolved: Default::default(),
+            error: None,
+        },
+        None => params::resolve_for_selection(
+            &unit.info().parameters,
+            &input.selection_overrides(linting, included),
+        ),
+    }
 }
 
 fn check_artifact_guards(

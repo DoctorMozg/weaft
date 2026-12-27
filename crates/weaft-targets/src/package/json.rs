@@ -102,7 +102,34 @@ pub(super) fn marketplace_metadata(
     ])
 }
 
-/// `./<layout>` when `pkg` ships the host's plugin hook file, so an all-dropped package has none.
+/// Register only hook files that the package includes.
+pub(super) fn native_hook_pointer(
+    host: &HostCapabilities,
+    pkg: &PluginPackage<'_>,
+) -> Option<Value> {
+    let declarations = pkg.manifest.native_hooks.get(host.id)?;
+    let root = package_root(pkg.name);
+    let paths = declarations
+        .iter()
+        .filter(|decl| pkg.files.contains(&root.join(&decl.path)));
+    if host
+        .hook_dialect
+        .is_some_and(|dialect| dialect.native_source)
+    {
+        // Claude discovers the default automatically, before the explicitly registered paths.
+        let files: Vec<_> = paths
+            .filter(|decl| decl.path != "hooks/hooks.json")
+            .map(|decl| Value::String(format!("./{}", decl.path)))
+            .collect();
+        (!files.is_empty()).then_some(Value::Array(files))
+    } else {
+        paths
+            .map(|decl| Value::String(format!("./{}", decl.path)))
+            .next()
+    }
+}
+
+/// `./<layout>` when `pkg` ships the host's structured hook file.
 pub(super) fn hook_pointer(host: &HostCapabilities, pkg: &PluginPackage<'_>) -> Option<String> {
     let layout = host
         .kinds
@@ -117,7 +144,7 @@ pub(super) fn hook_pointer(host: &HostCapabilities, pkg: &PluginPackage<'_>) -> 
 pub(super) fn build_manifest_json(
     pkg: &PluginPackage<'_>,
     manifest_rules: &ManifestRules,
-    hooks: Option<String>,
+    hooks: Option<Value>,
 ) -> Value {
     let mut obj = Map::new();
     let m = pkg.manifest;
@@ -155,7 +182,7 @@ pub(super) fn build_manifest_json(
     }
     manifest_rules.write_fields(&mut obj, Manifest, package_metadata(pkg));
     if let Some(hooks) = hooks {
-        obj.insert("hooks".into(), Value::String(hooks));
+        obj.insert("hooks".into(), hooks);
     }
     obj.insert("name".into(), Value::String(pkg.name.to_owned()));
     if let Some(schema) = manifest_rules.schema {

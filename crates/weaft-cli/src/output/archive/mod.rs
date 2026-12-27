@@ -7,13 +7,15 @@ use self::inventory::{EntryKind, member_name, validate_inventory};
 use miette::{IntoDiagnostic, Result, WrapErr, bail, miette};
 use rawzip::ZipArchiveWriter;
 use rawzip::time::UtcDateTime;
-use std::fs::{self, File};
+use std::fs::{self, File, Metadata};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 
 const FIXED_MODIFIED: i64 = 315_532_800;
 const MAX_CLASSIC_VALUE: u64 = u32::MAX as u64 - 1;
+// rawzip 0.5.3 writes the fixed timestamp extra field only in the central directory.
+const LOCAL_HEADER_BYTES: u64 = 30;
 const CENTRAL_HEADER_BYTES: u64 = 46;
 const CENTRAL_TIMESTAMP_BYTES: u64 = 9;
 const CLASSIC_DESCRIPTOR_BYTES: u64 = 16;
@@ -66,6 +68,14 @@ impl ArchiveEntry {
             ArchiveContents::Directory => EntryKind::Directory,
         }
     }
+
+    fn size(&self) -> Result<u64> {
+        match &self.contents {
+            ArchiveContents::Bytes(bytes) => Ok(bytes.len() as u64),
+            ArchiveContents::File(path) => Ok(inspect_zip_input(path)?.len()),
+            ArchiveContents::Directory => Ok(0),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -75,6 +85,22 @@ struct ClassicLimits {
     max_local_offset: u64,
     central_offset: u64,
     central_size: u64,
+}
+
+impl ClassicLimits {
+    fn add_member(&mut self, name: &str, kind: EntryKind, size: u64) -> Result<()> {
+        let name_bytes = name.len() as u64;
+        let descriptor = match kind {
+            EntryKind::File => CLASSIC_DESCRIPTOR_BYTES,
+            EntryKind::Directory => 0,
+        };
+        self.max_entry_size = self.max_entry_size.max(size);
+        self.max_local_offset = self.central_offset;
+        self.central_offset += LOCAL_HEADER_BYTES + name_bytes + descriptor;
+        self.central_offset = self.central_offset.saturating_add(size);
+        self.central_size += CENTRAL_HEADER_BYTES + CENTRAL_TIMESTAMP_BYTES + name_bytes;
+        check_classic_limits(*self)
+    }
 }
 
 fn check_classic_limits(limits: ClassicLimits) -> Result<()> {
@@ -124,32 +150,40 @@ fn sorted_members(entries: &[ArchiveEntry]) -> Result<Vec<(String, &ArchiveEntry
     Ok(members)
 }
 
-fn write_zip(writer: impl Write, entries: &[ArchiveEntry]) -> Result<()> {
+struct ZipPlan<'a> {
+    members: Vec<(String, &'a ArchiveEntry)>,
+    limits: ClassicLimits,
+}
+
+fn plan_zip(entries: &[ArchiveEntry]) -> Result<ZipPlan<'_>> {
     let mut limits = ClassicLimits {
         entries: entries.len() as u64,
         ..ClassicLimits::default()
     };
     check_classic_limits(limits)?;
     let members = sorted_members(entries)?;
-    limits.central_size = members
-        .iter()
-        .map(|(name, _)| CENTRAL_HEADER_BYTES + CENTRAL_TIMESTAMP_BYTES + name.len() as u64)
-        .sum();
-    check_classic_limits(limits)?;
+    for (name, member) in &members {
+        limits
+            .add_member(name, member.kind(), member.size()?)
+            .wrap_err_with(|| format!("could not plan ZIP member {name:?}"))?;
+    }
+    Ok(ZipPlan { members, limits })
+}
+
+fn write_zip(writer: impl Write, ZipPlan { members, limits }: ZipPlan<'_>) -> Result<()> {
     let mut archive = ZipArchiveWriter::builder()
         .with_capacity(members.len())
         .build(writer);
     let modified = UtcDateTime::from_unix(FIXED_MODIFIED);
     for (name, member) in members {
-        limits.max_local_offset = archive.stream_offset();
-        let size = match &member.contents {
+        match &member.contents {
             ArchiveContents::Directory => archive
                 .new_dir(name.as_str())
                 .last_modified(modified)
                 .unix_permissions(0o040_000 | member.mode)
                 .create()
                 .into_diagnostic()
-                .map(|_| 0),
+                .map(drop),
             ArchiveContents::Bytes(bytes) => write_zip_file(
                 &mut archive,
                 &name,
@@ -163,10 +197,11 @@ fn write_zip(writer: impl Write, entries: &[ArchiveEntry]) -> Result<()> {
             },
         }
         .wrap_err_with(|| format!("could not write ZIP member {name:?}"))?;
-        limits.max_entry_size = limits.max_entry_size.max(size);
     }
-    limits.central_offset = archive.stream_offset();
-    check_classic_limits(limits)?;
+    check_classic_limits(ClassicLimits {
+        central_offset: archive.stream_offset(),
+        ..limits
+    })?;
     archive
         .finish()
         .into_diagnostic()
@@ -174,22 +209,26 @@ fn write_zip(writer: impl Write, entries: &[ArchiveEntry]) -> Result<()> {
     Ok(())
 }
 
-fn open_zip_input(path: &Path) -> Result<(File, u64)> {
-    let inspect_error = || format!("could not inspect ZIP input {}", path.display());
+fn inspect_zip_input(path: &Path) -> Result<Metadata> {
     let entry = path
         .symlink_metadata()
         .into_diagnostic()
-        .wrap_err_with(inspect_error)?;
+        .wrap_err_with(|| format!("could not inspect ZIP input {}", path.display()))?;
     if !entry.is_file() {
         bail!("ZIP input {} is no longer a regular file", path.display());
     }
+    Ok(entry)
+}
+
+fn open_zip_input(path: &Path) -> Result<(File, u64)> {
+    inspect_zip_input(path)?;
     let file = File::open(path)
         .into_diagnostic()
         .wrap_err_with(|| format!("could not open ZIP input {}", path.display()))?;
     let opened = file
         .metadata()
         .into_diagnostic()
-        .wrap_err_with(inspect_error)?;
+        .wrap_err_with(|| format!("could not inspect ZIP input {}", path.display()))?;
     if !opened.is_file() {
         bail!("ZIP input {} is no longer a regular file", path.display());
     }
@@ -202,7 +241,7 @@ fn write_zip_file(
     contents: impl Read,
     size: u64,
     mode: u32,
-) -> Result<u64> {
+) -> Result<()> {
     let (mut entry, config) = archive
         .new_file(name)
         .last_modified(UtcDateTime::from_unix(FIXED_MODIFIED))
@@ -223,13 +262,14 @@ fn write_zip_file(
     }
     let (_, descriptor) = payload.finish().into_diagnostic()?;
     entry.finish(descriptor).into_diagnostic()?;
-    Ok(size)
+    Ok(())
 }
 
 pub(crate) fn publish_archive(path: &Path, entries: &[ArchiveEntry]) -> Result<()> {
+    let plan = plan_zip(entries)?;
     publish_zip(
         path,
-        |file| write_zip(file, entries),
+        |file| write_zip(file, plan),
         |temporary, path| temporary.persist(path).map(drop).map_err(|err| err.error),
     )
 }

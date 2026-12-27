@@ -27,6 +27,10 @@ All notable changes to this project are documented here. The format is based on
 - Combine `readonly: true` and authored `disallowedTools` under one deduplicated `disallowedTools` key on Claude Code, and omit `hooks` and `permissionMode` on plugin-packaged Claude subagents ([PR #94](https://github.com/DoctorMozg/weaft/pull/94), [SGO-251](https://linear.app/sgonai/issue/SGO-251))
 - Stop reporting newly read top-level Claude guard keys as unknown (`WLC005`) while keeping unsupported override spellings such as `targets.claude-code.disallowedTools` flagged with migration help ([PR #94](https://github.com/DoctorMozg/weaft/pull/94), [SGO-251](https://linear.app/sgonai/issue/SGO-251))
 
+#### Fixes
+
+- Check classic ZIP capacity before writing and document one-copy package assets under `shared/` ([PR #95](https://github.com/DoctorMozg/weaft/pull/95), [SGO-253](https://linear.app/sgonai/issue/SGO-253))
+
 ## [0.2.0] - 2026-12-25
 
 ### License

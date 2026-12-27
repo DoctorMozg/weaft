@@ -1,7 +1,8 @@
 use super::{
-    ArchiveContents, ArchiveEntry, ClassicLimits, EntryKind, check_classic_limits, publish_zip,
-    validate_inventory, write_zip,
+    ArchiveContents, ArchiveEntry, ClassicLimits, EntryKind, MAX_CLASSIC_VALUE,
+    check_classic_limits, plan_zip, publish_zip, validate_inventory, write_zip, write_zip_file,
 };
+use rawzip::ZipArchiveWriter;
 use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
@@ -20,13 +21,7 @@ fn inventory_allows_exact_repeats_but_a_zip_cannot_contain_them() {
         .is_ok()
     );
     assert!(validate_inventory([(file, EntryKind::File), (file, EntryKind::Directory)]).is_err());
-    assert!(
-        write_zip(
-            Vec::new(),
-            &[entry("note.txt", b"one"), entry("note.txt", b"two")],
-        )
-        .is_err()
-    );
+    assert!(plan_zip(&[entry("note.txt", b"one"), entry("note.txt", b"two")]).is_err());
 }
 
 #[test]
@@ -59,6 +54,63 @@ fn classic_limits_reserve_zip64_markers() {
     }
 }
 
+#[test]
+fn aggregate_local_records_reserve_the_zip64_offset_marker() {
+    for (kind, name, overhead) in [
+        (EntryKind::Directory, "empty/", 36),
+        (EntryKind::File, "empty", 51),
+    ] {
+        for extra in 0..=1 {
+            let mut limits = ClassicLimits::default();
+            // A one-byte name, a local header and a descriptor take 47 bytes.
+            limits
+                .add_member(
+                    "a",
+                    EntryKind::File,
+                    MAX_CLASSIC_VALUE - 47 - overhead + extra,
+                )
+                .unwrap();
+            let result = limits.add_member(name, kind, 0);
+            assert_eq!(limits.central_offset, MAX_CLASSIC_VALUE + extra);
+            assert_eq!(result.is_ok(), extra == 0);
+        }
+    }
+}
+
+#[test]
+fn final_member_names_count_utf8_bytes_and_directory_slash() {
+    let name = "é".repeat(32_767);
+    let file = entry(&format!("{name}a"), b"");
+    let directory = ArchiveEntry::directory(name.into());
+    assert!(plan_zip(&[file]).is_ok());
+    assert!(plan_zip(&[directory]).is_ok());
+    for entry in [
+        entry(&"é".repeat(32_768), b""),
+        ArchiveEntry::directory(format!("{}a", "é".repeat(32_767)).into()),
+    ] {
+        let entries = [entry];
+        let error = plan_zip(&entries).err().unwrap();
+        assert!(error.to_string().contains("exceeds 65535 bytes"));
+    }
+}
+
+#[test]
+fn streaming_still_rejects_growth_past_the_classic_limit() {
+    // Start near the limit so only a few real bytes reach rawzip.
+    let mut bytes = Vec::new();
+    let mut writer = ZipArchiveWriter::builder()
+        .with_offset(MAX_CLASSIC_VALUE - 49)
+        .build(&mut bytes);
+    let result = write_zip_file(&mut writer, "a", &b"123"[..], 2, 0o644);
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("capacity of 2 bytes")
+    );
+    assert_eq!(&bytes[31..], b"123");
+}
+
 fn entry(name: &str, contents: &[u8]) -> ArchiveEntry {
     ArchiveEntry {
         name: name.into(),
@@ -69,40 +121,59 @@ fn entry(name: &str, contents: &[u8]) -> ArchiveEntry {
 
 #[test]
 fn zip_uses_the_sorted_fixed_metadata_classic_stored_profile() {
+    let scratch = tempfile::tempdir().unwrap();
+    let source = scratch.path().join("note.txt");
+    fs::write(&source, b"zip-payload").unwrap();
+    let entries = [
+        ArchiveEntry::file("note.txt".into(), source),
+        ArchiveEntry::directory("empty".into()),
+        entry("data/.café.bin", &[0, 255]),
+        entry("empty-file", b""),
+    ];
+    let plan = plan_zip(&entries).unwrap();
+    let limits = plan.limits;
     let mut bytes = Vec::new();
-    write_zip(
-        &mut bytes,
-        &[
-            entry("note.txt", b"zip-payload"),
-            ArchiveEntry {
-                name: "empty".into(),
-                contents: ArchiveContents::Directory,
-                mode: 0o755,
-            },
-            entry("café.bin", &[0, 255]),
-        ],
-    )
-    .unwrap();
+    write_zip(&mut bytes, plan).unwrap();
 
     let end = bytes.len() - 22;
     assert_eq!(&bytes[end..end + 4], b"PK\x05\x06");
-    assert_eq!(&bytes[end + 4..end + 12], [0, 0, 0, 0, 3, 0, 3, 0]);
+    assert_eq!(&bytes[end + 4..end + 12], [0, 0, 0, 0, 4, 0, 4, 0]);
+    assert_eq!(limits.entries, u64::from(u16_at(&bytes, end + 10)));
     assert_eq!(u16_at(&bytes, end + 20), 0);
     let offset = u32_at(&bytes, end + 16) as usize;
+    assert_eq!(limits.central_offset, offset as u64);
+    assert_eq!(limits.central_size, u64::from(u32_at(&bytes, end + 12)));
     assert_eq!(u32_at(&bytes, end + 12) as usize, end - offset);
 
     let mut central = offset;
+    let mut local = 0;
     for (name, mode, payload) in [
-        ("café.bin", 0o100_644, [0, 255].as_slice()),
+        ("data/.café.bin", 0o100_644, [0, 255].as_slice()),
+        ("empty-file", 0o100_644, &[]),
         ("empty/", 0o040_755, &[]),
         ("note.txt", 0o100_644, b"zip-payload"),
     ] {
-        central = assert_member(&bytes, central, name, mode, payload);
+        assert_eq!(u32_at(&bytes, central + 42) as usize, local, "{name}");
+        if name == "note.txt" {
+            assert_eq!(limits.max_local_offset, local as u64);
+            assert_eq!(limits.max_entry_size, payload.len() as u64);
+        }
+        (central, local) = assert_member(&bytes, central, name, mode, payload);
     }
+    assert_eq!(
+        local, offset,
+        "central directory follows the local records directly"
+    );
     assert_eq!(central, end, "EOCD follows the central records directly");
 }
 
-fn assert_member(bytes: &[u8], offset: usize, name: &str, mode: u32, payload: &[u8]) -> usize {
+fn assert_member(
+    bytes: &[u8],
+    offset: usize,
+    name: &str,
+    mode: u32,
+    payload: &[u8],
+) -> (usize, usize) {
     let central = &bytes[offset..];
     assert_eq!(&central[..4], b"PK\x01\x02");
     assert_eq!(central[5], 3, "Unix creator");
@@ -128,7 +199,8 @@ fn assert_member(bytes: &[u8], offset: usize, name: &str, mode: u32, payload: &[
     assert_eq!(&extras[..5], [0x55, 0x54, 5, 0, 1]);
     assert_eq!(&extras[5..], 315_532_800_u32.to_le_bytes());
 
-    let local = &bytes[u32_at(central, 42) as usize..];
+    let local_offset = u32_at(central, 42) as usize;
+    let local = &bytes[local_offset..];
     assert_eq!(&local[..4], b"PK\x03\x04");
     assert_eq!(u16_at(local, 8), 0, "Stored method");
     assert_eq!(u16_at(local, 10), 0, "DOS time");
@@ -144,7 +216,18 @@ fn assert_member(bytes: &[u8], offset: usize, name: &str, mode: u32, payload: &[
         assert_ne!(u16_at(central, 8) & (1 << 11), 0, "central UTF-8 flag");
         assert_ne!(u16_at(local, 6) & (1 << 11), 0, "local UTF-8 flag");
     }
-    offset + 46 + name_len + extra_len
+    let mut local_end = 30 + name_len + payload.len();
+    let has_descriptor = !name.ends_with('/');
+    assert_eq!(u16_at(local, 6) & 8 != 0, has_descriptor);
+    if has_descriptor {
+        let descriptor = &local[local_end..local_end + 16];
+        assert_eq!(&descriptor[..4], b"PK\x07\x08");
+        assert_eq!(u32_at(descriptor, 4), u32_at(central, 16));
+        assert_eq!(u32_at(descriptor, 8) as usize, payload.len());
+        assert_eq!(u32_at(descriptor, 12) as usize, payload.len());
+        local_end += descriptor.len();
+    }
+    (offset + 46 + name_len + extra_len, local_offset + local_end)
 }
 
 fn u16_at(bytes: &[u8], offset: usize) -> u16 {
@@ -200,7 +283,7 @@ fn payload_and_central_directory_failures_keep_the_previous_archive() {
                     matched: 0,
                     triggered: &mut triggered,
                 };
-                write_zip(writer, &[entry("note.txt", b"zip-payload")])
+                write_zip(writer, plan_zip(&[entry("note.txt", b"zip-payload")])?)
             },
             |_, _| panic!("replacement called after a write failure"),
         );
@@ -219,7 +302,7 @@ fn failed_atomic_replacement_keeps_the_previous_archive() {
     let mut reached_replacement = false;
     let result = publish_zip(
         &destination,
-        |temporary| write_zip(temporary, &[entry("note.txt", b"new bytes")]),
+        |temporary| write_zip(temporary, plan_zip(&[entry("note.txt", b"new bytes")])?),
         |temporary, path| {
             reached_replacement = true;
             assert_eq!(path, destination);
@@ -236,7 +319,8 @@ fn failed_atomic_replacement_keeps_the_previous_archive() {
 
 fn seed_archive(destination: &Path) -> Vec<u8> {
     let mut previous = Vec::new();
-    write_zip(&mut previous, &[entry("note.txt", b"previous payload")]).unwrap();
+    let entries = [entry("note.txt", b"previous payload")];
+    write_zip(&mut previous, plan_zip(&entries).unwrap()).unwrap();
     fs::write(destination, &previous).unwrap();
     previous
 }

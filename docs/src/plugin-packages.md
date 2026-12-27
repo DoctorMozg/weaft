@@ -355,9 +355,12 @@ output directory or ZIP to inspect the current set of files.
 
 Claude Code and Codex preserve paths under a package's `scripts/`, `shared/` and
 `references/` directories and copy its exact `README.md`. The host must emit a
-package artifact before any of these files can ship. Other visible root entries
-outside the recognized package inputs draw [WLP021](rules/wlp021.md). The
-`partials/` folder remains available to templates.
+package artifact before any of these files can ship. Each `shared/` file ships
+once at the package root in directory builds and host ZIPs. The `assets/` tree
+ships alongside each emitted skill where assets are supported. See the
+[migration example](./port-migration.md#move-per-skill-assets-to-the-package-root).
+Other visible root entries outside the recognized package inputs draw
+[WLP021](rules/wlp021.md). The `partials/` folder remains available to templates.
 
 Standalone `.md` files in `shared/` and `references/` render with `project`,
 `host`, `params` and `plugin`. The loader resolves includes from the plugin root
@@ -412,11 +415,11 @@ shared_resources:
     plugins: [review, release]
 ```
 
-Each listed plugin gets the visible files under its installed `shared/` directory
-on hosts that support plugin-root files. A package anchor is still required. A
-Markdown file renders with the recipient's `plugin`, `host`, and `params`, and
-uses that recipient's dispatch scope. Resolve local includes from `from` and
-put compile-only templates in project `fragments/`.
+Each listed plugin gets one copy of each visible file under its installed
+`shared/` directory on hosts that support plugin-root files. A package anchor is
+still required. A Markdown file renders with the recipient's `plugin`, `host`,
+and `params`, and uses that recipient's dispatch scope. Resolve local includes
+from `from` and put compile-only templates in project `fragments/`.
 
 Use a project-relative directory disjoint from other shared sources and from
 the plugin, artifact, fragment, and asset roots. Validation rejects links and

@@ -1,5 +1,6 @@
 //! Source and native package metadata through the public compiler.
 
+mod claude_marketplace_entry;
 mod codex_destination_inspection;
 #[cfg(unix)]
 mod codex_withdrawn_rebuilds;

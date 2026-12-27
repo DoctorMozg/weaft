@@ -6,7 +6,7 @@ use super::manifest_rules::{
 };
 use super::model::PluginPackage;
 use serde_json::{Map, Value};
-use weaft_core::ir::{Marketplace, PluginManifest, package_root};
+use weaft_core::ir::{Author, Marketplace, PluginManifest, package_root};
 use weaft_hosts::capability::HostCapabilities;
 use weaft_hosts::kind::ArtifactKind;
 
@@ -102,6 +102,55 @@ pub(super) fn marketplace_metadata(
     ])
 }
 
+pub(super) fn entry_metadata(m: &PluginManifest) -> impl Iterator<Item = (&'static str, Value)> {
+    m.marketplace_entry.iter().flat_map(|entry| {
+        string_fields([
+            ("marketplace_entry.description", entry.description.as_ref()),
+            (
+                "marketplace_entry.display_name",
+                entry.display_name.as_ref(),
+            ),
+            ("marketplace_entry.category", entry.category.as_ref()),
+            ("marketplace_entry.homepage", entry.homepage.as_ref()),
+            ("marketplace_entry.repository", entry.repository.as_ref()),
+            ("marketplace_entry.license", entry.license.as_ref()),
+        ])
+        .chain(
+            [
+                ("marketplace_entry.keywords", entry.keywords.as_ref()),
+                ("marketplace_entry.tags", entry.tags.as_ref()),
+            ]
+            .into_iter()
+            .filter_map(|(field, list)| list.map(|list| (field, serde_json::json!(list)))),
+        )
+        .chain(
+            [
+                ("marketplace_entry.strict", entry.strict),
+                ("marketplace_entry.default_enabled", entry.default_enabled),
+            ]
+            .into_iter()
+            .filter_map(|(field, value)| value.map(|value| (field, Value::Bool(value)))),
+        )
+        .chain(
+            entry
+                .author
+                .as_ref()
+                .map(|author| ("marketplace_entry.author", author_json(author, true))),
+        )
+    })
+}
+
+fn author_json(author: &Author, include_url: bool) -> Value {
+    let mut entry = serde_json::json!({ "name": author.name });
+    if let Some(email) = &author.email {
+        entry["email"] = serde_json::json!(email);
+    }
+    if let Some(url) = author.url.as_ref().filter(|_| include_url) {
+        entry["url"] = serde_json::json!(url);
+    }
+    entry
+}
+
 /// `./<layout>` when `pkg` ships the host's plugin hook file, so an all-dropped package has none.
 pub(super) fn hook_pointer(host: &HostCapabilities, pkg: &PluginPackage<'_>) -> Option<String> {
     let layout = host
@@ -122,14 +171,10 @@ pub(super) fn build_manifest_json(
     let mut obj = Map::new();
     let m = pkg.manifest;
     if let Some(author) = &m.author {
-        let mut entry = serde_json::json!({ "name": author.name });
-        if let Some(email) = &author.email {
-            entry["email"] = serde_json::json!(email);
-        }
-        if let Some(url) = author.url.as_ref().filter(|_| manifest_rules.author_url) {
-            entry["url"] = serde_json::json!(url);
-        }
-        obj.insert("author".into(), entry);
+        obj.insert(
+            "author".into(),
+            author_json(author, manifest_rules.author_url),
+        );
     }
     for (key, value) in [
         ("description", &m.description),
@@ -200,7 +245,11 @@ pub(super) fn build_index_json(
             if let Some(version) = &pkg.manifest.version {
                 entry.insert("version".into(), Value::String(version.clone()));
             }
-            manifest_rules.write_fields(&mut entry, Entry, package_metadata(pkg));
+            manifest_rules.write_fields(
+                &mut entry,
+                Entry,
+                package_metadata(pkg).chain(entry_metadata(pkg.manifest)),
+            );
             Value::Object(entry)
         })
         .collect();

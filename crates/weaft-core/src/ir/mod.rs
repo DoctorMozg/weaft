@@ -15,8 +15,8 @@ mod template_import;
 
 pub use artifact::{Agent, AgentMeta, Artifact, ArtifactMeta, SINGLETON_KEY, Skill, SkillMeta};
 pub use collection::{
-    Author, CodexInterface, CodexPluginTarget, Collection, Marketplace, Owner, Plugin,
-    PluginManifest, PluginTargets, package_root,
+    Author, ClaudeMarketplaceEntry, CodexInterface, CodexPluginTarget, Collection, Marketplace,
+    Owner, Plugin, PluginManifest, PluginTargets, package_root,
 };
 pub use hosts::{info_hosts, unit_hosts};
 pub(crate) use manifest::INVALID_LINT_TAG;

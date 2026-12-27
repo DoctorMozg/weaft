@@ -24,8 +24,8 @@ there is no `name` key.
 
 ## Unknown keys
 
-Like `weaft.yaml`, this file rejects unknown keys. The check also covers keys inside `targets`, `author` and
-`targets.codex.interface`. The error lists every accepted key:
+Like `weaft.yaml`, this file rejects unknown keys, including inside `targets`, `author` and `marketplace_entry`.
+The error lists every accepted key:
 
 ```text
 invalid plugin.yaml for plugin `plain`
@@ -84,6 +84,7 @@ the key it inherits every server.
 | `documentation_url`, `support_url` | string | `https://` URL. Claude Code manifest. |
 | `privacy_policy_url`, `terms_of_service_url` | string | `https://` URL. Claude Code and Codex manifests. |
 | `dependencies` | list of strings | `name` or `name@marketplace`, kebab-case, no duplicates. Claude Code only. |
+| `marketplace_entry` | map | Claude Code marketplace listing overrides. |
 | `targets` | map | `supported` and `codex`. |
 | `parameters` | map | Same shape as in [`weaft.yaml`](./weaft-yaml.md#parameters). |
 | `mcp_servers` | map | Same shape as in [`weaft.yaml`](./weaft-yaml.md#mcp_servers). |
@@ -127,6 +128,23 @@ hosts still write.
 ## Marketplace keys
 
 The marketplace index comes from [`marketplace`](./weaft-yaml.md#marketplace) in `weaft.yaml`, with one
-entry per plugin built from its `plugin.yaml`. Claude Code entries carry `description`, `version` and
-`category`. A `dependencies` entry without a marketplace resolves in the plugin's own marketplace.
+entry per plugin. Claude Code listings use the top-level description, version and category when
+authored. Set `marketplace_entry` to override listing values independently of the package manifest.
+
+```yaml
+description: Review helpers.
+marketplace_entry:
+  description: Review changes and summarize findings.
+  keywords: [code review]
+  tags: [developer tools]
+  strict: false
+```
+
+The block accepts `description`, `display_name`, `category`, `author`, `homepage`, `repository`,
+`license`, `keywords`, `tags`, `strict` and `default_enabled`. All fields are optional. An empty list
+is emitted as authored. The compiler generates the entry name and source path and uses the package
+version. Components stay in the package, so `strict: false` is valid for the generated listing
+even when the package has skills, agents, commands or hooks.
+
+A `dependencies` entry without a marketplace resolves in the plugin's own marketplace.
 Codex takes its listing category from `targets.codex.interface.category`.

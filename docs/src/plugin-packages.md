@@ -127,6 +127,11 @@ Claude Code writes the optional marketplace fields under `metadata`. Package met
 a host cannot represent draws a grouped [WLP023](rules/wlp023.md) warning. When a command
 omits the index, it omits warnings for unsupported marketplace fields.
 
+For Claude Code, set [`marketplace_entry`](reference/plugin-yaml.md#marketplace-keys) in a plugin's
+`plugin.yaml` to customize its listing. Publish the generated `dist/claude-code/` directory as a
+tree. Keep `.claude-plugin/marketplace.json` and `plugins/` under that same root so Claude Code
+can resolve each entry's `./plugins/<name>` source.
+
 `build`, `preview`, `tokens`, and `lint` accept repeatable `--plugin <name>` flags:
 
 - Merged project-level files (`CLAUDE.md`, `AGENTS.md`) stay complete and fence each plugin's

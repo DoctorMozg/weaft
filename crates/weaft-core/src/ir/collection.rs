@@ -91,6 +91,35 @@ pub struct PluginManifest {
     /// Optional Claude runtime dependencies, as names or qualified names.
     #[serde(default)]
     pub dependencies: Vec<String>,
+    #[serde(default)]
+    pub marketplace_entry: Option<ClaudeMarketplaceEntry>,
+}
+
+/// Listing overrides for the generated Claude Code marketplace entry.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClaudeMarketplaceEntry {
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub description: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub display_name: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub category: Option<String>,
+    #[serde(default)]
+    pub author: Option<Author>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub homepage: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub repository: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_string")]
+    pub license: Option<String>,
+    #[serde(default, deserialize_with = "optional_metadata_list")]
+    pub keywords: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "optional_metadata_list")]
+    pub tags: Option<Vec<String>>,
+    /// Components belong to the generated plugin and never appear on the entry.
+    pub strict: Option<bool>,
+    pub default_enabled: Option<bool>,
 }
 
 /// `targets:` in `plugin.yaml`: a non-empty list narrows the project's hosts.

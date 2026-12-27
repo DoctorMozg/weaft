@@ -164,7 +164,7 @@ stdio command and a loopback HTTP URL. After the source configuration was remove
 `codex mcp list --json` showed both cached declarations. Clearing the manifest pointer
 left the same file in the cache and removed both declarations from the inventory.
 This check covers local installation and discovery. See the
-[Codex manifest reference](https://developers.openai.com/plugins/deploy/submission#codex-plugin-manifest).
+[Codex manifest reference](https://developers.openai.com/plugins/deploy/submission#package-identity-and-components).
 
 ## Marketplace index and `--plugin`
 
